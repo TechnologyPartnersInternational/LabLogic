@@ -36,6 +36,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { useClients, useCreateClient } from '@/hooks/useClients';
 import { useCreateProject } from '@/hooks/useProjects';
 import { toast } from 'sonner';
+import { isDuplicateKeyError } from '@/lib/supabaseErrors';
 import { Loader2, Plus, Zap, ClipboardList } from 'lucide-react';
 
 const quickProjectSchema = z.object({
@@ -155,7 +156,11 @@ export default function CreateProject() {
       toast.success('Project created successfully');
       navigate(`/projects/${project.id}`);
     } catch (error: any) {
-      toast.error(error.message || 'Failed to create project');
+      toast.error(
+        isDuplicateKeyError(error)
+          ? `A project with code ${data.code} already exists in your laboratory`
+          : error.message || 'Failed to create project'
+      );
     }
   };
 
@@ -183,7 +188,11 @@ export default function CreateProject() {
       toast.success('Project created successfully');
       navigate(`/projects/${project.id}`);
     } catch (error: any) {
-      toast.error(error.message || 'Failed to create project');
+      toast.error(
+        isDuplicateKeyError(error)
+          ? `A project with code ${data.code} already exists in your laboratory`
+          : error.message || 'Failed to create project'
+      );
     }
   };
 

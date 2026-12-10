@@ -205,14 +205,20 @@ export default function RegisterLab() {
           organization_id: orgId,
           created_by: userId,
         }));
-        await supabase.from("departments").insert(deptRows as any);
+        const { error: deptErr } = await supabase.from("departments").insert(deptRows as any);
+        if (deptErr) {
+          toast.warning("Your laboratory was created, but its departments could not be set up.");
+        }
 
         // Seed lab_type setting
-        await supabase.from("lab_settings").insert({
+        const { error: settingErr } = await supabase.from("lab_settings").insert({
           setting_key: "lab_type",
           setting_value: selectedSuite,
           organization_id: orgId,
         } as any);
+        if (settingErr) {
+          toast.warning("Your laboratory was created, but its laboratory type could not be saved.");
+        }
       }
 
       toast.success("Laboratory registered successfully!");

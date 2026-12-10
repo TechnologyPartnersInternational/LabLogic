@@ -19,21 +19,16 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { useCreateMethod } from '@/hooks/useMethods';
+import { isDuplicateKeyError } from '@/lib/supabaseErrors';
+import { MethodBodyField } from './MethodBodyField';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 
 const methodSchema = z.object({
   code: z.string().min(2, 'Code must be at least 2 characters').max(50),
   name: z.string().min(2, 'Name must be at least 2 characters').max(200),
-  organization: z.enum(['APHA', 'ASTM', 'EPA', 'ISO', 'Internal']),
+  organization: z.string().trim().min(1, 'Standards body is required').max(50),
   description: z.string().max(500).optional(),
 });
 
@@ -69,7 +64,11 @@ export function AddMethodDialog({ open, onOpenChange }: AddMethodDialogProps) {
       form.reset();
       onOpenChange(false);
     } catch (error: any) {
-      toast.error(error.message || 'Failed to create method');
+      toast.error(
+        isDuplicateKeyError(error)
+          ? `A method with code ${data.code} already exists in your laboratory`
+          : error.message || 'Failed to create method'
+      );
     }
   };
 
@@ -79,7 +78,7 @@ export function AddMethodDialog({ open, onOpenChange }: AddMethodDialogProps) {
         <DialogHeader>
           <DialogTitle>Add New Method</DialogTitle>
           <DialogDescription>
-            Define a standard analytical method from APHA, EPA, ASTM, ISO, or an internal method.
+            Define a standard analytical method from any standards body, or an internal method.
           </DialogDescription>
         </DialogHeader>
         
@@ -118,21 +117,8 @@ export function AddMethodDialog({ open, onOpenChange }: AddMethodDialogProps) {
               name="organization"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Organization</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value}>
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select organization" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      <SelectItem value="APHA">APHA (American Public Health Association)</SelectItem>
-                      <SelectItem value="EPA">EPA (Environmental Protection Agency)</SelectItem>
-                      <SelectItem value="ASTM">ASTM International</SelectItem>
-                      <SelectItem value="ISO">ISO (International Organization)</SelectItem>
-                      <SelectItem value="Internal">Internal Method</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <FormLabel>Standards Body</FormLabel>
+                  <MethodBodyField value={field.value} onChange={field.onChange} />
                   <FormMessage />
                 </FormItem>
               )}
