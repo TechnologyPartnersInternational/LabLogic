@@ -13,6 +13,7 @@ export interface CalculationRule {
   category: 'water_quality' | 'nitrogen' | 'solids' | 'ionic_balance' | 'alkalinity';
   formulaDescription: string;
   inputParams: string[];   // abbreviation aliases
+  optionalParams?: string[];
   outputParam: string;     // target abbreviation
   outputUnit: string;
   decimalPlaces: number;
@@ -67,7 +68,60 @@ const EQ_WEIGHTS = {
   SO4: 48.03,
   HCO3: 61.02,
   CO3: 30.00,
+  'NO3-N': 14.01,
 };
+
+const CA_TO_CACO3 = 2.497;
+
+const CATION_KEYS = ['Ca', 'Mg', 'Na', 'K'] as const;
+const ANION_KEYS = ['Cl', 'SO4', 'HCO3', 'CO3', 'NO3-N'] as const;
+
+export const ION_ALIASES: Record<string, string[]> = Object.fromEntries(
+  [...CATION_KEYS, ...ANION_KEYS].map(key => [key, PARAM_ALIASES[key]]),
+);
+
+export interface IonBalance {
+  cationMeq: number;
+  anionMeq: number;
+  percent: number;
+  cations: string[];
+  anions: string[];
+}
+
+export function calculateIonBalance(values: Record<string, number | undefined>): IonBalance | null {
+  const sum = (keys: readonly (keyof typeof EQ_WEIGHTS)[]) => {
+    const present = keys.filter(key => values[key] !== undefined);
+    const meq = present.reduce((total, key) => total + (values[key] as number) / EQ_WEIGHTS[key], 0);
+    return { meq, present };
+  };
+  const cations = sum(CATION_KEYS);
+  const anions = sum(ANION_KEYS);
+  const total = cations.meq + anions.meq;
+  if (total === 0) return null;
+  return {
+    cationMeq: cations.meq,
+    anionMeq: anions.meq,
+    percent: ((cations.meq - anions.meq) / total) * 100,
+    cations: cations.present,
+    anions: anions.present,
+  };
+}
+
+export interface AlkalinitySpecies {
+  bicarbonate: number;
+  carbonate: number;
+  hydroxide: number;
+}
+
+// Standard Methods 2320 B, alkalinity relationships calculated from pH and total alkalinity at 25 °C.
+export function speciateAlkalinity(pH: number, totalAlkalinity: number): AlkalinitySpecies {
+  if (pH < 8.3) return { bicarbonate: totalAlkalinity, carbonate: 0, hydroxide: 0 };
+  const hydroxide = Math.min(5.0 * Math.pow(10, pH - 10), totalAlkalinity);
+  const carbonateRatio = 0.94 * Math.pow(10, pH - 10);
+  const bicarbonate = (totalAlkalinity - hydroxide) / (1 + carbonateRatio);
+  const carbonate = totalAlkalinity - hydroxide - bicarbonate;
+  return { bicarbonate, carbonate, hydroxide };
+}
 
 // ===== Calculation Rules Registry =====
 
@@ -139,8 +193,9 @@ export const CALCULATION_RULES: CalculationRule[] = [
     id: 'CALC_LSI',
     name: 'Langelier Saturation Index',
     category: 'water_quality',
-    formulaDescription: 'pH - pHs (saturation pH)',
-    inputParams: ['pH', 'Temperature', 'TDS', 'Ca Hardness', 'Alkalinity'],
+    formulaDescription: 'pH - pHs (saturation pH); Ca hardness as measured, otherwise 2.497 × Ca',
+    inputParams: ['pH', 'Temperature', 'TDS', 'Alkalinity'],
+    optionalParams: ['Ca Hardness', 'Ca'],
     outputParam: 'LSI',
     outputUnit: 'dimensionless',
     decimalPlaces: 2,
@@ -148,8 +203,9 @@ export const CALCULATION_RULES: CalculationRule[] = [
       const pH = inputs.pH;
       const tempC = inputs.Temperature;
       const tds = inputs.TDS;
-      const caHardness = inputs['Ca Hardness'];
+      const caHardness = inputs['Ca Hardness'] ?? (inputs.Ca !== undefined ? CA_TO_CACO3 * inputs.Ca : undefined);
       const alkalinity = inputs.Alkalinity;
+      if (caHardness === undefined) return null;
 
       // Empirical pHs calculation (Langelier method)
       const A = (Math.log10(tds) - 1) / 10;
@@ -220,25 +276,13 @@ export const CALCULATION_RULES: CalculationRule[] = [
     id: 'CALC_ION_BAL',
     name: 'Cation-Anion Balance',
     category: 'ionic_balance',
-    formulaDescription: '((Σ cations - Σ anions) / (Σ cations + Σ anions)) × 100',
+    formulaDescription: '((Σ cations - Σ anions) / (Σ cations + Σ anions)) × 100, in meq/L; NO₃ as N',
     inputParams: ['Ca', 'Mg', 'Na', 'K', 'Cl', 'SO4', 'HCO3'],
+    optionalParams: ['CO3', 'NO3-N'],
     outputParam: 'Ion Balance',
     outputUnit: '% error',
     decimalPlaces: 1,
-    calculate: (inputs) => {
-      const cationSum =
-        (inputs.Ca / EQ_WEIGHTS.Ca) +
-        (inputs.Mg / EQ_WEIGHTS.Mg) +
-        (inputs.Na / EQ_WEIGHTS.Na) +
-        (inputs.K / EQ_WEIGHTS.K);
-      const anionSum =
-        (inputs.Cl / EQ_WEIGHTS.Cl) +
-        (inputs.SO4 / EQ_WEIGHTS.SO4) +
-        (inputs.HCO3 / EQ_WEIGHTS.HCO3);
-      const total = cationSum + anionSum;
-      if (total === 0) return null;
-      return ((cationSum - anionSum) / total) * 100;
-    },
+    calculate: (inputs) => calculateIonBalance(inputs)?.percent ?? null,
   },
 
   // --- Alkalinity Speciation ---
@@ -246,37 +290,23 @@ export const CALCULATION_RULES: CalculationRule[] = [
     id: 'CALC_BICARB',
     name: 'Bicarbonate Alkalinity',
     category: 'alkalinity',
-    formulaDescription: 'pH < 8.3: = Total Alkalinity; pH ≥ 8.3: computed from carbonate equilibrium',
+    formulaDescription: 'SM 2320 B: pH < 8.3: = Total Alkalinity; pH ≥ 8.3: (T − 5.0 × 10^(pH−10)) / (1 + 0.94 × 10^(pH−10))',
     inputParams: ['pH', 'Alkalinity'],
     outputParam: 'HCO₃ Alk',
     outputUnit: 'mg/L as CaCO₃',
     decimalPlaces: 1,
-    calculate: (inputs) => {
-      const pH = inputs.pH;
-      const alk = inputs.Alkalinity;
-      if (pH < 8.3) return alk;
-      // Simplified: Bicarbonate = Total Alk - 2 × Carbonate contribution
-      // P alkalinity approximation
-      const pAlk = alk * (1 - Math.pow(10, pH - 8.3) / (1 + Math.pow(10, pH - 8.3)));
-      return alk - 2 * pAlk;
-    },
+    calculate: (inputs) => speciateAlkalinity(inputs.pH, inputs.Alkalinity).bicarbonate,
   },
   {
     id: 'CALC_CARB',
     name: 'Carbonate Alkalinity',
     category: 'alkalinity',
-    formulaDescription: 'Calculated from pH ≥ 8.3 and Total Alkalinity',
+    formulaDescription: 'SM 2320 B: pH < 8.3: 0; pH ≥ 8.3: 0.94 × HCO₃ Alk × 10^(pH−10)',
     inputParams: ['pH', 'Alkalinity'],
     outputParam: 'CO₃ Alk',
     outputUnit: 'mg/L as CaCO₃',
     decimalPlaces: 1,
-    calculate: (inputs) => {
-      const pH = inputs.pH;
-      const alk = inputs.Alkalinity;
-      if (pH < 8.3) return 0;
-      const pAlk = alk * (Math.pow(10, pH - 8.3) / (1 + Math.pow(10, pH - 8.3)));
-      return 2 * pAlk;
-    },
+    calculate: (inputs) => speciateAlkalinity(inputs.pH, inputs.Alkalinity).carbonate,
   },
   {
     id: 'CALC_FREE_CO2',
@@ -345,6 +375,11 @@ export function runCalculations(
     }
 
     if (!allPresent) continue;
+
+    for (const paramKey of rule.optionalParams ?? []) {
+      const val = lookup.get(paramKey);
+      if (val !== undefined) inputs[paramKey] = val;
+    }
 
     try {
       const result = rule.calculate(inputs, ruleConfig?.overrides);
