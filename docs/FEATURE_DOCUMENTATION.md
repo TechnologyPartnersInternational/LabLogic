@@ -593,7 +593,6 @@ The User Management page also includes:
 
 - **Lab Settings Card** — configure lab-wide settings
 - **Compliance Documents Card** — manage regulatory documents (certifications, licenses)
-- **Data Purge Dialog** — bulk delete data for maintenance
 
 ---
 
