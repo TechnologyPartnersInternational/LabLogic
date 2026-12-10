@@ -1,4 +1,5 @@
 import { findParameter } from './parameterMatching';
+import { calculateIonBalance, ION_ALIASES } from './labCalculations';
 
 /**
  * Scientific Validation Engine for Environmental Laboratory Results
@@ -171,7 +172,7 @@ function validateOxygenDemand(
     // Check ratio (informational if outside typical range)
     if (bodVal > 0) {
       const ratio = codVal / bodVal;
-      if (ratio < ratioMin || ratio > 10) {
+      if (ratio < ratioMin || ratio > ratioMax) {
         validations.push({
           ruleId: 'OD_002',
           ruleName: 'COD/BOD₅ Ratio Check',
@@ -431,70 +432,39 @@ function validateIonicBalance(
   const warningThreshold = thresholds?.warningThresholdPercent ?? 10;
   const errorThreshold = thresholds?.errorThresholdPercent ?? 15;
   
-  // Define ionic species with their equivalent weights (mg/meq)
-  const cations = [
-    { aliases: ['Ca', 'Calcium', 'Ca2+'], eqWeight: 20.04 },
-    { aliases: ['Mg', 'Magnesium', 'Mg2+'], eqWeight: 12.15 },
-    { aliases: ['Na', 'Sodium', 'Na+'], eqWeight: 22.99 },
-    { aliases: ['K', 'Potassium', 'K+'], eqWeight: 39.10 },
-  ];
-  
-  const anions = [
-    { aliases: ['Cl', 'Chloride', 'Cl-'], eqWeight: 35.45 },
-    { aliases: ['SO4', 'SO₄²⁻', 'Sulfate', 'Sulphate'], eqWeight: 48.03 },
-    { aliases: ['HCO3', 'HCO₃⁻', 'Bicarbonate'], eqWeight: 61.02 },
-    { aliases: ['CO3', 'CO₃²⁻', 'Carbonate'], eqWeight: 30.00 },
-    { aliases: ['NO3', 'NO₃⁻', 'Nitrate'], eqWeight: 62.00 },
-  ];
-  
-  let cationSum = 0;
-  let anionSum = 0;
-  const foundCations: string[] = [];
-  const foundAnions: string[] = [];
-  
-  // Calculate cation meq/L
-  for (const cation of cations) {
-    const param = findParameter(results, cation.aliases);
+  const ionValues: Record<string, number> = {};
+  const abbreviations: Record<string, string> = {};
+  for (const ion of Object.keys(ION_ALIASES)) {
+    const param = findParameter(results, ION_ALIASES[ion]);
     const val = getValue(param);
     if (val !== null && param) {
-      cationSum += val / cation.eqWeight;
-      foundCations.push(param.abbreviation);
+      ionValues[ion] = val;
+      abbreviations[ion] = param.abbreviation;
     }
   }
-  
-  // Calculate anion meq/L
-  for (const anion of anions) {
-    const param = findParameter(results, anion.aliases);
-    const val = getValue(param);
-    if (val !== null && param) {
-      anionSum += val / anion.eqWeight;
-      foundAnions.push(param.abbreviation);
-    }
-  }
-  
-  // Only validate if we have at least 2 of each
-  if (foundCations.length >= 2 && foundAnions.length >= 2) {
-    const total = cationSum + anionSum;
-    const diff = Math.abs(cationSum - anionSum);
-    const percentError = total > 0 ? (diff / total) * 200 : 0; // Percentage difference
-    
+
+  const balance = calculateIonBalance(ionValues);
+
+  if (balance && balance.cations.length >= 2 && balance.anions.length >= 2) {
+    const percentError = Math.abs(balance.percent);
+
     const tds = findParameter(results, PARAM_ABBREV.TDS);
     const tdsVal = getValue(tds);
     const threshold = (tdsVal !== null && tdsVal > 100) ? warningThreshold / 2 : warningThreshold;
-    
+
     if (percentError > threshold) {
       validations.push({
         ruleId: 'ION_001',
         ruleName: 'Cation-Anion Balance Check',
         category: 'ionic_balance',
         severity: percentError > errorThreshold ? 'warning' : 'info',
-        message: `Ionic balance error: ${percentError.toFixed(1)}% (threshold: ±${threshold}%). Cations: ${cationSum.toFixed(3)} meq/L, Anions: ${anionSum.toFixed(3)} meq/L.`,
-        affectedParameters: [...foundCations, ...foundAnions],
+        message: `Ionic balance error: ${balance.percent.toFixed(1)}% (threshold: ±${threshold}%). Cations: ${balance.cationMeq.toFixed(3)} meq/L, Anions: ${balance.anionMeq.toFixed(3)} meq/L.`,
+        affectedParameters: [...balance.cations, ...balance.anions].map(ion => abbreviations[ion]),
         expectedRelationship: `Σ Cations ≈ Σ Anions (±${threshold}%)`,
-        actualValues: { 
-          'Cations (meq/L)': cationSum, 
-          'Anions (meq/L)': anionSum,
-          'Error %': percentError 
+        actualValues: {
+          'Cations (meq/L)': balance.cationMeq,
+          'Anions (meq/L)': balance.anionMeq,
+          'Error %': balance.percent
         }
       });
     }
