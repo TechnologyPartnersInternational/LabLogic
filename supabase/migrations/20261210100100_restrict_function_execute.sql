@@ -26,3 +26,4 @@ END $$;
 
 GRANT EXECUTE ON FUNCTION public.get_invitation_by_token(text) TO anon;
 GRANT EXECUTE ON FUNCTION public.get_org_by_slug(text) TO anon;
+GRANT EXECUTE ON FUNCTION public.get_my_org_id() TO anon;

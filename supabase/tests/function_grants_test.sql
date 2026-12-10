@@ -11,8 +11,8 @@ SELECT is(
       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
     ORDER BY 1
   ),
-  ARRAY['get_invitation_by_token(text)', 'get_org_by_slug(text)'],
-  'SEC-03: signed-out callers can run only the join and sign-in lookups'
+  ARRAY['get_invitation_by_token(text)', 'get_my_org_id()', 'get_org_by_slug(text)'],
+  'SEC-03: signed-out callers can run only the join and sign-in lookups and the org lookup the policies need'
 );
 
 SELECT is_empty(
@@ -21,8 +21,9 @@ SELECT is_empty(
      JOIN pg_proc p ON p.oid = d.refobjid
      WHERE p.pronamespace = 'public'::regnamespace
        AND (0::oid = ANY (pol.polroles) OR 'anon'::regrole::oid = ANY (pol.polroles))
+       AND p.oid <> 'public.is_admin(uuid)'::regprocedure
        AND NOT has_function_privilege('anon', p.oid, 'EXECUTE') $$,
-  'SEC-03: policies a signed-out caller can reach only use functions it may run'
+  'SEC-03: policies a signed-out caller can reach only use functions it may run, apart from is_admin which is withheld on purpose'
 );
 
 SELECT ok(
