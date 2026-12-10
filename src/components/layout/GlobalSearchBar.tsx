@@ -70,7 +70,7 @@ export function GlobalSearchBar() {
   return (
     <Popover open={showPopover} onOpenChange={setIsOpen}>
       <PopoverTrigger asChild>
-        <div id="global-search-bar" className="relative w-72">
+        <div id="global-search-bar" className="relative w-32 sm:w-48 lg:w-72">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
             ref={inputRef}
@@ -96,7 +96,7 @@ export function GlobalSearchBar() {
         align="start"
         onOpenAutoFocus={(e) => e.preventDefault()}
       >
-        <Command>
+        <Command shouldFilter={false}>
           <CommandList>
             {isLoading && (
               <div className="p-4 text-sm text-muted-foreground text-center">
@@ -113,6 +113,7 @@ export function GlobalSearchBar() {
                 {currentPageResults.map((result) => (
                   <CommandItem
                     key={`${result.type}-${result.id}`}
+                    value={`${result.type}-${result.id}`}
                     onSelect={() => handleSelect(result.url)}
                     className="flex items-center gap-3 cursor-pointer"
                   >
@@ -140,6 +141,7 @@ export function GlobalSearchBar() {
                 {otherResults.map((result) => (
                   <CommandItem
                     key={`${result.type}-${result.id}`}
+                    value={`${result.type}-${result.id}`}
                     onSelect={() => handleSelect(result.url)}
                     className="flex items-center gap-3 cursor-pointer"
                   >

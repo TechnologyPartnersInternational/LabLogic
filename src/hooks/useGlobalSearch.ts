@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useLocation } from 'react-router-dom';
+import { listSearchUrl, toIlikePattern } from '@/lib/search';
 
 export type SearchResultType = 'project' | 'sample' | 'parameter' | 'method' | 'client';
 
@@ -41,9 +42,8 @@ export function useGlobalSearch(): UseGlobalSearchResult {
   const { data: searchResults = [], isLoading } = useQuery({
     queryKey: ['global-search', query],
     queryFn: async () => {
-      if (!query || query.length < 2) return [];
-
-      const searchTerm = `%${query}%`;
+      const searchTerm = toIlikePattern(query);
+      if (!searchTerm) return [];
       const results: SearchResult[] = [];
 
       // Search projects
@@ -59,7 +59,7 @@ export function useGlobalSearch(): UseGlobalSearchResult {
             id: p.id,
             type: 'project',
             title: p.code,
-            subtitle: p.title,
+            subtitle: [p.title, p.client?.name].filter(Boolean).join(' · '),
             url: `/projects/${p.id}`,
           });
         });
@@ -78,8 +78,8 @@ export function useGlobalSearch(): UseGlobalSearchResult {
             id: s.id,
             type: 'sample',
             title: s.sample_id,
-            subtitle: s.field_id || s.matrix,
-            url: `/samples`,
+            subtitle: [s.project?.code, s.field_id || s.matrix].filter(Boolean).join(' · '),
+            url: listSearchUrl('/samples', s.sample_id),
           });
         });
       }
@@ -136,7 +136,7 @@ export function useGlobalSearch(): UseGlobalSearchResult {
             type: 'client',
             title: c.name,
             subtitle: c.contact_name || undefined,
-            url: `/projects`,
+            url: listSearchUrl('/projects', c.name),
           });
         });
       }

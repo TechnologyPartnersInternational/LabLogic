@@ -11,7 +11,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { useOrganization } from '@/hooks/useOrganization';
 import { useDepartments } from '@/hooks/useDepartments';
 import { Button } from '@/components/ui/button';
-import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/components/ui/tooltip';
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
+import { HoverCardPortal } from '@radix-ui/react-hover-card';
 import appLogo from '@/assets/lablogic-logo.png';
 
 const iconMap: Record<string, React.ElementType> = {
@@ -36,7 +37,7 @@ export function AppSidebar() {
   const { isAdmin, isQaOfficer, isLabSupervisor } = useAuth();
   const { organization } = useOrganization();
   const { data: departments } = useDepartments();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => window.innerWidth < 768);
 
   const resultsChildren = (departments || []).map(dept => ({
     name: dept.name, href: `/results/${dept.slug}`, icon: iconMap[dept.icon] || FlaskConical,
@@ -75,72 +76,85 @@ export function AppSidebar() {
   const displayName = organization?.name || 'LabLogic';
 
   return (
-    <TooltipProvider delayDuration={0}>
-      <aside id="app-sidebar" className={cn(
-        "bg-sidebar text-sidebar-foreground flex flex-col h-dvh min-h-dvh sticky top-0 overflow-y-auto transition-all duration-300",
-        collapsed ? "w-16" : "w-64"
+    <aside id="app-sidebar" className={cn(
+      "bg-sidebar text-sidebar-foreground flex flex-col h-dvh min-h-dvh sticky top-0 overflow-y-auto transition-all duration-300",
+      collapsed ? "w-16" : "w-64"
+    )}>
+      {/* Logo & Collapse Toggle */}
+      <div className={cn(
+        "flex items-center border-b border-sidebar-border",
+        collapsed ? "h-16 justify-center px-2" : "h-20 justify-between px-4"
       )}>
-        {/* Logo & Collapse Toggle */}
-        <div className={cn(
-          "flex items-center border-b border-sidebar-border",
-          collapsed ? "h-16 justify-center px-2" : "h-20 justify-between px-4"
-        )}>
-          {!collapsed && (
-            <div className="flex items-center gap-3 overflow-hidden">
-              <img src={displayLogo} alt={displayName} className="h-10 w-10 object-contain rounded flex-shrink-0" />
-              <span className="text-sm font-semibold truncate">{displayName}</span>
-            </div>
-          )}
-          <Button variant="ghost" size="icon" onClick={() => setCollapsed(!collapsed)}
-            className="h-8 w-8 text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent flex-shrink-0">
-            {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-          </Button>
-        </div>
-
-        <nav className="flex-1 px-2 py-4 space-y-1 overflow-y-auto">
-          {filteredNavigation.map((item) => {
-            const isActive = location.pathname === item.href || (item.children && item.children.some(c => location.pathname === c.href));
-            const navId = `nav-${item.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-            const linkContent = (
-              <Link id={navId} to={item.href} className={cn(
-                'flex items-center gap-3 rounded-lg text-sm font-medium transition-colors',
-                collapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5',
-                isActive ? 'bg-sidebar-accent text-sidebar-primary' : 'text-sidebar-foreground/80 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'
-              )}>
-                <item.icon className="w-5 h-5 flex-shrink-0" />
-                {!collapsed && <span>{item.name}</span>}
-              </Link>
-            );
-            return (
-              <div key={item.name}>
-                {collapsed ? (
-                  <Tooltip><TooltipTrigger asChild>{linkContent}</TooltipTrigger>
-                    <TooltipContent side="right" className="font-medium">{item.name}</TooltipContent>
-                  </Tooltip>
-                ) : linkContent}
-                {item.children && isActive && !collapsed && (
-                  <div className="ml-8 mt-1 space-y-1">
-                    {item.children.map(child => (
-                      <Link key={child.name} to={child.href} className={cn(
-                        'flex items-center gap-2 px-3 py-2 rounded-md text-sm transition-colors',
-                        location.pathname === child.href ? 'text-sidebar-primary bg-sidebar-accent/50' : 'text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/30'
-                      )}>
-                        <child.icon className="w-4 h-4" />{child.name}
-                      </Link>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </nav>
-
-        {!collapsed && organization?.accreditation && (
-          <div className="p-4 border-t border-sidebar-border">
-            <p className="px-3 py-2 text-xs text-sidebar-foreground/50">{organization.accreditation}</p>
+        {!collapsed && (
+          <div className="flex items-center gap-3 overflow-hidden">
+            <img src={displayLogo} alt={displayName} className="h-10 w-10 object-contain rounded flex-shrink-0" />
+            <span className="text-sm font-semibold truncate">{displayName}</span>
           </div>
         )}
-      </aside>
-    </TooltipProvider>
+        <Button variant="ghost" size="icon" onClick={() => setCollapsed(!collapsed)}
+          className="h-8 w-8 text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent flex-shrink-0">
+          {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+        </Button>
+      </div>
+
+      <nav className="flex-1 px-2 py-4 space-y-1 overflow-y-auto">
+        {filteredNavigation.map((item) => {
+          const isActive = location.pathname === item.href || (item.children && item.children.some(c => location.pathname === c.href));
+          const navId = `nav-${item.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+          const linkContent = (
+            <Link id={navId} to={item.href} className={cn(
+              'flex items-center gap-3 rounded-lg text-sm font-medium transition-colors',
+              collapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5',
+              isActive ? 'bg-sidebar-accent text-sidebar-primary' : 'text-sidebar-foreground/80 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'
+            )}>
+              <item.icon className="w-5 h-5 flex-shrink-0" />
+              {!collapsed && <span>{item.name}</span>}
+            </Link>
+          );
+          return (
+            <div key={item.name}>
+              {collapsed ? (
+                <HoverCard openDelay={100} closeDelay={150}>
+                  <HoverCardTrigger asChild>{linkContent}</HoverCardTrigger>
+                  <HoverCardPortal>
+                    <HoverCardContent side="right" align="start" sideOffset={8} className="w-56 p-1">
+                      <Link to={item.href} className="block px-3 py-2 text-sm font-semibold rounded-sm hover:bg-accent/10">
+                        {item.name}
+                      </Link>
+                      {item.children?.map(child => (
+                        <Link key={child.name} to={child.href} className={cn(
+                          'flex items-center gap-2 px-3 py-2 text-sm rounded-sm hover:bg-accent/10',
+                          location.pathname === child.href ? 'text-primary font-medium' : 'text-muted-foreground hover:text-foreground'
+                        )}>
+                          <child.icon className="w-4 h-4" />{child.name}
+                        </Link>
+                      ))}
+                    </HoverCardContent>
+                  </HoverCardPortal>
+                </HoverCard>
+              ) : linkContent}
+              {item.children && isActive && !collapsed && (
+                <div className="ml-8 mt-1 space-y-1">
+                  {item.children.map(child => (
+                    <Link key={child.name} to={child.href} className={cn(
+                      'flex items-center gap-2 px-3 py-2 rounded-md text-sm transition-colors',
+                      location.pathname === child.href ? 'text-sidebar-primary bg-sidebar-accent/50' : 'text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/30'
+                    )}>
+                      <child.icon className="w-4 h-4" />{child.name}
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </nav>
+
+      {!collapsed && organization?.accreditation && (
+        <div className="p-4 border-t border-sidebar-border">
+          <p className="px-3 py-2 text-xs text-sidebar-foreground/50">{organization.accreditation}</p>
+        </div>
+      )}
+    </aside>
   );
 }

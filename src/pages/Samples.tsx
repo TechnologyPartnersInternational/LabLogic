@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { matrixLabels } from '@/constants/matrices';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 
 import { useSamples } from '@/hooks/useSamples';
 import { useProjects } from '@/hooks/useProjects';
@@ -31,7 +31,10 @@ import { RegisterSamplesDialog } from '@/components/samples/RegisterSamplesDialo
 import { useResultsBySample } from '@/hooks/useResults';
 
 export default function Samples() {
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchParams] = useSearchParams();
+  const urlQuery = searchParams.get('q') ?? '';
+  const [searchQuery, setSearchQuery] = useState(urlQuery);
+  useEffect(() => setSearchQuery(urlQuery), [urlQuery]);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const { data: samples, isLoading, error } = useSamples();

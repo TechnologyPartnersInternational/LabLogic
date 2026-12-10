@@ -68,6 +68,7 @@ export function WelcomeTour({ forceRun = false, onFinish }: { forceRun?: boolean
   }, [forceRun, markTourComplete, onFinish]);
 
   const orgName = organization?.name || 'LabLogic';
+  const isNarrow = window.innerWidth < 768;
 
   const steps: Step[] = [
     {
@@ -79,7 +80,7 @@ export function WelcomeTour({ forceRun = false, onFinish }: { forceRun?: boolean
     },
     {
       target: '#app-sidebar',
-      placement: 'right',
+      placement: isNarrow ? 'center' : 'right',
       title: 'Your Command Center',
       content: 'Here is your main navigation. It adapts to your role, showing only what you have permission to access.',
       disableBeacon: true,
@@ -99,7 +100,7 @@ export function WelcomeTour({ forceRun = false, onFinish }: { forceRun?: boolean
       disableBeacon: true,
     },
     {
-      target: '#nav-results',
+      target: '#nav-results-entry',
       placement: 'right',
       title: 'Results Entry',
       content: 'Enter and validate your analytical results here. This section is divided by departments like Wet Chemistry and Microbiology.',
