@@ -22,3 +22,10 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local leftovers
+lint-output.txt
+
+# npm is the package manager
+bun.lock
+bun.lockb
