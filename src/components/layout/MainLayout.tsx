@@ -1,5 +1,6 @@
 import { Outlet } from 'react-router-dom';
-import { useState } from 'react';
+import { PageLoader } from '@/components/layout/PageLoader';
+import { Suspense, useState } from 'react';
 import { AppSidebar } from './AppSidebar';
 import { AppHeader } from './AppHeader';
 import { WelcomeTour } from '@/components/tour/WelcomeTour';
@@ -19,7 +20,9 @@ export function MainLayout() {
         <AppHeader onReplayTour={handleReplayTour} />
         <main className="flex-1 p-6 overflow-y-auto overflow-x-hidden">
           <div className="max-w-full">
-            <Outlet />
+            <Suspense fallback={<PageLoader />}>
+              <Outlet />
+            </Suspense>
           </div>
         </main>
       </div>
