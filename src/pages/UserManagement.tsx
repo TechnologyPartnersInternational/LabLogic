@@ -42,7 +42,6 @@ import {
   CheckCircle,
   Trash2,
   Loader2,
-  AlertTriangle,
   Mail,
   Activity,
   Clock,
@@ -51,7 +50,6 @@ import {
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import type { Database } from '@/integrations/supabase/types';
-import { DataPurgeDialog } from '@/components/admin/DataPurgeDialog';
 import { LabSettingsCard } from '@/components/admin/LabSettingsCard';
 import { ComplianceDocumentsCard } from '@/components/admin/ComplianceDocumentsCard';
 
@@ -576,30 +574,6 @@ export default function UserManagement() {
 
         {/* Compliance Documents */}
         <ComplianceDocumentsCard />
-
-        {/* Admin Danger Zone */}
-        <Card className="border-destructive/50">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-destructive">
-              <AlertTriangle className="w-5 h-5" />
-              Danger Zone
-            </CardTitle>
-            <CardDescription>
-              Irreversible administrative actions. Use with extreme caution.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="flex items-center justify-between p-4 rounded-lg bg-destructive/5 border border-destructive/20">
-              <div>
-                <h3 className="font-medium">Purge All Sample Data</h3>
-                <p className="text-sm text-muted-foreground">
-                  Permanently delete all samples, results, and validation errors. Configuration data will be preserved.
-                </p>
-              </div>
-              <DataPurgeDialog />
-            </div>
-          </CardContent>
-        </Card>
 
         {/* Add Role Dialog */}
         <Dialog open={showAddRoleDialog} onOpenChange={setShowAddRoleDialog}>
