@@ -13,6 +13,7 @@ import { useDepartments } from '@/hooks/useDepartments';
 import { Camera, Loader2, Save, Trash2, User, Shield, Key, Mail } from 'lucide-react';
 import { toast } from 'sonner';
 import { z } from 'zod';
+import { checkUpload, UPLOAD_RULES } from '@/lib/uploadLimits';
 
 const passwordSchema = z.object({
   newPassword: z.string().min(8, 'Password must be at least 8 characters'),
@@ -69,12 +70,10 @@ export default function ProfileSettings() {
     const file = e.target.files?.[0];
     if (!file) return;
     
-    if (!file.type.startsWith('image/')) {
-      toast.error('Please upload an image file');
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error('Image must be less than 5MB');
+    e.target.value = '';
+    const problem = checkUpload(file, 'avatar');
+    if (problem) {
+      toast.error(problem);
       return;
     }
     
@@ -173,7 +172,7 @@ export default function ProfileSettings() {
                     Upload Photo
                     <input
                       type="file"
-                      accept="image/*"
+                      accept={UPLOAD_RULES.avatar.accept}
                       className="hidden"
                       onChange={handleAvatarChange}
                       disabled={uploading}
@@ -193,7 +192,7 @@ export default function ProfileSettings() {
                 )}
               </div>
               <p className="text-xs text-muted-foreground">
-                JPG, PNG or GIF. Max size 5MB.
+                JPEG, PNG or WebP. Max size 2 MB.
               </p>
             </div>
           </CardContent>

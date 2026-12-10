@@ -38,7 +38,8 @@ import {
   AlertTriangle,
   CheckCircle,
   Clock,
-  CalendarIcon
+  CalendarIcon,
+  FileText,
 } from 'lucide-react';
 import { format, differenceInDays, parseISO } from 'date-fns';
 import { cn } from '@/lib/utils';
@@ -47,8 +48,10 @@ import {
   useAddComplianceDocument,
   useDeleteComplianceDocument,
   getDocumentTypeLabel,
+  openComplianceFile,
   type ComplianceDocumentInsert,
 } from '@/hooks/useComplianceDocuments';
+import { checkUpload, UPLOAD_RULES } from '@/lib/uploadLimits';
 
 const documentTypes = [
   { value: 'accreditation', label: 'Accreditation' },
@@ -64,6 +67,8 @@ export function ComplianceDocumentsCard() {
   const deleteDocument = useDeleteComplianceDocument();
   
   const [showAddDialog, setShowAddDialog] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
   const [formData, setFormData] = useState<Partial<ComplianceDocumentInsert>>({
     document_type: '',
     name: '',
@@ -80,9 +85,11 @@ export function ComplianceDocumentsCard() {
       return;
     }
 
-    addDocument.mutate(formData as ComplianceDocumentInsert, {
+    addDocument.mutate({ document: formData as ComplianceDocumentInsert, file }, {
       onSuccess: () => {
         setShowAddDialog(false);
+        setFile(null);
+        setFileError(null);
         setFormData({
           document_type: '',
           name: '',
@@ -95,6 +102,15 @@ export function ComplianceDocumentsCard() {
         });
       },
     });
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const chosen = e.target.files?.[0] ?? null;
+    if (!chosen) return;
+    const problem = checkUpload(chosen, 'complianceDocument');
+    setFileError(problem);
+    setFile(problem ? null : chosen);
+    if (problem) e.target.value = '';
   };
 
   const getStatusBadge = (status: string, expiryDate: string) => {
@@ -202,12 +218,22 @@ export function ComplianceDocumentsCard() {
                     <TableCell>{format(parseISO(doc.expiry_date), 'MMM d, yyyy')}</TableCell>
                     <TableCell>{getStatusBadge(doc.status, doc.expiry_date)}</TableCell>
                     <TableCell className="text-right">
+                      {doc.file_url && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`Open file for ${doc.name}`}
+                          onClick={() => openComplianceFile(doc.file_url as string)}
+                        >
+                          <FileText className="w-4 h-4" />
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={() => {
                           if (confirm('Delete this document?')) {
-                            deleteDocument.mutate(doc.id);
+                            deleteDocument.mutate(doc);
                           }
                         }}
                       >
@@ -227,7 +253,16 @@ export function ComplianceDocumentsCard() {
       </Card>
 
       {/* Add Document Dialog */}
-      <Dialog open={showAddDialog} onOpenChange={setShowAddDialog}>
+      <Dialog
+        open={showAddDialog}
+        onOpenChange={(open) => {
+          setShowAddDialog(open);
+          if (!open) {
+            setFile(null);
+            setFileError(null);
+          }
+        }}
+      >
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>Add Compliance Document</DialogTitle>
@@ -351,6 +386,24 @@ export function ComplianceDocumentsCard() {
               <p className="text-xs text-muted-foreground">
                 Show warning this many days before expiry
               </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="compliance-file">File</Label>
+              <Input
+                id="compliance-file"
+                type="file"
+                accept={UPLOAD_RULES.complianceDocument.accept}
+                onChange={handleFileChange}
+                className="cursor-pointer"
+              />
+              {fileError ? (
+                <p className="text-xs text-destructive" role="alert">{fileError}</p>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Optional. PDF, JPEG or PNG up to 10 MB. Only members of your laboratory can open it.
+                </p>
+              )}
             </div>
 
             <div className="space-y-2">

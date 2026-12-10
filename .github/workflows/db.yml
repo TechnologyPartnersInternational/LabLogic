@@ -28,6 +28,9 @@ jobs:
       - name: Reset database from migrations
         run: supabase db reset
 
+      - name: Run database tests
+        run: supabase test db
+
       - name: Register a laboratory and sign in
         run: |
           set -euo pipefail
