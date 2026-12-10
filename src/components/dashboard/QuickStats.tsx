@@ -149,7 +149,7 @@ export function QuickStats() {
       {statItems.map((stat) => {
         const content = (
           <div className={cn(
-            "lab-section-card p-4 transition-all",
+            "lab-section-card p-4 transition-all h-full flex flex-col",
             stat.link && "hover:shadow-md hover:border-accent/30 cursor-pointer"
           )}>
             <div className="flex items-start justify-between">
@@ -157,11 +157,11 @@ export function QuickStats() {
                 <span className={stat.color}>{stat.icon}</span>
               </div>
             </div>
-            <div className="mt-3">
+            <div className="mt-3 flex-1 flex flex-col">
               <p className={cn("text-2xl font-bold", stat.color)}>
                 {stat.value}
               </p>
-              <p className="text-sm font-medium text-foreground mt-0.5">
+              <p className="text-sm font-medium text-foreground mt-0.5 leading-tight min-h-[2.5em]">
                 {stat.label}
               </p>
               {stat.subtext && (
@@ -175,13 +175,13 @@ export function QuickStats() {
 
         if (stat.link) {
           return (
-            <Link key={stat.label} to={stat.link}>
+            <Link key={stat.label} to={stat.link} className="block h-full">
               {content}
             </Link>
           );
         }
 
-        return <div key={stat.label}>{content}</div>;
+        return <div key={stat.label} className="h-full">{content}</div>;
       })}
     </div>
   );

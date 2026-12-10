@@ -4,6 +4,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Progress } from '@/components/ui/progress';
 import { FlaskConical, Cpu, Bug, TrendingUp, TrendingDown, Minus } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { averageTurnaround, TurnaroundSample } from '@/lib/dashboardMetrics';
 
 interface LabSectionStats {
   section: 'wet_chemistry' | 'instrumentation' | 'microbiology';
@@ -29,6 +30,10 @@ export function LabSectionPerformance() {
           status,
           created_at,
           approved_at,
+          sample:samples!inner(
+            created_at,
+            project:projects!inner(sample_receipt_date)
+          ),
           parameter_config:parameter_configs!inner(
             parameter:parameters!inner(
               lab_section
@@ -43,11 +48,11 @@ export function LabSectionPerformance() {
         approved: number; 
         pending: number; 
         rejected: number;
-        turnaroundDays: number[];
+        turnaround: TurnaroundSample[];
       }> = {
-        wet_chemistry: { total: 0, approved: 0, pending: 0, rejected: 0, turnaroundDays: [] },
-        instrumentation: { total: 0, approved: 0, pending: 0, rejected: 0, turnaroundDays: [] },
-        microbiology: { total: 0, approved: 0, pending: 0, rejected: 0, turnaroundDays: [] },
+        wet_chemistry: { total: 0, approved: 0, pending: 0, rejected: 0, turnaround: [] },
+        instrumentation: { total: 0, approved: 0, pending: 0, rejected: 0, turnaround: [] },
+        microbiology: { total: 0, approved: 0, pending: 0, rejected: 0, turnaround: [] },
       };
 
       (results || []).forEach((result: any) => {
@@ -57,16 +62,11 @@ export function LabSectionPerformance() {
           
           if (result.status === 'approved') {
             sections[section].approved++;
-            // Calculate turnaround
-            if (result.approved_at && result.created_at) {
-              const days = Math.ceil(
-                (new Date(result.approved_at).getTime() - new Date(result.created_at).getTime()) 
-                / (1000 * 60 * 60 * 24)
-              );
-              if (days >= 0 && days < 30) {
-                sections[section].turnaroundDays.push(days);
-              }
-            }
+            sections[section].turnaround.push({
+              receivedDate: result.sample?.project?.sample_receipt_date ?? result.sample?.created_at ?? null,
+              approvedDates: [result.approved_at],
+              releaseDate: null,
+            });
           } else if (result.status === 'rejected' || result.status === 'revision_required') {
             sections[section].rejected++;
           } else if (result.status === 'pending_review' || result.status === 'reviewed') {
@@ -87,9 +87,7 @@ export function LabSectionPerformance() {
           approvalRate: sections.wet_chemistry.total > 0 
             ? Math.round((sections.wet_chemistry.approved / sections.wet_chemistry.total) * 100)
             : 0,
-          avgTurnaround: sections.wet_chemistry.turnaroundDays.length > 0
-            ? Math.round(sections.wet_chemistry.turnaroundDays.reduce((a, b) => a + b, 0) / sections.wet_chemistry.turnaroundDays.length)
-            : 0,
+          avgTurnaround: averageTurnaround(sections.wet_chemistry.turnaround).averageDays,
         },
         {
           section: 'instrumentation',
@@ -102,9 +100,7 @@ export function LabSectionPerformance() {
           approvalRate: sections.instrumentation.total > 0 
             ? Math.round((sections.instrumentation.approved / sections.instrumentation.total) * 100)
             : 0,
-          avgTurnaround: sections.instrumentation.turnaroundDays.length > 0
-            ? Math.round(sections.instrumentation.turnaroundDays.reduce((a, b) => a + b, 0) / sections.instrumentation.turnaroundDays.length)
-            : 0,
+          avgTurnaround: averageTurnaround(sections.instrumentation.turnaround).averageDays,
         },
         {
           section: 'microbiology',
@@ -117,9 +113,7 @@ export function LabSectionPerformance() {
           approvalRate: sections.microbiology.total > 0 
             ? Math.round((sections.microbiology.approved / sections.microbiology.total) * 100)
             : 0,
-          avgTurnaround: sections.microbiology.turnaroundDays.length > 0
-            ? Math.round(sections.microbiology.turnaroundDays.reduce((a, b) => a + b, 0) / sections.microbiology.turnaroundDays.length)
-            : 0,
+          avgTurnaround: averageTurnaround(sections.microbiology.turnaround).averageDays,
         },
       ];
 
@@ -221,9 +215,9 @@ export function LabSectionPerformance() {
                       </span>
                     )}
                   </div>
-                  {section.avgTurnaround > 0 && (
+                  {section.approvedResults > 0 && (
                     <span className="text-muted-foreground">
-                      Avg. {section.avgTurnaround}d turnaround
+                      Avg. {section.avgTurnaround}d received to approval
                     </span>
                   )}
                 </div>

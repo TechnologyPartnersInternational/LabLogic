@@ -11,17 +11,35 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useMemo } from 'react';
-import { format, startOfWeek, addDays } from 'date-fns';
+import { format } from 'date-fns';
+import { bucketActivityByDay, lastSevenDaysStart } from '@/lib/dashboardMetrics';
+
+interface DayTickProps {
+  x?: number;
+  y?: number;
+  width?: number;
+  visibleTicksCount?: number;
+  payload?: { value: string };
+}
+
+function DayTick({ x, y, width = 0, visibleTicksCount = 7, payload }: DayTickProps) {
+  const [weekday, day, month] = (payload?.value ?? '').split(' ');
+  const roomy = width / visibleTicksCount >= 44;
+  return (
+    <text x={x} y={y} textAnchor="middle" fill="hsl(var(--muted-foreground))" fontSize={11}>
+      <tspan x={x} dy="0.9em">{weekday}</tspan>
+      <tspan x={x} dy="1.2em">{roomy ? `${day} ${month}` : day}</tspan>
+    </text>
+  );
+}
 
 export function LabActivityChart() {
-  const { data: results = [], isLoading } = useQuery({
-    queryKey: ['lab-activity-results'],
+  const today = format(new Date(), 'yyyy-MM-dd');
+
+  const { data: chartData = bucketActivityByDay([], new Date()), isLoading } = useQuery({
+    queryKey: ['lab-activity-results', today],
     queryFn: async () => {
-      // Get results from the last 7 days
-      const sevenDaysAgo = new Date();
-      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-      
+      const now = new Date();
       const { data, error } = await supabase
         .from('results')
         .select(`
@@ -33,65 +51,40 @@ export function LabActivityChart() {
             )
           )
         `)
-        .gte('entered_at', sevenDaysAgo.toISOString())
+        .gte('entered_at', lastSevenDaysStart(now).toISOString())
         .not('entered_at', 'is', null);
-      
+
       if (error) throw error;
-      return data || [];
+      return bucketActivityByDay(
+        (data || []).map((result) => ({
+          enteredAt: result.entered_at,
+          labSection: result.parameter_config?.parameter?.lab_section,
+        })),
+        now,
+      );
     }
   });
 
-  const chartData = useMemo(() => {
-    const weekStart = startOfWeek(new Date(), { weekStartsOn: 1 }); // Monday
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    
-    // Initialize data structure
-    const data = days.map((name, index) => ({
-      name,
-      date: addDays(weekStart, index),
-      wetChem: 0,
-      instrumentation: 0,
-      microbiology: 0,
-    }));
-
-    // Count results by day and lab section
-    results.forEach((result: any) => {
-      if (!result.entered_at) return;
-      
-      const resultDate = new Date(result.entered_at);
-      const dayIndex = (resultDate.getDay() + 6) % 7; // Convert Sunday=0 to Monday=0
-      
-      if (dayIndex >= 0 && dayIndex < 7) {
-        const labSection = result.parameter_config?.parameter?.lab_section;
-        if (labSection === 'wet_chemistry') {
-          data[dayIndex].wetChem++;
-        } else if (labSection === 'instrumentation') {
-          data[dayIndex].instrumentation++;
-        } else if (labSection === 'microbiology') {
-          data[dayIndex].microbiology++;
-        }
-      }
-    });
-
-    return data;
-  }, [results]);
-
   const hasData = chartData.some(d => d.wetChem > 0 || d.instrumentation > 0 || d.microbiology > 0);
+  const period = `${format(chartData[0].date, 'd MMM')} – ${format(chartData[6].date, 'd MMM yyyy')}`;
 
   return (
     <div className="lab-section-card">
-      <div className="lab-section-header">
-        <h2 className="font-semibold text-foreground">Weekly Lab Activity</h2>
-        <span className="text-sm text-muted-foreground">Samples processed by lab section</span>
+      <div className="lab-section-header flex-wrap gap-x-4 gap-y-1">
+        <div>
+          <h2 className="font-semibold text-foreground">Lab Activity, Last 7 Days</h2>
+          <p className="text-xs text-muted-foreground">{period}</p>
+        </div>
+        <span className="text-sm text-muted-foreground">Results entered per day by lab section</span>
       </div>
       
-      <div className="p-4 h-[300px]">
+      <div className="p-2 sm:p-4 h-[300px]">
         {isLoading ? (
           <Skeleton className="w-full h-full" />
         ) : !hasData ? (
           <div className="flex items-center justify-center h-full text-muted-foreground">
             <div className="text-center">
-              <p className="font-medium">No Activity This Week</p>
+              <p className="font-medium">No Activity in the Last 7 Days</p>
               <p className="text-sm">Results will appear here as they are entered</p>
             </div>
           </div>
@@ -100,11 +93,15 @@ export function LabActivityChart() {
             <BarChart data={chartData} barGap={2}>
               <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
               <XAxis 
-                dataKey="name" 
-                tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 12 }}
+                dataKey="label" 
+                interval={0}
+                height={40}
+                tick={<DayTick />}
                 axisLine={{ stroke: 'hsl(var(--border))' }}
               />
               <YAxis 
+                allowDecimals={false}
+                width={32}
                 tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 12 }}
                 axisLine={{ stroke: 'hsl(var(--border))' }}
               />
@@ -116,6 +113,7 @@ export function LabActivityChart() {
                   boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
                 }}
                 labelStyle={{ color: 'hsl(var(--foreground))' }}
+                labelFormatter={(_, payload) => payload?.[0]?.payload?.fullLabel ?? ''}
               />
               <Legend />
               <Bar 

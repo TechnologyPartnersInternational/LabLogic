@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { useProjects, useDeleteProject } from '@/hooks/useProjects';
 import { Badge } from '@/components/ui/badge';
@@ -30,7 +30,10 @@ import { toast } from 'sonner';
 
 export default function Projects() {
   const navigate = useNavigate();
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchParams] = useSearchParams();
+  const urlQuery = searchParams.get('q') ?? '';
+  const [searchQuery, setSearchQuery] = useState(urlQuery);
+  useEffect(() => setSearchQuery(urlQuery), [urlQuery]);
   const [projectToDelete, setProjectToDelete] = useState<{ id: string; code: string } | null>(null);
   const { data: projects, isLoading, error } = useProjects();
   const deleteProject = useDeleteProject();

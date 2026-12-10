@@ -3,76 +3,56 @@ import { supabase } from '@/integrations/supabase/client';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Clock, TrendingUp, TrendingDown, Minus } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { differenceInDays, differenceInHours } from 'date-fns';
+import { format, startOfMonth } from 'date-fns';
+import { averageAgeDays, averageTurnaround } from '@/lib/dashboardMetrics';
 
 export function TurnaroundMetrics() {
   const { data: metrics, isLoading } = useQuery({
     queryKey: ['turnaround-metrics'],
     queryFn: async () => {
-      // Get completed samples with their dates
       const { data: samples, error } = await supabase
         .from('samples')
         .select(`
           id,
           created_at,
-          updated_at,
           status,
           project:projects!inner(
             sample_receipt_date,
             results_issued_date
-          )
+          ),
+          results(approved_at)
         `)
-        .eq('status', 'completed');
+        .in('status', ['completed', 'released']);
 
       if (error) throw error;
 
-      // Calculate average turnaround time
-      let totalDays = 0;
-      let sampleCount = 0;
-      
-      (samples || []).forEach((sample: any) => {
-        const startDate = sample.project?.sample_receipt_date 
-          ? new Date(sample.project.sample_receipt_date)
-          : new Date(sample.created_at);
-        const endDate = new Date(sample.updated_at);
-        
-        const days = differenceInDays(endDate, startDate);
-        if (days >= 0 && days < 365) { // Sanity check
-          totalDays += days;
-          sampleCount++;
-        }
-      });
+      const turnaround = averageTurnaround(
+        (samples || []).map((sample) => ({
+          receivedDate: sample.project?.sample_receipt_date ?? sample.created_at,
+          approvedDates: (sample.results || []).map((r) => r.approved_at),
+          releaseDate: sample.status === 'released' ? sample.project?.results_issued_date ?? null : null,
+        })),
+      );
 
-      const avgTurnaround = sampleCount > 0 ? Math.round(totalDays / sampleCount) : 0;
-
-      // Get samples in progress to calculate pending time
       const { data: pendingSamples } = await supabase
         .from('samples')
-        .select('created_at')
+        .select('created_at, project:projects!inner(sample_receipt_date)')
         .in('status', ['received', 'in_progress']);
 
-      let avgPendingDays = 0;
-      if (pendingSamples && pendingSamples.length > 0) {
-        const now = new Date();
-        const totalPendingDays = pendingSamples.reduce((sum, s) => {
-          return sum + differenceInDays(now, new Date(s.created_at));
-        }, 0);
-        avgPendingDays = Math.round(totalPendingDays / pendingSamples.length);
-      }
-
-      // Get released projects this month
-      const oneMonthAgo = new Date();
-      oneMonthAgo.setMonth(oneMonthAgo.getMonth() - 1);
+      const avgPendingDays = averageAgeDays(
+        (pendingSamples || []).map((s) => s.project?.sample_receipt_date ?? s.created_at),
+        new Date(),
+      );
 
       const { data: releasedProjects } = await supabase
         .from('projects')
         .select('id')
         .eq('status', 'completed')
-        .gte('results_issued_date', oneMonthAgo.toISOString().split('T')[0]);
+        .gte('results_issued_date', format(startOfMonth(new Date()), 'yyyy-MM-dd'));
 
       return {
-        avgTurnaround,
-        samplesCompleted: sampleCount,
+        avgTurnaround: turnaround.averageDays,
+        samplesCompleted: turnaround.sampleCount,
         avgPendingDays,
         pendingSampleCount: pendingSamples?.length || 0,
         releasedThisMonth: releasedProjects?.length || 0,
@@ -111,7 +91,7 @@ export function TurnaroundMetrics() {
                     <span className="text-sm text-muted-foreground">days</span>
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Based on {metrics?.samplesCompleted || 0} completed samples
+                    Received to approval or release, {metrics?.samplesCompleted || 0} finished samples
                   </p>
                 </div>
                 <div className="p-2 rounded-lg bg-accent/10">

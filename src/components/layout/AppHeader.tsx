@@ -86,8 +86,8 @@ export function AppHeader({ onReplayTour }: { onReplayTour?: () => void }) {
   };
 
   return (
-    <header className="h-16 border-b border-border bg-card flex items-center justify-between px-6">
-      <div className="flex items-center gap-3">
+    <header className="h-16 border-b border-border bg-card flex items-center justify-between gap-2 px-3 sm:px-6">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
         {/* Back Button */}
         {canGoBack && (
           <Button 
@@ -101,15 +101,15 @@ export function AppHeader({ onReplayTour }: { onReplayTour?: () => void }) {
         )}
         
         {/* Page Title & Subtitle */}
-        <div>
-          <h1 className="text-lg font-semibold text-foreground">{routeInfo.title}</h1>
+        <div className="min-w-0">
+          <h1 className="text-lg font-semibold text-foreground truncate">{routeInfo.title}</h1>
           {routeInfo.subtitle && (
-            <p className="text-sm text-muted-foreground">{routeInfo.subtitle}</p>
+            <p className="text-sm text-muted-foreground truncate">{routeInfo.subtitle}</p>
           )}
         </div>
       </div>
 
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-1 lg:gap-4 shrink-0">
         {/* Global Search */}
         <GlobalSearchBar />
 
@@ -118,8 +118,14 @@ export function AppHeader({ onReplayTour }: { onReplayTour?: () => void }) {
           <NotificationDropdown />
         </div>
 
-        {/* Help */}
-        <Button variant="ghost" size="icon">
+        <Button
+          id="help-btn"
+          variant="ghost"
+          size="icon"
+          onClick={onReplayTour}
+          title="Help: take the welcome tour"
+          aria-label="Help: take the welcome tour"
+        >
           <HelpCircle className="w-5 h-5" />
         </Button>
 
@@ -133,7 +139,7 @@ export function AppHeader({ onReplayTour }: { onReplayTour?: () => void }) {
                   {getInitials(profile?.full_name, profile?.email)}
                 </AvatarFallback>
               </Avatar>
-              <div className="text-left hidden md:block">
+              <div className="text-left hidden lg:block">
                 <p className="text-sm font-medium">{profile?.full_name || profile?.email}</p>
                 <p className="text-xs text-muted-foreground">{getRoleLabel()}</p>
               </div>
