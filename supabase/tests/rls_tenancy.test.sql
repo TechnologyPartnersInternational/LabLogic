@@ -73,7 +73,7 @@ BEGIN
   END LOOP;
 
   INSERT INTO public.methods (id, code, name, organization)
-    VALUES ('dddddddd-0000-4000-8000-0000000000c4', 'M-shared', 'Shared method', 'APHA');
+    VALUES ('dddddddd-0000-4000-8000-0000000000c4', 'M-template', 'Starter method', 'APHA');
 
   INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES
     ('aaaaaaaa-0000-4000-8000-000000000013', 'invitee-a@lab.test', '{}'),
@@ -103,9 +103,8 @@ BEGIN
   LOOP
     tbl := t;
     EXECUTE format(
-      'SELECT count(*) FILTER (WHERE organization_id IS DISTINCT FROM $1 %s), '
+      'SELECT count(*) FILTER (WHERE organization_id IS DISTINCT FROM $1), '
       'count(*) FILTER (WHERE organization_id = $1), count(*) FROM public.%I',
-      CASE WHEN t = 'methods' THEN 'AND organization_id IS NOT NULL' ELSE '' END,
       t
     ) INTO foreign_rows, own_rows, all_rows USING _lab;
     RETURN NEXT;
@@ -197,7 +196,7 @@ SELECT is_empty($$UPDATE public.parameters SET name = 'Changed by Lab B' WHERE i
 SELECT is_empty($$UPDATE public.methods SET name = 'Changed by Lab B' WHERE id = 'aaaaaaaa-0000-4000-8000-0000000000c4' RETURNING id$$,
   'TEN-03: Lab B admin cannot change a Lab A method');
 SELECT is_empty($$UPDATE public.methods SET name = 'Changed by Lab B' WHERE id = 'dddddddd-0000-4000-8000-0000000000c4' RETURNING id$$,
-  'TEN-03: Lab B admin cannot change a shared method');
+  'TEN-07: Lab B admin cannot change a starter method');
 
 SELECT is_empty($$DELETE FROM public.results WHERE id = 'aaaaaaaa-0000-4000-8000-0000000000c7' RETURNING id$$,
   'TEN-03: Lab B admin cannot delete a Lab A result');

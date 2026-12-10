@@ -18,18 +18,13 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { Loader2 } from 'lucide-react';
 import { useUpdateMethod } from '@/hooks/useMethods';
+import { isDuplicateKeyError } from '@/lib/supabaseErrors';
+import { MethodBodyField } from './MethodBodyField';
 import { toast } from 'sonner';
 import { Database } from '@/integrations/supabase/types';
 
@@ -38,7 +33,7 @@ type Method = Database['public']['Tables']['methods']['Row'];
 const formSchema = z.object({
   code: z.string().trim().min(1, 'Method code is required').max(50, 'Code must be less than 50 characters'),
   name: z.string().trim().min(2, 'Name must be at least 2 characters').max(200, 'Name must be less than 200 characters'),
-  organization: z.enum(['APHA', 'EPA', 'ASTM', 'ISO', 'Internal']),
+  organization: z.string().trim().min(1, 'Standards body is required').max(50),
   description: z.string().trim().max(500, 'Description must be less than 500 characters').optional(),
 });
 
@@ -68,7 +63,7 @@ export function EditMethodDialog({ method, open, onOpenChange }: EditMethodDialo
       form.reset({
         code: method.code,
         name: method.name,
-        organization: method.organization as FormValues['organization'],
+        organization: method.organization,
         description: method.description || '',
       });
     }
@@ -89,7 +84,11 @@ export function EditMethodDialog({ method, open, onOpenChange }: EditMethodDialo
       onOpenChange(false);
     } catch (error) {
       console.error('Failed to update method:', error);
-      toast.error('Failed to update method');
+      toast.error(
+        isDuplicateKeyError(error)
+          ? `A method with code ${values.code} already exists in your laboratory`
+          : 'Failed to update method'
+      );
     }
   };
 
@@ -125,21 +124,8 @@ export function EditMethodDialog({ method, open, onOpenChange }: EditMethodDialo
                 name="organization"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Organization</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select organization" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value="APHA">APHA</SelectItem>
-                        <SelectItem value="EPA">EPA</SelectItem>
-                        <SelectItem value="ASTM">ASTM</SelectItem>
-                        <SelectItem value="ISO">ISO</SelectItem>
-                        <SelectItem value="Internal">Internal</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <FormLabel>Standards Body</FormLabel>
+                    <MethodBodyField value={field.value} onChange={field.onChange} />
                     <FormMessage />
                   </FormItem>
                 )}

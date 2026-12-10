@@ -24,6 +24,7 @@ import { useParameterConfigs } from '@/hooks/useParameterConfigs';
 import { AddMethodDialog } from './AddMethodDialog';
 import { EditMethodDialog } from './EditMethodDialog';
 import { Database } from '@/integrations/supabase/types';
+import { bodiesInUse } from '@/lib/methodBodies';
 
 type Method = Database['public']['Tables']['methods']['Row'];
 
@@ -34,6 +35,7 @@ const organizationStyles: Record<string, string> = {
   ISO: 'bg-info/10 text-info border-info/20',
   Internal: 'bg-muted text-muted-foreground border-muted',
 };
+const defaultOrganizationStyle = 'bg-secondary text-secondary-foreground border-border';
 
 export function MethodsLibrary() {
   const [searchQuery, setSearchQuery] = useState('');
@@ -66,7 +68,7 @@ export function MethodsLibrary() {
     setEditDialogOpen(true);
   };
 
-  const organizations = ['APHA', 'EPA', 'ASTM', 'ISO', 'Internal'];
+  const organizations = bodiesInUse(methods.map(m => m.organization));
 
   if (isLoading) {
     return (
@@ -83,7 +85,7 @@ export function MethodsLibrary() {
         <div>
           <h1 className="text-2xl font-semibold text-foreground">Methods Library</h1>
           <p className="text-muted-foreground mt-1">
-            Standard analytical methods (APHA, EPA, ASTM, ISO) and internal methods
+            Standard analytical methods from any standards body, and internal methods
           </p>
         </div>
         <Button onClick={() => setAddDialogOpen(true)}>
@@ -118,7 +120,7 @@ export function MethodsLibrary() {
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
         <div className="lab-section-card p-4">
           <p className="text-sm text-muted-foreground">Total Methods</p>
           <p className="text-2xl font-semibold mt-1">{methods.length}</p>
@@ -170,7 +172,7 @@ export function MethodsLibrary() {
                     <TableCell>
                       <Badge 
                         variant="outline" 
-                        className={cn('text-xs', organizationStyles[method.organization] || '')}
+                        className={cn('text-xs', organizationStyles[method.organization] ?? defaultOrganizationStyle)}
                       >
                         {method.organization}
                       </Badge>
