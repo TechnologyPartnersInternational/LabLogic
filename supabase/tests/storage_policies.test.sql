@@ -4,6 +4,11 @@ CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
 SELECT plan(19);
 
+-- Storage blocks direct SQL deletes by default; lift that for this transaction so delete policies can be tested.
+SET LOCAL storage.allow_delete_query = 'true';
+
+SELECT diag(coalesce((SELECT prosrc FROM pg_proc WHERE oid = to_regproc('storage.protect_delete')), 'storage.protect_delete not present'));
+
 INSERT INTO auth.users (id, email) VALUES
   ('a0000000-0000-0000-0000-00000000000a', 'admin@lab-a.test'),
   ('a0000000-0000-0000-0000-00000000000b', 'analyst@lab-a.test'),
