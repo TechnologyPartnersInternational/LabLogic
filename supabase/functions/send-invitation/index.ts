@@ -2,13 +2,11 @@ import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 // @ts-ignore
 import { Resend } from "https://esm.sh/resend@2.0.0";
+import { allowedOrigins, authorizeLabAdmin, corsHeadersFor } from "./auth.ts";
 
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
-};
+const origins = allowedOrigins(Deno.env.get("APP_URL"));
 
 interface InvitationRequest {
   email: string;
@@ -44,41 +42,36 @@ function formatRolesForEmail(roles: Array<{ role: string; department_id?: string
 }
 
 const handler = async (req: Request): Promise<Response> => {
+  const corsHeaders = corsHeadersFor(req.headers.get("Origin"), origins);
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
-    const authHeader = req.headers.get("Authorization");
-    if (!authHeader?.startsWith("Bearer ")) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-    }
-
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
-
-    // Auth client to verify user
-    const supabaseAuth = createClient(supabaseUrl, supabaseAnonKey, { global: { headers: { Authorization: authHeader } } });
-    const { data: { user }, error: userErr } = await supabaseAuth.auth.getUser();
-    if (userErr || !user) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-    }
-
-    // Service client for privileged operations
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
-    const { data: isAdmin } = await supabase.rpc('is_admin', { _user_id: user.id });
-    if (!isAdmin) {
-      return new Response(JSON.stringify({ error: "Only administrators can send invitations" }), { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    const auth = await authorizeLabAdmin(req.headers.get("Authorization"), {
+      async getUserId(authHeader) {
+        const supabaseAuth = createClient(supabaseUrl, supabaseAnonKey, { global: { headers: { Authorization: authHeader } } });
+        const { data: { user }, error } = await supabaseAuth.auth.getUser();
+        return error || !user ? null : user.id;
+      },
+      async getUserOrgId(userId) {
+        const { data } = await supabase.from('profiles').select('organization_id').eq('id', userId).maybeSingle();
+        return data?.organization_id ?? null;
+      },
+      async isOrgAdmin(userId, orgId) {
+        const { data } = await supabase.from('user_roles').select('id')
+          .eq('user_id', userId).eq('role', 'admin').eq('organization_id', orgId).limit(1);
+        return (data?.length ?? 0) > 0;
+      },
+    });
+    if (!auth.ok) {
+      return new Response(JSON.stringify({ error: auth.error }), { status: auth.status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
+    const { userId, orgId } = auth;
 
-    // Get the admin's organization
-    const { data: profileData } = await supabase.from('profiles').select('organization_id').eq('id', user.id).single();
-    const orgId = profileData?.organization_id;
-    if (!orgId) {
-      return new Response(JSON.stringify({ error: "No organization found for user" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-    }
-
-    // Get org slug for vanity URL
     const { data: orgData } = await supabase.from('organizations').select('slug, name').eq('id', orgId).single();
 
     const { email, roles }: InvitationRequest = await req.json();
@@ -94,7 +87,7 @@ const handler = async (req: Request): Promise<Response> => {
         email: email.toLowerCase().trim(),
         token: invitationToken,
         roles,
-        invited_by: user.id,
+        invited_by: userId,
         organization_id: orgId,
       })
       .select()
