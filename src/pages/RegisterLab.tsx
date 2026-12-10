@@ -30,6 +30,7 @@ import { z } from "zod";
 import { toast } from "sonner";
 import { labTemplates } from "@/data/labTemplates";
 import appLogo from "@/assets/lablogic-logo.png";
+import { checkUpload, fileExtension, UPLOAD_RULES } from "@/lib/uploadLimits";
 
 const emailSchema = z.string().trim().email("Invalid email address");
 const passwordSchema = z
@@ -42,6 +43,21 @@ function generateSlug(name: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
     .slice(0, 48);
+}
+
+async function uploadLabLogo(orgId: string, file: File): Promise<boolean> {
+  const filePath = `${orgId}/logo-${Date.now()}.${fileExtension(file.name)}`;
+  const { error: uploadErr } = await supabase.storage
+    .from("org-logos")
+    .upload(filePath, file, { contentType: file.type });
+  if (uploadErr) return false;
+  const { data } = supabase.storage.from("org-logos").getPublicUrl(filePath);
+  const { data: updated, error: updateErr } = await supabase
+    .from("organizations")
+    .update({ logo_url: data.publicUrl })
+    .eq("id", orgId)
+    .select("id");
+  return !updateErr && (updated?.length ?? 0) > 0;
 }
 
 export default function RegisterLab() {
@@ -87,11 +103,14 @@ export default function RegisterLab() {
 
   const handleLogoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (file) {
-      if (file.size > 2 * 1024 * 1024) {
-        setError("Logo must be under 2MB");
+      const problem = checkUpload(file, "logo");
+      if (problem) {
+        setError(problem);
         return;
       }
+      setError(null);
       setLogoFile(file);
       setLogoPreview(URL.createObjectURL(file));
     }
@@ -156,23 +175,7 @@ export default function RegisterLab() {
         userId = authData.user.id;
       }
 
-      // 2. Upload logo if provided
-      let logoUrl: string | null = null;
-      if (logoFile) {
-        const ext = logoFile.name.split(".").pop();
-        const filePath = `${userId}/${Date.now()}.${ext}`;
-        const { error: uploadErr } = await supabase.storage
-          .from("org-logos")
-          .upload(filePath, logoFile);
-        if (!uploadErr) {
-          const { data: publicData } = supabase.storage
-            .from("org-logos")
-            .getPublicUrl(filePath);
-          logoUrl = publicData.publicUrl;
-        }
-      }
-
-      // 3. Register organization via RPC
+      // 2. Register organization via RPC
       const template = labTemplates.find((t) => t.id === selectedSuite);
       const { data: orgId, error: rpcErr } = await supabase.rpc(
         "register_organization",
@@ -180,14 +183,18 @@ export default function RegisterLab() {
           _user_id: userId,
           _org_name: labName.trim(),
           _org_slug: slug,
-          _logo_url: logoUrl,
+          _logo_url: null,
           _industry_suite: selectedSuite,
           _accreditation: template?.standard || null,
         },
       );
       if (rpcErr) throw rpcErr;
 
-      // 4. Seed departments from the template
+      if (logoFile && orgId && !(await uploadLabLogo(orgId, logoFile))) {
+        toast.warning("Your laboratory was created, but the logo could not be uploaded.");
+      }
+
+      // 3. Seed departments from the template
       if (template && orgId) {
         const deptRows = template.departments.map((dept, i) => ({
           name: dept.name,
@@ -391,7 +398,7 @@ export default function RegisterLab() {
                     <label className="cursor-pointer">
                       <input
                         type="file"
-                        accept="image/*"
+                        accept={UPLOAD_RULES.logo.accept}
                         onChange={handleLogoChange}
                         className="hidden"
                       />

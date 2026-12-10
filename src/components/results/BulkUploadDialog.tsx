@@ -20,6 +20,7 @@ import { useResultsByProject, useUpdateResultsBatch } from '@/hooks/useResults';
 import { useParameterConfigs } from '@/hooks/useParameterConfigs';
 import { useAuth } from '@/hooks/useAuth';
 import { toast } from 'sonner';
+import { checkUpload, UPLOAD_RULES } from '@/lib/uploadLimits';
 
 interface BulkUploadDialogProps {
   projectId: string;
@@ -212,6 +213,15 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, labLabel,
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+
+    const problem = checkUpload(file, 'bulkUpload');
+    if (problem) {
+      setParseErrors([problem]);
+      setUploadedData(null);
+      toast.error(problem);
+      event.target.value = '';
+      return;
+    }
 
     try {
       const arrayBuffer = await file.arrayBuffer();
@@ -439,12 +449,12 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, labLabel,
               <Input
                 ref={fileInputRef}
                 type="file"
-                accept=".xlsx,.xls"
+                accept={UPLOAD_RULES.bulkUpload.accept}
                 onChange={handleFileUpload}
                 className="cursor-pointer"
               />
               <p className="text-xs text-muted-foreground mt-2">
-                Accepts .xlsx or .xls files
+                Accepts .xlsx files up to 5 MB
               </p>
             </div>
           </div>

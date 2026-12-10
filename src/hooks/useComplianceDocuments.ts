@@ -2,6 +2,10 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { differenceInDays, parseISO } from 'date-fns';
+import { useOrganization } from '@/hooks/useOrganization';
+import { fileExtension } from '@/lib/uploadLimits';
+
+export const COMPLIANCE_BUCKET = 'compliance-documents';
 
 export interface ComplianceDocument {
   id: string;
@@ -21,7 +25,7 @@ export interface ComplianceDocument {
   updated_at: string;
 }
 
-export type ComplianceDocumentInsert = Omit<ComplianceDocument, 'id' | 'created_at' | 'updated_at' | 'status'>;
+export type ComplianceDocumentInsert = Omit<ComplianceDocument, 'id' | 'created_at' | 'updated_at' | 'status' | 'file_url' | 'created_by'>;
 
 const documentTypeLabels: Record<string, string> = {
   calibration_certificate: 'Calibration Certificate',
@@ -68,21 +72,62 @@ export function useComplianceDocuments() {
   });
 }
 
+export function isFullUrl(fileUrl: string): boolean {
+  return /^https?:\/\//i.test(fileUrl);
+}
+
+export async function openComplianceFile(fileUrl: string): Promise<void> {
+  if (isFullUrl(fileUrl)) {
+    window.open(fileUrl, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  const tab = window.open('about:blank', '_blank');
+  const { data, error } = await supabase.storage.from(COMPLIANCE_BUCKET).createSignedUrl(fileUrl, 300);
+  if (error || !data?.signedUrl) {
+    tab?.close();
+    toast.error('Could not open the file. You may not have access to it.');
+    return;
+  }
+  if (tab) {
+    tab.opener = null;
+    tab.location.href = data.signedUrl;
+  } else {
+    window.location.assign(data.signedUrl);
+  }
+}
+
 export function useAddComplianceDocument() {
   const queryClient = useQueryClient();
+  const { organization } = useOrganization();
 
   return useMutation({
-    mutationFn: async (document: ComplianceDocumentInsert) => {
+    mutationFn: async ({ document, file }: { document: ComplianceDocumentInsert; file?: File | null }) => {
+      const orgId = organization?.id;
+      if (!orgId) throw new Error('Your account is not linked to a laboratory.');
       const { data: userData } = await supabase.auth.getUser();
-      
+
+      let filePath: string | null = null;
+      if (file) {
+        filePath = `${orgId}/${crypto.randomUUID()}.${fileExtension(file.name)}`;
+        const { error: uploadError } = await supabase.storage
+          .from(COMPLIANCE_BUCKET)
+          .upload(filePath, file, { contentType: file.type });
+        if (uploadError) throw new Error(`The file could not be uploaded: ${uploadError.message}`);
+      }
+
       const { error } = await supabase
         .from('compliance_documents')
         .insert({
           ...document,
+          file_url: filePath,
+          organization_id: orgId,
           created_by: userData.user?.id,
         });
 
-      if (error) throw error;
+      if (error) {
+        if (filePath) await supabase.storage.from(COMPLIANCE_BUCKET).remove([filePath]);
+        throw error;
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['compliance-documents'] });
@@ -90,7 +135,7 @@ export function useAddComplianceDocument() {
     },
     onError: (error) => {
       console.error('Error adding compliance document:', error);
-      toast.error('Failed to add document');
+      toast.error(`Failed to add document. ${error.message}`);
     },
   });
 }
@@ -122,13 +167,17 @@ export function useDeleteComplianceDocument() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (id: string) => {
+    mutationFn: async (document: Pick<ComplianceDocument, 'id' | 'file_url'>) => {
       const { error } = await supabase
         .from('compliance_documents')
         .delete()
-        .eq('id', id);
+        .eq('id', document.id);
 
       if (error) throw error;
+
+      if (document.file_url && !isFullUrl(document.file_url)) {
+        await supabase.storage.from(COMPLIANCE_BUCKET).remove([document.file_url]);
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['compliance-documents'] });
