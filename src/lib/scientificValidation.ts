@@ -1,3 +1,5 @@
+import { findParameter } from './parameterMatching';
+
 /**
  * Scientific Validation Engine for Environmental Laboratory Results
  * 
@@ -41,7 +43,7 @@ const PARAM_ABBREV = {
   
   // Oxygen Demand
   COD: ['COD', 'Chemical Oxygen Demand'],
-  BOD5: ['BOD5', 'BOD₅', 'BOD', 'Biological Oxygen Demand'],
+  BOD5: ['BOD5', 'BOD₅', 'BOD', 'Biological Oxygen Demand', 'Biochemical Oxygen Demand'],
   
   // Conductivity/TDS/Salinity
   EC: ['EC', 'Conductivity', 'Electrical Conductivity'],
@@ -74,18 +76,6 @@ const PARAM_ABBREV = {
 };
 
 /**
- * Find a parameter value by matching abbreviations
- */
-function findParam(results: SampleResult[], aliases: string[]): SampleResult | undefined {
-  return results.find(r => 
-    aliases.some(alias => 
-      r.abbreviation.toLowerCase() === alias.toLowerCase() ||
-      r.parameterName.toLowerCase().includes(alias.toLowerCase())
-    )
-  );
-}
-
-/**
  * Get numeric value or null
  */
 function getValue(param: SampleResult | undefined): number | null {
@@ -100,10 +90,10 @@ function getValue(param: SampleResult | undefined): number | null {
 function validateHydrocarbonHierarchy(results: SampleResult[]): ValidationResult[] {
   const validations: ValidationResult[] = [];
   
-  const thc = findParam(results, PARAM_ABBREV.THC);
-  const tph = findParam(results, PARAM_ABBREV.TPH);
-  const pah = findParam(results, PARAM_ABBREV.PAH);
-  const btex = findParam(results, PARAM_ABBREV.BTEX);
+  const thc = findParameter(results, PARAM_ABBREV.THC);
+  const tph = findParameter(results, PARAM_ABBREV.TPH);
+  const pah = findParameter(results, PARAM_ABBREV.PAH);
+  const btex = findParameter(results, PARAM_ABBREV.BTEX);
   
   const thcVal = getValue(thc);
   const tphVal = getValue(tph);
@@ -157,8 +147,8 @@ function validateOxygenDemand(
   const ratioMin = thresholds?.typicalRatioMin ?? 1.5;
   const ratioMax = thresholds?.typicalRatioMax ?? 4.0;
   
-  const cod = findParam(results, PARAM_ABBREV.COD);
-  const bod = findParam(results, PARAM_ABBREV.BOD5);
+  const cod = findParameter(results, PARAM_ABBREV.COD);
+  const bod = findParameter(results, PARAM_ABBREV.BOD5);
   
   const codVal = getValue(cod);
   const bodVal = getValue(bod);
@@ -211,8 +201,8 @@ function validateConductivityRelationships(
   const expectedMin = thresholds?.ratioMin ?? 0.5;
   const expectedMax = thresholds?.ratioMax ?? 0.75;
   
-  const ec = findParam(results, PARAM_ABBREV.EC);
-  const tds = findParam(results, PARAM_ABBREV.TDS);
+  const ec = findParameter(results, PARAM_ABBREV.EC);
+  const tds = findParameter(results, PARAM_ABBREV.TDS);
   
   const ecVal = getValue(ec);
   const tdsVal = getValue(tds);
@@ -245,11 +235,11 @@ function validateConductivityRelationships(
 function validateNitrogenSpecies(results: SampleResult[]): ValidationResult[] {
   const validations: ValidationResult[] = [];
   
-  const tkn = findParam(results, PARAM_ABBREV.TKN);
-  const nh3 = findParam(results, PARAM_ABBREV.NH3);
-  const no3 = findParam(results, PARAM_ABBREV.NO3);
-  const no2 = findParam(results, PARAM_ABBREV.NO2);
-  const tn = findParam(results, PARAM_ABBREV.TN);
+  const tkn = findParameter(results, PARAM_ABBREV.TKN);
+  const nh3 = findParameter(results, PARAM_ABBREV.NH3);
+  const no3 = findParameter(results, PARAM_ABBREV.NO3);
+  const no2 = findParameter(results, PARAM_ABBREV.NO2);
+  const tn = findParameter(results, PARAM_ABBREV.TN);
   
   const tknVal = getValue(tkn);
   const nh3Val = getValue(nh3);
@@ -308,9 +298,9 @@ function validateSolidsRelationships(
   const validations: ValidationResult[] = [];
   const tolerance = (thresholds?.tolerancePercent ?? 15) / 100;
   
-  const ts = findParam(results, PARAM_ABBREV.TS);
-  const tss = findParam(results, PARAM_ABBREV.TSS);
-  const tds = findParam(results, PARAM_ABBREV.TDS);
+  const ts = findParameter(results, PARAM_ABBREV.TS);
+  const tss = findParameter(results, PARAM_ABBREV.TSS);
+  const tds = findParameter(results, PARAM_ABBREV.TDS);
   
   const tsVal = getValue(ts);
   const tssVal = getValue(tss);
@@ -349,8 +339,8 @@ function validateAlkalinityPH(
   const lowPhThreshold = thresholds?.lowPhThreshold ?? 4.5;
   const highAlkThreshold = thresholds?.highAlkalinityThreshold ?? 50;
   
-  const alk = findParam(results, PARAM_ABBREV.ALKALINITY);
-  const ph = findParam(results, PARAM_ABBREV.PH);
+  const alk = findParameter(results, PARAM_ABBREV.ALKALINITY);
+  const ph = findParameter(results, PARAM_ABBREV.PH);
   
   const alkVal = getValue(alk);
   const phVal = getValue(ph);
@@ -399,9 +389,9 @@ function validateHardness(
   const validations: ValidationResult[] = [];
   const tolerance = (thresholds?.tolerancePercent ?? 10) / 100;
   
-  const th = findParam(results, PARAM_ABBREV.TOTAL_HARDNESS);
-  const caH = findParam(results, PARAM_ABBREV.CA_HARDNESS);
-  const mgH = findParam(results, PARAM_ABBREV.MG_HARDNESS);
+  const th = findParameter(results, PARAM_ABBREV.TOTAL_HARDNESS);
+  const caH = findParameter(results, PARAM_ABBREV.CA_HARDNESS);
+  const mgH = findParameter(results, PARAM_ABBREV.MG_HARDNESS);
   
   const thVal = getValue(th);
   const caHVal = getValue(caH);
@@ -464,7 +454,7 @@ function validateIonicBalance(
   
   // Calculate cation meq/L
   for (const cation of cations) {
-    const param = findParam(results, cation.aliases);
+    const param = findParameter(results, cation.aliases);
     const val = getValue(param);
     if (val !== null && param) {
       cationSum += val / cation.eqWeight;
@@ -474,7 +464,7 @@ function validateIonicBalance(
   
   // Calculate anion meq/L
   for (const anion of anions) {
-    const param = findParam(results, anion.aliases);
+    const param = findParameter(results, anion.aliases);
     const val = getValue(param);
     if (val !== null && param) {
       anionSum += val / anion.eqWeight;
@@ -488,7 +478,7 @@ function validateIonicBalance(
     const diff = Math.abs(cationSum - anionSum);
     const percentError = total > 0 ? (diff / total) * 200 : 0; // Percentage difference
     
-    const tds = findParam(results, PARAM_ABBREV.TDS);
+    const tds = findParameter(results, PARAM_ABBREV.TDS);
     const tdsVal = getValue(tds);
     const threshold = (tdsVal !== null && tdsVal > 100) ? warningThreshold / 2 : warningThreshold;
     
