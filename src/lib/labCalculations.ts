@@ -1,3 +1,5 @@
+import { resolveParameterKey } from './parameterMatching';
+
 /**
  * Automated Calculation Engine for Environmental Laboratory Analysis
  * 
@@ -42,7 +44,7 @@ const PARAM_ALIASES: Record<string, string[]> = {
   EC: ['EC', 'Conductivity', 'Electrical Conductivity'],
   TDS: ['TDS', 'Total Dissolved Solids'],
   pH: ['pH'],
-  Temperature: ['Temperature', 'Temp', 'T'],
+  Temperature: ['Temperature', 'Temp'],
   Alkalinity: ['Alkalinity', 'Total Alkalinity', 'Alk'],
   TKN: ['TKN', 'Total Kjeldahl Nitrogen'],
   'NH3-N': ['NH3-N', 'NH₃-N', 'Ammonia', 'NH3', 'Ammonia-Nitrogen'],
@@ -306,21 +308,6 @@ interface SampleInput {
 }
 
 /**
- * Resolve a canonical param key from an abbreviation using aliases
- */
-function resolveParamKey(abbreviation: string, parameterName: string): string | null {
-  for (const [key, aliases] of Object.entries(PARAM_ALIASES)) {
-    if (aliases.some(a => 
-      a.toLowerCase() === abbreviation.toLowerCase() ||
-      a.toLowerCase() === parameterName.toLowerCase()
-    )) {
-      return key;
-    }
-  }
-  return null;
-}
-
-/**
  * Run all applicable calculations given a set of sample results.
  * Returns calculated values for any rule where all inputs are present.
  */
@@ -332,7 +319,7 @@ export function runCalculations(
   
   for (const result of sampleResults) {
     if (result.value === null) continue;
-    const key = resolveParamKey(result.abbreviation, result.parameterName);
+    const key = resolveParameterKey(result, PARAM_ALIASES);
     if (key) {
       lookup.set(key, result.value);
     }
