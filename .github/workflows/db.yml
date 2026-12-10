@@ -1,0 +1,71 @@
+name: Database
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  migrations:
+    name: Replay migrations on a clean local Supabase
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TEST_EMAIL: ci-admin@lablogic.test
+      TEST_PASSWORD: ci-local-only-Passw0rd
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Start local Supabase
+        run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
+
+      - name: Reset database from migrations
+        run: supabase db reset
+
+      - name: Register a laboratory and sign in
+        run: |
+          set -euo pipefail
+          eval "$(supabase status -o env)"
+          KEY="${ANON_KEY:-${PUBLISHABLE_KEY:-}}"
+          test -n "$KEY"
+          H=(-sS --fail-with-body -H "apikey: $KEY" -H "Content-Type: application/json")
+
+          SIGNUP=$(curl "${H[@]}" "$API_URL/auth/v1/signup" \
+            -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\",\"data\":{\"full_name\":\"CI Admin\"}}")
+          USER_ID=$(jq -r '.user.id // .id' <<<"$SIGNUP")
+          TOKEN=$(jq -r '.access_token' <<<"$SIGNUP")
+          AUTH=(-H "Authorization: Bearer $TOKEN")
+
+          ORG_ID=$(curl "${H[@]}" "${AUTH[@]}" "$API_URL/rest/v1/rpc/register_organization" \
+            -d "{\"_user_id\":\"$USER_ID\",\"_org_name\":\"CI Laboratory\",\"_org_slug\":\"ci-laboratory\",\"_industry_suite\":\"environmental\"}" | jq -r '.')
+          echo "Registered organization $ORG_ID"
+
+          curl "${H[@]}" "${AUTH[@]}" "$API_URL/rest/v1/departments" \
+            -d "{\"name\":\"Wet Chemistry\",\"slug\":\"wet-chemistry\",\"organization_id\":\"$ORG_ID\",\"created_by\":\"$USER_ID\"}"
+          curl "${H[@]}" "${AUTH[@]}" "$API_URL/rest/v1/lab_settings" \
+            -d "{\"setting_key\":\"lab_type\",\"setting_value\":\"environmental\",\"organization_id\":\"$ORG_ID\"}"
+
+          LOGIN=$(curl "${H[@]}" "$API_URL/auth/v1/token?grant_type=password" \
+            -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\"}")
+          AUTH=(-H "Authorization: Bearer $(jq -r '.access_token' <<<"$LOGIN")")
+
+          PROFILE_ORG=$(curl "${H[@]}" "${AUTH[@]}" "$API_URL/rest/v1/profiles?select=organization_id&id=eq.$USER_ID" | jq -r '.[0].organization_id')
+          ROLE=$(curl "${H[@]}" "${AUTH[@]}" "$API_URL/rest/v1/user_roles?select=role&user_id=eq.$USER_ID" | jq -r '.[0].role')
+          DEPTS=$(curl "${H[@]}" "${AUTH[@]}" "$API_URL/rest/v1/departments?select=id&organization_id=eq.$ORG_ID" | jq 'length')
+          SLUG=$(curl "${H[@]}" "$API_URL/rest/v1/rpc/get_org_by_slug" -d '{"_slug":"ci-laboratory"}' | jq -r '.[0].id')
+
+          echo "profile org=$PROFILE_ORG role=$ROLE departments=$DEPTS slug lookup=$SLUG"
+          test "$PROFILE_ORG" = "$ORG_ID"
+          test "$ROLE" = "admin"
+          test "$DEPTS" = "1"
+          test "$SLUG" = "$ORG_ID"
+
+      - name: Stop local Supabase
+        if: always()
+        run: supabase stop --no-backup
