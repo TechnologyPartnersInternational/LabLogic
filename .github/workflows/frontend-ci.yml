@@ -1,0 +1,48 @@
+name: Frontend CI
+
+on:
+  pull_request:
+  push:
+    branches: [staging, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: TypeScript, Vitest and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      VITE_SUPABASE_URL: http://127.0.0.1:54321
+      VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder-not-a-real-key
+      VITE_SUPABASE_PROJECT_ID: ci-local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --fetch-retries=5 --fetch-retry-maxtimeout=60000
+      - name: TypeScript check
+        id: types
+        run: npx --no-install tsc --noEmit -p tsconfig.app.json
+      - name: Vitest regression suite
+        if: ${{ !cancelled() && steps.types.outcome != 'skipped' }}
+        run: npm test
+      - name: Production bundle (no deployment)
+        if: ${{ !cancelled() && steps.types.outcome != 'skipped' }}
+        run: npm run build
+      - name: Lint baseline (advisory until issue 58)
+        if: ${{ !cancelled() && steps.types.outcome != 'skipped' }}
+        continue-on-error: true
+        run: npm run lint
