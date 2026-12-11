@@ -29,3 +29,8 @@ lint-output.txt
 # npm is the package manager
 bun.lock
 bun.lockb
+
+# Environment files are local or supplied by the hosting provider
+.env
+.env.*
+!.env.example
