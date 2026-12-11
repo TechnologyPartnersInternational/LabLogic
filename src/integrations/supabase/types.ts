@@ -732,6 +732,10 @@ export type Database = {
           received_by: string | null
           regulatory_program: string | null
           relinquished_by: string | null
+          released_at: string | null
+          released_by: string | null
+          released_by_name: string | null
+          release_notes: string | null
           results_issued_date: string | null
           sample_collection_date: string | null
           sample_receipt_date: string | null
@@ -759,6 +763,10 @@ export type Database = {
           received_by?: string | null
           regulatory_program?: string | null
           relinquished_by?: string | null
+          released_at?: string | null
+          released_by?: string | null
+          released_by_name?: string | null
+          release_notes?: string | null
           results_issued_date?: string | null
           sample_collection_date?: string | null
           sample_receipt_date?: string | null
@@ -785,6 +793,10 @@ export type Database = {
           received_by?: string | null
           regulatory_program?: string | null
           relinquished_by?: string | null
+          released_at?: string | null
+          released_by?: string | null
+          released_by_name?: string | null
+          release_notes?: string | null
           results_issued_date?: string | null
           sample_collection_date?: string | null
           sample_receipt_date?: string | null
@@ -1408,6 +1420,10 @@ export type Database = {
       is_lab_supervisor: { Args: { _user_id: string }; Returns: boolean }
       is_qa_officer: { Args: { _user_id: string }; Returns: boolean }
       is_result_editable: { Args: { _result_id: string }; Returns: boolean }
+      release_project: {
+        Args: { _project_id: string; _release_notes?: string }
+        Returns: undefined
+      }
       register_organization: {
         Args: {
           _accreditation?: string

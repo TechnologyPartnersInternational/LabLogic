@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/hooks/useAuth';
+import { readReportPages } from '@/lib/reportIntegrity';
 
 import { COAExportDialog } from '@/components/reports/COAExportDialog';
 import { Button } from '@/components/ui/button';
@@ -29,40 +31,33 @@ import {
 export default function CompletedProjects() {
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Fetch completed/released projects
-  const { data: projects, isLoading } = useQuery({
-    queryKey: ['completed-projects'],
+  const { user, profile, roles, isAdmin, isLabSupervisor, isQaOfficer } = useAuth();
+  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
+  const roleKey = roles.map(r => `${r.role}:${r.department_id ?? ''}`).sort().join('|');
+  const canRead = isAdmin || isLabSupervisor || isQaOfficer;
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['completed-projects', orgId, user?.id, roleKey],
+    enabled: !!orgId && !!user?.id && canRead,
     queryFn: async () => {
-      const { data, error } = await supabase
+      if (!orgId || !user?.id || !canRead) throw new Error('Laboratory reporting access required');
+      const rows = await readReportPages((from, to) => supabase
         .from('projects')
-        .select(`
-          id, code, title, status, location,
-          sample_collection_date, sample_receipt_date, results_issued_date,
-          client:clients(name)
-        `)
+        .select('id, code, title, status, location, sample_collection_date, sample_receipt_date, results_issued_date, released_at, released_by, released_by_name, release_notes, client:clients(name)', { count: 'exact' })
+        .eq('organization_id', orgId)
         .eq('status', 'completed')
-        .order('results_issued_date', { ascending: false });
-
-      if (error) throw error;
-
-      // Get sample counts for each project
-      const projectsWithCounts = await Promise.all(
-        (data || []).map(async (project) => {
-          const { count } = await supabase
-            .from('samples')
-            .select('*', { count: 'exact', head: true })
-            .eq('project_id', project.id);
-
-          return {
-            ...project,
-            sampleCount: count || 0,
-          };
-        })
-      );
-
+        .order('results_issued_date', { ascending: false }).order('id').range(from, to));
+      const projectsWithCounts = [];
+      for (const project of rows) {
+        const { count, error } = await supabase
+          .from('samples').select('id', { count: 'exact', head: true })
+          .eq('organization_id', orgId).eq('project_id', project.id);
+        if (error || count === null) throw new Error('Sample count unavailable');
+        projectsWithCounts.push({ ...project, sampleCount: count });
+      }
       return projectsWithCounts;
     },
   });
+  const projects = isError ? undefined : data;
 
   const filteredProjects = projects?.filter(p =>
     p.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -80,7 +75,7 @@ export default function CompletedProjects() {
               <Archive className="w-6 h-6 text-emerald-500" />
             </div>
             <div>
-              <p className="text-2xl font-bold">{projects?.length || 0}</p>
+              <p className="text-2xl font-bold">{isLoading || isError ? '—' : projects?.length || 0}</p>
               <p className="text-sm text-muted-foreground">Completed & Released Projects</p>
             </div>
           </div>
@@ -110,6 +105,11 @@ export default function CompletedProjects() {
             <div className="flex items-center justify-center py-12">
               <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
             </div>
+          ) : isError ? (
+            <div role="alert" className="p-6 text-center space-y-3">
+              <p className="text-sm text-destructive">Released projects could not be loaded.</p>
+              <Button variant="outline" onClick={() => void refetch()}>Retry</Button>
+            </div>
           ) : filteredProjects && filteredProjects.length > 0 ? (
             <Table>
               <TableHeader>
@@ -118,7 +118,8 @@ export default function CompletedProjects() {
                   <TableHead>Title</TableHead>
                   <TableHead>Client</TableHead>
                   <TableHead>Samples</TableHead>
-                  <TableHead>Released Date</TableHead>
+                  <TableHead>Released (WAT)</TableHead>
+                  <TableHead>Release record</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
@@ -145,9 +146,18 @@ export default function CompletedProjects() {
                       <span className="flex items-center gap-1 text-sm">
                         <Calendar className="w-3 h-3 text-muted-foreground" />
                         {project.results_issued_date 
-                          ? new Date(project.results_issued_date).toLocaleDateString()
+                          ? new Date(project.results_issued_date + 'T00:00:00Z').toLocaleDateString('en-NG', { timeZone: 'Africa/Lagos' })
                           : 'N/A'}
                       </span>
+                    </TableCell>
+                    <TableCell className="max-w-[260px]">
+                      {project.released_by ? (
+                        <div className="space-y-1 text-sm">
+                          <p title={project.released_by} className="break-words">{project.released_by_name || project.released_by}</p>
+                          {project.released_at && <p className="text-muted-foreground">{new Date(project.released_at).toLocaleString('en-NG', { timeZone: 'Africa/Lagos' })}</p>}
+                          {project.release_notes && <p className="whitespace-pre-wrap break-words">{project.release_notes}</p>}
+                        </div>
+                      ) : <span className="text-sm text-muted-foreground">Legacy release — actor not recorded</span>}
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center justify-end gap-2">

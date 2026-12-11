@@ -1,0 +1,9 @@
+# LL-06/07: atomic project release (#38)
+
+- Release is a single authenticated RPC. Existing release roles (admin or lab supervisor) are retained; QA-only reporting remains read-only.
+- The database checks every persisted sample and result, nonblank values, same-laboratory ownership and independent review/approval provenance. Zero and nonnumeric reportable results are not rejected merely because canonical numeric data is absent.
+- Release locks the parent project row and sample/result writers acquire the same lock. PostgreSQL may abort a concurrent conflicting transaction (including a deadlock); retry rather than bypass. A two-session concurrency test remains required in isolated PostgreSQL.
+- Project and sample release status cannot be set directly by application users. Release provenance is recorded in project columns and the existing audit trigger. Historical records are not backfilled; legacy releases without provenance are labelled as such.
+- New release dates are determined by the database in Africa/Lagos. The recorded actor UUID is retained without an FK so an account deletion does not erase the release reference; the available profile display name is snapshotted.
+- This is not final certificate issuance (#40), a correction workflow (#37), or proof that the original analytical test plan is complete. The current data model represents assignments as result rows; missing/deleted expected assignments need separate controls. Historical partial releases require a controlled remediation path; no automatic repair is performed.
+- Synthetic pgTAP tests in `supabase/tests/project_release.test.sql` cover direct write bypass, role/tenant denial, incomplete/blank/self-reviewed results, successful release, actor/date/notes, audit evidence and record immutability. Local PostgreSQL/Supabase and two-session concurrency verification remain mandatory before integration.

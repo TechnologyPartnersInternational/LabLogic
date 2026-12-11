@@ -1,0 +1,87 @@
+BEGIN;
+CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
+SELECT no_plan();
+INSERT INTO auth.users(id,email) VALUES ('f3800000-0000-4000-8000-000000000002','admin@release.test'),('f3800000-0000-4000-8000-000000000003','analyst@release.test'),('f3800000-0000-4000-8000-000000000004','supervisor@release.test'),('f3800000-0000-4000-8000-000000000005','qa@release.test'),('f3800000-0000-4000-8000-000000000006','other@release.test');
+INSERT INTO public.organizations(id,name,slug) VALUES ('f3800000-0000-4000-8000-000000000001','Workflow Lab','release-test-lab');
+UPDATE public.profiles SET organization_id='f3800000-0000-4000-8000-000000000001' WHERE id IN ('f3800000-0000-4000-8000-000000000002','f3800000-0000-4000-8000-000000000003','f3800000-0000-4000-8000-000000000004','f3800000-0000-4000-8000-000000000005','f3800000-0000-4000-8000-000000000006');
+INSERT INTO public.departments(id,name,slug,organization_id) VALUES ('f3800000-0000-4000-8000-000000000007','Custom A','custom-a','f3800000-0000-4000-8000-000000000001'),('f3800000-0000-4000-8000-000000000008','Custom B','custom-b','f3800000-0000-4000-8000-000000000001');
+INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES
+ ('f3800000-0000-4000-8000-000000000002','admin',NULL,'f3800000-0000-4000-8000-000000000001'),
+ ('f3800000-0000-4000-8000-000000000003','wet_chemistry_analyst','f3800000-0000-4000-8000-000000000007','f3800000-0000-4000-8000-000000000001'),
+ ('f3800000-0000-4000-8000-000000000003','lab_supervisor','f3800000-0000-4000-8000-000000000007','f3800000-0000-4000-8000-000000000001'),
+ ('f3800000-0000-4000-8000-000000000004','lab_supervisor','f3800000-0000-4000-8000-000000000007','f3800000-0000-4000-8000-000000000001'),
+ ('f3800000-0000-4000-8000-000000000004','qa_officer',NULL,'f3800000-0000-4000-8000-000000000001'),
+ ('f3800000-0000-4000-8000-000000000005','qa_officer',NULL,'f3800000-0000-4000-8000-000000000001'),
+ ('f3800000-0000-4000-8000-000000000006','wet_chemistry_analyst','f3800000-0000-4000-8000-000000000008','f3800000-0000-4000-8000-000000000001');
+INSERT INTO public.clients(id,name,organization_id) VALUES ('f3800000-0000-4000-8000-000000000009','Client','f3800000-0000-4000-8000-000000000001');
+INSERT INTO public.projects(id,code,title,client_id,organization_id) VALUES ('f3800000-0000-4000-8000-000000000010','WF-1','Workflow','f3800000-0000-4000-8000-000000000009','f3800000-0000-4000-8000-000000000001');
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id) VALUES ('f3800000-0000-4000-8000-000000000011','f3800000-0000-4000-8000-000000000010','WF-S1','water',current_date,'f3800000-0000-4000-8000-000000000001');
+INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES ('f3800000-0000-4000-8000-000000000012','WF-M','Method','EPA','f3800000-0000-4000-8000-000000000001');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id) VALUES ('f3800000-0000-4000-8000-000000000013','Workflow parameter','WF-P','wet_chemistry','Physico-Chemical','f3800000-0000-4000-8000-000000000007','f3800000-0000-4000-8000-000000000001');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,organization_id) VALUES ('f3800000-0000-4000-8000-000000000014','f3800000-0000-4000-8000-000000000013','water','f3800000-0000-4000-8000-000000000012','mg/L',0.1,0.5,'f3800000-0000-4000-8000-000000000001');
+-- A valid independently approved result. Additional incomplete fixtures are
+-- created and removed in the privileged local seed session only.
+INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,reviewed_by,reviewed_at,approved_by,approved_at,entered_value,canonical_value,organization_id,status)
+ VALUES ('f3800000-0000-4000-8000-000000000015','f3800000-0000-4000-8000-000000000011','f3800000-0000-4000-8000-000000000014','f3800000-0000-4000-8000-000000000003','f3800000-0000-4000-8000-000000000004',now(),'f3800000-0000-4000-8000-000000000005',now(),'0',0,'f3800000-0000-4000-8000-000000000001','approved');
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id)
+ VALUES ('f3800000-0000-4000-8000-000000000016','f3800000-0000-4000-8000-000000000010','NO-TESTS','water',current_date,'f3800000-0000-4000-8000-000000000001');
+INSERT INTO public.projects(id,code,title,client_id,organization_id)
+ VALUES ('f3800000-0000-4000-8000-000000000017','EMPTY','Empty project','f3800000-0000-4000-8000-000000000009','f3800000-0000-4000-8000-000000000001');
+INSERT INTO auth.users(id,email) VALUES ('f3800000-0000-4000-8000-000000000022','external@release.test');
+INSERT INTO public.organizations(id,name,slug) VALUES ('f3800000-0000-4000-8000-000000000021','External Lab','release-external');
+UPDATE public.profiles SET organization_id='f3800000-0000-4000-8000-000000000021' WHERE id='f3800000-0000-4000-8000-000000000022';
+INSERT INTO public.user_roles(user_id,role,organization_id) VALUES ('f3800000-0000-4000-8000-000000000022','admin','f3800000-0000-4000-8000-000000000021');
+SELECT ok(NOT has_function_privilege('anon','public.release_project(uuid,text)','EXECUTE'),'Anonymous release not permitted');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT throws_ok($$UPDATE public.projects SET status='completed' WHERE id='f3800000-0000-4000-8000-000000000010'$$,'42501',NULL,'Direct completion prohibited');
+SELECT throws_ok($$UPDATE public.projects SET results_issued_date=current_date WHERE id='f3800000-0000-4000-8000-000000000010'$$,'42501',NULL,'Direct issue date prohibited');
+SELECT throws_ok($$UPDATE public.projects SET released_by='f3800000-0000-4000-8000-000000000005' WHERE id='f3800000-0000-4000-8000-000000000010'$$,'42501',NULL,'Release actor cannot be forged');
+SELECT throws_ok($$UPDATE public.samples SET status='released' WHERE id='f3800000-0000-4000-8000-000000000011'$$,'42501',NULL,'Direct sample release prohibited');
+SELECT throws_ok($$SELECT public.release_project('f3800000-0000-4000-8000-000000000017')$$,'23514',NULL,'Empty project blocked');
+SELECT throws_ok($$SELECT public.release_project('f3800000-0000-4000-8000-000000000010')$$,'23514',NULL,'Sample without tests blocks release');
+SELECT is((SELECT status FROM public.samples WHERE id='f3800000-0000-4000-8000-000000000011'),'received'::public.sample_status,'Failed release leaves sample unchanged');
+SELECT is((SELECT status FROM public.projects WHERE id='f3800000-0000-4000-8000-000000000010'),'active','Failed release leaves project unchanged');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000022","role":"authenticated"}';
+SELECT throws_ok($$SELECT public.release_project('f3800000-0000-4000-8000-000000000010')$$,'42501',NULL,'Other laboratory admin cannot release');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT throws_ok($$SELECT public.release_project('f3800000-0000-4000-8000-000000000010')$$,'42501',NULL,'QA-only role cannot release');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+-- Add a draft, then a legacy blank approved row to the otherwise empty sample.
+INSERT INTO public.results(sample_id,parameter_config_id,organization_id,status) VALUES ('f3800000-0000-4000-8000-000000000016','f3800000-0000-4000-8000-000000000014','f3800000-0000-4000-8000-000000000001','draft');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT throws_ok($$SELECT public.release_project('f3800000-0000-4000-8000-000000000010')$$,'23514',NULL,'Draft blocks project release');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.results SET status='approved',entered_value=' ',entered_by='f3800000-0000-4000-8000-000000000003',reviewed_by='f3800000-0000-4000-8000-000000000004',reviewed_at=now(),approved_by='f3800000-0000-4000-8000-000000000005',approved_at=now() WHERE sample_id='f3800000-0000-4000-8000-000000000016';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT throws_ok($$SELECT public.release_project('f3800000-0000-4000-8000-000000000010')$$,'23514',NULL,'Legacy approved blank blocks release');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.results SET entered_value='1',reviewed_by='f3800000-0000-4000-8000-000000000003' WHERE sample_id='f3800000-0000-4000-8000-000000000016';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT throws_ok($$SELECT public.release_project('f3800000-0000-4000-8000-000000000010')$$,'23514',NULL,'Legacy self-review blocks release');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.results SET reviewed_by='f3800000-0000-4000-8000-000000000004' WHERE sample_id='f3800000-0000-4000-8000-000000000016';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT lives_ok($$SELECT public.release_project('f3800000-0000-4000-8000-000000000010','Synthetic release note')$$,'Authorized release of complete project');
+SELECT is((SELECT status FROM public.projects WHERE id='f3800000-0000-4000-8000-000000000010'),'completed','Project completed');
+SELECT is((SELECT count(*) FROM public.samples WHERE project_id='f3800000-0000-4000-8000-000000000010' AND status='released'),2::bigint,'All samples released together');
+SELECT is((SELECT released_by FROM public.projects WHERE id='f3800000-0000-4000-8000-000000000010'),'f3800000-0000-4000-8000-000000000002'::uuid,'Release actor stamped by database');
+SELECT is((SELECT release_notes FROM public.projects WHERE id='f3800000-0000-4000-8000-000000000010'),'Synthetic release note','Release notes persisted');
+SELECT ok((SELECT released_at IS NOT NULL AND results_issued_date=(released_at AT TIME ZONE 'Africa/Lagos')::date FROM public.projects WHERE id='f3800000-0000-4000-8000-000000000010'),'Issue date uses Nigerian local date');
+SELECT throws_ok($$SELECT public.release_project('f3800000-0000-4000-8000-000000000010')$$,'23514',NULL,'Second release rejected');
+SELECT throws_ok($$UPDATE public.projects SET release_notes='tampered' WHERE id='f3800000-0000-4000-8000-000000000010'$$,'42501',NULL,'Release record immutable');
+SELECT throws_ok($$INSERT INTO public.samples(project_id,sample_id,matrix,collection_date,organization_id) VALUES ('f3800000-0000-4000-8000-000000000010','LATE','water',current_date,'f3800000-0000-4000-8000-000000000001')$$,'42501',NULL,'Cannot add sample after release');
+SELECT throws_ok($$UPDATE public.samples SET location='changed' WHERE id='f3800000-0000-4000-8000-000000000011'$$,'42501',NULL,'Released sample cannot be edited');
+SELECT throws_ok($$DELETE FROM public.projects WHERE id='f3800000-0000-4000-8000-000000000010'$$,'42501',NULL,'Released project cannot be deleted');
+SELECT ok(EXISTS (SELECT 1 FROM public.audit_logs WHERE entity_type='projects' AND entity_id='f3800000-0000-4000-8000-000000000010' AND action='update' AND user_id='f3800000-0000-4000-8000-000000000002' AND new_value->>'release_notes'='Synthetic release note'),'Release captured in audit trail');
+RESET ROLE;
+SELECT * FROM finish();
+ROLLBACK;

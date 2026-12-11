@@ -40,34 +40,15 @@ export function ReleaseProjectDialog({
   const { user } = useAuth();
   const queryClient = useQueryClient();
 
-  const { data: reportData, isLoading, isFetching, error, refetch } = useProjectReportData(projectId);
+  const { data: reportData, isLoading, isFetching, error } = useProjectReportData(projectId);
 
   const releaseMutation = useMutation({
     mutationFn: async () => {
-      // Refresh instead of trusting a stale dialog snapshot. Database enforcement remains required.
-      const refreshed = await refetch();
-      if (refreshed.isError || !refreshed.data?.summary.allApproved) {
-        throw new Error('Complete, approved results are required for every sample.');
-      }
-      // 1. Update all samples to 'released' status
-      const { error: samplesError } = await supabase
-        .from('samples')
-        .update({ status: 'released' })
-        .eq('project_id', projectId);
-
-      if (samplesError) throw samplesError;
-
-      // 2. Update project with results_issued_date
-      // Note: The project update triggers audit logging automatically via the log_audit_change trigger
-      const { error: projectError } = await supabase
-        .from('projects')
-        .update({ 
-          results_issued_date: new Date().toISOString().split('T')[0],
-          status: 'completed',
-        })
-        .eq('id', projectId);
-
-      if (projectError) throw projectError;
+      const { error: releaseError } = await supabase.rpc('release_project', {
+        _project_id: projectId,
+        _release_notes: releaseNotes,
+      });
+      if (releaseError) throw releaseError;
 
       return true;
     },
@@ -76,6 +57,7 @@ export function ReleaseProjectDialog({
       queryClient.invalidateQueries({ queryKey: ['project', projectId] });
       queryClient.invalidateQueries({ queryKey: ['samples'] });
       queryClient.invalidateQueries({ queryKey: ['releasable-projects'] });
+      queryClient.invalidateQueries({ queryKey: ['completed-projects'] });
       queryClient.invalidateQueries({ queryKey: ['project-report', projectId] });
       toast.success(`Project ${projectCode} has been released to client`);
       setOpen(false);
@@ -83,7 +65,7 @@ export function ReleaseProjectDialog({
     },
     onError: (error) => {
       console.error('Release error:', error);
-      toast.error('Failed to release project: ' + error.message);
+      toast.error('Project was not released. Verify all analytical approvals and retry.');
     },
   });
 
@@ -179,8 +161,8 @@ export function ReleaseProjectDialog({
               <ul className="list-disc list-inside mt-1 space-y-1">
                 <li>Mark all samples as "Released"</li>
                 <li>Set project status to "Completed"</li>
-                <li>Record today as the results issued date</li>
-                <li>Lock all data from further modifications</li>
+                <li>Record the Nigerian local issue date, releaser and release notes</li>
+                <li>Lock project, sample and result records from ordinary edits</li>
               </ul>
             </div>
 
