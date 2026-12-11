@@ -16,12 +16,12 @@ export interface CalculationRuleConfig {
   updated_at: string;
 }
 
-export function useCalculationRuleConfigs() {
+export function useCalculationRuleConfigs(seedMissing = true) {
   const { organization } = useOrganization();
   const orgId = organization?.id;
 
   return useQuery({
-    queryKey: ['calculation-rule-configs', orgId],
+    queryKey: ['calculation-rule-configs', orgId, seedMissing],
     queryFn: async () => {
       if (!orgId) return [];
 
@@ -34,7 +34,7 @@ export function useCalculationRuleConfigs() {
       if (error) throw error;
 
       // Auto-seed: if no configs exist yet, create them from the CALCULATION_RULES registry
-      if (!data || data.length === 0) {
+      if (seedMissing && (!data || data.length === 0)) {
         const seeds = CALCULATION_RULES.map(rule => ({
           organization_id: orgId,
           rule_id: rule.id,
@@ -53,7 +53,7 @@ export function useCalculationRuleConfigs() {
         return (seeded ?? []) as CalculationRuleConfig[];
       }
 
-      return data as CalculationRuleConfig[];
+      return (data ?? []) as CalculationRuleConfig[];
     },
     enabled: !!orgId,
   });
@@ -88,6 +88,7 @@ export function useUpdateCalculationRuleConfig() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['calculation-rule-configs'] });
+      queryClient.invalidateQueries({ queryKey: ['all-validations'] });
       toast.success('Calculation rule updated');
     },
     onError: (error) => {
