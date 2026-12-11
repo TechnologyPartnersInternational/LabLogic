@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
+import { canAccessRoute, canAccessDepartment } from '@/lib/accessPolicy';
 import { useOrganization } from '@/hooks/useOrganization';
 import { useDepartments } from '@/hooks/useDepartments';
 import { Button } from '@/components/ui/button';
@@ -26,20 +27,18 @@ interface NavigationItem {
   name: string;
   href: string;
   icon: React.ElementType;
-  adminOnly?: boolean;
-  qaOnly?: boolean;
-  supervisorOnly?: boolean;
   children?: NavigationItem[];
 }
 
 export function AppSidebar() {
   const location = useLocation();
-  const { isAdmin, isQaOfficer, isLabSupervisor } = useAuth();
+  const { isAdmin, isQaOfficer, isLabSupervisor, roles } = useAuth();
+  const access = { isAdmin, isQaOfficer, isLabSupervisor };
   const { organization } = useOrganization();
   const { data: departments } = useDepartments();
   const [collapsed, setCollapsed] = useState(() => window.innerWidth < 768);
 
-  const resultsChildren = (departments || []).map(dept => ({
+  const resultsChildren = (departments || []).filter(dept => canAccessDepartment(dept.id, access, roles)).map(dept => ({
     name: dept.name, href: `/results/${dept.slug}`, icon: iconMap[dept.icon] || FlaskConical,
   }));
 
@@ -48,13 +47,13 @@ export function AppSidebar() {
     { name: 'Projects', href: '/projects', icon: FolderKanban },
     { name: 'Samples', href: '/samples', icon: ClipboardList },
     { name: 'Results Entry', href: resultsChildren.length > 0 ? resultsChildren[0].href : '/results', icon: FlaskConical, children: resultsChildren.length > 0 ? resultsChildren : undefined },
-    { name: 'Review & Approval', href: '/review', icon: CheckCircle2, supervisorOnly: true },
-    { name: 'Validation Dashboard', href: '/validations', icon: ShieldCheck, qaOnly: true },
-    { name: 'Reports', href: '/reports', icon: FileText, supervisorOnly: true, children: [
+    { name: 'Review & Approval', href: '/review', icon: CheckCircle2 },
+    { name: 'Validation Dashboard', href: '/validations', icon: ShieldCheck },
+    { name: 'Reports', href: '/reports', icon: FileText, children: [
       { name: 'Reports & Release', href: '/reports', icon: Send },
       { name: 'Completed Projects', href: '/completed', icon: Archive },
     ]},
-    { name: 'Configuration', href: '/config/parameters', icon: Settings, adminOnly: true, children: [
+    { name: 'Configuration', href: '/config/parameters', icon: Settings, children: [
       { name: 'Departments', href: '/config/departments', icon: LayoutGrid },
       { name: 'Parameter Library', href: '/config/parameters', icon: Database },
       { name: 'Methods Library', href: '/config/methods', icon: FlaskConical },
@@ -62,15 +61,12 @@ export function AppSidebar() {
       { name: 'Calculations', href: '/config/calculations', icon: Activity },
       { name: 'Matrix Config', href: '/config/matrices', icon: Database },
     ]},
-    { name: 'User Management', href: '/admin/users', icon: Users, adminOnly: true },
+    { name: 'User Management', href: '/admin/users', icon: Users },
   ];
 
-  const filteredNavigation = navigation.filter(item => {
-    if (item.adminOnly && !isAdmin) return false;
-    if (item.qaOnly && !isQaOfficer && !isAdmin) return false;
-    if (item.supervisorOnly && !isLabSupervisor && !isQaOfficer && !isAdmin) return false;
-    return true;
-  });
+  const filteredNavigation = navigation
+    .filter(item => canAccessRoute(item.href, access) && (item.name !== 'Results Entry' || resultsChildren.length > 0))
+    .map(item => ({ ...item, children: item.children?.filter(child => canAccessRoute(child.href, access)) }));
 
   const displayLogo = organization?.logo_url || appLogo;
   const displayName = organization?.name || 'LabLogic';

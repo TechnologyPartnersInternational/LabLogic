@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useAuth } from '@/hooks/useAuth';
+import { canReleaseFromReports } from '@/lib/accessPolicy';
 
 import { useReleasableProjects } from '@/hooks/useReportData';
 import { COAExportDialog } from '@/components/reports/COAExportDialog';
@@ -41,6 +43,8 @@ import {
 import { cn } from '@/lib/utils';
 
 export default function Reports() {
+  const { isAdmin, isLabSupervisor, isQaOfficer } = useAuth();
+  const canRelease = canReleaseFromReports({ isAdmin, isLabSupervisor, isQaOfficer });
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'ready' | 'pending'>('all');
   const { data: projects, isLoading } = useReleasableProjects();
@@ -67,9 +71,10 @@ export default function Reports() {
   return (
     <>
       {/* Auto-sync sample statuses when results are approved */}
-      <SampleStatusSyncManager />
+      {canRelease && <SampleStatusSyncManager />}
       
       <div className="space-y-6">
+        {!canRelease && <p className="text-sm text-muted-foreground">QA reporting view. Release and draft certificate export are restricted to existing release roles.</p>}
         {/* Summary Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="lab-section-card p-4">
@@ -184,15 +189,15 @@ export default function Reports() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center justify-end gap-2">
-                        <COAExportDialog
+                        {canRelease && <COAExportDialog
                           projectId={project.id}
                           projectCode={project.code}
-                        />
-                        <ReleaseProjectDialog
+                        />}
+                        {canRelease && <ReleaseProjectDialog
                           projectId={project.id}
                           projectCode={project.code}
                           isReadyForRelease={project.isReadyForRelease}
-                        />
+                        />}
                       </div>
                     </TableCell>
                   </TableRow>

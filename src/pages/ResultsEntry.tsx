@@ -14,6 +14,8 @@ import { ProjectProgressSummary } from '@/components/results/SampleProgressIndic
 import { useProjectSamplesProgress } from '@/hooks/useSampleProgress';
 import { useResultsByProject } from '@/hooks/useResults';
 import { useAuth } from '@/hooks/useAuth';
+import { canAccessDepartment, matchesDepartment } from '@/lib/accessPolicy';
+import { Link } from 'react-router-dom';
 import { useDepartments, slugToLabSection, type Department } from '@/hooks/useDepartments';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { 
@@ -40,7 +42,7 @@ export default function ResultsEntry() {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { isAdmin, getLabSections } = useAuth();
+  const { isAdmin, isLabSupervisor, isQaOfficer, roles } = useAuth();
   
   const sampleIdFromUrl = searchParams.get('sample');
   const { data: sampleFromUrl } = useSample(sampleIdFromUrl || '');
@@ -49,17 +51,15 @@ export default function ResultsEntry() {
   // Determine which departments user can access
   const userDepartments = useMemo(() => {
     if (!departments) return [];
-    if (isAdmin) return departments;
-    const sections = getLabSections();
-    return departments.filter(d => sections.includes(slugToLabSection(d.slug) as any));
-  }, [isAdmin, getLabSections, departments]);
+    return departments.filter(d => canAccessDepartment(d.id, { isAdmin, isLabSupervisor, isQaOfficer }, roles));
+  }, [isAdmin, isLabSupervisor, isQaOfficer, roles, departments]);
 
   // Active department from URL
   const activeDepartment = useMemo<Department | null>(() => {
     if (!userDepartments.length) return null;
     if (departmentSlug) {
       const found = userDepartments.find(d => d.slug === departmentSlug);
-      if (found) return found;
+      return found ?? null;
     }
     return userDepartments[0];
   }, [departmentSlug, userDepartments]);
@@ -97,7 +97,7 @@ export default function ResultsEntry() {
       const config = result.parameter_config?.parameter;
       if (!config) return;
       
-      const isDeptMatch = config.department_id === activeDepartment.id || config.lab_section === activeDepartment.slug.replace(/-/g, '_');
+      const isDeptMatch = matchesDepartment(config, activeDepartment.id, slugToLabSection(activeDepartment.slug));
       
       if (isDeptMatch) {
         groups.add(config.analyte_group || 'Other');
@@ -128,14 +128,14 @@ export default function ResultsEntry() {
         <AlertTitle>Access Restricted</AlertTitle>
         <AlertDescription>
           You do not have permission to access any laboratory departments. 
-          Please contact your administrator to be assigned to a department.
+          Please contact your administrator to be assigned to a department. <Link to="/" className="underline">Return to dashboard</Link>.
         </AlertDescription>
       </Alert>
     );
   }
 
   if (!activeDepartment) {
-    return <div className="flex items-center justify-center p-8"><p className="text-muted-foreground">Loading...</p></div>;
+    return <Alert variant="destructive"><ShieldAlert className="h-4 w-4" /><AlertTitle>Department access restricted</AlertTitle><AlertDescription>This department is unavailable or not assigned to you. <Link to="/results" className="underline">Open your assigned departments</Link>.</AlertDescription></Alert>;
   }
 
   const DeptIcon = iconMap[activeDepartment.icon] || FlaskConical;
@@ -175,11 +175,11 @@ export default function ResultsEntry() {
             labLabel={activeDepartment.name}
             analyteGroups={currentGroups.map(g => g.key)}
           />
-          <StartAnalysisButton 
-            projectId={selectedProjectId} 
+          {(isAdmin || isLabSupervisor) && <StartAnalysisButton
+            projectId={selectedProjectId}
             labSection={labSection}
             labLabel={activeDepartment.name}
-          />
+          />}
           <SubmitForReviewButton
             projectId={selectedProjectId}
             labSection={labSection}

@@ -1,71 +1,29 @@
 import { ReactNode } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { Loader2 } from 'lucide-react';
+import { canAccessRoute } from '@/lib/accessPolicy';
 
-interface ProtectedRouteProps {
-  children: ReactNode;
-  requireAdmin?: boolean;
-  requireSupervisor?: boolean;
-  requireQaOfficer?: boolean;
-}
-
-export function ProtectedRoute({ 
-  children, 
-  requireAdmin = false,
-  requireSupervisor = false,
-  requireQaOfficer = false,
-}: ProtectedRouteProps) {
+export function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, loading, isAdmin, isLabSupervisor, isQaOfficer } = useAuth();
-
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="flex flex-col items-center gap-4">
-          <Loader2 className="w-8 h-8 animate-spin text-primary" />
-          <p className="text-muted-foreground">Loading...</p>
-        </div>
+  const { pathname } = useLocation();
+  if (loading) return (
+    <div className="min-h-screen flex items-center justify-center bg-background">
+      <div className="flex flex-col items-center gap-4">
+        <Loader2 className="w-8 h-8 animate-spin text-primary" />
+        <p className="text-muted-foreground">Loading...</p>
       </div>
-    );
-  }
-
-  if (!user) {
-    return <Navigate to="/auth" replace />;
-  }
-
-  // Check role requirements
-  if (requireAdmin && !isAdmin) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="text-center">
-          <h1 className="text-2xl font-bold text-destructive mb-2">Access Denied</h1>
-          <p className="text-muted-foreground">You need administrator privileges to access this page.</p>
-        </div>
+    </div>
+  );
+  if (!user) return <Navigate to="/auth" replace />;
+  if (!canAccessRoute(pathname, { isAdmin, isLabSupervisor, isQaOfficer })) return (
+    <div className="min-h-screen flex items-center justify-center bg-background p-6">
+      <div className="text-center">
+        <h1 className="text-2xl font-bold text-destructive mb-2">Access Denied</h1>
+        <p className="text-muted-foreground">Your assigned role does not permit access to this page. Contact your laboratory administrator if you need access.</p>
+        <Link to="/" className="inline-block mt-4 text-primary underline">Return to dashboard</Link>
       </div>
-    );
-  }
-
-  if (requireSupervisor && !isLabSupervisor && !isAdmin) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="text-center">
-          <h1 className="text-2xl font-bold text-destructive mb-2">Access Denied</h1>
-          <p className="text-muted-foreground">You need supervisor privileges to access this page.</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (requireQaOfficer && !isQaOfficer && !isAdmin) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="text-center">
-          <h1 className="text-2xl font-bold text-destructive mb-2">Access Denied</h1>
-          <p className="text-muted-foreground">You need QA Officer privileges to access this page.</p>
-        </div>
-      </div>
-    );
-  }
-
+    </div>
+  );
   return <>{children}</>;
 }

@@ -83,18 +83,18 @@ const App = () => (
                 </Route>
 
                 {/* Supervisor routes */}
-                <Route element={<ProtectedRoute requireSupervisor><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
+                <Route element={<ProtectedRoute><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
                   <Route path="/review" element={<ReviewQueue />} />
                   <Route path="/reports" element={<Reports />} />
                 </Route>
 
                 {/* QA Officer routes */}
-                <Route element={<ProtectedRoute requireQaOfficer><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
+                <Route element={<ProtectedRoute><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
                   <Route path="/validations" element={<ValidationDashboard />} />
                 </Route>
 
                 {/* Admin routes */}
-                <Route element={<ProtectedRoute requireAdmin><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
+                <Route element={<ProtectedRoute><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
                   <Route path="/config/parameters" element={<ParameterConfig />} />
                   <Route path="/config/methods" element={<MethodsConfig />} />
                   <Route path="/config/validations" element={<ValidationConfig />} />
