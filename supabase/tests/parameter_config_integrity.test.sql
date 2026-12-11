@@ -1,0 +1,30 @@
+BEGIN;
+CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
+SELECT plan(10);
+INSERT INTO public.organizations (id,name,slug) VALUES
+('e3000000-0000-4000-8000-000000000001','Synthetic config lab A','synthetic-config-a'),
+('e3000000-0000-4000-8000-000000000002','Synthetic config lab B','synthetic-config-b');
+INSERT INTO public.parameters (id,name,abbreviation,lab_section,analyte_group,organization_id)
+VALUES ('e3100000-0000-4000-8000-000000000001','Synthetic config parameter','SYN','wet_chemistry','Test','e3000000-0000-4000-8000-000000000001');
+INSERT INTO public.methods (id,code,name,organization,organization_id) VALUES
+('e3100000-0000-4000-8000-000000000002','SYN-03','Synthetic method','Internal','e3000000-0000-4000-8000-000000000001'),
+('e3100000-0000-4000-8000-000000000004','SYN-03','Other laboratory method','Internal','e3000000-0000-4000-8000-000000000002');
+SELECT lives_ok($$
+ INSERT INTO public.parameter_configs (id,parameter_id,method_id,matrix,canonical_unit,mdl,loq,organization_id)
+ VALUES ('e3100000-0000-4000-8000-000000000003','e3100000-0000-4000-8000-000000000001','e3100000-0000-4000-8000-000000000002','surface_water','mg/L',0,0.005,'e3000000-0000-4000-8000-000000000001')
+$$,'Explicit zero MDL allowed');
+SELECT lives_ok($$ UPDATE public.parameter_configs SET mdl=0.001,loq=0.01 WHERE id='e3100000-0000-4000-8000-000000000003' $$,'Unused config editable');
+SELECT throws_ok($$ UPDATE public.parameter_configs SET mdl=-1 WHERE id='e3100000-0000-4000-8000-000000000003' $$,'23514',NULL,'Negative MDL refused');
+SELECT throws_ok($$ UPDATE public.parameter_configs SET loq=0 WHERE id='e3100000-0000-4000-8000-000000000003' $$,'23514',NULL,'LOQ below MDL refused');
+SELECT throws_ok($$ UPDATE public.parameter_configs SET min_value=20,max_value=10 WHERE id='e3100000-0000-4000-8000-000000000003' $$,'23514',NULL,'Reversed range refused');
+SELECT throws_ok($$ UPDATE public.parameter_configs SET decimal_places=11 WHERE id='e3100000-0000-4000-8000-000000000003' $$,'23514',NULL,'Invalid precision refused');
+SELECT throws_ok($$ UPDATE public.parameter_configs SET canonical_unit=' ' WHERE id='e3100000-0000-4000-8000-000000000003' $$,'23514',NULL,'Blank unit refused');
+SELECT throws_ok($$ UPDATE public.parameter_configs SET method_id='e3100000-0000-4000-8000-000000000004' WHERE id='e3100000-0000-4000-8000-000000000003' $$,'23514',NULL,'Cross-lab method refused');
+INSERT INTO public.clients (id,name,organization_id) VALUES ('e3200000-0000-4000-8000-000000000001','Synthetic client','e3000000-0000-4000-8000-000000000001');
+INSERT INTO public.projects (id,code,title,client_id,organization_id) VALUES ('e3200000-0000-4000-8000-000000000002','SYN-03','Synthetic project','e3200000-0000-4000-8000-000000000001','e3000000-0000-4000-8000-000000000001');
+INSERT INTO public.samples (id,project_id,sample_id,matrix,collection_date,organization_id) VALUES ('e3200000-0000-4000-8000-000000000003','e3200000-0000-4000-8000-000000000002','SYN-03','surface_water',current_date,'e3000000-0000-4000-8000-000000000001');
+INSERT INTO public.results (sample_id,parameter_config_id,organization_id) VALUES ('e3200000-0000-4000-8000-000000000003','e3100000-0000-4000-8000-000000000003','e3000000-0000-4000-8000-000000000001');
+SELECT throws_ok($$ UPDATE public.parameter_configs SET mdl=0.002 WHERE id='e3100000-0000-4000-8000-000000000003' $$,'23514','Assigned parameter configuration requires a controlled revision','Assigned configuration protected');
+SELECT ok(NOT has_function_privilege('authenticated','public.guard_parameter_config_integrity()','EXECUTE'),'Trigger not callable as RPC');
+SELECT * FROM finish();
+ROLLBACK;
