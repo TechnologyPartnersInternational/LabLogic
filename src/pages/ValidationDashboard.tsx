@@ -52,7 +52,7 @@ const categoryIcons: Record<string, React.ElementType> = {
 };
 
 export default function ValidationDashboard() {
-  const { data: validations = [], isLoading } = useAllValidations();
+  const { data: validations = [], isLoading, isError, refetch, isFetching } = useAllValidations();
   const { summary } = useValidationSummary();
   const [searchQuery, setSearchQuery] = useState('');
   const [severityFilter, setSeverityFilter] = useState<string>('all');
@@ -87,7 +87,8 @@ export default function ValidationDashboard() {
       if (!hasMatchingCategory) return false;
     }
 
-    return true;
+    return sample.validations.some(v => (severityFilter === 'all' || v.severity === severityFilter)
+      && (categoryFilter === 'all' || v.category === categoryFilter));
   });
 
   // Filter individual validations within samples
@@ -119,9 +120,21 @@ export default function ValidationDashboard() {
     setExpandedSamples(new Set());
   };
 
+  if (isError) return (
+    <div role="alert" className="lab-section-card p-6 space-y-3">
+      <h2 className="font-semibold text-destructive">Validation data unavailable</h2>
+      <p className="text-sm text-muted-foreground">Results or rule settings could not be loaded. No validation outcome can be inferred.</p>
+      <Button variant="outline" disabled={isFetching} onClick={() => void refetch()}>Retry</Button>
+    </div>
+  );
+
   return (
     <>
       <div className="space-y-6">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <p className="text-sm text-muted-foreground">Saved results visible to your laboratory and role. Notices are not a certificate of QA acceptance.</p>
+          <Button variant="outline" size="sm" disabled={isFetching} onClick={() => void refetch()}>{isFetching ? 'Refreshing…' : 'Refresh'}</Button>
+        </div>
         {/* Stats Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {isLoading ? (
@@ -202,7 +215,7 @@ export default function ValidationDashboard() {
                 <SelectItem value="all">All Categories</SelectItem>
                 {categories.map(cat => (
                   <SelectItem key={cat} value={cat}>
-                    {getCategoryLabel(cat as any)}
+                    {getCategoryLabel(cat)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -230,11 +243,11 @@ export default function ValidationDashboard() {
               <div className="p-12 text-center">
                 <CheckCircle className="w-16 h-16 mx-auto mb-4 text-success" />
                 <h3 className="text-lg font-semibold text-foreground mb-2">
-                  {validations.length === 0 ? 'No Validation Issues' : 'No Matching Results'}
+                  {validations.length === 0 ? 'No warnings returned' : 'No Matching Results'}
                 </h3>
                 <p className="text-muted-foreground">
                   {validations.length === 0 
-                    ? 'All samples pass scientific validation checks.' 
+                    ? 'No warnings were returned for the available saved results. Missing inputs, inapplicable rules and disabled checks are not verified passes.' 
                     : 'Try adjusting your filters to see more results.'}
                 </p>
               </div>

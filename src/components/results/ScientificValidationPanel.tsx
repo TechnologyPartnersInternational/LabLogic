@@ -13,7 +13,7 @@ import {
   TestTube,
   Diamond,
   Gem,
-  CheckCircle2
+  CircleHelp
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { 
@@ -88,13 +88,13 @@ export function ScientificValidationPanel({
       <div className={cn("lab-section-card", className)}>
         <div className="lab-section-header">
           <h3 className="font-semibold text-foreground flex items-center gap-2">
-            <CheckCircle2 className="w-5 h-5 text-success" />
+            <CircleHelp className="w-5 h-5 text-muted-foreground" />
             Scientific Validation
           </h3>
         </div>
         <div className="p-4 text-center text-muted-foreground">
-          <CheckCircle2 className="w-10 h-10 mx-auto mb-2 text-success/50" />
-          <p className="text-sm">All cross-parameter validations passed</p>
+          <CircleHelp className="w-10 h-10 mx-auto mb-2 text-muted-foreground" />
+          <p className="text-sm">No cross-parameter warnings returned. Missing inputs, disabled and inapplicable checks are not verified passes.</p>
         </div>
       </div>
     );
