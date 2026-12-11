@@ -173,6 +173,7 @@ export default function ResultsEntry() {
             projectCode={projects?.find(p => p.id === selectedProjectId)?.code}
             labSection={labSection}
             labLabel={activeDepartment.name}
+            departmentId={activeDepartment.id}
             analyteGroups={currentGroups.map(g => g.key)}
           />
           {(isAdmin || isLabSupervisor) && <StartAnalysisButton

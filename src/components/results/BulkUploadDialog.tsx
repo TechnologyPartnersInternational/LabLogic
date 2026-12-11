@@ -1,4 +1,6 @@
 import { useState, useRef } from 'react';
+import { parseResultEntry } from '@/lib/resultEntryParser';
+import { matchesDepartment } from '@/lib/accessPolicy';
 import ExcelJS from 'exceljs';
 import {
   Dialog,
@@ -26,6 +28,7 @@ interface BulkUploadDialogProps {
   projectId: string;
   projectCode?: string;
   labSection: string;
+  departmentId?: string;
   labLabel: string;
   analyteGroups?: string[];
 }
@@ -37,7 +40,7 @@ const defaultLabSectionToAnalyteGroups: Record<string, string[]> = {
   microbiology: ['Microbiology'],
 };
 
-export function BulkUploadDialog({ projectId, projectCode, labSection, labLabel, analyteGroups: analyteGroupsProp }: BulkUploadDialogProps) {
+export function BulkUploadDialog({ projectId, projectCode, labSection, departmentId, labLabel, analyteGroups: analyteGroupsProp }: BulkUploadDialogProps) {
   const [open, setOpen] = useState(false);
   const [uploadedData, setUploadedData] = useState<Record<string, Record<string, string>> | null>(null);
   const [parseErrors, setParseErrors] = useState<string[]>([]);
@@ -60,7 +63,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, labLabel,
     allResults.forEach((result) => {
       const resultLabSection = result.parameter_config?.parameter?.lab_section;
       const resultAnalyteGroup = result.parameter_config?.parameter?.analyte_group;
-      if (resultLabSection === labSection && analyteGroups.includes(resultAnalyteGroup || '')) {
+      if ((departmentId ? matchesDepartment(result.parameter_config?.parameter || {}, departmentId, labSection) : resultLabSection === labSection) && analyteGroups.includes(resultAnalyteGroup || '')) {
         configIds.add(result.parameter_config_id);
       }
     });
@@ -78,7 +81,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, labLabel,
     allResults.forEach((result) => {
       const resultLabSection = result.parameter_config?.parameter?.lab_section;
       const resultAnalyteGroup = result.parameter_config?.parameter?.analyte_group;
-      if (resultLabSection === labSection && analyteGroups.includes(resultAnalyteGroup || '')) {
+      if ((departmentId ? matchesDepartment(result.parameter_config?.parameter || {}, departmentId, labSection) : resultLabSection === labSection) && analyteGroups.includes(resultAnalyteGroup || '')) {
         sampleIds.add(result.sample_id);
       }
     });
@@ -213,6 +216,8 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, labLabel,
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+    setUploadedData(null);
+    setParseErrors([]);
 
     const problem = checkUpload(file, 'bulkUpload');
     if (problem) {
@@ -257,6 +262,8 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, labLabel,
       const headers = jsonData[0] as string[];
       // Skip units row (index 1)
       const dataRows = jsonData.slice(2);
+      const seenSamples = new Set<string>();
+      const resultMap = buildResultMap();
 
       // Parse the data
       const errors: string[] = [];
@@ -272,7 +279,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, labLabel,
         // Field ID at index 1 is informational only, skip it
         const matrix = String(row[2] || '').trim().toLowerCase();
         
-        if (!sampleId || sampleId === '') return;
+        if (!sampleId) { if (row.some(v => v !== null && v !== '')) errors.push(`Row ${rowIndex + 3}: missing sample ID`); return; }
 
         // Find the sample
         const sample = getSamplesWithResults().find(s => s.sample_id === sampleId);
@@ -285,6 +292,9 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, labLabel,
           errors.push(`Row ${rowIndex + 3}: Matrix mismatch for ${sampleId} (expected ${sample.matrix}, got ${matrix})`);
         }
 
+        if (sample.matrix.toLowerCase() !== matrix) return;
+        if (seenSamples.has(sample.id)) { errors.push(`Row ${rowIndex + 3}: duplicate sample ${sampleId}`); return; }
+        seenSamples.add(sample.id);
         parsedData[sample.id] = {};
 
         // Process each parameter column (offset by 3 for Sample ID, Field ID, Matrix)
@@ -300,14 +310,21 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, labLabel,
             c.parameter?.abbreviation === abbr && c.matrix === sample.matrix
           );
 
-          if (config) {
-            parsedData[sample.id][config.id] = String(cellValue).trim();
-          }
+          const where = `Row ${rowIndex + 3}, ${abbr}`;
+          if (!config?.parameter) { errors.push(where + ': unknown parameter for matrix'); return; }
+          if (Object.prototype.hasOwnProperty.call(parsedData[sample.id],config.id)) { errors.push(where + ': duplicate parameter column'); return; }
+          if (String(jsonData[1]?.[colIndex+3] || '').trim() !== '(' + config.canonical_unit + ')') { errors.push(where + ': unit does not match the configured matrix unit'); return; }
+          const result = resultMap.get(sample.id)?.get(config.id);
+          if (!result || result.status !== 'draft') { errors.push(where + ': result missing or not in draft status'); return; }
+          if (typeof cellValue !== 'string' && typeof cellValue !== 'number') { errors.push(where + ': formulas and non-scalar cells are not accepted'); return; }
+          const parsed = parseResultEntry(String(cellValue),{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
+          if (!parsed.ok) { errors.push(where + ': ' + ('error' in parsed ? parsed.error : 'Invalid value')); return; }
+          parsedData[sample.id][config.id] = String(cellValue).trim();
         });
       });
 
       setParseErrors(errors);
-      setUploadedData(parsedData);
+      setUploadedData(errors.length ? null : parsedData);
 
       // Count valid entries
       let entryCount = 0;
@@ -315,7 +332,8 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, labLabel,
         entryCount += Object.keys(configs).length;
       });
 
-      if (entryCount > 0) {
+      if (errors.length) { toast.error('Correct the file before uploading; no results have been saved.'); }
+      else if (entryCount > 0) {
         toast.success(`Parsed ${entryCount} results from ${Object.keys(parsedData).length} samples`);
       } else {
         toast.warning('No valid results found in the file');
@@ -327,44 +345,26 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, labLabel,
   };
 
   const handleUploadResults = async () => {
-    if (!uploadedData || !user) return;
+    if (!uploadedData || !user || parseErrors.length) return;
 
     setIsUploading(true);
     const resultMap = buildResultMap();
-    const updates: Array<{ 
-      id: string; 
-      entered_value: string; 
-      entered_by: string; 
-      entered_at: string; 
-      canonical_value: number | null; 
-      is_below_mdl: boolean;
-    }> = [];
-
-    const relevantConfigs = getRelevantConfigs();
-    const configMap = new Map(relevantConfigs.map(c => [c.id, c]));
-
-    Object.entries(uploadedData).forEach(([sampleId, configs]) => {
-      Object.entries(configs).forEach(([configId, value]) => {
-        const sampleResults = resultMap.get(sampleId);
-        const result = sampleResults?.get(configId);
-        
-        if (result && result.status === 'draft') {
-          const config = configMap.get(configId);
-          const numValue = parseFloat(value);
-          const isBelowMdl = !isNaN(numValue) && config && numValue < config.mdl;
-
-          updates.push({
-            id: result.id,
-            entered_value: value,
-            entered_by: user.id,
-            entered_at: new Date().toISOString(),
-            canonical_value: isNaN(numValue) ? null : numValue,
-            is_below_mdl: isBelowMdl || false,
-          });
-        }
-      });
-    });
-
+    const updates: Parameters<typeof updateResults.mutateAsync>[0] = [];
+    const errors: string[] = [];
+    const configMap = new Map(getRelevantConfigs().map(c => [c.id,c]));
+    for (const [sampleId, configs] of Object.entries(uploadedData)) {
+      for (const [configId,raw] of Object.entries(configs)) {
+        const result = resultMap.get(sampleId)?.get(configId);
+        const config = configMap.get(configId);
+        if (!result || result.status !== 'draft' || !config?.parameter) { errors.push(sampleId + ' / ' + configId + ': result not editable'); continue; }
+        const parsed = parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
+        if (!parsed.ok) { errors.push(sampleId + ' / ' + configId + ': ' + ('error' in parsed ? parsed.error : 'Invalid value')); continue; }
+        updates.push({id:result.id,requireDraft:true,entered_value:parsed.text,entered_unit:config.canonical_unit,
+          canonical_unit:config.canonical_unit,canonical_value:parsed.value,qualifier:parsed.qualifier,
+          is_below_mdl:parsed.belowMdl,entered_by:user.id,entered_at:new Date().toISOString()});
+      }
+    }
+    if (errors.length) { setParseErrors(errors); setIsUploading(false); toast.error('Results changed or are invalid; upload a corrected file.'); return; }
     if (updates.length === 0) {
       toast.warning('No results to update (results may not be in draft status)');
       setIsUploading(false);
@@ -497,7 +497,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, labLabel,
           </Button>
           <Button 
             onClick={handleUploadResults} 
-            disabled={!uploadedData || uploadedCount === 0 || isUploading}
+            disabled={!uploadedData || uploadedCount === 0 || isUploading || parseErrors.length > 0}
           >
             {isUploading ? (
               <Loader2 className="w-4 h-4 mr-2 animate-spin" />

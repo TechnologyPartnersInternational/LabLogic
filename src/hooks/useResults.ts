@@ -15,6 +15,7 @@ export interface Result {
   canonical_value: number | null;
   canonical_unit: string | null;
   is_below_mdl: boolean | null;
+  qualifier?: string | null;
   is_calculated: boolean;
   status: string;
   entered_by: string | null;
@@ -188,13 +189,12 @@ export function useUpdateResultsBatch() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (updates: Array<{ id: string } & ResultUpdate>) => {
+    mutationFn: async (updates: Array<{ id: string; requireDraft?: boolean } & ResultUpdate>) => {
       const results = await Promise.all(
-        updates.map(async ({ id, ...update }) => {
-          const { data, error } = await supabase
-            .from('results')
-            .update(update)
-            .eq('id', id)
+        updates.map(async ({ id, requireDraft, ...update }) => {
+          let query = supabase.from('results').update(update).eq('id', id);
+          if (requireDraft) query = query.eq('status', 'draft');
+          const { data, error } = await query
             .select()
             .single();
 
