@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(10);
+SELECT plan(11);
 INSERT INTO public.organizations (id,name,slug) VALUES
 ('e3000000-0000-4000-8000-000000000001','Synthetic config lab A','synthetic-config-a'),
 ('e3000000-0000-4000-8000-000000000002','Synthetic config lab B','synthetic-config-b');
@@ -26,5 +26,9 @@ INSERT INTO public.samples (id,project_id,sample_id,matrix,collection_date,organ
 INSERT INTO public.results (sample_id,parameter_config_id,organization_id) VALUES ('e3200000-0000-4000-8000-000000000003','e3100000-0000-4000-8000-000000000003','e3000000-0000-4000-8000-000000000001');
 SELECT throws_ok($$ UPDATE public.parameter_configs SET mdl=0.002 WHERE id='e3100000-0000-4000-8000-000000000003' $$,'23514','Assigned parameter configuration requires a controlled revision','Assigned configuration protected');
 SELECT ok(NOT has_function_privilege('authenticated','public.guard_parameter_config_integrity()','EXECUTE'),'Trigger not callable as RPC');
+SELECT throws_ok($
+ INSERT INTO public.parameter_configs (parameter_id,method_id,matrix,canonical_unit,mdl,loq,organization_id)
+ VALUES ('e3100000-0000-4000-8000-000000000001','e3100000-0000-4000-8000-000000000002','wastewater','mV',-500,-500,'e3000000-0000-4000-8000-000000000001')
+$,'23514','Negative detection limit requires reviewed legacy remediation','Legacy redox exception cannot be used for an unrelated analyte');
 SELECT * FROM finish();
 ROLLBACK;
