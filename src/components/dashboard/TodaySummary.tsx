@@ -1,3 +1,5 @@
+import { useDashboardScope } from '@/hooks/useDashboardScope';
+import { requireExactCount } from '@/lib/dashboardCounts';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -12,9 +14,13 @@ import { cn } from '@/lib/utils';
 import { startOfDay, endOfDay } from 'date-fns';
 
 export function TodaySummary() {
-  const { data: todayStats, isLoading } = useQuery({
-    queryKey: ['today-summary'],
+  const scope = useDashboardScope();
+  const day = startOfDay(new Date()).toISOString();
+  const { data: todayStats, isPending: isLoading, isError, refetch } = useQuery({
+    queryKey: ['today-summary', ...scope.key, day],
+    enabled: scope.enabled,
     queryFn: async () => {
+      if (!scope.orgId) throw new Error('Laboratory unavailable');
       const today = new Date();
       const startOfToday = startOfDay(today).toISOString();
       const endOfToday = endOfDay(today).toISOString();
@@ -28,33 +34,37 @@ export function TodaySummary() {
       ] = await Promise.all([
         supabase
           .from('samples')
-          .select('id', { count: 'exact' })
+          .select('id', { count: 'exact', head: true })
+          .eq('organization_id', scope.orgId)
           .gte('created_at', startOfToday)
           .lte('created_at', endOfToday),
         supabase
           .from('results')
-          .select('id', { count: 'exact' })
+          .select('id', { count: 'exact', head: true })
+          .eq('organization_id', scope.orgId)
           .gte('entered_at', startOfToday)
           .lte('entered_at', endOfToday)
           .not('entered_at', 'is', null),
         supabase
           .from('results')
-          .select('id', { count: 'exact' })
+          .select('id', { count: 'exact', head: true })
+          .eq('organization_id', scope.orgId)
           .gte('approved_at', startOfToday)
           .lte('approved_at', endOfToday)
           .not('approved_at', 'is', null),
         supabase
           .from('projects')
-          .select('id', { count: 'exact' })
+          .select('id', { count: 'exact', head: true })
+          .eq('organization_id', scope.orgId)
           .gte('created_at', startOfToday)
           .lte('created_at', endOfToday),
       ]);
 
       return {
-        samplesReceived: samplesReceived.count || 0,
-        resultsEntered: resultsEntered.count || 0,
-        resultsApproved: resultsApproved.count || 0,
-        projectsCreated: projectsCreated.count || 0,
+        samplesReceived: requireExactCount(samplesReceived),
+        resultsEntered: requireExactCount(resultsEntered),
+        resultsApproved: requireExactCount(resultsApproved),
+        projectsCreated: requireExactCount(projectsCreated),
       };
     }
   });
@@ -107,12 +117,14 @@ export function TodaySummary() {
       <div className="p-4">
         {isLoading ? (
           <Skeleton className="h-16" />
+        ) : isError ? (
+          <div role="alert">Activity data unavailable. <button className="underline" onClick={() => void refetch()}>Retry</button></div>
         ) : !hasActivity ? (
           <div className="text-center py-4 text-muted-foreground">
             <p className="text-sm">No activity recorded yet today</p>
           </div>
         ) : (
-          <div className="grid grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             {summaryItems.map((item) => (
               <div key={item.label} className="text-center">
                 <div className={cn(
