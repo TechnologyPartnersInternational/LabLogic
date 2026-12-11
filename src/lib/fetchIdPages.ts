@@ -10,9 +10,9 @@ export async function fetchIdPages<T extends { id: string }>(
   let after: string | null = null;
   const rows: T[] = [];
   for (;;) {
-    signal?.throwIfAborted();
+    if (signal?.aborted) throw new DOMException('Validation read cancelled', 'AbortError');
     const page = await fetchPage(after, limit);
-    signal?.throwIfAborted();
+    if (signal?.aborted) throw new DOMException('Validation read cancelled', 'AbortError');
     if (!page.length) return rows;
     for (const row of page) {
       if (!row.id || (after !== null && row.id <= after)) throw new Error('Invalid pagination order');
