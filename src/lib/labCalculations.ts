@@ -338,8 +338,8 @@ interface SampleInput {
 }
 
 /**
- * Run all applicable calculations given a set of sample results.
- * Returns calculated values for any rule where all inputs are present.
+ * Run all applicable calculations given a set of already-normalized inputs.
+ * @deprecated Formula fixtures only. Use runContextualCalculations for sample data.
  */
 export function runCalculations(
   sampleResults: SampleInput[],
