@@ -33,6 +33,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           action: string
+          actor_source?: string
           created_at?: string
           entity_id: string
           entity_type: string
@@ -43,7 +44,7 @@ export type Database = {
           previous_value?: Json | null
           reason?: string | null
           user_agent?: string | null
-          user_id: string
+          user_id?: string | null
         }
         Update: {
           action?: string
