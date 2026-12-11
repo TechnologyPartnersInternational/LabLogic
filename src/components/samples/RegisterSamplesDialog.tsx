@@ -41,6 +41,7 @@ import { Database } from '@/integrations/supabase/types';
 import { Checkbox } from '@/components/ui/checkbox';
 import { SampleIdGenerator } from './SampleIdGenerator';
 import { ControlSampleButton } from './ControlSampleButton';
+import { isQcSampleType, registrationSampleType } from '@/lib/qcSampleTypes';
 import { matrices, matrixValues, MatrixType } from '@/constants/matrices';
 
 const preservationTypes = [
@@ -173,6 +174,10 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
   }, {} as Record<string, typeof availableConfigs>);
 
   const onSubmit = async (values: FormValues) => {
+    if (values.samples.some(sample => sample.sample_type === 'qc' && !isQcSampleType(sample.qc_type))) {
+      toast.error('Choose a valid QC sample type before registering.');
+      return;
+    }
     try {
       // Create samples - split rows with multiple depths into multiple records
       const samplesData: Parameters<typeof createSamples.mutateAsync>[0] = [];
@@ -199,7 +204,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
              depth: null,
              collection_date: sample.collection_date,
              collection_time: sample.collection_time || null,
-             sample_type: sample.sample_type === 'qc' ? (sample.qc_type || 'qc') : 'grab',
+             sample_type: registrationSampleType(sample.sample_type, sample.qc_type),
              preservation_type: sample.preservation_types?.length ? sample.preservation_types.join(',') : null,
              container_type: sample.container_types?.length ? sample.container_types : null,
               sample_condition: (sample.container_conditions || {}) as any,
@@ -217,7 +222,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                depth: d,
                collection_date: sample.collection_date,
                collection_time: sample.collection_time || null,
-               sample_type: sample.sample_type === 'qc' ? (sample.qc_type || 'qc') : 'grab',
+               sample_type: registrationSampleType(sample.sample_type, sample.qc_type),
                preservation_type: sample.preservation_types?.length ? sample.preservation_types.join(',') : null,
                container_type: sample.container_types?.length ? sample.container_types : null,
                sample_condition: (sample.container_conditions || {}) as any,
