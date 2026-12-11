@@ -15,6 +15,7 @@ describe('parameter configuration inputs', () => {
     expect(result.ok).toBe(false);
     if ('errors' in result) expect(result.errors).toHaveProperty(errorField);
   });
+  it('rejects missing required form fields without throwing', () => expect(validateParameterConfig({})).toMatchObject({ok:false,errors:{canonical_unit:expect.any(String),mdl:expect.any(String),loq:expect.any(String),decimal_places:expect.any(String)}}));
   it('rejects reversed bounds', () => expect(validateParameterConfig({...valid,min_value:'10',max_value:'2'})).toMatchObject({ok:false,errors:{max_value:expect.any(String)}}));
   it.each([{mdl:'0',loq:'0'},{mdl:'1e-6'},{min_value:'-40',max_value:'100'}])('accepts valid input %j', overrides => {
     expect(validateParameterConfig({...valid,...overrides}).ok).toBe(true);

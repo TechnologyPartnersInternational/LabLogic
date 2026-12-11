@@ -4,12 +4,12 @@ export type ConfigValues = { canonical_unit: string; mdl: number; loq: number; m
 export type ConfigValidation = { ok: true; values: ConfigValues } | { ok: false; errors: Partial<Record<ConfigField, string>> };
 
 /** Match the database numeric(12,6) range without coercing empty fields to zero. */
-export function validateParameterConfig(fields: ConfigFields): ConfigValidation {
+export function validateParameterConfig(fields: Partial<ConfigFields>): ConfigValidation {
   const errors: Partial<Record<ConfigField, string>> = {};
-  const unit = fields.canonical_unit.trim();
+  const unit = (fields.canonical_unit ?? '').trim();
   if (!unit) errors.canonical_unit = 'Enter the laboratory-approved reporting unit.';
   function number(field: Exclude<ConfigField, 'canonical_unit'>, required: boolean): number | null {
-    const raw = fields[field].trim();
+    const raw = (fields[field] ?? '').trim();
     if (!raw) {
       if (required) errors[field] = 'Enter a value explicitly.';
       return null;

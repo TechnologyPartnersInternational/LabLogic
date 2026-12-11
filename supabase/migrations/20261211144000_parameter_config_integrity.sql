@@ -64,7 +64,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$;
+$$;
 REVOKE ALL ON FUNCTION public.guard_parameter_config_integrity() FROM PUBLIC, anon, authenticated;
 CREATE TRIGGER guard_parameter_config_integrity BEFORE INSERT OR UPDATE ON public.parameter_configs
 FOR EACH ROW EXECUTE FUNCTION public.guard_parameter_config_integrity();
