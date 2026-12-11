@@ -1,3 +1,4 @@
+import { matchesDepartment } from '@/lib/accessPolicy';
 import { useState, useMemo } from 'react';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
@@ -62,7 +63,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
       const resultAnalyteGroup = result.parameter_config?.parameter?.analyte_group;
       
       const matchesSection = departmentId 
-        ? resultDepartmentId === departmentId || resultLabSection === labSection
+        ? matchesDepartment({ department_id: resultDepartmentId, lab_section: resultLabSection }, departmentId, labSection)
         : resultLabSection === labSection;
         
       return matchesSection && analyteGroups.includes(resultAnalyteGroup || '');
@@ -92,7 +93,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
       const resultAnalyteGroup = result.parameter_config?.parameter?.analyte_group;
       
       const matchesSection = departmentId 
-        ? resultDepartmentId === departmentId || resultLabSection === labSection
+        ? matchesDepartment({ department_id: resultDepartmentId, lab_section: resultLabSection }, departmentId, labSection)
         : resultLabSection === labSection;
         
       if (matchesSection && analyteGroups.includes(resultAnalyteGroup || '')) {

@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
+import { canActOnReviewStage, nextReviewStatus } from '@/lib/accessPolicy';
 import { useProjects } from '@/hooks/useProjects';
 import { useSamplesByProject } from '@/hooks/useSamples';
 
@@ -75,7 +76,8 @@ export default function ReviewQueue() {
   const { data: samples } = useSamplesByProject(selectedProjectId);
 
   // Determine which status to fetch based on role
-  const targetStatus = isQaOfficer && !isLabSupervisor ? 'reviewed' : activeTab;
+  const targetStatus = isQaOfficer && !isLabSupervisor && !isAdmin ? 'reviewed' : activeTab;
+  const canAct = canActOnReviewStage(targetStatus, { isAdmin, isLabSupervisor, isQaOfficer });
 
   // Fetch results for the selected project
   const { data: results, isLoading } = useQuery({
@@ -163,16 +165,17 @@ export default function ReviewQueue() {
 
   const approveAllMutation = useMutation({
     mutationFn: async () => {
+      if (!canAct) throw new Error('Your role cannot authorize this review stage.');
       if (!results || results.length === 0) return;
 
-      const newStatus: ResultStatus = isLabSupervisor ? 'reviewed' : 'approved';
+      const newStatus: ResultStatus = nextReviewStatus(targetStatus);
       const resultIds = results.map(r => r.id);
       
       const updateData: Record<string, unknown> = {
         status: newStatus,
       };
 
-      if (isLabSupervisor) {
+      if (targetStatus === 'pending_review') {
         updateData.reviewed_by = user?.id;
         updateData.reviewed_at = new Date().toISOString();
       } else {
@@ -180,29 +183,35 @@ export default function ReviewQueue() {
         updateData.approved_at = new Date().toISOString();
       }
 
-      const { error } = await supabase
+      const { data: updated, error } = await supabase
         .from('results')
         .update(updateData)
-        .in('id', resultIds);
+        .in('id', resultIds)
+        .eq('status', targetStatus)
+        .select('id');
 
       if (error) throw error;
-      return resultIds.length;
+      if (updated?.length !== resultIds.length) throw new Error('Some results were not updated. Refresh the queue and check permissions or concurrent changes.');
+      return updated.length;
     },
     onSuccess: (count) => {
       queryClient.invalidateQueries({ queryKey: ['review-queue'] });
       queryClient.invalidateQueries({ queryKey: ['sample-progress'] });
       queryClient.invalidateQueries({ queryKey: ['project-samples-progress'] });
       queryClient.invalidateQueries({ queryKey: ['results'] });
-      toast.success(`${count} results ${isLabSupervisor ? 'reviewed' : 'approved'}`);
+      toast.success(`${count} results ${targetStatus === 'pending_review' ? 'reviewed' : 'approved'}`);
       setComments(new Map());
     },
     onError: (error) => {
+      queryClient.invalidateQueries({ queryKey: ['review-queue'] });
+      queryClient.invalidateQueries({ queryKey: ['results'] });
       toast.error('Failed to approve results: ' + error.message);
     },
   });
 
   const rejectAllMutation = useMutation({
     mutationFn: async (reason: string) => {
+      if (!canAct) throw new Error('Your role cannot reject this review stage.');
       if (!results || results.length === 0) return;
 
       const resultIds = results.map(r => r.id);
@@ -225,7 +234,7 @@ export default function ReviewQueue() {
 
       // Update each result with its specific rejection reason
       for (const update of updates) {
-        const { error } = await supabase
+        const { data: updated, error } = await supabase
           .from('results')
           .update({
             status: update.status,
@@ -233,9 +242,12 @@ export default function ReviewQueue() {
             rejected_at: update.rejected_at,
             rejection_reason: update.rejection_reason,
           })
-          .eq('id', update.id);
+          .eq('id', update.id)
+          .eq('status', targetStatus)
+          .select('id');
 
         if (error) throw error;
+        if (updated?.length !== 1) throw new Error('A result was not updated. Earlier rejections may have saved; refresh and inspect the queue.');
       }
 
       return resultIds.length;
@@ -249,6 +261,8 @@ export default function ReviewQueue() {
       setRejectReason('');
     },
     onError: (error) => {
+      queryClient.invalidateQueries({ queryKey: ['review-queue'] });
+      queryClient.invalidateQueries({ queryKey: ['results'] });
       toast.error('Failed to reject results: ' + error.message);
     },
   });
@@ -300,7 +314,7 @@ export default function ReviewQueue() {
           </div>
 
           {/* Action Buttons */}
-          {selectedProjectId && results && results.length > 0 && (
+          {canAct && selectedProjectId && results && results.length > 0 && (
             <div className="flex items-center gap-2">
               {commentCount > 0 && (
                 <Badge variant="secondary" className="gap-1 mr-2">
@@ -325,14 +339,14 @@ export default function ReviewQueue() {
                 ) : (
                   <CheckCircle className="w-4 h-4 mr-2" />
                 )}
-                {isLabSupervisor ? 'Approve All for QA' : 'Final Approve All'}
+                {targetStatus === 'pending_review' ? 'Approve All for QA' : 'Final Approve All'}
               </Button>
             </div>
           )}
         </div>
 
         {/* Role-based tabs */}
-        {isLabSupervisor && selectedProjectId && (
+        {(isLabSupervisor || isAdmin) && selectedProjectId && (
           <Tabs value={activeTab} onValueChange={(v) => {
             setActiveTab(v as typeof activeTab);
             setComments(new Map());
@@ -348,6 +362,7 @@ export default function ReviewQueue() {
           </Tabs>
         )}
 
+        {!canAct && selectedProjectId && <p className="text-sm text-muted-foreground">Read-only review stage. An assigned supervisor or QA officer must authorize results at the appropriate stage.</p>}
         {/* Review Grid */}
         {!selectedProjectId ? (
           <div className="lab-section-card p-12 text-center text-muted-foreground">
