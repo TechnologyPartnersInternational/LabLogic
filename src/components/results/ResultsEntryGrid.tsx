@@ -42,13 +42,14 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   const updateResults = useUpdateResultsBatch();
   
   // Scientific validation on all project results
-  const { validations, warningCount: sciWarningCount } = useScientificValidation(allResults || []);
+  const { validations, warningCount: sciWarningCount } = useScientificValidation(allResults || [], undefined, samples, editedCells);
 
   // Automated calculations
-  const { calculatedValues, calculatedBySample } = useLabCalculations(
+  const { calculatedValues, calculatedBySample, skippedBySample } = useLabCalculations(
     allResults || [],
     undefined,
     editedCells,
+    samples,
   );
   // Get unique parameter_config_ids from the results for this category
   const relevantResultsMap = useMemo(() => {
@@ -510,17 +511,16 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                             c.outputParam.toLowerCase() === (config.parameter?.abbreviation || '').toLowerCase() ||
                             c.outputParam.toLowerCase() === (config.parameter?.name || '').toLowerCase()
                           );
-                          const isCalcCell = !!calcMatch && !value;
+                          const isCalcCell = !!calcMatch;
                           
                           const cellInput = (
                             <Input
-                              value={isCalcCell ? String(calcMatch!.value) : value}
+                              value={value}
                               onChange={(e) => handleCellChange(sample.id, config.id, e.target.value)}
                               disabled={!canEdit}
                               className={cn(
                                 'h-8 text-center scientific-value',
-                                isCalcCell && 'bg-primary/10 text-primary border-primary/30 italic',
-                                belowMdl && !rejected && !isCalcCell && 'bg-info/10 text-info border-info/30',
+                                belowMdl && !rejected && 'bg-info/10 text-info border-info/30',
                                 specificComment && 'bg-warning/10 border-warning/50 ring-1 ring-warning/30',
                                 rejected && !specificComment && 'border-destructive/30',
                                 isPendingOrReviewed && 'bg-muted/50 text-muted-foreground cursor-not-allowed',
@@ -593,7 +593,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                                       <TooltipContent side="top" className="max-w-xs">
                                         <p className="font-medium text-xs">{calcMatch!.ruleName}</p>
                                         <p className="text-xs text-muted-foreground font-mono">{calcMatch!.formulaDescription}</p>
-                                        <p className="text-[10px] text-muted-foreground mt-1">Type a value to override</p>
+                                        <p className="text-[10px] text-muted-foreground mt-1">{calcMatch!.source}: {calcMatch!.value} {calcMatch!.outputUnit} (not saved as measured)</p>
                                       </TooltipContent>
                                     </Tooltip>
                                   </TooltipProvider>
@@ -603,6 +603,10 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                                 <span className="text-[10px] text-center text-muted-foreground">
                                   {config.canonical_unit}
                                 </span>
+                                {value && <span className="text-[10px] text-center text-muted-foreground">{result.is_calculated ? 'Stored calculated' : 'Measured'}</span>}
+                                {calcMatch && <span className="text-[10px] text-center text-primary">
+                                  {calcMatch.source}: {calcMatch.value} {calcMatch.outputUnit}
+                                </span>}
                               </div>
                             </td>
                           );
@@ -624,15 +628,15 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
           <div>
             <p className="text-sm font-medium">Validation Summary</p>
             <p className="text-sm text-muted-foreground">
-              {belowMdlCount} results below MDL • {sciWarningCount > 0 ? `${sciWarningCount} scientific warnings` : ''} • {hasChanges ? 'Unsaved changes' : 'All changes saved'}
+              {belowMdlCount} results below MDL • {sciWarningCount > 0 ? `${sciWarningCount} scientific warnings${hasChanges ? ' (unsaved preview)' : ''}` : ''} • {hasChanges ? 'Unsaved changes' : 'All changes saved'}
             </p>
           </div>
         </div>
       )}
 
       {/* Automated Calculations Panel */}
-      {projectId && calculatedValues.length > 0 && (
-        <CalculatedResultsPanel calculatedValues={calculatedValues} />
+      {projectId && (calculatedValues.length > 0 || skippedBySample.size > 0) && (
+        <CalculatedResultsPanel calculatedValues={calculatedValues} skippedBySample={skippedBySample} samples={samples} />
       )}
 
       {/* Scientific Validation Panel */}

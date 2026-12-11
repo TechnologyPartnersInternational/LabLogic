@@ -1,6 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
-import { validateSampleResults, ValidationResult, SampleResult } from '@/lib/scientificValidation';
+import { ValidationResult } from '@/lib/scientificValidation';
+import { readAnalyticalValue } from '@/lib/calculationContext';
+import { useOrganization } from '@/hooks/useOrganization';
+import { validateContextualResults, ContextValidationRow } from '@/lib/contextualScientificValidation';
+import { useCalculationRuleConfigsMap } from '@/hooks/useCalculationRuleConfigs';
 import { useValidationRuleConfigsMap } from '@/hooks/useValidationRuleConfigs';
 
 export interface SampleValidationData {
@@ -14,10 +18,12 @@ export interface SampleValidationData {
 }
 
 export function useAllValidations() {
+  const { organization } = useOrganization();
   const configsMap = useValidationRuleConfigsMap();
+  const calculationConfigs = useCalculationRuleConfigsMap();
 
   return useQuery({
-    queryKey: ['all-validations', Object.keys(configsMap).length],
+    queryKey: ['all-validations', organization?.id, configsMap, calculationConfigs],
     queryFn: async () => {
       // Fetch all results with sample and project info
       const { data: results, error } = await supabase
@@ -26,12 +32,16 @@ export function useAllValidations() {
           id,
           sample_id,
           entered_value,
+          entered_unit,
           canonical_value,
           canonical_unit,
+          is_calculated,
+          is_below_mdl,
           parameter_config:parameter_configs(
             id,
             parameter_id,
             matrix,
+            mdl,
             canonical_unit,
             parameter:parameters(id, name, abbreviation, lab_section, analyte_group)
           )
@@ -72,19 +82,21 @@ export function useAllValidations() {
         if (!sample || !sample.project) continue;
 
         // Convert to SampleResult format for validation engine
-        const sampleResultsForValidation: SampleResult[] = sampleResults
-          .filter(r => r.parameter_config?.parameter)
+        const sampleResultsForValidation: ContextValidationRow[] = sampleResults
+          .filter(r => r.parameter_config?.parameter && r.parameter_config.matrix === sample.matrix)
           .map(r => ({
             parameterId: r.parameter_config!.parameter_id,
             parameterName: r.parameter_config!.parameter!.name,
             abbreviation: r.parameter_config!.parameter!.abbreviation,
-            value: r.canonical_value,
-            unit: r.canonical_unit || r.parameter_config!.canonical_unit,
+            ...readAnalyticalValue({entered:r.entered_value, enteredUnit:r.entered_unit, canonical:r.canonical_value,
+              canonicalUnit:r.canonical_unit, belowMdl:r.is_below_mdl, mdl:r.parameter_config?.mdl,
+              configUnit:r.parameter_config?.canonical_unit}),
+            source: r.is_calculated ? 'calculated' : 'measured',
             analyteGroup: r.parameter_config!.parameter!.analyte_group,
           }));
 
-        // Run validation engine
-        const validations = validateSampleResults(sampleResultsForValidation, configsMap);
+        // Run the same normalized water QA checks used at results entry.
+        const validations = validateContextualResults(sampleResultsForValidation, configsMap, {matrix:sample.matrix}, calculationConfigs);
 
         if (validations.length > 0) {
           allSampleValidations.push({
@@ -101,7 +113,7 @@ export function useAllValidations() {
 
       return allSampleValidations;
     },
-    enabled: Object.keys(configsMap).length > 0,
+    enabled: !!organization?.id,
   });
 }
 

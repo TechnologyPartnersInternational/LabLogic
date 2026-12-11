@@ -1,10 +1,11 @@
 import { useMemo } from 'react';
 import { 
-  validateSampleResults, 
-  SampleResult, 
   ValidationResult,
   ValidationRuleConfig
 } from '@/lib/scientificValidation';
+import { validateContextualResults, ContextValidationRow } from '@/lib/contextualScientificValidation';
+import { resultToContextRow } from '@/hooks/useLabCalculations';
+import { useCalculationRuleConfigsMap } from '@/hooks/useCalculationRuleConfigs';
 import { Result } from '@/hooks/useResults';
 import { useValidationRuleConfigs } from '@/hooks/useValidationRuleConfigs';
 
@@ -13,8 +14,10 @@ import { useValidationRuleConfigs } from '@/hooks/useValidationRuleConfigs';
  * Groups results by sample and validates each sample independently
  */
 export function useScientificValidation(
-  results: Result[], 
-  sampleId?: string
+  results: Result[],
+  sampleId?: string,
+  samples?: readonly {id:string;matrix:string}[],
+  localEdits?: Record<string, Record<string, string>>,
 ): {
   validations: ValidationResult[];
   validationsBySample: Map<string, ValidationResult[]>;
@@ -23,7 +26,8 @@ export function useScientificValidation(
   infoCount: number;
 } {
   const { data: dbConfigs } = useValidationRuleConfigs();
-  
+  const calculationConfigs = useCalculationRuleConfigsMap();
+
   // Convert DB configs to the format expected by validation engine
   const configs = useMemo(() => {
     if (!dbConfigs) return undefined;
@@ -66,18 +70,13 @@ export function useScientificValidation(
       if (sampleId && sid !== sampleId) continue;
 
       // Convert to validation format
-      const formattedResults: SampleResult[] = sampleResults
-        .filter(r => r.entered_value !== null && r.parameter_config?.parameter)
-        .map(r => ({
-          parameterId: r.parameter_config!.parameter_id,
-          parameterName: r.parameter_config!.parameter!.name,
-          abbreviation: r.parameter_config!.parameter!.abbreviation,
-          value: r.canonical_value ?? (r.entered_value ? parseFloat(r.entered_value) : null),
-          unit: r.canonical_unit ?? r.entered_unit ?? '',
-          analyteGroup: r.parameter_config!.parameter!.analyte_group,
-        }));
+      const matrix = samples?.find(s => s.id === sid)?.matrix ?? 'unknown';
+      const formattedResults: ContextValidationRow[] = sampleResults
+        .filter(r => r.parameter_config?.parameter && (matrix === 'unknown' || r.parameter_config.matrix === matrix))
+        .map(r => ({ ...resultToContextRow(r, localEdits?.[sid]?.[r.parameter_config_id]), parameterId: r.parameter_config!.parameter_id,
+          analyteGroup: r.parameter_config!.parameter!.analyte_group }));
 
-      const sampleValidations = validateSampleResults(formattedResults, configs);
+      const sampleValidations = validateContextualResults(formattedResults, configs, {matrix}, calculationConfigs);
       
       if (sampleValidations.length > 0) {
         validationsBySample.set(sid, sampleValidations);
@@ -95,7 +94,7 @@ export function useScientificValidation(
       warningCount,
       infoCount,
     };
-  }, [results, sampleId, configs]);
+  }, [results, sampleId, configs, samples, calculationConfigs, localEdits]);
 }
 
 /**

@@ -1,64 +1,41 @@
 import { useMemo } from 'react';
-import { runCalculations, CalculatedValue } from '@/lib/labCalculations';
+import { runContextualCalculations, ContextualValue } from '@/lib/contextualLabCalculations';
+import { ContextRow, readAnalyticalValue } from '@/lib/calculationContext';
 import { Result } from '@/hooks/useResults';
 import { useCalculationRuleConfigsMap } from '@/hooks/useCalculationRuleConfigs';
 
-/**
- * Hook that watches entered results for a sample and returns auto-calculated values.
- * Also accepts local edits (unsaved cell values) to recalculate in real-time.
- * Respects admin-configured enabled/disabled rules and overrides.
- */
+export function resultToContextRow(r: Result, localValue?: string): ContextRow {
+  return { abbreviation: r.parameter_config!.parameter!.abbreviation,
+    parameterName: r.parameter_config!.parameter!.name,
+    ...readAnalyticalValue({ entered:r.entered_value, enteredUnit:r.entered_unit,
+      canonical:r.canonical_value, canonicalUnit:r.canonical_unit, belowMdl:r.is_below_mdl,
+      mdl:r.parameter_config?.mdl, configUnit:r.parameter_config?.canonical_unit, local:localValue }),
+    source: r.is_calculated ? 'calculated' : 'measured' };
+}
 export function useLabCalculations(
-  results: Result[],
-  sampleId?: string,
-  localEdits?: Record<string, Record<string, string>>,
-): {
-  calculatedValues: CalculatedValue[];
-  calculatedBySample: Map<string, CalculatedValue[]>;
-} {
+  results: Result[], sampleId?: string, localEdits?: Record<string, Record<string, string>>,
+  samples?: readonly {id:string; matrix:string; sample_id?:string}[],
+) {
   const ruleConfigs = useCalculationRuleConfigsMap();
-
   return useMemo(() => {
-    if (!results || results.length === 0) {
-      return { calculatedValues: [], calculatedBySample: new Map() };
-    }
-
-    // Group results by sample
+    const calculatedBySample = new Map<string, ContextualValue[]>();
+    const skippedBySample = new Map<string, {ruleId:string;reason:string}[]>();
+    const calculatedValues: ContextualValue[] = [];
     const resultsBySample = new Map<string, Result[]>();
-    results.forEach((r) => {
-      if (sampleId && r.sample_id !== sampleId) return;
-      if (!resultsBySample.has(r.sample_id)) {
-        resultsBySample.set(r.sample_id, []);
-      }
-      resultsBySample.get(r.sample_id)!.push(r);
-    });
-
-    const calculatedBySample = new Map<string, CalculatedValue[]>();
-    let allCalculated: CalculatedValue[] = [];
-
-    for (const [sid, sampleResults] of resultsBySample) {
-      const inputs = sampleResults
-        .filter((r) => r.parameter_config?.parameter)
-        .map((r) => {
-          const localValue = localEdits?.[sid]?.[r.parameter_config_id];
-          const numericValue = localValue !== undefined
-            ? parseFloat(localValue)
-            : r.canonical_value ?? (r.entered_value ? parseFloat(r.entered_value) : null);
-
-          return {
-            abbreviation: r.parameter_config!.parameter!.abbreviation,
-            parameterName: r.parameter_config!.parameter!.name,
-            value: numericValue !== null && !isNaN(numericValue) ? numericValue : null,
-          };
-        });
-
-      const calcs = runCalculations(inputs, ruleConfigs);
-      if (calcs.length > 0) {
-        calculatedBySample.set(sid, calcs);
-        allCalculated = [...allCalculated, ...calcs];
-      }
+    for (const r of results) {
+      if (sampleId && r.sample_id !== sampleId) continue;
+      resultsBySample.set(r.sample_id, [...(resultsBySample.get(r.sample_id) ?? []), r]);
     }
-
-    return { calculatedValues: allCalculated, calculatedBySample };
-  }, [results, sampleId, localEdits, ruleConfigs]);
+    for (const [sid, sampleResults] of resultsBySample) {
+      const sample = samples?.find(s => s.id === sid);
+      const matrix = sample?.matrix ?? 'unknown';
+      const inputs = sampleResults.filter(r => r.parameter_config?.parameter && r.parameter_config.matrix === matrix)
+        .map(r => resultToContextRow(r, localEdits?.[sid]?.[r.parameter_config_id]));
+      const {calculated, skipped} = runContextualCalculations(inputs, ruleConfigs, {matrix, sampleId: sample?.sample_id ?? sid});
+      calculatedBySample.set(sid, calculated);
+      skippedBySample.set(sid, skipped);
+      calculatedValues.push(...calculated);
+    }
+    return {calculatedValues, calculatedBySample, skippedBySample};
+  }, [results, sampleId, localEdits, ruleConfigs, samples]);
 }

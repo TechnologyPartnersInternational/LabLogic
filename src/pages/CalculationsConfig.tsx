@@ -29,9 +29,13 @@ const categoryIcons: Record<string, React.ElementType> = {
 
 /** Editable parameters per rule — defines which overrides are exposed in the UI */
 const RULE_OVERRIDES: Record<string, { key: string; label: string; defaultValue: number; step: string; description: string }[]> = {
-  CALC_TDS_EC: [
-    { key: 'ec_factor', label: 'EC → TDS Factor', defaultValue: 0.65, step: '0.01', description: 'Multiplier to convert EC (µS/cm) to TDS (mg/L). Typical range: 0.55–0.70.' },
-  ],
+  CALC_TDS_EC: ['freshwater', 'brackish', 'seawater'].flatMap(kind => [
+    { key: `ec_factor_${kind}`, label: `${kind}: approved EC25 factor`, defaultValue: 0, step: '0.001', description: 'mg/L per µS/cm; 0 disables estimate. Establish from paired laboratory data.' },
+    { key: `ec_min_${kind}`, label: `${kind}: minimum EC25`, defaultValue: 0, step: '1', description: 'Lower validated limit in µS/cm.' },
+    { key: `ec_max_${kind}`, label: `${kind}: maximum EC25`, defaultValue: 0, step: '1', description: 'Upper validated limit in µS/cm; 0 disables estimate.' },
+    { key: `ec_tolerance_${kind}`, label: `${kind}: relative QA tolerance`, defaultValue: 0, step: '0.01', description: 'Set a validated fractional tolerance, e.g. 0.10 for ±10%; 0 disables the ratio warning.' },
+    { key: `ec25_confirmed_${kind}`, label: `${kind}: EC25 SOP confirmed (1/0)`, defaultValue: 0, step: '1', description: 'Set 1 only if all conductivity readings for this class are referenced to 25°C.' },
+  ]),
   CALC_TH: [
     { key: 'ca_factor', label: 'Ca Factor', defaultValue: 2.497, step: '0.001', description: 'Calcium to CaCO₃ conversion factor.' },
     { key: 'mg_factor', label: 'Mg Factor', defaultValue: 4.118, step: '0.001', description: 'Magnesium to CaCO₃ conversion factor.' },
@@ -57,9 +61,14 @@ interface RuleCardProps {
 function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
   const [localOverrides, setLocalOverrides] = useState<Record<string, number>>(config.overrides || {});
   const [hasChanges, setHasChanges] = useState(false);
+  const [waterClass, setWaterClass] = useState('freshwater');
+  const [configurationError, setConfigurationError] = useState('');
 
   const ruleDefinition = CALCULATION_RULES.find(r => r.id === config.rule_id);
-  const overrideFields = RULE_OVERRIDES[config.rule_id] || [];
+  const overrideFields = [
+    ...(['CALC_TH','CALC_CA_H','CALC_MG_H','CALC_FREE_CO2'].includes(config.rule_id) ? [] : RULE_OVERRIDES[config.rule_id] || []),
+    ...(['CALC_LSI','CALC_BICARB','CALC_CARB','CALC_FREE_CO2'].includes(config.rule_id) ? [{key:'freshwater_method_approved',label:'Freshwater SOP approved (1/0)',defaultValue:0,step:'1',description:'Set 1 only after method scope and limitations are verified.'}] : []),
+  ];
   const Icon = categoryIcons[config.category] || Calculator;
 
   const handleOverrideChange = (key: string, value: string) => {
@@ -71,6 +80,21 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
   };
 
   const handleSave = () => {
+    if (config.rule_id === 'CALC_TDS_EC') {
+      for (const kind of ['freshwater','brackish','seawater']) {
+        const factor = localOverrides[`ec_factor_${kind}`] ?? 0;
+        const min = localOverrides[`ec_min_${kind}`] ?? 0;
+        const max = localOverrides[`ec_max_${kind}`] ?? 0;
+        const tolerance = localOverrides[`ec_tolerance_${kind}`] ?? 0;
+        const confirmed = localOverrides[`ec25_confirmed_${kind}`] ?? 0;
+        if (![factor,min,max,tolerance,confirmed].every(Number.isFinite) || factor < 0 || min < 0 || max < 0 || (factor > 0 && max <= min) || tolerance < 0 || tolerance >= 1 || ![0,1].includes(confirmed)) {
+          setConfigurationError(`${kind}: enter a valid positive factor and increasing EC range, a tolerance below 1, and 0 or 1 for SOP confirmation. Use factor 0 to disable.`);
+          return;
+        }
+      }
+    }
+    if (localOverrides.freshwater_method_approved !== undefined && ![0,1].includes(localOverrides.freshwater_method_approved)) { setConfigurationError('SOP approval must be 0 or 1.'); return; }
+    setConfigurationError('');
     onUpdate(config.id, undefined, localOverrides);
     setHasChanges(false);
   };
@@ -87,7 +111,7 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
               <CardTitle className="text-base">{config.rule_name}</CardTitle>
               {ruleDefinition && (
                 <CardDescription className="text-sm mt-1 font-mono">
-                  {ruleDefinition.formulaDescription}
+                  {config.rule_id === 'CALC_TDS_EC' ? 'EC25 × laboratory-calibrated factor (by water class)' : ruleDefinition.formulaDescription}
                 </CardDescription>
               )}
             </div>
@@ -107,7 +131,8 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
           <div className="flex items-center gap-4 mt-2 text-xs text-muted-foreground">
             <span>Output: <strong>{ruleDefinition.outputParam}</strong></span>
             <span>Unit: {ruleDefinition.outputUnit}</span>
-            <span>Inputs: {ruleDefinition.inputParams.join(', ')}</span>
+            <span>Required: {ruleDefinition.inputParams.join(', ')}</span>
+            {!!ruleDefinition.optionalParams?.length && <span>Optional: {ruleDefinition.optionalParams.join(', ')}</span>}
           </div>
         )}
       </CardHeader>
@@ -117,8 +142,15 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
           <Separator className="mb-4" />
           <div className="space-y-4">
             <p className="text-sm font-medium text-muted-foreground">Adjustable Parameters</p>
+            {config.rule_id === 'CALC_TDS_EC' && <div className="space-y-2">
+              <div role="group" aria-label="Water classification" className="flex flex-wrap gap-2">
+                {['freshwater','brackish','seawater'].map(kind => <Button key={kind} type="button" size="sm" variant={waterClass === kind ? 'default' : 'outline'} onClick={() => setWaterClass(kind)} className="capitalize" aria-pressed={waterClass === kind}>{kind}</Button>)}
+              </div>
+              <p className="text-xs text-muted-foreground">No universal factor. Zero disables estimation; only use laboratory-validated EC at 25°C ranges. Record supporting SOP and approval evidence separately.</p>
+            </div>}
+            {configurationError && <p role="alert" className="text-sm text-destructive">{configurationError}</p>}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {overrideFields.map((field) => (
+              {overrideFields.filter(field => config.rule_id !== 'CALC_TDS_EC' || field.key.endsWith(`_${waterClass}`)).map((field) => (
                 <div key={field.key} className="space-y-2">
                   <div className="flex items-center gap-1">
                     <Label htmlFor={`${config.id}-${field.key}`} className="text-sm">
