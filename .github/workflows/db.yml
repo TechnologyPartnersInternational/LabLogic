@@ -11,22 +11,50 @@ jobs:
   migrations:
     name: Replay migrations on a clean local Supabase
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       TEST_EMAIL: ci-admin@lablogic.test
       TEST_PASSWORD: ci-local-only-Passw0rd
     steps:
       - uses: actions/checkout@v4
 
-      - uses: supabase/setup-cli@v1
+      - name: Cache pinned Supabase CLI archive
+        uses: actions/cache@v4
         with:
-          version: latest
+          path: ${{ runner.temp }}/lablogic-supabase/supabase_linux_amd64.tar.gz
+          key: supabase-cli-linux-x64-v2.84.2-620a5f6e
+
+      - name: Install and verify pinned Supabase CLI
+        shell: bash
+        env:
+          CLI_VERSION: '2.84.2'
+          CLI_SHA256: '620a5f6ea7b60f9b4fe112a5d72464ea0e53d04022035641674a2e6d121e0eb5'
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          dir="$RUNNER_TEMP/lablogic-supabase"
+          archive="$dir/supabase_linux_amd64.tar.gz"
+          mkdir -p "$dir/bin"
+          verify() { printf '%s  %s\n' "$CLI_SHA256" "$archive" | sha256sum --check --status; }
+          if ! verify; then
+            rm -f "$archive"
+            curl --fail --show-error --silent --location \
+              --retry 5 --retry-all-errors --retry-max-time 180 \
+              --connect-timeout 15 --max-time 120 \
+              --output "$archive.part" \
+              "https://github.com/supabase/cli/releases/download/v$CLI_VERSION/supabase_linux_amd64.tar.gz"
+            mv "$archive.part" "$archive"
+          fi
+          verify || { echo "::error::Supabase CLI checksum mismatch"; exit 1; }
+          tar -xzf "$archive" -C "$dir/bin" supabase
+          test "$("$dir/bin/supabase" --version)" = "$CLI_VERSION"
+          echo "$dir/bin" >> "$GITHUB_PATH"
 
       - name: Start local Supabase
         run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
 
       - name: Reset database from migrations
-        run: supabase db reset
+        run: supabase db reset --local
 
       - name: Run database tests
         run: supabase test db
@@ -35,6 +63,10 @@ jobs:
         run: |
           set -euo pipefail
           eval "$(supabase status -o env)"
+          case "$API_URL" in
+            http://127.0.0.1:*|http://localhost:*) ;;
+            *) echo 'Refusing non-local database endpoint'; exit 1 ;;
+          esac
           KEY="${ANON_KEY:-${PUBLISHABLE_KEY:-}}"
           test -n "$KEY"
           H=(-sS --fail-with-body -H "apikey: $KEY" -H "Content-Type: application/json")
@@ -71,4 +103,9 @@ jobs:
 
       - name: Stop local Supabase
         if: always()
-        run: supabase stop --no-backup
+        run: |
+          if command -v supabase >/dev/null 2>&1; then
+            supabase stop --no-backup
+          else
+            echo 'Supabase CLI unavailable; nothing to stop.'
+          fi
