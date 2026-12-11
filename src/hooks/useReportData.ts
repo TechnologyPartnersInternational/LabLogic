@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/hooks/useAuth';
+import { readReportPages, summarizeReport } from '@/lib/reportIntegrity';
 
 export interface ApprovedResultData {
   id: string;
@@ -65,10 +67,13 @@ export interface ProjectReportData {
 }
 
 export function useProjectReportData(projectId: string) {
+  const { user, profile, roles } = useAuth();
+  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
+  const roleKey = roles.map(r => `${r.role}:${r.department_id ?? ''}`).sort().join('|');
   return useQuery({
-    queryKey: ['project-report', projectId],
+    queryKey: ['project-report', projectId, orgId, user?.id, roleKey],
     queryFn: async (): Promise<ProjectReportData | null> => {
-      if (!projectId) return null;
+      if (!projectId || !orgId || !user?.id) return null;
 
       // Fetch project with client info
       const { data: project, error: projectError } = await supabase
@@ -81,18 +86,19 @@ export function useProjectReportData(projectId: string) {
           client:clients(name, address, contact_name, email)
         `)
         .eq('id', projectId)
+        .eq('organization_id', orgId)
         .single();
 
       if (projectError) throw projectError;
 
       // Fetch samples
-      const { data: samples, error: samplesError } = await supabase
+      const samples = await readReportPages((from, to) => supabase
         .from('samples')
-        .select('id, sample_id, field_id, matrix, depth, location, collection_date, status')
+        .select('id, sample_id, field_id, matrix, depth, location, collection_date, status', { count: 'exact' })
         .eq('project_id', projectId)
-        .order('sample_id');
-
-      if (samplesError) throw samplesError;
+        .eq('organization_id', orgId)
+        .order('sample_id').order('id')
+        .range(from, to));
 
       const sampleIds = samples?.map(s => s.id) || [];
       if (sampleIds.length === 0) {
@@ -123,7 +129,7 @@ export function useProjectReportData(projectId: string) {
       }
 
       // Fetch all results with parameter config and method info
-      const { data: results, error: resultsError } = await supabase
+      const loadResultChunk = (ids: string[]) => readReportPages((from, to) => supabase
         .from('results')
         .select(`
           id,
@@ -142,10 +148,14 @@ export function useProjectReportData(projectId: string) {
             method:methods(code),
             parameter:parameters(name, abbreviation, lab_section, analyte_group)
           )
-        `)
-        .in('sample_id', sampleIds);
-
-      if (resultsError) throw resultsError;
+        `, { count: 'exact' })
+        .eq('organization_id', orgId)
+        .in('sample_id', ids)
+        .order('id').range(from, to));
+      const results: Awaited<ReturnType<typeof loadResultChunk>> = [];
+      for (let i = 0; i < sampleIds.length; i += 50) {
+        results.push(...await loadResultChunk(sampleIds.slice(i, i + 50)));
+      }
 
       // Create sample lookup
       const sampleMap = new Map(samples?.map(s => [s.id, s]) || []);
@@ -181,9 +191,7 @@ export function useProjectReportData(projectId: string) {
           };
         });
 
-      const approvedCount = transformedResults.length;
-      const totalResults = results?.length || 0;
-      const pendingCount = totalResults - approvedCount;
+      const summary = summarizeReport(samples, results);
 
       return {
         project: {
@@ -202,15 +210,10 @@ export function useProjectReportData(projectId: string) {
         client: project.client as ProjectReportData['client'],
         samples: samples || [],
         results: transformedResults,
-        summary: {
-          totalSamples: samples?.length || 0,
-          approvedResults: approvedCount,
-          pendingResults: pendingCount,
-          allApproved: pendingCount === 0 && approvedCount > 0,
-        },
+        summary,
       };
     },
-    enabled: !!projectId,
+    enabled: !!projectId && !!orgId && !!user?.id,
   });
 }
 

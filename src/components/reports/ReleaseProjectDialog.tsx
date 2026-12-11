@@ -40,10 +40,15 @@ export function ReleaseProjectDialog({
   const { user } = useAuth();
   const queryClient = useQueryClient();
 
-  const { data: reportData, isLoading } = useProjectReportData(projectId);
+  const { data: reportData, isLoading, isFetching, error, refetch } = useProjectReportData(projectId);
 
   const releaseMutation = useMutation({
     mutationFn: async () => {
+      // Refresh instead of trusting a stale dialog snapshot. Database enforcement remains required.
+      const refreshed = await refetch();
+      if (refreshed.isError || !refreshed.data?.summary.allApproved) {
+        throw new Error('Complete, approved results are required for every sample.');
+      }
       // 1. Update all samples to 'released' status
       const { error: samplesError } = await supabase
         .from('samples')
@@ -83,6 +88,7 @@ export function ReleaseProjectDialog({
   });
 
   const handleRelease = () => {
+    if (!isReadyForRelease || !reportData?.summary.allApproved || isFetching || error || !user) return;
     releaseMutation.mutate();
   };
 
@@ -113,6 +119,8 @@ export function ReleaseProjectDialog({
           <div className="flex items-center justify-center py-8">
             <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
           </div>
+        ) : error ? (
+          <p role="alert" className="text-sm text-destructive">Report data could not be loaded. Reopen the dialog to retry.</p>
         ) : reportData ? (
           <div className="space-y-6">
             {/* Status Check */}
@@ -148,7 +156,7 @@ export function ReleaseProjectDialog({
             {!reportData.summary.allApproved && (
               <div className="p-3 rounded-md bg-amber-500/10 border border-amber-500/30 text-sm text-amber-700 dark:text-amber-400">
                 <AlertTriangle className="w-4 h-4 inline mr-2" />
-                Not all results are approved. Please complete the approval process before releasing.
+                Every sample must have nonblank approved results before release.
               </div>
             )}
 
@@ -183,7 +191,7 @@ export function ReleaseProjectDialog({
               </Button>
               <Button
                 onClick={handleRelease}
-                disabled={!reportData.summary.allApproved || releaseMutation.isPending}
+                disabled={!isReadyForRelease || !reportData.summary.allApproved || isFetching || !!error || !user || releaseMutation.isPending}
                 className="gap-2"
               >
                 {releaseMutation.isPending ? (

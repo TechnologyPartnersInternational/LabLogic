@@ -32,6 +32,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { escapeReportCSVCell } from '@/lib/reportIntegrity';
 
 interface COAExportDialogProps {
   projectId: string;
@@ -48,13 +49,13 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
   const [groupByLabSection, setGroupByLabSection] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
 
-  const { data: reportData, isLoading, error } = useProjectReportData(projectId);
+  const { data: reportData, isLoading, isFetching, error } = useProjectReportData(projectId);
   const { data: labSettings } = useLabSettings();
   const { organization } = useOrganization();
 
   const handleExport = async () => {
-    if (!reportData || reportData.results.length === 0) {
-      toast.error('No approved results to export');
+    if (!reportData || !reportData.summary.allApproved || error || isFetching) {
+      toast.error('Export requires complete, approved results for every sample.');
       return;
     }
 
@@ -152,7 +153,7 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
                 ) : (
                   <Badge variant="secondary" className="gap-1">
                     <AlertTriangle className="w-3 h-3" />
-                    {reportData.summary.pendingResults} Pending
+                    Incomplete ({reportData.summary.pendingResults} pending)
                   </Badge>
                 )}
               </div>
@@ -165,6 +166,10 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
                 <span className="font-medium">{reportData.summary.approvedResults}</span>
               </div>
             </div>
+
+            {!reportData.summary.allApproved && (
+              <p role="alert" className="text-sm text-destructive">Every sample must have nonblank approved results before a certificate can be exported.</p>
+            )}
 
             {/* Export Options */}
             <div className="space-y-4">
@@ -225,7 +230,7 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
               </Button>
               <Button
                 onClick={handleExport}
-                disabled={reportData.summary.approvedResults === 0 || isExporting}
+                disabled={!reportData.summary.allApproved || isFetching || !!error || isExporting}
                 className="gap-2"
               >
                 {isExporting ? (
@@ -261,14 +266,6 @@ interface ResultInfo {
   mdl: number;
   loq: number;
   method_code: string;
-}
-
-// Escape CSV cell value
-function escapeCSVCell(value: string): string {
-  if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-    return `"${value.replace(/"/g, '""')}"`;
-  }
-  return value;
 }
 
 function createCSVContent(
@@ -353,5 +350,5 @@ function createCSVContent(
   }
 
   // Convert to CSV string
-  return rows.map(row => row.map(cell => escapeCSVCell(cell)).join(',')).join('\n');
+  return rows.map(row => row.map(cell => escapeReportCSVCell(cell)).join(',')).join('\n');
 }
