@@ -1,5 +1,6 @@
 import { matchesDepartment } from '@/lib/accessPolicy';
 import { useState, useMemo } from 'react';
+import { parseResultEntry } from '@/lib/resultEntryParser';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -33,6 +34,7 @@ interface ResultsEntryGridProps {
 }
 
 export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, projectId }: ResultsEntryGridProps) {
+  const [entryErrors, setEntryErrors] = useState<string[]>([]);
   const [editedCells, setEditedCells] = useState<Record<string, Record<string, string>>>({});
   const [analystResponses, setAnalystResponses] = useState<Record<string, string>>({});
   
@@ -180,62 +182,38 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   };
 
   const handleSaveAll = async () => {
-    const updates: Array<{ id: string; entered_value: string; entered_by: string; entered_at: string; canonical_value: number | null; is_below_mdl: boolean; analyst_notes?: string }> = [];
-
-    // Track which result IDs have been added to updates
+    if (!user) return;
+    const updates: Parameters<typeof updateResults.mutateAsync>[0] = [];
+    const errors: string[] = [];
     const addedResultIds = new Set<string>();
-
-    // Add edited cell values
-    Object.entries(editedCells).forEach(([sampleId, paramEdits]) => {
-      Object.entries(paramEdits).forEach(([configId, value]) => {
-        const resultId = getResultId(sampleId, configId);
-        const config = getResultConfig(sampleId, configId);
-        
-        if (resultId && value !== '') {
-          const numValue = parseFloat(value);
-          const isBelowMdlFlag = !isNaN(numValue) && config && numValue < config.mdl;
-          
-          updates.push({
-            id: resultId,
-            entered_value: value,
-            entered_by: user?.id || '',
-            entered_at: new Date().toISOString(),
-            canonical_value: isNaN(numValue) ? null : numValue,
-            is_below_mdl: isBelowMdlFlag,
-            analyst_notes: analystResponses[resultId] || undefined,
-          });
-          addedResultIds.add(resultId);
-        }
-      });
-    });
-
-    // Add analyst responses for results that weren't already updated via cell edits
-    Object.entries(analystResponses).forEach(([resultId, response]) => {
-      if (!addedResultIds.has(resultId) && response.trim()) {
-        // Find the result to get current values
-        let foundResult: ReturnType<typeof getResult> | undefined;
-        samplesWithResults.forEach(sample => {
-          relevantResultsMap.get(sample.id)?.forEach((result) => {
-            if (result.id === resultId) {
-              foundResult = result;
-            }
-          });
+    const configs = new Map((parameterConfigs || []).map(c => [c.id,c]));
+    for (const [sampleId, edits] of Object.entries(editedCells)) {
+      for (const [configId, raw] of Object.entries(edits)) {
+        const result = getResult(sampleId, configId);
+        const config = configs.get(configId);
+        const label = (samples?.find(s => s.id === sampleId)?.sample_id || sampleId) + ' / ' + (config?.parameter?.abbreviation || configId);
+        if (!result || result.status !== 'draft' || !config?.parameter) { errors.push(label + ': result is no longer editable or configuration is missing'); continue; }
+        const parsed = parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
+        if (!parsed.ok) { errors.push(label + ': ' + ('error' in parsed ? parsed.error : 'Invalid value')); continue; }
+        updates.push({
+          id:result.id, requireDraft:true, entered_value:parsed.text,
+          entered_unit:parsed.text === null ? null : config.canonical_unit,
+          canonical_unit:parsed.text === null ? null : config.canonical_unit,
+          canonical_value:parsed.value, qualifier:parsed.qualifier, is_below_mdl:parsed.belowMdl,
+          entered_by:user.id, entered_at:new Date().toISOString(),
+          analyst_notes:analystResponses[result.id] || undefined
         });
-        
-        if (foundResult) {
-          updates.push({
-            id: resultId,
-            entered_value: foundResult.entered_value || '',
-            entered_by: user?.id || '',
-            entered_at: new Date().toISOString(),
-            canonical_value: foundResult.canonical_value,
-            is_below_mdl: foundResult.is_below_mdl || false,
-            analyst_notes: response,
-          });
-        }
+        addedResultIds.add(result.id);
       }
-    });
-
+    }
+    for (const [id,response] of Object.entries(analystResponses)) {
+      if (addedResultIds.has(id) || !response.trim()) continue;
+      const result = [...relevantResultsMap.values()].flatMap(m => [...m.values()]).find(r => r.id === id);
+      if (!result || result.status !== 'draft') { errors.push('A response refers to a result that is no longer editable.'); continue; }
+      updates.push({id,requireDraft:true,analyst_notes:response});
+    }
+    if (errors.length) { setEntryErrors(errors); toast.error('Correct the listed results before saving. Nothing was submitted.'); return; }
+    setEntryErrors([]);
     if (updates.length === 0) {
       toast.info('No changes to save');
       return;
@@ -357,6 +335,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
           Save All
         </Button>
       </div>
+      {entryErrors.length > 0 && <div role="alert" className="rounded-md border border-destructive p-3 text-sm text-destructive"><p className="font-medium">Correct these entries before saving:</p><ul className="list-disc pl-5">{entryErrors.map((error,i)=><li key={i}>{error}</li>)}</ul></div>
 
       {/* Rejected Results Alert */}
       {projectId && allResults && samples && rejectedCount > 0 && (
@@ -518,7 +497,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                             <Input
                               value={value}
                               onChange={(e) => handleCellChange(sample.id, config.id, e.target.value)}
-                              disabled={!canEdit}
+                              disabled={!canEdit || updateResults.isPending}
                               className={cn(
                                 'h-8 text-center scientific-value',
                                 belowMdl && !rejected && 'bg-info/10 text-info border-info/30',
@@ -571,6 +550,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                                             placeholder="Explain the correction or provide clarification..."
                                             rows={2}
                                             className="text-sm"
+                                            disabled={!canEdit || updateResults.isPending}
                                             value={getAnalystResponse(result.id)}
                                             onChange={(e) => handleAnalystResponseChange(result.id, e.target.value)}
                                           />
@@ -604,6 +584,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                                 <span className="text-[10px] text-center text-muted-foreground">
                                   {config.canonical_unit}
                                 </span>
+                                {result.qualifier === 'below_loq' && <span className="text-[10px] text-center text-warning">Below LOQ</span>}
                                 {value && <span className="text-[10px] text-center text-muted-foreground">{result.is_calculated ? 'Stored calculated' : 'Measured'}</span>}
                                 {calcMatch && <span className="text-[10px] text-center text-primary">
                                   {calcMatch.source}: {calcMatch.value} {calcMatch.outputUnit}
