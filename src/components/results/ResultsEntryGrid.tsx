@@ -335,7 +335,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
           Save All
         </Button>
       </div>
-      {entryErrors.length > 0 && <div role="alert" className="rounded-md border border-destructive p-3 text-sm text-destructive"><p className="font-medium">Correct these entries before saving:</p><ul className="list-disc pl-5">{entryErrors.map((error,i)=><li key={i}>{error}</li>)}</ul></div>
+      {entryErrors.length > 0 && <div role="alert" className="rounded-md border border-destructive p-3 text-sm text-destructive"><p className="font-medium">Correct these entries before saving:</p><ul className="list-disc pl-5">{entryErrors.map((error,i)=><li key={i}>{error}</li>)}</ul></div>}
 
       {/* Rejected Results Alert */}
       {projectId && allResults && samples && rejectedCount > 0 && (
