@@ -75,7 +75,7 @@ export function useNotifications() {
       const { error } = await supabase
         .from('notifications')
         .update({ read: true })
-        .eq('user_id', user.id)
+        .eq('organization_id', scope.orgId).eq('user_id', scope.userId)
         .eq('read', false);
       
       if (error) throw error;
@@ -87,6 +87,7 @@ export function useNotifications() {
 
   const dismissNotification = useMutation({
     mutationFn: async (notificationId: string) => {
+      const scope = requireScope();
       const { error } = await supabase
         .from('notifications')
         .update({ dismissed: true })
@@ -106,7 +107,7 @@ export function useNotifications() {
       const { error } = await supabase
         .from('notifications')
         .update({ dismissed: true })
-        .eq('user_id', user.id)
+        .eq('organization_id', scope.orgId).eq('user_id', scope.userId)
         .eq('dismissed', false);
       
       if (error) throw error;
