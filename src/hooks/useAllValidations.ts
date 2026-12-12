@@ -3,7 +3,8 @@ import { supabase } from '@/integrations/supabase/client';
 import { fetchIdPages } from '@/lib/fetchIdPages';
 import { ValidationResult } from '@/lib/scientificValidation';
 import { readAnalyticalValue } from '@/lib/calculationContext';
-import { useOrganization } from '@/hooks/useOrganization';
+import { useAuth } from '@/hooks/useAuth';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
 import { validateContextualResults, ContextValidationRow } from '@/lib/contextualScientificValidation';
 import { useCalculationRuleConfigs } from '@/hooks/useCalculationRuleConfigs';
 import { useValidationRuleConfigs } from '@/hooks/useValidationRuleConfigs';
@@ -19,8 +20,9 @@ export interface SampleValidationData {
 }
 
 export function useAllValidations() {
-  const { organization } = useOrganization();
-  const orgId = organization?.id;
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
+  const orgId = scope.orgId;
   const rules = useValidationRuleConfigs();
   const calculations = useCalculationRuleConfigs(false);
   const configsMap = Object.fromEntries((rules.data ?? []).map(rule => [rule.rule_id, rule]));
@@ -29,7 +31,7 @@ export function useAllValidations() {
   const configLoading = rules.isPending || calculations.isPending;
 
   const query = useQuery({
-    queryKey: ['all-validations', orgId, configsMap, calculationConfigs],
+    queryKey: ['all-validations', ...scope.key, configsMap, calculationConfigs],
     queryFn: async ({ signal }) => {
       if (!orgId) throw new Error('Select a laboratory first.');
       // Fetch all results with sample and project info
@@ -128,7 +130,7 @@ export function useAllValidations() {
 
       return allSampleValidations;
     },
-    enabled: !!orgId && rules.isSuccess && calculations.isSuccess,
+    enabled: scope.enabled && rules.isSuccess && calculations.isSuccess,
     refetchOnMount: 'always',
   });
   return { ...query, isLoading: !!orgId && !configError && (configLoading || query.isPending),

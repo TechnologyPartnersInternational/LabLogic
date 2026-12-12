@@ -55,10 +55,10 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   const editVersions = useRef(new Map<string, string>());
   
   // Scientific validation on all project results
-  const { validations, warningCount: sciWarningCount } = useScientificValidation(allResults || [], undefined, samples, editedCells);
+  const { validations, warningCount: sciWarningCount, readiness: validationReadiness } = useScientificValidation(allResults || [], undefined, samples, editedCells);
 
   // Automated calculations
-  const { calculatedValues, calculatedBySample, skippedBySample } = useLabCalculations(
+  const { calculatedValues, calculatedBySample, skippedBySample, readiness: calculationReadiness } = useLabCalculations(
     allResults || [],
     undefined,
     editedCells,
@@ -624,19 +624,26 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
           <div>
             <p className="text-sm font-medium">Validation Summary</p>
             <p className="text-sm text-muted-foreground">
-              {belowMdlCount} results below MDL • {sciWarningCount > 0 ? `${sciWarningCount} scientific warnings${hasChanges ? ' (unsaved preview)' : ''}` : ''} • {hasChanges ? 'Unsaved changes' : 'All changes saved'}
+              {belowMdlCount} results below MDL • {validationReadiness !== 'ready' ? 'Scientific checks not verified' : ''} {sciWarningCount > 0 ? `${sciWarningCount} scientific warnings${hasChanges ? ' (unsaved preview)' : ''}` : ''} • {hasChanges ? 'Unsaved changes' : 'All changes saved'}
             </p>
           </div>
         </div>
       )}
 
+      {projectId && (calculationReadiness !== 'ready' || validationReadiness !== 'ready') && (
+        <p role="status" className="rounded-md border p-3 text-sm text-muted-foreground">
+          {calculationReadiness === 'loading' || validationReadiness === 'loading'
+            ? 'Loading laboratory scientific rules. Unavailable checks are not verified passes.'
+            : 'Scientific rule configuration could not be verified. Affected calculations and checks are withheld; reload before relying on them.'}
+        </p>
+      )}
       {/* Automated Calculations Panel */}
       {projectId && (calculatedValues.length > 0 || skippedBySample.size > 0) && (
         <CalculatedResultsPanel calculatedValues={calculatedValues} skippedBySample={skippedBySample} samples={samples} />
       )}
 
       {/* Scientific Validation Panel */}
-      {projectId && allResults && allResults.length > 0 && (
+      {projectId && validationReadiness === 'ready' && allResults && allResults.length > 0 && (
         <ScientificValidationPanel validations={validations} />
       )}
     </div>
