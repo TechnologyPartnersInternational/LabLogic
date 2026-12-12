@@ -2,6 +2,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { Database } from '@/integrations/supabase/types';
 import { useAuth } from '@/hooks/useAuth';
+import { readReportPages } from '@/lib/reportIntegrity';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
 
 type SampleInsert = Database['public']['Tables']['samples']['Insert'];
 type SampleUpdate = Database['public']['Tables']['samples']['Update'];
@@ -69,19 +71,18 @@ export function useSample(id: string) {
 }
 
 export function useSamplesByProject(projectId: string) {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
-    queryKey: ['samples', 'project', projectId],
+    queryKey: ['samples', 'project', projectId, ...scope.key],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('samples')
-        .select('*')
-        .eq('project_id', projectId)
-        .order('sample_id', { ascending: true });
-
-      if (error) throw error;
-      return data;
+      if (!scope.orgId || !projectId) throw new Error('Laboratory and project are required.');
+      return readReportPages((from, to) => supabase
+        .from('samples').select('*', { count: 'exact' })
+        .eq('organization_id', scope.orgId!).eq('project_id', projectId)
+        .order('sample_id').order('id').range(from, to));
     },
-    enabled: !!projectId,
+    enabled: !!projectId && scope.enabled,
   });
 }
 

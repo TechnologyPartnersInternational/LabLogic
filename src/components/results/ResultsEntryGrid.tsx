@@ -1,4 +1,5 @@
 import { matchesDepartment } from '@/lib/accessPolicy';
+import { analyticalGridIssue } from '@/lib/analyticalReadScope';
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { parseResultEntry } from '@/lib/resultEntryParser';
 import { cn } from '@/lib/utils';
@@ -39,9 +40,16 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   const [analystResponses, setAnalystResponses] = useState<Record<string, string>>({});
   
   const { user } = useAuth();
-  const { data: samples, isLoading: samplesLoading } = useSamplesByProject(projectId);
-  const { data: allResults, isLoading: resultsLoading } = useResultsByProject(projectId);
-  const { data: parameterConfigs } = useParameterConfigs();
+  const samplesQuery = useSamplesByProject(projectId);
+  const resultsQuery = useResultsByProject(projectId);
+  const configsQuery = useParameterConfigs();
+  const { data: samples, isLoading: samplesLoading } = samplesQuery;
+  const { data: allResults, isLoading: resultsLoading } = resultsQuery;
+  const { data: parameterConfigs } = configsQuery;
+  const gridIssue = useMemo(() => allResults && parameterConfigs
+    ? analyticalGridIssue(allResults, new Set(parameterConfigs.map(c => c.id))) : null,
+    [allResults, parameterConfigs]);
+  const dataUnavailable = samplesQuery.isError || resultsQuery.isError || configsQuery.isError || !!gridIssue;
   const updateResults = useSaveDraftResults(projectId);
   // Capture the version when the edit begins; a background refetch cannot silently rebase edits.
   const editVersions = useRef(new Map<string, string>());
@@ -190,7 +198,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   };
 
   const handleSaveAll = async () => {
-    if (!user) return;
+    if (!user || dataUnavailable || !samples || !allResults || !parameterConfigs) return;
     const updates: Parameters<typeof updateResults.mutateAsync>[0] = [];
     const errors: string[] = [];
     const addedResultIds = new Set<string>();
@@ -247,7 +255,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [hasChanges]);
-  const isLoading = projectId && (samplesLoading || resultsLoading);
+  const isLoading = projectId && (samplesLoading || resultsLoading || configsQuery.isLoading);
 
   // Count stats
   const belowMdlCount = useMemo(() => {
@@ -321,6 +329,16 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
     return groups;
   }, [samplesWithResults]);
 
+  if (projectId && (dataUnavailable || (!isLoading && (!samples || !allResults || !parameterConfigs)))) {
+    return (
+      <div role="alert" className="rounded-md border border-destructive p-4 space-y-3">
+        <p className="text-sm text-destructive">{gridIssue || 'The complete visible analytical dataset could not be verified. Entry and scientific previews are unavailable.'}</p>
+        <p className="text-xs text-muted-foreground">Unsaved edits have been retained.</p>
+        <Button variant="outline" onClick={() => { void samplesQuery.refetch(); void resultsQuery.refetch(); void configsQuery.refetch(); }}>Retry</Button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       {/* Toolbar */}
@@ -340,7 +358,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
           )}
         </div>
         
-        <Button onClick={handleSaveAll} disabled={!hasChanges || updateResults.isPending}>
+        <Button onClick={handleSaveAll} disabled={!hasChanges || !!isLoading || dataUnavailable || updateResults.isPending}>
           {updateResults.isPending ? (
             <Loader2 className="w-4 h-4 mr-2 animate-spin" />
           ) : (

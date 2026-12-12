@@ -2,6 +2,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { Database } from '@/integrations/supabase/types';
 import { useAuth } from '@/hooks/useAuth';
+import { readReportPages } from '@/lib/reportIntegrity';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
 
 type ResultInsert = Database['public']['Tables']['results']['Insert'];
 type ResultUpdate = Database['public']['Tables']['results']['Update'];
@@ -45,70 +47,54 @@ export interface Result {
   };
 }
 
-export function useResultsBySample(sampleId: string) {
-  return useQuery({
-    queryKey: ['results', 'sample', sampleId],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('results')
-        .select(`
-          *,
-          parameter_config:parameter_configs(
-            id,
-            parameter_id,
-            matrix,
-            mdl,
-            loq,
-            canonical_unit,
-            decimal_places,
-            parameter:parameters(id, name, abbreviation, lab_section, department_id, analyte_group)
-          )
-        `)
-        .eq('sample_id', sampleId);
+const RESULT_READ_COLUMNS = `
+  *,
+  parameter_config:parameter_configs(
+    id, parameter_id, matrix, mdl, loq, canonical_unit, decimal_places,
+    parameter:parameters(id, name, abbreviation, lab_section, department_id, analyte_group)
+  )
+` as const;
 
-      if (error) throw error;
+export function useResultsBySample(sampleId: string) {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
+  return useQuery({
+    queryKey: ['results', 'sample', sampleId, ...scope.key],
+    queryFn: async () => {
+      if (!scope.orgId || !sampleId) throw new Error('Laboratory and sample are required.');
+      const data = await readReportPages((from, to) => supabase
+        .from('results').select(RESULT_READ_COLUMNS, { count: 'exact' })
+        .eq('organization_id', scope.orgId!).eq('sample_id', sampleId)
+        .order('id').range(from, to));
       return data as Result[];
     },
-    enabled: !!sampleId,
+    enabled: !!sampleId && scope.enabled,
   });
 }
 
 export function useResultsByProject(projectId: string) {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
-    queryKey: ['results', 'project', projectId],
+    queryKey: ['results', 'project', projectId, ...scope.key],
     queryFn: async () => {
-      // First get all sample IDs for this project
-      const { data: samples, error: samplesError } = await supabase
-        .from('samples')
-        .select('id')
-        .eq('project_id', projectId);
-
-      if (samplesError) throw samplesError;
-      if (!samples || samples.length === 0) return [];
-
-      const sampleIds = samples.map(s => s.id);
-
-      const { data, error } = await supabase
-        .from('results')
-        .select(`
-          *,
-          parameter_config:parameter_configs(
-            id,
-            parameter_id,
-            matrix,
-            mdl,
-            loq,
-            canonical_unit,
-            decimal_places,
-            parameter:parameters(id, name, abbreviation, lab_section, department_id, analyte_group)
-          )
-        `)
-        .in('sample_id', sampleIds);
-
-      if (error) throw error;
-      return data as Result[];
+      if (!scope.orgId || !projectId) throw new Error('Laboratory and project are required.');
+      const samples = await readReportPages((from, to) => supabase
+        .from('samples').select('id', { count: 'exact' })
+        .eq('organization_id', scope.orgId!).eq('project_id', projectId)
+        .order('id').range(from, to));
+      const ids = samples.map(s => s.id);
+      const results: Result[] = [];
+      for (let i = 0; i < ids.length; i += 50) {
+        const page = await readReportPages((from, to) => supabase
+          .from('results').select(RESULT_READ_COLUMNS, { count: 'exact' })
+          .eq('organization_id', scope.orgId!).in('sample_id', ids.slice(i, i + 50))
+          .order('id').range(from, to));
+        results.push(...page as Result[]);
+      }
+      return results;
     },
-    enabled: !!projectId,
+    enabled: !!projectId && scope.enabled,
   });
 }
 
