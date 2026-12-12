@@ -1,0 +1,5 @@
+# LL-01 / LL-05: quantitative inputs (#25, #32, #34, dependency for #33)
+
+Scientific previews and validation dashboards share one input reader. The previous reader excluded explicit below-MDL values but could consume a numeric below-LOQ result as an exact concentration. The new conservative policy withholds numeric scientific arithmetic/checks where the result is explicitly qualified or below a positive configured MDL/LOQ. A local edit is evaluated against the current configured limits, without inheriting the previous value's qualifier. Historical alternate reporting units use a matching stored canonical pair for limit comparison when available. Reporting values and approved records are not changed. This is not an approved substitution method; laboratory-specific treatment of censored or estimated values needs SOP approval (#46). No calculated-result persistence is added by this slice.
+
+Standalone strict TypeScript compilation and 18 synthetic assertions for the input-reader function passed. Integrated Vitest cases were added; full frontend and database checks are pending. No live data used.

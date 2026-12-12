@@ -115,8 +115,8 @@ export function ecProfile(kind: WaterClass, overrides: Record<string,number>, ec
 /** Use a value/unit pair from the same reporting basis; never parse a numeric prefix. */
 export function readAnalyticalValue(input: {
   entered: string | null; enteredUnit: string | null; canonical: number | null;
-  canonicalUnit: string | null; belowMdl?: boolean | null; mdl?: number;
-  configUnit?: string; local?: string;
+  canonicalUnit: string | null; belowMdl?: boolean | null; mdl?: number; loq?: number;
+  qualifier?: string | null; configUnit?: string; local?: string;
 }) {
   const text = input.local !== undefined ? input.local : input.entered;
   const hasText = !!text?.trim();
@@ -127,7 +127,14 @@ export function readAnalyticalValue(input: {
   const unit = local ? input.configUnit : enteredPair ? input.enteredUnit : input.canonicalUnit;
   const invalidText = hasText && (parsed === null || !Number.isFinite(parsed));
   const comparable = !!unit && !!input.configUnit && unitText(unit) === unitText(input.configUnit);
-  const censored = invalidText || (!local && !!input.belowMdl) ||
-    (comparable && value !== null && input.mdl !== undefined && value < input.mdl);
+  // For historical entries in alternate units, compare the stored canonical pair,
+  // never the entered number against a detection/quantitation limit in another unit.
+  const canonicalComparable = !local && !!input.canonicalUnit && !!input.configUnit &&
+    unitText(input.canonicalUnit) === unitText(input.configUnit);
+  const limitValue = comparable ? value : canonicalComparable ? input.canonical : null;
+  const belowLimit = limitValue !== null && Number.isFinite(limitValue) &&
+    [input.mdl, input.loq].some(limit => limit !== undefined && Number.isFinite(limit) && limit > 0 && limitValue < limit);
+  const censored = invalidText || (!local && (!!input.belowMdl ||
+    ['below_mdl', 'below_loq', 'non_detect', 'ND', 'TNTC', '<', '>'].includes(input.qualifier ?? ''))) || belowLimit;
   return {value: value !== null && Number.isFinite(value) && !invalidText && !(local && !hasText) ? value : null, unit: unit ?? '', censored};
 }

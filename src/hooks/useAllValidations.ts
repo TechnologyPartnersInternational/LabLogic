@@ -47,11 +47,13 @@ export function useAllValidations() {
           canonical_unit,
           is_calculated,
           is_below_mdl,
+          qualifier,
           parameter_config:parameter_configs(
             id,
             parameter_id,
             matrix,
             mdl,
+            loq,
             canonical_unit,
             parameter:parameters(id, name, abbreviation, lab_section, analyte_group)
           )
@@ -107,6 +109,7 @@ export function useAllValidations() {
             abbreviation: r.parameter_config!.parameter!.abbreviation,
             ...readAnalyticalValue({entered:r.entered_value, enteredUnit:r.entered_unit, canonical:r.canonical_value,
               canonicalUnit:r.canonical_unit, belowMdl:r.is_below_mdl, mdl:r.parameter_config?.mdl,
+              loq:r.parameter_config?.loq, qualifier:r.qualifier,
               configUnit:r.parameter_config?.canonical_unit}),
             source: r.is_calculated ? 'calculated' : 'measured',
             analyteGroup: r.parameter_config!.parameter!.analyte_group,

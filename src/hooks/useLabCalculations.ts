@@ -10,7 +10,8 @@ export function resultToContextRow(r: Result, localValue?: string): ContextRow {
     parameterName: r.parameter_config!.parameter!.name,
     ...readAnalyticalValue({ entered:r.entered_value, enteredUnit:r.entered_unit,
       canonical:r.canonical_value, canonicalUnit:r.canonical_unit, belowMdl:r.is_below_mdl,
-      mdl:r.parameter_config?.mdl, configUnit:r.parameter_config?.canonical_unit, local:localValue }),
+      mdl:r.parameter_config?.mdl, loq:r.parameter_config?.loq, qualifier:r.qualifier,
+      configUnit:r.parameter_config?.canonical_unit, local:localValue }),
     source: r.is_calculated ? 'calculated' : 'measured' };
 }
 export function useLabCalculations(
