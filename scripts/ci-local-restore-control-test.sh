@@ -64,3 +64,27 @@ done
 if CI=false bash scripts/ci-local-restore.sh; then exit 1; fi
 test ! -s "$MOCK_LOG"
 echo 'PASS: non-CI execution refused'
+
+# The integrated edge mode must stop before dumping when its prerequisite
+# fails. Exercise the branch without a database or actual HTTP requests.
+printf 'BEGIN;\nSELECT 1;\n-- Certificate source must select only the final approval revision and preserve measured hardness.\nSELECT 2;\nROLLBACK;\n' > "$root/supabase/tests/calculated_hardness.test.sql"
+cat > "$root/scripts/ci-local-certificate-edge.sh" <<'MOCK_EDGE'
+#!/usr/bin/env bash
+set -eu
+echo edge >> "$MOCK_LOG"
+test "$MOCK_CASE" != edgefail
+MOCK_EDGE
+for case_name in success edgefail; do
+  export MOCK_CASE="$case_name"; : > "$MOCK_LOG"
+  if CI=true CI_CERTIFICATE_EDGE=1 bash scripts/ci-local-restore.sh > "$root/output" 2>&1; then
+    test "$case_name" = success
+    grep -q 'actual edge-issued PDF bytes/manifest matched' "$root/output"
+    test "$(grep -c '^edge$' "$MOCK_LOG")" = 1
+    grep -q '^pg_dump ' "$MOCK_LOG"
+  else
+    test "$case_name" = edgefail
+    grep -q '^edge$' "$MOCK_LOG"
+    if grep -Eq '^(pg_dump|createdb) ' "$MOCK_LOG"; then exit 1; fi
+  fi
+  echo "PASS: edge mode $case_name"
+done

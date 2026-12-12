@@ -55,7 +55,7 @@ jobs:
           echo "$dir/bin" >> "$GITHUB_PATH"
 
       - name: Start local Supabase
-        run: supabase start -x studio,imgproxy,logflare,vector,supavisor
+        run: supabase start -x studio,imgproxy,logflare,vector,supavisor >/dev/null
 
       - name: Reset database from migrations
         run: supabase db reset --local
