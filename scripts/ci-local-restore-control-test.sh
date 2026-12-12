@@ -78,7 +78,7 @@ for case_name in success edgefail; do
   export MOCK_CASE="$case_name"; : > "$MOCK_LOG"
   if CI=true CI_CERTIFICATE_EDGE=1 bash scripts/ci-local-restore.sh > "$root/output" 2>&1; then
     test "$case_name" = success
-    grep -q 'actual edge-issued PDF bytes/manifest matched' "$root/output"
+    grep -Fq 'actual original and amended edge-issued PDF bytes/manifests matched' "$root/output"
     test "$(grep -c '^edge$' "$MOCK_LOG")" = 1
     grep -q '^pg_dump ' "$MOCK_LOG"
   else
