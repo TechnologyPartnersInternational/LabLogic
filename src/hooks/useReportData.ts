@@ -5,6 +5,7 @@ import { readReportPages, summarizeReport } from '@/lib/reportIntegrity';
 import { summarizeReleaseReadiness } from '@/lib/releaseReadiness';
 import { assertReportUnit, formatReportValue } from '@/lib/reportValue';
 import { readApprovalSnapshot } from '@/lib/approvalSnapshot';
+import { workingCopyParameterLabel } from '@/lib/workingCopyParameterLabel';
 
 export interface ApprovedResultData {
   id: string;
@@ -212,7 +213,7 @@ export function useProjectReportData(projectId: string) {
             canonical_unit: reportUnit,
             is_below_mdl: value.is_below_mdl,
             parameter_name: metadata.parameter_name,
-            parameter_abbr: metadata.parameter_abbr,
+            parameter_abbr: workingCopyParameterLabel(metadata.parameter_abbr, r.is_calculated),
             lab_section: metadata.lab_section,
             analyte_group: metadata.analyte_group,
             mdl: metadata.mdl,

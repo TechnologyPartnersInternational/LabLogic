@@ -1,0 +1,64 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { PersistHardnessPanel } from './PersistHardnessPanel';
+import type { Result } from '@/hooks/useResults';
+
+const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }));
+vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc } }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const draft: Result = {
+  id: 'computed', sample_id: 's', parameter_config_id: 'cfg',
+  entered_value: null, entered_unit: null, canonical_value: null, canonical_unit: null,
+  is_below_mdl: false, is_calculated: false, status: 'draft', entered_by: 'analyst', entered_at: null,
+  analyst_notes: null, rejection_reason: null, rejected_at: null, rejected_by: null,
+  created_at: '2026-12-12T00:00:00Z', updated_at: '2026-12-12T00:00:01Z',
+  parameter_config: { id: 'cfg', parameter_id: 'p', matrix: 'surface_water', mdl: 0, loq: 0,
+    canonical_unit: 'mg/L as CaCO3', decimal_places: 1, method: { code: 'CALC_TH' },
+    parameter: { id: 'p', name: 'Total Hardness', abbreviation: 'TH', lab_section: 'wet_chemistry', analyte_group: 'Physico-Chemical' } },
+};
+const measured: Result = { ...draft, id: 'measured', entered_value: '150', canonical_value: 150 };
+const samples = [{ id: 's', sample_id: 'HARD-S1' }];
+const renderPanel = (rows: Result[], disabled = false) => {
+  const client = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
+  const element = (results: Result[]) => <QueryClientProvider client={client}>
+    <PersistHardnessPanel projectId="project" results={results} samples={samples} disabled={disabled} />
+  </QueryClientProvider>;
+  const view = render(element(rows));
+  return { ...view, refresh: (results: Result[]) => view.rerender(element(results)) };
+};
+
+describe('hardness calculation entry point (#33)', () => {
+  beforeEach(() => { rpc.mockReset(); rpc.mockResolvedValue({ data: 174.3, error: null }); });
+  afterEach(cleanup);
+  it('offers only the eligible draft and sends the exact version, not a caller-supplied concentration', async () => {
+    renderPanel([draft, measured, { ...draft, id: 'approved', status: 'approved' }]);
+    const select = screen.getByLabelText('Calculation target');
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+    const submit = screen.getByRole('button', { name: 'Calculate and store draft' });
+    expect(submit).toBeDisabled();
+    fireEvent.change(select, { target: { value: draft.id } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+    expect(rpc).toHaveBeenCalledWith('persist_hardness_result', {
+      _project_id: 'project', _result_id: draft.id, _expected_updated_at: draft.updated_at,
+    });
+  });
+  it('blocks a changed draft until it has been explicitly selected again', () => {
+    const view = renderPanel([draft]);
+    fireEvent.change(screen.getByLabelText('Calculation target'), { target: { value: draft.id } });
+    view.refresh([{ ...draft, updated_at: '2026-12-12T00:00:02Z' }]);
+    expect(screen.getByRole('alert')).toHaveTextContent('Selection changed');
+    const submit = screen.getByRole('button', { name: 'Calculate and store draft' });
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+  it('refuses entry when the surrounding workflow is disabled', () => {
+    renderPanel([draft], true);
+    expect(screen.getByLabelText('Calculation target')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Calculate and store draft' })).toBeDisabled();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+});

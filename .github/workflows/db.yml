@@ -105,6 +105,9 @@ jobs:
           test "$DEPTS" = "1"
           test "$SLUG" = "$ORG_ID"
 
+      - name: Check local restore control flow (no database access)
+        run: bash scripts/ci-local-restore-control-test.sh
+
       - name: Rehearse logical backup and restore (local synthetic data only)
         env:
           CI: 'true'

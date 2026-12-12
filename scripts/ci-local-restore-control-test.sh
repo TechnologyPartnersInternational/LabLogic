@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Pure shell control-flow regression; does not start Docker or access a DB.
+set -euo pipefail
+base=$(cd "$(dirname "$0")/.." && pwd)
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+mkdir -p "$root/scripts" "$root/supabase/tests" "$root/bin"
+cp "$base/scripts/ci-local-restore.sh" "$base/scripts/ci-local-restore-evidence.sql" "$root/scripts/"
+printf 'project_id = "synthetic"\n' > "$root/supabase/config.toml"
+printf 'BEGIN;\nSELECT 1;\nROLLBACK;\n' > "$root/supabase/tests/calculated_hardness.test.sql"
+cat > "$root/bin/docker" <<'MOCK'
+#!/usr/bin/env bash
+set -eu
+if [ "$1" = inspect ]; then echo true; exit; fi
+[[ "$1" = exec && "$2" = -i && "$3" = supabase_db_synthetic && "$4" = sh && "$5" = -c && "$6" == *POSTGRES_PASSWORD* && "$7" = sh ]]
+shift 7
+cmd=$1; shift
+printf '%s\n' "$cmd $*" >> "$MOCK_LOG"
+[[ " $* " == *' -w '* && " $* " == *' -h /var/run/postgresql '* && " $* " == *' -U supabase_admin '* ]]
+case "$cmd" in
+  psql)
+    if [[ " $* " == *' -c '* ]]; then
+      if [[ "$*" == *pg_database* ]]; then echo 0; else
+        [ "$MOCK_CASE" != auth ] || exit 2
+        echo 1
+      fi
+    else
+      sql=$(cat)
+      if [[ "$sql" == *'COMMIT;'* ]]; then
+        echo '1..1'; if [ "$MOCK_CASE" = tap ]; then echo 'not ok 1 - failure'; else echo 'ok 1 - pass'; fi
+      elif [[ "$*" == *lablogic_ci_restore* && "$MOCK_CASE" = mismatch ]]; then echo 'different evidence'
+      else echo 'nonzero evidence'; fi
+    fi ;;
+  pg_dump) echo 'synthetic archive' ;;
+  createdb) : ;;
+  pg_restore) cat >/dev/null; [ "$MOCK_CASE" != restore ] ;;
+  dropdb) : ;;
+  *) exit 99 ;;
+esac
+MOCK
+chmod +x "$root/bin/docker"
+cd "$root"
+export PATH="$root/bin:$PATH" MOCK_LOG="$root/mock.log"
+for case_name in success auth tap mismatch restore; do
+  export MOCK_CASE="$case_name"; : > "$MOCK_LOG"
+  if CI=true bash scripts/ci-local-restore.sh > "$root/output" 2>&1; then
+    test "$case_name" = success
+    grep -q 'scratch database removed' "$root/output"
+    grep -q '^dropdb ' "$MOCK_LOG"
+  else
+    test "$case_name" != success
+    if [[ "$case_name" = auth || "$case_name" = tap ]]; then
+      ! grep -q '^pg_dump ' "$MOCK_LOG"
+      ! grep -q '^createdb ' "$MOCK_LOG"
+    else
+      grep -q '^dropdb ' "$MOCK_LOG"
+    fi
+  fi
+  echo "PASS: $case_name"
+done
+: > "$MOCK_LOG"
+if CI=false bash scripts/ci-local-restore.sh; then exit 1; fi
+test ! -s "$MOCK_LOG"
+echo 'PASS: non-CI execution refused'
