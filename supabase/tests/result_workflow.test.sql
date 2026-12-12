@@ -19,6 +19,12 @@ INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organi
 INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES ('f6000000-0000-4000-8000-000000000012','WF-M','Method','EPA','f6000000-0000-4000-8000-000000000001');
 INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id) VALUES ('f6000000-0000-4000-8000-000000000013','Workflow parameter','WF-P','wet_chemistry','Physico-Chemical','f6000000-0000-4000-8000-000000000007','f6000000-0000-4000-8000-000000000001');
 INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,organization_id) VALUES ('f6000000-0000-4000-8000-000000000014','f6000000-0000-4000-8000-000000000013','water','f6000000-0000-4000-8000-000000000012','mg/L',0.1,0.5,'f6000000-0000-4000-8000-000000000001');
+-- #8: second lab administrator and an unrelated department supervisor.
+INSERT INTO auth.users(id,email) VALUES ('f6000000-0000-4000-8000-000000000022','external@workflow.test');
+INSERT INTO public.organizations(id,name,slug) VALUES ('f6000000-0000-4000-8000-000000000021','External Lab','workflow-external');
+UPDATE public.profiles SET organization_id='f6000000-0000-4000-8000-000000000021' WHERE id='f6000000-0000-4000-8000-000000000022';
+INSERT INTO public.user_roles(user_id,role,organization_id) VALUES ('f6000000-0000-4000-8000-000000000022','admin','f6000000-0000-4000-8000-000000000021');
+INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES ('f6000000-0000-4000-8000-000000000006','lab_supervisor','f6000000-0000-4000-8000-000000000008','f6000000-0000-4000-8000-000000000001');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT throws_ok($$INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status) VALUES ('f6000000-0000-4000-8000-000000000015','f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000014','f6000000-0000-4000-8000-000000000002','f6000000-0000-4000-8000-000000000001','approved')$$,'42501',NULL,'Cannot insert an approved blank result');
@@ -63,6 +69,23 @@ SELECT is((SELECT entered_value FROM public.results WHERE id='f6000000-0000-4000
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT is_empty($$UPDATE public.results SET entered_value='999' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Admin cannot edit approved result');
 SELECT throws_ok($$DELETE FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'$$,'42501',NULL,'Admin cannot delete approved result');
+-- Check actual recipient rows under the isolated test database owner.
 RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000015' AND title='Result awaiting review' AND user_id='f6000000-0000-4000-8000-000000000004' AND link='/review'),1::bigint,'Assigned supervisor notified');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000015' AND title='Result awaiting review' AND user_id IN ('f6000000-0000-4000-8000-000000000003','f6000000-0000-4000-8000-000000000006')),0::bigint,'Own reviewer and unrelated department excluded');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000015' AND title='Result awaiting QA approval' AND user_id='f6000000-0000-4000-8000-000000000005'),1::bigint,'Independent QA notified');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000015' AND title='Result awaiting QA approval' AND user_id='f6000000-0000-4000-8000-000000000004'),0::bigint,'Reviewer cannot approve own review');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000015' AND title='Result Approved' AND user_id='f6000000-0000-4000-8000-000000000003' AND link='/results'),1::bigint,'Analyst receives accessible results link');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000015' AND title='Result Approved' AND user_id='f6000000-0000-4000-8000-000000000002' AND link='/reports'),1::bigint,'Lab administrator receives report link');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000015' AND (organization_id IS DISTINCT FROM 'f6000000-0000-4000-8000-000000000001'::uuid OR user_id='f6000000-0000-4000-8000-000000000022')),0::bigint,'No cross-lab workflow notifications');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000022","role":"authenticated"}';
+SELECT throws_ok($INSERT INTO public.validation_errors(result_id,organization_id,error_code,message,severity) VALUES ('f6000000-0000-4000-8000-000000000015','f6000000-0000-4000-8000-000000000021','TEST','Synthetic warning','warning')$,'42501',NULL,'Cannot attach validation to foreign result');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+INSERT INTO public.validation_errors(id,result_id,organization_id,error_code,message,severity) VALUES ('f6000000-0000-4000-8000-000000000023','f6000000-0000-4000-8000-000000000015','f6000000-0000-4000-8000-000000000001','TEST','Synthetic warning','warning');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000023' AND user_id='f6000000-0000-4000-8000-000000000003' AND link='/results'),1::bigint,'Analyst validation notification has permitted route');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000023' AND user_id='f6000000-0000-4000-8000-000000000005' AND link='/validations'),1::bigint,'QA validation notification has permitted route');
 SELECT * FROM finish();
 ROLLBACK;

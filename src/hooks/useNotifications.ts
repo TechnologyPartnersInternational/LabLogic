@@ -22,13 +22,15 @@ export interface Notification {
 }
 
 export function useNotifications() {
-  const { user } = useAuth();
+  const { user, profile, loading } = useAuth();
+  const orgId = !loading && user && profile?.id === user.id ? profile.organization_id : null;
+  const requireScope = () => { if (!user?.id || !orgId) throw new Error('Laboratory login required'); return { userId: user.id, orgId }; };
   const queryClient = useQueryClient();
 
   const { data: notifications = [], isLoading, refetch } = useQuery({
-    queryKey: ['notifications', user?.id],
+    queryKey: ['notifications', orgId, user?.id],
     queryFn: async () => {
-      if (!user?.id) return [];
+      if (!user?.id || !orgId) return [];
       
       const { data, error } = await supabase
         .from('notifications')
@@ -36,6 +38,7 @@ export function useNotifications() {
           *,
           source_user:profiles!notifications_source_user_id_fkey(full_name, email)
         `)
+        .eq('organization_id', orgId)
         .eq('user_id', user.id)
         .eq('dismissed', false)
         .order('created_at', { ascending: false })
@@ -44,7 +47,7 @@ export function useNotifications() {
       if (error) throw error;
       return (data || []) as Notification[];
     },
-    enabled: !!user?.id,
+    enabled: !!orgId && !!user?.id,
     refetchInterval: 30000, // Refetch every 30 seconds
   });
 
@@ -52,10 +55,11 @@ export function useNotifications() {
 
   const markAsRead = useMutation({
     mutationFn: async (notificationId: string) => {
+      const scope = requireScope();
       const { error } = await supabase
         .from('notifications')
         .update({ read: true })
-        .eq('id', notificationId);
+        .eq('organization_id', scope.orgId).eq('user_id', scope.userId).eq('id', notificationId);
       
       if (error) throw error;
     },
@@ -66,7 +70,7 @@ export function useNotifications() {
 
   const markAllAsRead = useMutation({
     mutationFn: async () => {
-      if (!user?.id) return;
+      const scope = requireScope();
       
       const { error } = await supabase
         .from('notifications')
@@ -86,7 +90,7 @@ export function useNotifications() {
       const { error } = await supabase
         .from('notifications')
         .update({ dismissed: true })
-        .eq('id', notificationId);
+        .eq('organization_id', scope.orgId).eq('user_id', scope.userId).eq('id', notificationId);
       
       if (error) throw error;
     },
@@ -97,7 +101,7 @@ export function useNotifications() {
 
   const clearAll = useMutation({
     mutationFn: async () => {
-      if (!user?.id) return;
+      const scope = requireScope();
       
       const { error } = await supabase
         .from('notifications')
