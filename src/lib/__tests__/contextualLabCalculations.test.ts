@@ -136,3 +136,25 @@ describe('LL-01/05: quantitative inputs must meet quantitation limits (#25, #32,
     expect(get([{...calcium,censored:false},row('Mg',12)],'CALC_TH')).toBeDefined();
   });
 });
+
+describe('LL-01/05: missing comparable quantitation basis (#25, #32, #34)', () => {
+  const saved={entered:'0.002',enteredUnit:'g/L',canonical:2,canonicalUnit:'mg/L',configUnit:'mg/L',mdl:0.1,loq:1};
+  it('withholds a value when the positive limit cannot be checked',()=>{
+    for (const input of [
+      {...saved,canonical:null},
+      {...saved,canonical:NaN},
+      {...saved,canonicalUnit:'g/L'},
+      {...saved,configUnit:undefined},
+      {...saved,local:'2',configUnit:undefined},
+    ]) expect(readAnalyticalValue(input).censored).toBe(true);
+  });
+  it('preserves valid alternate-unit, exact-boundary and zero-limit cases',()=>{
+    expect(readAnalyticalValue(saved).censored).toBe(false);
+    expect(readAnalyticalValue({...saved,entered:'1',enteredUnit:'mg/L',canonical:null}).censored).toBe(false);
+    expect(readAnalyticalValue({...saved,canonicalUnit:'g/L',mdl:0,loq:0}).censored).toBe(false);
+  });
+  it('prevents an unverified calcium input from contributing to hardness',()=>{
+    const calcium={...row('Ca',2),...readAnalyticalValue({...saved,canonical:null})};
+    expect(get([calcium,row('Mg',12)],'CALC_TH')).toBeUndefined();
+  });
+});

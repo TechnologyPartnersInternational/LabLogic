@@ -132,9 +132,14 @@ export function readAnalyticalValue(input: {
   const canonicalComparable = !local && !!input.canonicalUnit && !!input.configUnit &&
     unitText(input.canonicalUnit) === unitText(input.configUnit);
   const limitValue = comparable ? value : canonicalComparable ? input.canonical : null;
+  const positiveLimits = [input.mdl, input.loq].filter((limit): limit is number =>
+    limit !== undefined && Number.isFinite(limit) && limit > 0);
+  // A positive reporting limit is a gate, not an optional check. If the
+  // stored value cannot be compared on the configured basis, withhold it.
+  const unverifiedLimit = positiveLimits.length > 0 && (limitValue === null || !Number.isFinite(limitValue));
   const belowLimit = limitValue !== null && Number.isFinite(limitValue) &&
-    [input.mdl, input.loq].some(limit => limit !== undefined && Number.isFinite(limit) && limit > 0 && limitValue < limit);
+    positiveLimits.some(limit => limitValue < limit);
   const censored = invalidText || (!local && (!!input.belowMdl ||
-    ['below_mdl', 'below_loq', 'non_detect', 'ND', 'TNTC', '<', '>'].includes(input.qualifier ?? ''))) || belowLimit;
+    ['below_mdl', 'below_loq', 'non_detect', 'ND', 'TNTC', '<', '>'].includes(input.qualifier ?? ''))) || belowLimit || unverifiedLimit;
   return {value: value !== null && Number.isFinite(value) && !invalidText && !(local && !hasText) ? value : null, unit: unit ?? '', censored};
 }
