@@ -100,9 +100,9 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
 
   // Build result map for lookup
   const buildResultMap = () => {
-    if (!allResults) return new Map<string, Map<string, typeof allResults[0]>>();
-    
-    const map = new Map<string, Map<string, typeof allResults[0]>>();
+    type ResultRow = NonNullable<typeof allResults>[number];
+    const map = new Map<string, Map<string, ResultRow>>();
+    if (!allResults) return map;
     allResults.forEach((result) => {
       if (!map.has(result.sample_id)) {
         map.set(result.sample_id, new Map());

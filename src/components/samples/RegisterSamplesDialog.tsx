@@ -548,7 +548,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                               const rowMatrix = form.watch(`samples.${index}.matrix`);
                               const depthOptions = matrixDepths?.[rowMatrix] || [];
                               
-                              if (depthOptions.length === 0) return null;
+                              if (depthOptions.length === 0) return <></>;
 
                               return (
                                 <FormItem>

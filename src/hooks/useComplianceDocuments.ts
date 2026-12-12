@@ -66,7 +66,8 @@ export function useComplianceDocuments() {
       // Calculate computed status for each document
       return (data || []).map(doc => ({
         ...doc,
-        status: calculateStatus(doc.expiry_date, doc.reminder_days || 30),
+        reminder_days: doc.reminder_days ?? 30,
+        status: calculateStatus(doc.expiry_date, doc.reminder_days ?? 30),
       }));
     },
   });

@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { readReportPages, summarizeReport } from '@/lib/reportIntegrity';
-import { summarizeReleaseReadiness } from '@/lib/releaseReadiness';
+import { summarizeReleaseReadiness, type ReleaseResult } from '@/lib/releaseReadiness';
 import { assertReportUnit, formatReportValue } from '@/lib/reportValue';
 import { readApprovalSnapshot } from '@/lib/approvalSnapshot';
 import { workingCopyParameterLabel } from '@/lib/workingCopyParameterLabel';
@@ -277,7 +277,7 @@ export function useReleasableProjects() {
           .eq('organization_id', orgId).eq('project_id', project.id)
           .order('id').range(from, to));
         const ids = samples.map(s => s.id);
-        const loadChunk = (chunk: string[]) => readReportPages((from, to) => supabase
+        const loadChunk = (chunk: string[]): Promise<(ReleaseResult & { id: string })[]> => readReportPages<ReleaseResult & { id: string }>((from, to) => supabase
           .from('results').select('id, sample_id, status, entered_value', { count: 'exact' })
           .eq('organization_id', orgId).in('sample_id', chunk)
           .order('id').range(from, to));

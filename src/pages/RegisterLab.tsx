@@ -185,9 +185,8 @@ export default function RegisterLab() {
           _user_id: userId,
           _org_name: labName.trim(),
           _org_slug: slug,
-          _logo_url: null,
           _industry_suite: selectedSuite,
-          _accreditation: template?.standard || null,
+          _accreditation: template?.standard || undefined,
         },
       );
       if (rpcErr) throw rpcErr;

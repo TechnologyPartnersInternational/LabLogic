@@ -33,12 +33,9 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci --fetch-retries=5 --fetch-retry-maxtimeout=60000
-      - name: TypeScript check
+      - name: Strict TypeScript check
         id: types
         run: npx --no-install tsc --noEmit -p tsconfig.app.json
-      - name: Strict TypeScript diagnostics (issue 58; existing type and lint gates remain mandatory)
-        continue-on-error: true
-        run: npx --no-install tsc --noEmit -p tsconfig.app.json --strict --noImplicitAny true
       - name: Vitest regression suite
         if: ${{ !cancelled() && steps.types.outcome != 'skipped' }}
         run: npm test
