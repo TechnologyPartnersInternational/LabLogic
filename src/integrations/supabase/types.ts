@@ -1493,6 +1493,7 @@ export type Database = {
         Args: { _project_id: string; _updates: Json }
         Returns: number
       }
+      export_released_project_records: { Args: { _project_id: string }; Returns: string }
       release_project: {
         Args: { _project_id: string; _release_notes?: string }
         Returns: undefined

@@ -55,7 +55,7 @@ export default function Reports() {
     const matchesSearch = 
       p.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
       p.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (p.client as any)?.name?.toLowerCase().includes(searchTerm.toLowerCase());
+      p.client?.name?.toLowerCase().includes(searchTerm.toLowerCase());
 
     if (statusFilter === 'ready') {
       return matchesSearch && p.isReadyForRelease && !p.isFullyReleased;
@@ -174,7 +174,7 @@ export default function Reports() {
                   <TableRow key={project.id}>
                     <TableCell className="font-medium">{project.code}</TableCell>
                     <TableCell className="max-w-[200px] truncate">{project.title}</TableCell>
-                    <TableCell>{(project.client as any)?.name || 'N/A'}</TableCell>
+                    <TableCell>{project.client?.name || 'N/A'}</TableCell>
                     <TableCell>
                       <span className="text-sm">
                         {project.completedSamples}/{project.totalSamples} completed

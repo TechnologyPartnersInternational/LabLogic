@@ -57,6 +57,16 @@ describe('approval snapshot reporting', () => {
       { ...snapshot, organization_id: 'other' }, { ...snapshot, approved_by: 'other' },
     ]) expect(() => readApprovalSnapshot([invalid], row, 'lab')).toThrow();
   });
+  it('preserves nulls, zero and false without accepting missing or incorrectly typed fields', () => {
+    const value = { ...snapshot.analytical_value, entered_value: null, entered_unit: null, canonical_value: 0, canonical_unit: null, qualifier: null, is_below_mdl: false };
+    const parsed = readApprovalSnapshot([{ ...snapshot, approver_name: null, analytical_value: value }], row, 'lab');
+    expect(parsed?.value).toEqual(value);
+    expect(parsed?.approver_name).toBeNull();
+    for (const invalid of [
+      { ...value, entered_unit: undefined }, { ...value, is_below_mdl: 'false' },
+      { ...value, canonical_value: Infinity }, { ...value, canonical_unit: 42 },
+    ]) expect(() => readApprovalSnapshot([{ ...snapshot, analytical_value: invalid }], row, 'lab')).toThrow();
+  });
   it('rejects malformed or mismatched analytical metadata', () => {
     for (const invalid of [
       { ...snapshot, metadata: { ...snapshot.metadata, parameter_config_id: 'other' } },

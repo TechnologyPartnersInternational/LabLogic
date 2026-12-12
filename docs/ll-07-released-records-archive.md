@@ -1,0 +1,7 @@
+# LL-07 #42 — released project records archive
+
+Administrator-only archive from Completed Projects, using a read-only, tenant-scoped RPC and a single stable database snapshot. The JSON text includes the existing released project, samples, results, all retained approval snapshots and calculation proofs for those results, and retained project/sample/result audit rows. Browser downloads preserve the server's numeric literals. No live records or retention settings are changed.
+
+Scope: this is an analytical project archive, not a full laboratory export, legal retention guarantee, database backup or issued PDF. Deleted pre-release rows, client/configuration master data and other lab records are outside this slice. Legacy missing approval snapshots are not recreated. Data may contain confidential laboratory information and must be stored securely. Requests beyond 10,000 rows in any collection or 20 MB fail explicitly, not silently truncate. Larger archives require a controlled offline export. Retention period, encrypted backup schedule, isolated restore drill and organization-wide export remain outstanding; do not use production for a restore test.
+
+Verification: synthetic pgTAP assertions cover authorization, tenant denial, release requirement, completeness and explicit legacy/backup status. New frontend and database CI must execute before integration acceptance. No storage or deployment actions.

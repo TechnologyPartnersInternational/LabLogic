@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { toast } from 'sonner';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
@@ -30,6 +31,7 @@ import {
 
 export default function CompletedProjects() {
   const [searchTerm, setSearchTerm] = useState('');
+  const [exportingId, setExportingId] = useState<string | null>(null);
 
   const { user, profile, roles, isAdmin, isLabSupervisor, isQaOfficer } = useAuth();
   const orgId = profile?.id === user?.id ? profile?.organization_id : null;
@@ -59,10 +61,38 @@ export default function CompletedProjects() {
   });
   const projects = isError ? undefined : data;
 
+  const exportReleasedRecords = async (projectId: string, projectCode: string) => {
+    if (!isAdmin || !orgId || !user?.id || exportingId) return;
+    const actorId = user.id;
+    setExportingId(projectId);
+    try {
+      const { data: archive, error } = await supabase.rpc('export_released_project_records', { _project_id: projectId });
+      if (error || typeof archive !== 'string' || !archive) throw new Error('Archive could not be retrieved');
+      // Do not download a response after the authenticated account has changed.
+      const session = await supabase.auth.getSession();
+      if (session.error || session.data.session?.user.id !== actorId) throw new Error('Session changed');
+      // Save the server's JSON text verbatim, preserving decimal precision.
+      const url = URL.createObjectURL(new Blob([archive], { type: 'application/json;charset=utf-8' }));
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `RELEASED_RECORDS_${projectCode.replace(/[^a-zA-Z0-9_-]/g, '_')}_${projectId}.json`;
+        link.click();
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      toast.success('Released project records exported. Store this file securely.');
+    } catch {
+      toast.error('Released records could not be exported. Verify access and release status; contact support for large archives.');
+    } finally {
+      setExportingId(null);
+    }
+  };
+
   const filteredProjects = projects?.filter(p =>
     p.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
     p.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    (p.client as any)?.name?.toLowerCase().includes(searchTerm.toLowerCase())
+    p.client?.name?.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   return (
@@ -92,6 +122,7 @@ export default function CompletedProjects() {
           />
         </div>
 
+        {isAdmin && <p className="text-sm text-muted-foreground">Archive JSON downloads the released project's analytical records and available approval, calculation and audit evidence. It is not an issued certificate or a complete laboratory backup.</p>}
         {/* Projects Table */}
         <div className="lab-section-card">
           <div className="lab-section-header">
@@ -138,7 +169,7 @@ export default function CompletedProjects() {
                     <TableCell>
                       <span className="flex items-center gap-1 text-sm">
                         <Building2 className="w-3 h-3 text-muted-foreground" />
-                        {(project.client as any)?.name || 'N/A'}
+                        {project.client?.name || 'N/A'}
                       </span>
                     </TableCell>
                     <TableCell>{project.sampleCount}</TableCell>
@@ -170,6 +201,12 @@ export default function CompletedProjects() {
                           projectId={project.id}
                           projectCode={project.code}
                         />
+                        {isAdmin && (project.results_issued_date || project.released_at) && (
+                          <Button variant="outline" size="sm" disabled={!!exportingId}
+                            onClick={() => void exportReleasedRecords(project.id, project.code)}>
+                            {exportingId === project.id ? 'Exporting…' : 'Archive JSON'}
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>

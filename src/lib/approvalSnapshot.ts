@@ -11,8 +11,9 @@ function requiredString(value: unknown) {
   return value;
 }
 
-function nullableString(value: unknown) {
-  if (value !== null && typeof value !== 'string') throw new Error('Invalid approval snapshot text');
+function nullableString(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string') throw new Error('Invalid approval snapshot text');
   return value;
 }
 
@@ -21,12 +22,13 @@ function finite(value: unknown) {
   return value;
 }
 
-function nullableFinite(value: unknown) {
+function nullableFinite(value: unknown): number | null {
   return value === null ? null : finite(value);
 }
 
-function nullableBoolean(value: unknown) {
-  if (value !== null && typeof value !== 'boolean') throw new Error('Invalid approval snapshot flag');
+function nullableBoolean(value: unknown): boolean | null {
+  if (value === null) return null;
+  if (typeof value !== 'boolean') throw new Error('Invalid approval snapshot flag');
   return value;
 }
 
