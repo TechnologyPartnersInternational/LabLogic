@@ -48,6 +48,7 @@ describe('permanent certificate content',()=>{
    expect(text).not.toContain('174.3');
    expect(()=>certificateLines({...amended,amends_version:0})).toThrow();
    expect(()=>certificateLines({...amended,amendment_reason:''})).toThrow();
+   expect(()=>certificateLines({...amended,results:source.results})).toThrow();
    expect(()=>certificateLines({...amended,original_certificate_number:'OTHER'})).toThrow();
  });
  it('rejects duplicate or unsupported evidence rather than silently corrupting it',()=>{

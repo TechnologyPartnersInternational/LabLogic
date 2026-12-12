@@ -102,3 +102,40 @@ request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$(jq '._version=
 jq -er 'fromjson | select(.version==2) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/amended-again.pdf"
 cmp "$work/amended.pdf" "$work/amended-again.pdf"
 echo 'Local scope amendment: reasoned QA authorization, prior version reference, stale/no-op refusal, cross-lab denial, measured-only PDF and byte-identical prior/current retrieval verified.'
+
+# Reinclude the approved calculated value in a further authorized version.
+# This must not resurrect the superseded 149.3 result or replace either PDF.
+third_body=$(jq '. + {includeCalculated:true,expectedVersion:2,amendmentReason:"Restore approved calculated scope"}' <<<"$issue_body")
+request "$qa_token" functions/v1/issue-certificate "$third_body" 200
+jq -e --arg number "$number" '.number==$number and .version==3' "$work/response.json" >/dev/null
+request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$version_body" 200
+jq -er 'fromjson | select(.version==3 and .include_calculated==true) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/third.pdf"
+pdftotext "$work/third.pdf" "$work/third.txt"
+grep -Fq 'AMENDED CERTIFICATE - supersedes version 2' "$work/third.txt"
+grep -Fq 'Result: 174.3 mg/L as CaCO3' "$work/third.txt"
+grep -Fq 'Result: 150 mg/L as CaCO3' "$work/third.txt"
+if grep -Fq '149.3 mg/L as CaCO3' "$work/third.txt"; then exit 1; fi
+request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$(jq '._version=2' <<<"$version_body")" 200
+jq -er 'fromjson | select(.version==2) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/second-after-third.pdf"
+cmp "$work/amended.pdf" "$work/second-after-third.pdf"
+retrieve "$work/original-after-third.pdf"
+cmp "$work/first.pdf" "$work/original-after-third.pdf"
+# Check archives using the synthetic fixture's original administrator context
+# inside the ephemeral local database (never a hosted SQL connection).
+"${db[@]}" psql "${psql_args[@]}" <<'SQL' > "$work/archive-check.txt"
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002","role":"authenticated"}';
+WITH project_archive AS (
+ SELECT public.export_released_project_records('f3300000-0000-4000-8000-000000000008')::jsonb a
+), lab_archive AS (SELECT public.export_laboratory_records()::jsonb a)
+SELECT (jsonb_array_length(p.a->'certificate_amendments')=2
+ AND jsonb_array_length(l.a->'certificate_amendments')=2
+ AND p.a->'certificate_amendments'=l.a->'certificate_amendments'
+ AND p.a->'certificate_amendments'->0->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',2)::jsonb->>'pdf_base64'
+ AND p.a->'certificate_amendments'->1->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',3)::jsonb->>'pdf_base64')::text
+FROM project_archive p CROSS JOIN lab_archive l;
+ROLLBACK;
+SQL
+grep -Fxq 'true' "$work/archive-check.txt"
+echo 'Local version chain: corrected hardness restored in version 3, earlier versions immutable, project and laboratory archives retain actual amended PDFs.'

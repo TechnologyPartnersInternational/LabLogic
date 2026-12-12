@@ -30,8 +30,10 @@ WITH lab AS (
 ), amendment AS (
  SELECT a.* FROM public.issued_certificate_amendments a JOIN certificate c
  ON c.project_id=a.project_id AND c.organization_id=a.organization_id
- WHERE a.version=2 AND a.amends_version=1 AND a.reason='Correct reporting scope'
- AND a.manifest->'include_calculated'='false'::jsonb
+ WHERE ((a.version=2 AND a.amends_version=1 AND a.reason='Correct reporting scope'
+     AND a.manifest->'include_calculated'='false'::jsonb)
+   OR (a.version=3 AND a.amends_version=2 AND a.reason='Restore approved calculated scope'
+     AND a.manifest->'include_calculated'='true'::jsonb))
  AND octet_length(a.pdf_bytes)>8 AND substring(a.pdf_bytes FROM 1 FOR 5)=convert_to('%PDF-','UTF8')
 )
 SELECT jsonb_build_object(
@@ -60,11 +62,15 @@ WHERE (SELECT count(*) FROM lab)=1
  AND (SELECT count(*) FROM certificate)=1
  -- Stub-only control path has no amendment. The actual edge path must have one.
  AND (NOT EXISTS (SELECT 1 FROM certificate WHERE issuer_name='CI Certificate QA') OR (
-   (SELECT count(*) FROM amendment)=1
-   AND EXISTS (SELECT 1 FROM amendment a CROSS JOIN LATERAL jsonb_array_elements(a.manifest->'results') v
-     WHERE v->>'result_id'='f3300000-0000-4000-8000-000000000022' AND (v->'analytical_value'->>'canonical_value_text')::numeric=150)
+   (SELECT count(*) FROM amendment)=2
+   AND (SELECT count(*) FROM amendment a CROSS JOIN LATERAL jsonb_array_elements(a.manifest->'results') v
+     WHERE v->>'result_id'='f3300000-0000-4000-8000-000000000022' AND (v->'analytical_value'->>'canonical_value_text')::numeric=150)=2
    AND NOT EXISTS (SELECT 1 FROM amendment a CROSS JOIN LATERAL jsonb_array_elements(a.manifest->'results') v
-     WHERE v->'analytical_value'->>'is_calculated'='true')
+     WHERE a.version=2 AND v->'analytical_value'->>'is_calculated'='true')
+   AND EXISTS (SELECT 1 FROM amendment a CROSS JOIN LATERAL jsonb_array_elements(a.manifest->'results') v
+     WHERE a.version=3 AND v->>'result_id'='f3300000-0000-4000-8000-000000000020' AND (v->'analytical_value'->>'canonical_value_text')::numeric=174.3)
+   AND NOT EXISTS (SELECT 1 FROM amendment a CROSS JOIN LATERAL jsonb_array_elements(a.manifest->'results') v
+     WHERE a.version=3 AND v->'analytical_value'->>'canonical_value_text'='149.3')
  ))
  AND EXISTS (SELECT 1 FROM certificate c CROSS JOIN LATERAL jsonb_array_elements(c.manifest->'results') a
  WHERE a->>'result_id'='f3300000-0000-4000-8000-000000000020'
