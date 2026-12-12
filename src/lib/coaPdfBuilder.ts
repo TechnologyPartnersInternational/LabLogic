@@ -75,8 +75,7 @@ const formatDate = (d: string | null | undefined): string => {
 };
 
 const formatValue = (r: ApprovedResultData): string => {
-  if (r.is_below_mdl) return `<${r.mdl}`;
-  return sanitize(r.entered_value || '');
+  return sanitize(r.report_value);
 };
 
 function drawHeader(
@@ -461,11 +460,11 @@ function drawSignatureBlock(doc: jsPDF, pageW: number, data: ProjectReportData) 
   doc.setFontSize(7.5);
   doc.setTextColor(...COLORS.muted);
   doc.text(
-    'MDL: Method Detection Limit. LOQ: Limit of Quantification. Values reported as <MDL indicate the analyte was not',
+    'MDL: Method Detection Limit. LOQ: Limit of Quantification. ND: recorded non-detect. <LOQ: below quantitation.',
     18, y + 11
   );
   doc.text(
-    'detected at or above the stated detection limit. Results apply only to the samples as received and tested.',
+    '<MDL and <LOQ denote recorded qualifiers; explicit numeric reporting bounds are preserved.',
     18, y + 15
   );
   doc.text(

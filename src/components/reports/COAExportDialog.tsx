@@ -266,9 +266,8 @@ interface SampleInfo {
 interface ResultInfo {
   sample_name: string;
   parameter_abbr: string;
-  entered_value: string | null;
+  report_value: string;
   canonical_unit: string | null;
-  is_below_mdl: boolean | null;
   mdl: number;
   loq: number;
   method_code: string;
@@ -342,7 +341,7 @@ function createCSVContent(
     for (const param of parameters) {
       const result = sampleResults?.get(param);
       if (result) {
-        row.push(result.is_below_mdl ? `<${result.mdl}` : (result.entered_value || ''));
+        row.push(result.report_value);
       } else {
         row.push('');
       }

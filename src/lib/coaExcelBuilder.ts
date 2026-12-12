@@ -18,9 +18,8 @@ interface ResultInfo {
   field_id: string | null;
   matrix: string;
   parameter_abbr: string;
-  entered_value: string | null;
+  report_value: string;
   canonical_unit: string | null;
-  is_below_mdl: boolean | null;
   mdl: number;
   loq: number;
   method_code: string;
@@ -452,7 +451,7 @@ function createResultsSheet(
       const cell = sheet.getCell(row, fixedCols + paramIdx + 1);
       
       if (result) {
-        cell.value = result.is_below_mdl ? `<${result.mdl}` : (result.entered_value || '');
+        cell.value = result.report_value;
       } else {
         cell.value = '';
       }

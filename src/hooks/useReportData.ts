@@ -3,6 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { readReportPages, summarizeReport } from '@/lib/reportIntegrity';
 import { summarizeReleaseReadiness } from '@/lib/releaseReadiness';
+import { assertReportUnit, formatReportValue } from '@/lib/reportValue';
 
 export interface ApprovedResultData {
   id: string;
@@ -14,6 +15,7 @@ export interface ApprovedResultData {
   collection_date: string;
   location: string | null;
   entered_value: string | null;
+  report_value: string;
   canonical_value: number | null;
   canonical_unit: string | null;
   is_below_mdl: boolean | null;
@@ -138,6 +140,8 @@ export function useProjectReportData(projectId: string) {
           id,
           sample_id,
           entered_value,
+          entered_unit,
+          qualifier,
           canonical_value,
           canonical_unit,
           is_below_mdl,
@@ -172,6 +176,8 @@ export function useProjectReportData(projectId: string) {
           if (!sample || !config?.parameter || !config.method || config.mdl == null || config.loq == null) {
             throw new Error('Approved result is missing its sample, parameter, method or limits');
           }
+          const reportUnit = assertReportUnit(r.canonical_unit, config.canonical_unit);
+          const reportValue = formatReportValue(r);
           return {
             id: r.id,
             sample_id: r.sample_id,
@@ -182,8 +188,9 @@ export function useProjectReportData(projectId: string) {
             collection_date: sample?.collection_date || '',
             location: sample?.location || null,
             entered_value: r.entered_value,
+            report_value: reportValue,
             canonical_value: r.canonical_value,
-            canonical_unit: r.canonical_unit || config?.canonical_unit || '',
+            canonical_unit: reportUnit,
             is_below_mdl: r.is_below_mdl,
             parameter_name: config?.parameter?.name || '',
             parameter_abbr: config?.parameter?.abbreviation || '',
