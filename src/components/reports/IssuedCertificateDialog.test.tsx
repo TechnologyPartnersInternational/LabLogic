@@ -1,0 +1,47 @@
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {IssuedCertificateDialog} from './IssuedCertificateDialog';
+const state=vi.hoisted(()=>({rpc:vi.fn(),invoke:vi.fn(),getUser:vi.fn(),from:vi.fn(),auth:{user:{id:'qa'},profile:{id:'qa',organization_id:'lab'},isQaOfficer:true}}));
+vi.mock('@/hooks/useAuth',()=>({useAuth:()=>state.auth}));
+vi.mock('@/integrations/supabase/client',()=>({supabase:{rpc:state.rpc,functions:{invoke:state.invoke},auth:{getUser:state.getUser},from:state.from}}));
+vi.mock('sonner',()=>({toast:{error:vi.fn()}}));
+const original=JSON.stringify({number:'COA-F3300000000040008000000000000008',pdf_base64:btoa('%PDF-1.4\nsynthetic')});
+describe('certificate issuance entry point',()=>{
+ beforeEach(()=>{
+   state.auth={user:{id:'qa'},profile:{id:'qa',organization_id:'lab'},isQaOfficer:true};
+   state.rpc.mockReset();state.invoke.mockReset();state.getUser.mockReset();state.from.mockReset();
+   state.getUser.mockResolvedValue({data:{user:{id:'qa'}},error:null});
+   state.from.mockReturnValue({select:()=>({eq:()=>({single:async()=>({data:{organization_id:'lab'},error:null})})})});
+   state.invoke.mockResolvedValue({data:{number:'COA-F3300000000040008000000000000008'},error:null});
+   vi.stubGlobal('URL',Object.assign(class extends URL {},{createObjectURL:vi.fn(()=> 'blob:synthetic'),revokeObjectURL:vi.fn()}));
+   vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
+ });
+ afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();});
+ function open(){render(<IssuedCertificateDialog projectId="project"/>);fireEvent.click(screen.getByRole('button',{name:'Issued certificate'}));}
+ it('requires explicit reporting choice and authorization, then retrieves the original from the database',async()=>{
+   state.rpc.mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:original,error:null});
+   open();
+   const issue=screen.getByRole('button',{name:'Authorize and store original'});
+   expect(issue).toBeDisabled();
+   fireEvent.click(screen.getByRole('radio',{name:'Include and label calculated results'}));
+   expect(issue).toBeDisabled();
+   fireEvent.click(screen.getByRole('checkbox'));
+   fireEvent.click(issue);
+   await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Stored original retrieved'));
+   expect(state.invoke).toHaveBeenCalledWith('issue-certificate',{body:{projectId:'project',includeCalculated:true,confirmAuthorization:true}});
+   expect(state.rpc).toHaveBeenCalledTimes(2);
+   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
+ });
+ it('retrieves an existing original without rendering or issuing again',async()=>{
+   state.rpc.mockResolvedValue({data:original,error:null});
+   open();
+   fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
+   await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Stored original retrieved'));
+   expect(state.invoke).not.toHaveBeenCalled();
+ });
+ it('does not expose first issuance to a non-QA actor',()=>{
+   state.auth.isQaOfficer=false;
+   open();
+   expect(screen.queryByRole('button',{name:'Authorize and store original'})).not.toBeInTheDocument();
+ });
+});

@@ -159,6 +159,14 @@ BEGIN
  ) OR NOT EXISTS (SELECT 1 FROM public.projects p WHERE p.id=_project_id AND p.organization_id=lab) THEN
    RAISE EXCEPTION 'Laboratory certificate access required' USING ERRCODE='42501';
  END IF;
+ IF NOT EXISTS (SELECT 1 FROM public.user_roles u WHERE u.user_id=actor AND u.organization_id=lab
+    AND u.role IN ('admin','qa_officer')) AND EXISTS (
+   SELECT 1 FROM public.issued_certificates c
+   CROSS JOIN LATERAL jsonb_array_elements(c.manifest->'results') a
+   JOIN public.results r ON r.id=(a->>'result_id')::uuid AND r.organization_id=lab
+   WHERE c.project_id=_project_id AND c.organization_id=lab
+     AND NOT public.result_department_role(r.parameter_config_id,true)
+ ) THEN RAISE EXCEPTION 'Certificate includes results outside assigned department' USING ERRCODE='42501'; END IF;
  SELECT jsonb_build_object('number',c.certificate_number,'version',c.version,'release_date',c.release_date,
    'issued_at',c.issued_at,'issuer_name',c.issuer_name,'pdf_base64',encode(c.pdf_bytes,'base64'))
  INTO answer FROM public.issued_certificates c WHERE c.project_id=_project_id AND c.organization_id=lab;

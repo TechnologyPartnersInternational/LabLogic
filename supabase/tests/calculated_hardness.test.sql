@@ -80,32 +80,52 @@ RESET ROLE;
 SELECT ok(NOT has_function_privilege('authenticated','public.store_first_certificate(uuid,uuid,boolean,text,text)','EXECUTE'),'Browser cannot supply certificate PDF');
 SELECT ok(NOT has_table_privilege('authenticated','public.issued_certificates','UPDATE'),'Certificate cannot be overwritten by browser');
 SET LOCAL ROLE service_role;
-SELECT throws_ok($SELECT public.certificate_source('f3300000-0000-4000-8000-000000000003','f3300000-0000-4000-8000-000000000008',true)$,'42501',NULL,'Analyst cannot authorize certificate');
+SELECT throws_ok($$SELECT public.certificate_source('f3300000-0000-4000-8000-000000000003','f3300000-0000-4000-8000-000000000008',true)$$,'42501',NULL,'Analyst cannot authorize certificate');
 SELECT is((SELECT (a->'analytical_value'->>'canonical_value_text')::numeric FROM jsonb_array_elements(public.certificate_source('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true)::jsonb->'results') a WHERE a->>'result_id'='f3300000-0000-4000-8000-000000000020'),174.3::numeric,'Certificate source uses final hardness approval, not invalidated 149.3');
 SELECT is((SELECT (a->'analytical_value'->>'canonical_value_text')::numeric FROM jsonb_array_elements(public.certificate_source('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true)::jsonb->'results') a WHERE a->>'result_id'='f3300000-0000-4000-8000-000000000022'),150::numeric,'Measured hardness distinct in certificate source');
 SELECT is(jsonb_array_length(public.certificate_source('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',false)::jsonb->'results'),3,'Explicit exclusion omits only calculated result');
-SELECT throws_ok($SELECT public.store_first_certificate('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true,'{}','AA==')$,'40001',NULL,'Stale/forged manifest refused');
-SELECT throws_ok($SELECT public.store_first_certificate('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true,public.certificate_source('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true),'AA==')$,'22023',NULL,'Invalid artifact refused');
+SELECT throws_ok($$SELECT public.store_first_certificate('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true,'{}','AA==')$$,'40001',NULL,'Stale/forged manifest refused');
+SELECT throws_ok($$SELECT public.store_first_certificate('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true,public.certificate_source('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true),'AA==')$$,'22023',NULL,'Invalid artifact refused');
 
 -- A valid synthetic blank PDF fixture exercises binary persistence only; the
 -- edge renderer has its own tests and is not claimed to have run in pgTAP.
 SELECT is(public.store_first_certificate('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true,public.certificate_source('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true),'JVBERi0xLjMKJeLjz9MKMSAwIG9iago8PAovUHJvZHVjZXIgKHB5cGRmKQo+PgplbmRvYmoKMiAwIG9iago8PAovVHlwZSAvUGFnZXMKL0NvdW50IDEKL0tpZHMgWyA0IDAgUiBdCj4+CmVuZG9iagozIDAgb2JqCjw8Ci9UeXBlIC9DYXRhbG9nCi9QYWdlcyAyIDAgUgo+PgplbmRvYmoKNCAwIG9iago8PAovVHlwZSAvUGFnZQovUmVzb3VyY2VzIDw8Cj4+Ci9NZWRpYUJveCBbIDAuMCAwLjAgNzIgNzIgXQovUGFyZW50IDIgMCBSCj4+CmVuZG9iagp4cmVmCjAgNQowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA1NCAwMDAwMCBuIAowMDAwMDAwMTEzIDAwMDAwIG4gCjAwMDAwMDAxNjIgMDAwMDAgbiAKdHJhaWxlcgo8PAovU2l6ZSA1Ci9Sb290IDMgMCBSCi9JbmZvIDEgMCBSCj4+CnN0YXJ0eHJlZgoyNTQKJSVFT0YK'),
  'COA-F3300000000040008000000000000008','First certificate is stored with stable number');
-SELECT throws_ok($SELECT public.store_first_certificate('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true,public.certificate_source('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true),'JVBERi0xLjMKJeLjz9MKMSAwIG9iago8PAovUHJvZHVjZXIgKHB5cGRmKQo+PgplbmRvYmoKMiAwIG9iago8PAovVHlwZSAvUGFnZXMKL0NvdW50IDEKL0tpZHMgWyA0IDAgUiBdCj4+CmVuZG9iagozIDAgb2JqCjw8Ci9UeXBlIC9DYXRhbG9nCi9QYWdlcyAyIDAgUgo+PgplbmRvYmoKNCAwIG9iago8PAovVHlwZSAvUGFnZQovUmVzb3VyY2VzIDw8Cj4+Ci9NZWRpYUJveCBbIDAuMCAwLjAgNzIgNzIgXQovUGFyZW50IDIgMCBSCj4+CmVuZG9iagp4cmVmCjAgNQowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA1NCAwMDAwMCBuIAowMDAwMDAwMTEzIDAwMDAwIG4gCjAwMDAwMDAxNjIgMDAwMDAgbiAKdHJhaWxlcgo8PAovU2l6ZSA1Ci9Sb290IDMgMCBSCi9JbmZvIDEgMCBSCj4+CnN0YXJ0eHJlZgoyNTQKJSVFT0YK')$,'23505',NULL,'Original cannot be replaced');
+SELECT throws_ok($$SELECT public.store_first_certificate('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true,public.certificate_source('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true),'JVBERi0xLjMKJeLjz9MKMSAwIG9iago8PAovUHJvZHVjZXIgKHB5cGRmKQo+PgplbmRvYmoKMiAwIG9iago8PAovVHlwZSAvUGFnZXMKL0NvdW50IDEKL0tpZHMgWyA0IDAgUiBdCj4+CmVuZG9iagozIDAgb2JqCjw8Ci9UeXBlIC9DYXRhbG9nCi9QYWdlcyAyIDAgUgo+PgplbmRvYmoKNCAwIG9iago8PAovVHlwZSAvUGFnZQovUmVzb3VyY2VzIDw8Cj4+Ci9NZWRpYUJveCBbIDAuMCAwLjAgNzIgNzIgXQovUGFyZW50IDIgMCBSCj4+CmVuZG9iagp4cmVmCjAgNQowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA1NCAwMDAwMCBuIAowMDAwMDAwMTEzIDAwMDAwIG4gCjAwMDAwMDAxNjIgMDAwMDAgbiAKdHJhaWxlcgo8PAovU2l6ZSA1Ci9Sb290IDMgMCBSCi9JbmZvIDEgMCBSCj4+CnN0YXJ0eHJlZgoyNTQKJSVFT0YK')$$,'23505',NULL,'Original cannot be replaced');
 RESET ROLE;
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000003","role":"authenticated"}';
-SELECT throws_ok($SELECT public.get_issued_certificate('f3300000-0000-4000-8000-000000000008')$,'42501',NULL,'Analyst cannot retrieve certificate');
+SELECT throws_ok($$SELECT public.get_issued_certificate('f3300000-0000-4000-8000-000000000008')$$,'42501',NULL,'Analyst cannot retrieve certificate');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000005","role":"authenticated"}';
 SELECT ok(decode(public.get_issued_certificate('f3300000-0000-4000-8000-000000000008')::jsonb->>'pdf_base64','base64')=decode('JVBERi0xLjMKJeLjz9MKMSAwIG9iago8PAovUHJvZHVjZXIgKHB5cGRmKQo+PgplbmRvYmoKMiAwIG9iago8PAovVHlwZSAvUGFnZXMKL0NvdW50IDEKL0tpZHMgWyA0IDAgUiBdCj4+CmVuZG9iagozIDAgb2JqCjw8Ci9UeXBlIC9DYXRhbG9nCi9QYWdlcyAyIDAgUgo+PgplbmRvYmoKNCAwIG9iago8PAovVHlwZSAvUGFnZQovUmVzb3VyY2VzIDw8Cj4+Ci9NZWRpYUJveCBbIDAuMCAwLjAgNzIgNzIgXQovUGFyZW50IDIgMCBSCj4+CmVuZG9iagp4cmVmCjAgNQowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA1NCAwMDAwMCBuIAowMDAwMDAwMTEzIDAwMDAwIG4gCjAwMDAwMDAxNjIgMDAwMDAgbiAKdHJhaWxlcgo8PAovU2l6ZSA1Ci9Sb290IDMgMCBSCi9JbmZvIDEgMCBSCj4+CnN0YXJ0eHJlZgoyNTQKJSVFT0YK','base64'),'Exact original PDF bytes retrieved');
 SELECT is((public.get_issued_certificate('f3300000-0000-4000-8000-000000000008')::jsonb->>'release_date')::date,(SELECT results_issued_date FROM public.projects WHERE id='f3300000-0000-4000-8000-000000000008'),'Fixed recorded release date');
 RESET ROLE;
+SELECT set_config('request.jwt.claims','{}',true);
 -- Offline synthetic configuration update; never reconstruct a stored original.
 UPDATE public.parameter_configs SET mdl=0.2 WHERE id='f3300000-0000-4000-8000-000000000015';
 SELECT is((SELECT (a->'metadata'->>'mdl')::numeric FROM public.issued_certificates c CROSS JOIN LATERAL jsonb_array_elements(c.manifest->'results') a WHERE c.project_id='f3300000-0000-4000-8000-000000000008' AND a->>'result_id'='f3300000-0000-4000-8000-000000000018'),0.1::numeric,'Stored certificate retains approval-time MDL');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000005","role":"authenticated"}';
 SELECT ok(decode(public.get_issued_certificate('f3300000-0000-4000-8000-000000000008')::jsonb->>'pdf_base64','base64')=decode('JVBERi0xLjMKJeLjz9MKMSAwIG9iago8PAovUHJvZHVjZXIgKHB5cGRmKQo+PgplbmRvYmoKMiAwIG9iago8PAovVHlwZSAvUGFnZXMKL0NvdW50IDEKL0tpZHMgWyA0IDAgUiBdCj4+CmVuZG9iagozIDAgb2JqCjw8Ci9UeXBlIC9DYXRhbG9nCi9QYWdlcyAyIDAgUgo+PgplbmRvYmoKNCAwIG9iago8PAovVHlwZSAvUGFnZQovUmVzb3VyY2VzIDw8Cj4+Ci9NZWRpYUJveCBbIDAuMCAwLjAgNzIgNzIgXQovUGFyZW50IDIgMCBSCj4+CmVuZG9iagp4cmVmCjAgNQowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA1NCAwMDAwMCBuIAowMDAwMDAwMTEzIDAwMDAwIG4gCjAwMDAwMDAxNjIgMDAwMDAgbiAKdHJhaWxlcgo8PAovU2l6ZSA1Ci9Sb290IDMgMCBSCi9JbmZvIDEgMCBSCj4+CnN0YXJ0eHJlZgoyNTQKJSVFT0YK','base64'),'Same original retrieved after config change');
+RESET ROLE;
+
+-- Archives contain the actual original and tenant boundaries still apply.
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT ok(decode(public.export_released_project_records('f3300000-0000-4000-8000-000000000008')::jsonb->'issued_certificate'->>'pdf_base64','base64')=decode('JVBERi0xLjMKJeLjz9MKMSAwIG9iago8PAovUHJvZHVjZXIgKHB5cGRmKQo+PgplbmRvYmoKMiAwIG9iago8PAovVHlwZSAvUGFnZXMKL0NvdW50IDEKL0tpZHMgWyA0IDAgUiBdCj4+CmVuZG9iagozIDAgb2JqCjw8Ci9UeXBlIC9DYXRhbG9nCi9QYWdlcyAyIDAgUgo+PgplbmRvYmoKNCAwIG9iago8PAovVHlwZSAvUGFnZQovUmVzb3VyY2VzIDw8Cj4+Ci9NZWRpYUJveCBbIDAuMCAwLjAgNzIgNzIgXQovUGFyZW50IDIgMCBSCj4+CmVuZG9iagp4cmVmCjAgNQowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA1NCAwMDAwMCBuIAowMDAwMDAwMTEzIDAwMDAwIG4gCjAwMDAwMDAxNjIgMDAwMDAgbiAKdHJhaWxlcgo8PAovU2l6ZSA1Ci9Sb290IDMgMCBSCi9JbmZvIDEgMCBSCj4+CnN0YXJ0eHJlZgoyNTQKJSVFT0YK','base64'),'Released archive contains exact original');
+SELECT ok(decode(public.export_laboratory_records()::jsonb->'issued_certificates'->0->>'pdf_base64','base64')=decode('JVBERi0xLjMKJeLjz9MKMSAwIG9iago8PAovUHJvZHVjZXIgKHB5cGRmKQo+PgplbmRvYmoKMiAwIG9iago8PAovVHlwZSAvUGFnZXMKL0NvdW50IDEKL0tpZHMgWyA0IDAgUiBdCj4+CmVuZG9iagozIDAgb2JqCjw8Ci9UeXBlIC9DYXRhbG9nCi9QYWdlcyAyIDAgUgo+PgplbmRvYmoKNCAwIG9iago8PAovVHlwZSAvUGFnZQovUmVzb3VyY2VzIDw8Cj4+Ci9NZWRpYUJveCBbIDAuMCAwLjAgNzIgNzIgXQovUGFyZW50IDIgMCBSCj4+CmVuZG9iagp4cmVmCjAgNQowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA1NCAwMDAwMCBuIAowMDAwMDAwMTEzIDAwMDAwIG4gCjAwMDAwMDAxNjIgMDAwMDAgbiAKdHJhaWxlcgo8PAovU2l6ZSA1Ci9Sb290IDMgMCBSCi9JbmZvIDEgMCBSCj4+CnN0YXJ0eHJlZgoyNTQKJSVFT0YK','base64'),'Laboratory archive contains exact original');
+RESET ROLE;
+SELECT set_config('request.jwt.claims','{}',true);
+INSERT INTO auth.users(id,email) VALUES ('f3300000-0000-4000-8000-000000000030','other-qa@synthetic.test');
+INSERT INTO public.organizations(id,name,slug) VALUES ('f3300000-0000-4000-8000-000000000031','Other synthetic lab','other-hardness-synthetic-lab');
+UPDATE public.profiles SET organization_id='f3300000-0000-4000-8000-000000000031',full_name='Other synthetic QA' WHERE id='f3300000-0000-4000-8000-000000000030';
+INSERT INTO public.user_roles(user_id,role,organization_id) VALUES ('f3300000-0000-4000-8000-000000000030','qa_officer','f3300000-0000-4000-8000-000000000031');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000030","role":"authenticated"}';
+SELECT throws_ok($q$SELECT public.get_issued_certificate('f3300000-0000-4000-8000-000000000008')$q$,'42501',NULL,'Other laboratory QA cannot retrieve original');
+RESET ROLE;
+SET LOCAL ROLE service_role;
+SELECT throws_ok($q$SELECT public.certificate_source('f3300000-0000-4000-8000-000000000030','f3300000-0000-4000-8000-000000000008',true)$q$,'42501',NULL,'Other laboratory QA cannot authorize original');
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

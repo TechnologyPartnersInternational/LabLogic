@@ -1,3 +1,5 @@
+import { jsPDF } from 'jspdf';
+import { renderCertificateWith } from '../../../supabase/functions/issue-certificate/pdf';
 import { describe,expect,it } from 'vitest';
 import { reportValue,certificateLines } from '../../../supabase/functions/issue-certificate/content';
 const meta={canonical_unit:'mg/L as CaCO3',mdl_text:'0.1',loq_text:'0.5',parameter_name:'Total hardness',parameter_abbr:'TH',method_code:'CALC_TH'};
@@ -14,6 +16,16 @@ describe('permanent certificate content',()=>{
    expect(text).toContain('Total hardness (TH) - measured');
    expect(text).toContain('Recorded release date: 2026-12-12');
    expect(text).toContain('Authenticated QA issuance authorization: Synthetic QA');
+ });
+ it('renders the actual shared drawing code to a PDF containing both analytical values',()=>{
+   const doc=new jsPDF({unit:'mm',format:'a4',compress:false});
+   const artifact=renderCertificateWith(source,doc);
+   const raw=atob(artifact);
+   expect(raw.startsWith('%PDF-')).toBe(true);
+   expect(raw).toContain('174.3 mg/L as CaCO3');
+   expect(raw).toContain('150 mg/L as CaCO3');
+   expect(raw).not.toContain('149.3 mg/L as CaCO3');
+   expect(doc.getNumberOfPages()).toBeGreaterThan(0);
  });
  it('preserves qualifiers and rejects conflicting units',()=>{
    expect(reportValue({...value,entered_value:'<0.5',qualifier:'<'},meta)).toBe('<0.5');
