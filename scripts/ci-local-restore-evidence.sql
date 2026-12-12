@@ -22,6 +22,11 @@ WITH lab AS (
  SELECT a.* FROM public.result_approval_snapshots a JOIN results r ON r.id=a.result_id AND r.organization_id=a.organization_id
 ), proofs AS (
  SELECT q.* FROM public.result_calculation_provenance q JOIN results r ON r.id=q.result_id AND r.organization_id=q.organization_id
+), certificate AS (
+ SELECT c.* FROM public.issued_certificates c JOIN project p ON p.id=c.project_id AND p.organization_id=c.organization_id
+ WHERE c.version=1 AND c.release_date=p.results_issued_date AND c.issued_by IS NOT NULL
+ AND btrim(c.issuer_name)<>'' AND c.certificate_number='COA-'||upper(replace(p.id::text,'-',''))
+ AND octet_length(c.pdf_bytes)>8 AND substring(c.pdf_bytes FROM 1 FOR 5)=convert_to('%PDF-','UTF8')
 )
 SELECT jsonb_build_object(
  'registration', (SELECT to_jsonb(l) FROM lab l),
@@ -29,7 +34,8 @@ SELECT jsonb_build_object(
  'sample', (SELECT to_jsonb(s) FROM sample s),
  'results', (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM results r),
  'approval_history', (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.result_id,a.approved_at) FROM approvals a),
- 'calculation_history', (SELECT jsonb_agg(to_jsonb(q) ORDER BY q.id) FROM proofs q)
+ 'calculation_history', (SELECT jsonb_agg(to_jsonb(q) ORDER BY q.id) FROM proofs q),
+ 'issued_certificate', (SELECT (to_jsonb(c)-'pdf_bytes') || jsonb_build_object('pdf_base64',encode(c.pdf_bytes,'base64')) FROM certificate c)
 )::text
 WHERE (SELECT count(*) FROM lab)=1
  AND (SELECT count(*) FROM project)=1 AND (SELECT count(*) FROM sample)=1
@@ -44,6 +50,18 @@ WHERE (SELECT count(*) FROM lab)=1
  AND EXISTS (SELECT 1 FROM approvals WHERE result_id='f3300000-0000-4000-8000-000000000020' AND (analytical_value->>'canonical_value')::numeric=149.3)
  AND EXISTS (SELECT 1 FROM approvals a JOIN results r ON a.result_id=r.id AND a.approved_at=r.approved_at AND a.approved_by=r.approved_by
  WHERE r.id='f3300000-0000-4000-8000-000000000020' AND (a.analytical_value->>'canonical_value')::numeric=174.3)
+ AND (SELECT count(*) FROM certificate)=1
+ AND EXISTS (SELECT 1 FROM certificate c CROSS JOIN LATERAL jsonb_array_elements(c.manifest->'results') a
+ WHERE a->>'result_id'='f3300000-0000-4000-8000-000000000020'
+ AND (a->'analytical_value'->>'canonical_value_text')::numeric=174.3
+ AND a->'analytical_value'->>'is_calculated'='true')
+ AND EXISTS (SELECT 1 FROM certificate c CROSS JOIN LATERAL jsonb_array_elements(c.manifest->'results') a
+ WHERE a->>'result_id'='f3300000-0000-4000-8000-000000000022'
+ AND (a->'analytical_value'->>'canonical_value_text')::numeric=150
+ AND a->'analytical_value'->>'is_calculated'='false')
+ AND NOT EXISTS (SELECT 1 FROM certificate c CROSS JOIN LATERAL jsonb_array_elements(c.manifest->'results') a
+ WHERE a->>'result_id'='f3300000-0000-4000-8000-000000000020'
+ AND (a->'analytical_value'->>'canonical_value_text')::numeric=149.3)
  AND (SELECT count(*) FROM proofs)=2
  AND EXISTS (SELECT 1 FROM proofs WHERE output_value=149.3 AND jsonb_array_length(input_snapshots)=2)
  AND EXISTS (SELECT 1 FROM proofs WHERE output_value=174.3 AND jsonb_array_length(input_snapshots)=2);

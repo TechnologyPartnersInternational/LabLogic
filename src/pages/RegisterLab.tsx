@@ -30,6 +30,7 @@ import {
 import { z } from "zod";
 import { toast } from "sonner";
 import { labTemplates } from "@/data/labTemplates";
+import { decodeDepartmentGroups } from "@/lib/departmentIntegrity";
 import appLogo from "@/assets/lablogic-logo.png";
 import { checkUpload, fileExtension, UPLOAD_RULES } from "@/lib/uploadLimits";
 
@@ -201,7 +202,7 @@ export default function RegisterLab() {
           name: dept.name,
           slug: dept.slug,
           icon: dept.icon,
-          analyte_groups: dept.analyteGroups,
+          analyte_groups: decodeDepartmentGroups(dept.analyteGroups),
           sort_order: i + 1,
           organization_id: orgId,
           created_by: userId,

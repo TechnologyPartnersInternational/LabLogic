@@ -101,8 +101,15 @@ SELECT ok(decode(public.get_issued_certificate('f3300000-0000-4000-8000-00000000
 SELECT is((public.get_issued_certificate('f3300000-0000-4000-8000-000000000008')::jsonb->>'release_date')::date,(SELECT results_issued_date FROM public.projects WHERE id='f3300000-0000-4000-8000-000000000008'),'Fixed recorded release date');
 RESET ROLE;
 SELECT set_config('request.jwt.claims','{}',true);
--- Offline synthetic configuration update; never reconstruct a stored original.
-UPDATE public.parameter_configs SET mdl=0.2 WHERE id='f3300000-0000-4000-8000-000000000015';
+-- The assigned configuration must remain immutable. Model an independent revised
+-- configuration for future work without disabling the production integrity trigger.
+SELECT throws_ok($q$UPDATE public.parameter_configs SET mdl=0.2 WHERE id='f3300000-0000-4000-8000-000000000015'$q$,'23514','Assigned parameter configuration requires a controlled revision','Assigned configuration cannot be overwritten after issuance');
+INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES
+ ('f3300000-0000-4000-8000-000000000032','HARD-M-V2','Synthetic revised measured method','EPA','f3300000-0000-4000-8000-000000000001');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id) VALUES
+ ('f3300000-0000-4000-8000-000000000033','f3300000-0000-4000-8000-000000000012','surface_water','f3300000-0000-4000-8000-000000000032','mg/L',0.2,0.5,1,'f3300000-0000-4000-8000-000000000001');
+SELECT is((SELECT mdl FROM public.parameter_configs WHERE id='f3300000-0000-4000-8000-000000000033'),0.2::numeric,'New method configuration carries revised MDL without mutating historical assignment');
+SELECT is((SELECT mdl FROM public.parameter_configs WHERE id='f3300000-0000-4000-8000-000000000015'),0.1::numeric,'Original assigned configuration remains unchanged');
 SELECT is((SELECT (a->'metadata'->>'mdl')::numeric FROM public.issued_certificates c CROSS JOIN LATERAL jsonb_array_elements(c.manifest->'results') a WHERE c.project_id='f3300000-0000-4000-8000-000000000008' AND a->>'result_id'='f3300000-0000-4000-8000-000000000018'),0.1::numeric,'Stored certificate retains approval-time MDL');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000005","role":"authenticated"}';

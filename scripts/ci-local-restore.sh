@@ -63,5 +63,5 @@ created=false
 test "$("${db[@]}" psql "${psql_args[@]}" -d "$source_db" -c "SELECT count(*) FROM pg_database WHERE datname='lablogic_ci_restore'")" = 0
 rm -f "$tmp" "$tap"
 trap - EXIT
-echo 'Local logical restore: released synthetic project, current and historical analytical approvals and calculation provenance matched; scratch database removed.'
-echo 'Hosted backup scheduling, ownership/grants and binary recovery remain unverified.'
+echo 'Local logical restore: released synthetic project, current and historical analytical approvals, calculation provenance and exact stored synthetic certificate PDF bytes/manifest matched; scratch database removed.'
+echo 'Hosted backup scheduling, ownership/grants and external object storage binary recovery remain unverified.'
