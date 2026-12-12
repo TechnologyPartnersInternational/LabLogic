@@ -26,7 +26,7 @@ export function SetupGuard({ children }: SetupGuardProps) {
     );
   }
 
-  const orgId = (profile as any)?.organization_id;
+  const orgId = profile?.organization_id;
 
   if (!orgId || !organization) {
     if (isAdmin) {

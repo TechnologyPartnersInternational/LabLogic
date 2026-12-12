@@ -36,8 +36,8 @@ SELECT ok(NOT has_function_privilege('anon','public.export_released_project_reco
 SELECT ok(NOT has_function_privilege('service_role','public.export_released_project_records(uuid)','EXECUTE'),'Unaudited service role archive export not permitted');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000002","role":"authenticated"}';
-SELECT throws_ok($SELECT public.export_released_project_records('f3800000-0000-4000-8000-000000000010')$,'42501',NULL,'Unreleased project cannot be archived');
-SELECT throws_ok($UPDATE public.projects SET status='completed' WHERE id='f3800000-0000-4000-8000-000000000010'$$,'42501',NULL,'Direct completion prohibited');
+SELECT throws_ok($$SELECT public.export_released_project_records('f3800000-0000-4000-8000-000000000010')$$,'42501',NULL,'Unreleased project cannot be archived');
+SELECT throws_ok($$UPDATE public.projects SET status='completed' WHERE id='f3800000-0000-4000-8000-000000000010'$$,'42501',NULL,'Direct completion prohibited');
 SELECT throws_ok($$UPDATE public.projects SET results_issued_date=current_date WHERE id='f3800000-0000-4000-8000-000000000010'$$,'42501',NULL,'Direct issue date prohibited');
 SELECT throws_ok($$UPDATE public.projects SET released_by='f3800000-0000-4000-8000-000000000005' WHERE id='f3800000-0000-4000-8000-000000000010'$$,'42501',NULL,'Release actor cannot be forged');
 SELECT throws_ok($$UPDATE public.samples SET status='released' WHERE id='f3800000-0000-4000-8000-000000000011'$$,'42501',NULL,'Direct sample release prohibited');
@@ -93,11 +93,11 @@ SELECT ok(jsonb_array_length(public.export_released_project_records('f3800000-00
 SELECT is((public.export_released_project_records('f3800000-0000-4000-8000-000000000010')::jsonb->>'organization_id'),'f3800000-0000-4000-8000-000000000001','Archive belongs to requesting laboratory');
 SELECT is((public.export_released_project_records('f3800000-0000-4000-8000-000000000010')::jsonb->'coverage'->>'full_laboratory_backup'),'false','Archive explicitly not a full backup');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000022","role":"authenticated"}';
-SELECT throws_ok($SELECT public.export_released_project_records('f3800000-0000-4000-8000-000000000010')$,'42501',NULL,'Other laboratory admin cannot archive');
+SELECT throws_ok($$SELECT public.export_released_project_records('f3800000-0000-4000-8000-000000000010')$$,'42501',NULL,'Other laboratory admin cannot archive');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000005","role":"authenticated"}';
-SELECT throws_ok($SELECT public.export_released_project_records('f3800000-0000-4000-8000-000000000010')$,'42501',NULL,'QA-only role cannot export raw archive');
+SELECT throws_ok($$SELECT public.export_released_project_records('f3800000-0000-4000-8000-000000000010')$$,'42501',NULL,'QA-only role cannot export raw archive');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000003","role":"authenticated"}';
-SELECT throws_ok($SELECT public.export_released_project_records('f3800000-0000-4000-8000-000000000010')$,'42501',NULL,'Non-admin cannot export raw archive');
+SELECT throws_ok($$SELECT public.export_released_project_records('f3800000-0000-4000-8000-000000000010')$$,'42501',NULL,'Non-admin cannot export raw archive');
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

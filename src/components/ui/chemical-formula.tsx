@@ -46,7 +46,7 @@ function parseFormula(formula: string): FormulaPart[] {
     if (formula[i] === '^') {
       i++;
       let superText = '';
-      while (i < formula.length && /[\d+\-]/.test(formula[i])) {
+      while (i < formula.length && /[\d+-]/.test(formula[i])) {
         superText += formula[i];
         i++;
       }
@@ -67,7 +67,7 @@ function parseFormula(formula: string): FormulaPart[] {
       }
       
       // Check if followed by + or - (ionic charge)
-      if (j < formula.length && /[+\-]/.test(formula[j])) {
+      if (j < formula.length && /[+-]/.test(formula[j])) {
         const chargeStr = numStr + formula[j];
         parts.push({ type: 'superscript', text: chargeStr });
         i = j + 1;
@@ -84,7 +84,7 @@ function parseFormula(formula: string): FormulaPart[] {
     }
     
     // Check for standalone + or - at the end (single charge)
-    if (/[+\-]/.test(formula[i]) && i === formula.length - 1) {
+    if (/[+-]/.test(formula[i]) && i === formula.length - 1) {
       parts.push({ type: 'superscript', text: formula[i] });
       i++;
       continue;
@@ -126,7 +126,7 @@ export function formatChemicalFormula(formula: string): string {
     // Handle explicit superscript
     if (formula[i] === '^') {
       i++;
-      while (i < formula.length && /[\d+\-]/.test(formula[i])) {
+      while (i < formula.length && /[\d+-]/.test(formula[i])) {
         result += superscriptMap[formula[i]] || formula[i];
         i++;
       }
@@ -143,7 +143,7 @@ export function formatChemicalFormula(formula: string): string {
         j++;
       }
       
-      if (j < formula.length && /[+\-]/.test(formula[j])) {
+      if (j < formula.length && /[+-]/.test(formula[j])) {
         // It's a charge - use superscript
         for (const char of numStr) {
           result += superscriptMap[char] || char;
@@ -162,7 +162,7 @@ export function formatChemicalFormula(formula: string): string {
     }
     
     // Handle standalone charge at end
-    if (/[+\-]/.test(formula[i]) && i === formula.length - 1) {
+    if (/[+-]/.test(formula[i]) && i === formula.length - 1) {
       result += superscriptMap[formula[i]] || formula[i];
       i++;
       continue;

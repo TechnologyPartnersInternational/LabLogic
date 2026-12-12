@@ -1,4 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
+import { useDashboardScope } from '@/hooks/useDashboardScope';
+import { readReportPages } from '@/lib/reportIntegrity';
 import { supabase } from '@/integrations/supabase/client';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Progress } from '@/components/ui/progress';
@@ -19,11 +21,15 @@ interface LabSectionStats {
 }
 
 export function LabSectionPerformance() {
-  const { data: sectionStats = [], isLoading } = useQuery({
-    queryKey: ['lab-section-performance'],
+  const scope = useDashboardScope();
+  const { data: sectionStats = [], isLoading, isError } = useQuery({
+    queryKey: ['lab-section-performance', ...scope.key],
+    enabled: scope.enabled,
     queryFn: async () => {
       // Get results with their lab sections
-      const { data: results, error } = await supabase
+      if (!scope.orgId) throw new Error('Laboratory scope required');
+      const orgId = scope.orgId;
+      const results = await readReportPages((from, to) => supabase
         .from('results')
         .select(`
           id,
@@ -39,9 +45,9 @@ export function LabSectionPerformance() {
               lab_section
             )
           )
-        `);
-
-      if (error) throw error;
+        `, { count: 'exact' })
+        .eq('organization_id', orgId)
+        .order('id').range(from, to));
 
       const sections: Record<string, { 
         total: number; 
@@ -55,7 +61,7 @@ export function LabSectionPerformance() {
         microbiology: { total: 0, approved: 0, pending: 0, rejected: 0, turnaround: [] },
       };
 
-      (results || []).forEach((result: any) => {
+      results.forEach(result => {
         const section = result.parameter_config?.parameter?.lab_section;
         if (section && sections[section]) {
           sections[section].total++;
@@ -135,12 +141,14 @@ export function LabSectionPerformance() {
       </div>
       
       <div className="p-4 space-y-4">
-        {isLoading ? (
+        {!scope.enabled || isLoading ? (
           <div className="space-y-4">
             {[1, 2, 3].map((i) => (
               <Skeleton key={i} className="h-24" />
             ))}
           </div>
+        ) : isError ? (
+          <p role="alert" className="text-sm text-destructive">Laboratory performance data could not be loaded. Please retry.</p>
         ) : sectionStats.every(s => s.totalResults === 0) ? (
           <div className="py-8 text-center text-muted-foreground">
             <FlaskConical className="w-10 h-10 mx-auto mb-2 opacity-50" />
