@@ -180,7 +180,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   // Check if result is editable (only draft status can be edited by analysts)
   const isEditable = (sampleId: string, configId: string) => {
     const result = relevantResultsMap.get(sampleId)?.get(configId);
-    return result?.status === 'draft';
+    return result?.status === 'draft' && !result.is_calculated;
   };
 
   const handleAnalystResponseChange = (resultId: string, value: string) => {
@@ -208,7 +208,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
         const result = getResult(sampleId, configId);
         const config = configs.get(configId);
         const label = (samples?.find(s => s.id === sampleId)?.sample_id || sampleId) + ' / ' + (config?.parameter?.abbreviation || configId);
-        if (!result || result.status !== 'draft' || !config?.parameter) { errors.push(label + ': result is no longer editable or configuration is missing'); continue; }
+        if (!result || result.status !== 'draft' || result.is_calculated || !config?.parameter) { errors.push(label + ': result is no longer editable or configuration is missing'); continue; }
         const parsed = parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
         if (!parsed.ok) { errors.push(label + ': ' + ('error' in parsed ? parsed.error : 'Invalid value')); continue; }
         updates.push({
@@ -224,7 +224,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
     for (const [id,response] of Object.entries(analystResponses)) {
       if (addedResultIds.has(id) || !response.trim()) continue;
       const result = [...relevantResultsMap.values()].flatMap(m => [...m.values()]).find(r => r.id === id);
-      if (!result || result.status !== 'draft') { errors.push('A response refers to a result that is no longer editable.'); continue; }
+      if (!result || result.status !== 'draft' || result.is_calculated) { errors.push('A response refers to a result that is no longer editable.'); continue; }
       updates.push({id,expectedUpdatedAt:editVersions.current.get(id) || '',analyst_notes:response});
     }
     if (errors.length) { setEntryErrors(errors); toast.error('Correct the listed results before saving. Nothing was submitted.'); return; }
@@ -279,31 +279,12 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
     return count;
   }, [samplesWithResults, relevantResultsMap]);
 
-  // Group configs by parameter name for display (different matrices may have same parameter)
-  const configColumns = useMemo(() => {
-    // Get unique parameter names and their abbreviations from the configs
-    const uniqueParams = new Map<string, { abbreviation: string; configs: Map<string, typeof relevantConfigs[0]> }>();
-    
-    relevantConfigs.forEach(config => {
-      const paramId = config.parameter_id;
-      const paramName = config.parameter?.name || '';
-      const paramAbbr = config.parameter?.abbreviation || '';
-      
-      if (!uniqueParams.has(paramId)) {
-        uniqueParams.set(paramId, {
-          abbreviation: paramAbbr,
-          configs: new Map(),
-        });
-      }
-      uniqueParams.get(paramId)!.configs.set(config.matrix, config);
-    });
-    
-    return Array.from(uniqueParams.entries()).map(([paramId, data]) => ({
-      paramId,
-      abbreviation: data.abbreviation,
-      configsByMatrix: data.configs,
-    }));
-  }, [relevantConfigs]);
+  // A configuration is its own column; never overwrite same-matrix methods.
+  const configColumns = useMemo(() => relevantConfigs.map(config => ({
+    paramId: config.id,
+    abbreviation: config.parameter?.abbreviation || 'Parameter',
+    config,
+  })), [relevantConfigs]);
 
   // Group samples by Field ID to support nested row rendering
   const groupedSamples = useMemo(() => {
@@ -442,6 +423,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                     <th key={col.paramId} className="text-center min-w-[100px]">
                       <div className="flex flex-col items-center">
                         <ChemicalFormula formula={col.abbreviation} />
+                        <span className="text-[10px] text-muted-foreground">{col.config.matrix} · {col.config.method?.code || 'Method unavailable'}</span>
                       </div>
                     </th>
                   ))}
@@ -485,7 +467,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                         
                         {configColumns.map(col => {
                           // Find the config for this sample's matrix
-                          const config = col.configsByMatrix.get(sampleMatrix);
+                          const config = col.config.matrix === sampleMatrix ? col.config : undefined;
                           if (!config) {
                             return (
                               <td key={col.paramId} className="p-1">

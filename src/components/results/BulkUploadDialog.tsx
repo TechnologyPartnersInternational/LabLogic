@@ -1,6 +1,8 @@
 import { useState, useRef } from 'react';
 import { parseResultEntry } from '@/lib/resultEntryParser';
 import { matchesDepartment } from '@/lib/accessPolicy';
+import { analyticalGridIssue } from '@/lib/analyticalReadScope';
+import { bulkColumnHeader, resolveBulkColumn, bulkHeadersValid } from '@/lib/bulkColumns';
 import ExcelJS from 'exceljs';
 import {
   Dialog,
@@ -48,9 +50,15 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { user } = useAuth();
-  const { data: samples } = useSamplesByProject(projectId);
-  const { data: allResults } = useResultsByProject(projectId);
-  const { data: parameterConfigs } = useParameterConfigs();
+  const samplesQuery = useSamplesByProject(projectId);
+  const resultsQuery = useResultsByProject(projectId);
+  const configsQuery = useParameterConfigs();
+  const { data: samples } = samplesQuery;
+  const { data: allResults } = resultsQuery;
+  const { data: parameterConfigs } = configsQuery;
+  const dataUnavailable = !samples || !allResults || !parameterConfigs ||
+    samplesQuery.isError || resultsQuery.isError || configsQuery.isError ||
+    !!(allResults && parameterConfigs && analyticalGridIssue(allResults, new Set(parameterConfigs.map(c => c.id))));
   const updateResults = useSaveDraftResults(projectId);
   const previewVersions = useRef(new Map<string, string>());
 
@@ -106,6 +114,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
   };
 
   const handleDownloadTemplate = async () => {
+    if (dataUnavailable) { toast.error('Complete analytical data is required. Retry loading the project.'); return; }
     const relevantConfigs = getRelevantConfigs();
     const samplesWithResults = getSamplesWithResults();
 
@@ -122,29 +131,12 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     const headers = ['Sample ID', 'Field ID', 'Matrix'];
     const subHeaders = ['', '', '']; // For units
     
-    // Group configs by parameter
-    const paramGroups = new Map<string, typeof relevantConfigs[0][]>();
-    relevantConfigs.forEach(config => {
-      const paramId = config.parameter_id;
-      if (!paramGroups.has(paramId)) {
-        paramGroups.set(paramId, []);
-      }
-      paramGroups.get(paramId)!.push(config);
-    });
-
-    // For each unique parameter, add a column
-    const paramColumns: Array<{ paramId: string; abbreviation: string; configsByMatrix: Map<string, typeof relevantConfigs[0]> }> = [];
-    paramGroups.forEach((configs, paramId) => {
-      const abbreviation = configs[0].parameter?.abbreviation || '';
-      const configsByMatrix = new Map<string, typeof relevantConfigs[0]>();
-      configs.forEach(c => configsByMatrix.set(c.matrix, c));
-      paramColumns.push({ paramId, abbreviation, configsByMatrix });
-      
-      // Use first config's unit for header
-      const unit = configs[0].canonical_unit || '';
-      headers.push(abbreviation);
-      subHeaders.push(`(${unit})`);
-    });
+    // Separate configurations even when the abbreviation or matrix is identical.
+    const paramColumns = relevantConfigs;
+    for (const config of paramColumns) {
+      headers.push(bulkColumnHeader(config));
+      subHeaders.push('(' + config.canonical_unit + ')');
+    }
 
     // Add header rows
     worksheet.addRow(headers);
@@ -168,16 +160,12 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     ];
 
     // Build data rows
+    const resultMap = buildResultMap();
     samplesWithResults.forEach(sample => {
       const row = [sample.sample_id, sample.field_id || '', sample.matrix];
-      paramColumns.forEach(col => {
-        const config = col.configsByMatrix.get(sample.matrix);
-        if (config) {
-          // Leave cell empty for analyst to fill
-          row.push('');
-        } else {
-          row.push('N/A');
-        }
+      paramColumns.forEach(config => {
+        const result = resultMap.get(sample.id)?.get(config.id);
+        row.push(config.matrix === sample.matrix && result?.status === 'draft' && !result.is_calculated ? '' : 'N/A');
       });
       worksheet.addRow(row);
     });
@@ -217,6 +205,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+    if (dataUnavailable) { setUploadedData(null); setParseErrors(['Complete analytical data is required. Retry loading the project.']); event.target.value = ''; return; }
     setUploadedData(null);
     previewVersions.current.clear();
     setParseErrors([]);
@@ -242,28 +231,23 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
         return;
       }
       
-      // Convert to array of rows
-      const jsonData: (string | number | null)[][] = [];
-      worksheet.eachRow((row, rowNumber) => {
-        const rowValues: (string | number | null)[] = [];
-        row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-          // Pad with nulls if there are gaps
-          while (rowValues.length < colNumber - 1) {
-            rowValues.push(null);
-          }
-          rowValues.push(cell.value as string | number | null);
-        });
-        jsonData.push(rowValues);
-      });
-      
-      if (jsonData.length < 3) {
-        setParseErrors(['File appears to be empty or missing data rows']);
+      // Read the actual first and second rows (do not collapse blank rows).
+      const readRow = (row: ExcelJS.Row): unknown[] => {
+        const values: unknown[] = [];
+        row.eachCell({ includeEmpty: true }, (cell, col) => { values[col - 1] = cell.value; });
+        return Array.from(values);
+      };
+      const headers = readRow(worksheet.getRow(1));
+      const units = readRow(worksheet.getRow(2));
+      if (!bulkHeadersValid(headers, units)) {
+        setParseErrors(['Invalid or duplicate headers. Download a fresh template with units.']);
         return;
       }
-
-      const headers = jsonData[0] as string[];
-      // Skip units row (index 1)
-      const dataRows = jsonData.slice(2);
+      const dataRows: { row: unknown[]; rowNumber: number }[] = [];
+      worksheet.eachRow((row, rowNumber) => {
+        if (rowNumber > 2) dataRows.push({ row: readRow(row), rowNumber });
+      });
+      if (!dataRows.length) { setParseErrors(['No data rows found']); return; }
       const seenSamples = new Set<string>();
       const resultMap = buildResultMap();
 
@@ -274,19 +258,28 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
       // Get parameter abbreviations from headers (skip Sample ID, Field ID, and Matrix)
       const paramAbbreviations = headers.slice(3);
 
-      dataRows.forEach((row, rowIndex) => {
-        if (!row || row.length < 2) return;
+      const relevantConfigs = getRelevantConfigs();
+      const availableSamples = getSamplesWithResults();
+      dataRows.forEach(({ row, rowNumber }) => {
+        const rowIndex = rowNumber - 3;
+        if (row.slice(headers.length).some(v => v !== undefined && v !== null && v !== '')) {
+          errors.push('Row ' + rowNumber + ': data outside the template columns'); return;
+        }
+        if (row.slice(0, 3).some(v => v !== undefined && v !== null && typeof v !== 'string' && typeof v !== 'number')) {
+          errors.push('Row ' + rowNumber + ': invalid sample identity cell'); return;
+        }
         
         const sampleId = String(row[0] || '').trim();
         // Field ID at index 1 is informational only, skip it
         const matrix = String(row[2] || '').trim().toLowerCase();
         
-        if (!sampleId) { if (row.some(v => v !== null && v !== '')) errors.push(`Row ${rowIndex + 3}: missing sample ID`); return; }
+        if (!sampleId) { if (row.some(v => v !== undefined && v !== null && v !== '')) errors.push(`Row ${rowIndex + 3}: missing sample ID`); return; }
 
         // Find the sample
-        const sample = getSamplesWithResults().find(s => s.sample_id === sampleId);
+        const matchingSamples = availableSamples.filter(s => s.sample_id === sampleId);
+        const sample = matchingSamples.length === 1 ? matchingSamples[0] : undefined;
         if (!sample) {
-          errors.push(`Row ${rowIndex + 3}: Sample ID "${sampleId}" not found`);
+          errors.push(`Row ${rowIndex + 3}: Sample ID "${sampleId}" missing or ambiguous`);
           return;
         }
 
@@ -307,15 +300,12 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
           }
 
           // Find the config for this parameter and matrix
-          const relevantConfigs = getRelevantConfigs();
-          const config = relevantConfigs.find(c => 
-            c.parameter?.abbreviation === abbr && c.matrix === sample.matrix
-          );
+          const config = resolveBulkColumn(relevantConfigs, abbr, sample.matrix);
 
           const where = `Row ${rowIndex + 3}, ${abbr}`;
           if (!config?.parameter) { errors.push(where + ': unknown parameter for matrix'); return; }
           if (Object.prototype.hasOwnProperty.call(parsedData[sample.id],config.id)) { errors.push(where + ': duplicate parameter column'); return; }
-          if (String(jsonData[1]?.[colIndex+3] || '').trim() !== '(' + config.canonical_unit + ')') { errors.push(where + ': unit does not match the configured matrix unit'); return; }
+          if (String(units[colIndex+3] || '').trim() !== '(' + config.canonical_unit + ')') { errors.push(where + ': unit does not match the configured matrix unit'); return; }
           const result = resultMap.get(sample.id)?.get(config.id);
           if (!result || result.status !== 'draft') { errors.push(where + ': result missing or not in draft status'); return; }
           if (typeof cellValue !== 'string' && typeof cellValue !== 'number') { errors.push(where + ': formulas and non-scalar cells are not accepted'); return; }
@@ -349,7 +339,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
   };
 
   const handleUploadResults = async () => {
-    if (!uploadedData || !user || parseErrors.length) return;
+    if (!uploadedData || !user || parseErrors.length || dataUnavailable || isUploading) return;
 
     setIsUploading(true);
     const resultMap = buildResultMap();
@@ -360,7 +350,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
       for (const [configId,raw] of Object.entries(configs)) {
         const result = resultMap.get(sampleId)?.get(configId);
         const config = configMap.get(configId);
-        if (!result || result.status !== 'draft' || !config?.parameter) { errors.push(sampleId + ' / ' + configId + ': result not editable'); continue; }
+        if (!result || result.status !== 'draft' || result.is_calculated || !config?.parameter) { errors.push(sampleId + ' / ' + configId + ': result not editable'); continue; }
         const parsed = parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
         if (!parsed.ok) { errors.push(sampleId + ' / ' + configId + ': ' + ('error' in parsed ? parsed.error : 'Invalid value')); continue; }
         updates.push({id:result.id,expectedUpdatedAt:previewVersions.current.get(result.id) || '',entered_value:parsed.text,entered_unit:config.canonical_unit,
@@ -406,7 +396,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     ? Object.values(uploadedData).reduce((sum, configs) => sum + Object.keys(configs).length, 0)
     : 0;
 
-  const isDisabled = !projectId;
+  const isDisabled = !projectId || dataUnavailable;
 
   return (
     <Dialog open={open} onOpenChange={(o) => o ? setOpen(true) : handleClose()}>
@@ -439,7 +429,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
                   Pre-populated with samples and parameters for this project and lab section
                 </p>
               </div>
-              <Button onClick={handleDownloadTemplate} variant="secondary">
+              <Button onClick={handleDownloadTemplate} variant="secondary" disabled={dataUnavailable}>
                 <Download className="w-4 h-4 mr-2" />
                 Download
               </Button>
@@ -455,6 +445,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
                 type="file"
                 accept={UPLOAD_RULES.bulkUpload.accept}
                 onChange={handleFileUpload}
+                disabled={dataUnavailable || isUploading}
                 className="cursor-pointer"
               />
               <p className="text-xs text-muted-foreground mt-2">
