@@ -67,8 +67,8 @@ export function LabTemplateSelector({ open, onOpenChange, onApplied }: LabTempla
       setShowConfirm(false);
       onOpenChange(false);
       onApplied?.();
-    } catch (error: any) {
-      toast.error('Failed to apply template: ' + error.message);
+    } catch {
+      toast.error('Template could not be applied. Check for existing department slugs and verify administrator access.');
     }
   };
 

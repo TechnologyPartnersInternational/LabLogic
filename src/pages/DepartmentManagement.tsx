@@ -15,13 +15,13 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import {
-  LayoutGrid, Plus, Pencil, Trash2, Loader2, GripVertical, LayoutTemplate,
+  LayoutGrid, Plus, Pencil, Loader2, GripVertical, LayoutTemplate,
   FlaskConical, Microscope, Activity, Package, Gauge, Pill, Wheat, Eye,
   Fuel, Droplets, Droplet, Flame, Mountain, Settings, Leaf, Beaker,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
-  useDepartments, useCreateDepartment, useUpdateDepartment, useDeleteDepartment,
+  useAllDepartments, useCreateDepartment, useUpdateDepartment,
   type Department,
 } from '@/hooks/useDepartments';
 import { LabTemplateSelector } from '@/components/config/LabTemplateSelector';
@@ -54,10 +54,9 @@ function generateSlug(name: string): string {
 }
 
 export default function DepartmentManagement() {
-  const { data: departments, isLoading } = useDepartments();
+  const { data: departments, isLoading, isError, refetch } = useAllDepartments();
   const createDept = useCreateDepartment();
   const updateDept = useUpdateDepartment();
-  const deleteDept = useDeleteDepartment();
 
   const [showForm, setShowForm] = useState(false);
   const [showTemplate, setShowTemplate] = useState(false);
@@ -119,20 +118,26 @@ export default function DepartmentManagement() {
         toast.success('Department created');
       }
       setShowForm(false);
-    } catch (error: any) {
-      toast.error(error.message);
+    } catch {
+      toast.error('Department could not be saved. Check the laboratory configuration and try again.');
     }
   };
 
-  const handleDelete = async (dept: Department) => {
-    if (!confirm(`Delete "${dept.name}"? This cannot be undone.`)) return;
+  const handleToggleActive = async (dept: Department) => {
+    const next = !dept.is_active;
+    if (!next && !confirm('Deactivate "' + dept.name + '"? Existing analytical and staff assignments will be retained.')) return;
     try {
-      await deleteDept.mutateAsync(dept.id);
-      toast.success('Department deleted');
-    } catch (error: any) {
-      toast.error('Cannot delete: ' + error.message);
+      await updateDept.mutateAsync({ id: dept.id, is_active: next });
+      toast.success(next ? 'Department reactivated' : 'Department deactivated');
+    } catch {
+      toast.error('Department status could not be changed. Verify administrator access.');
     }
   };
+
+  if (isError) return <div role="alert" className="space-y-3">
+    <p>Department configuration could not be loaded.</p>
+    <Button variant="outline" onClick={() => void refetch()}>Retry</Button>
+  </div>;
 
   // Show template selector if no departments exist
   const isEmpty = !isLoading && (!departments || departments.length === 0);
@@ -145,11 +150,11 @@ export default function DepartmentManagement() {
           <p className="text-muted-foreground">Configure laboratory departments and analyte groups</p>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={() => setShowTemplate(true)}>
+          <Button variant="outline" onClick={() => setShowTemplate(true)} disabled={isLoading}>
             <LayoutTemplate className="w-4 h-4 mr-2" />
             Load Template
           </Button>
-          <Button onClick={openCreate}>
+          <Button onClick={openCreate} disabled={isLoading}>
             <Plus className="w-4 h-4 mr-2" />
             Add Department
           </Button>
@@ -213,6 +218,7 @@ export default function DepartmentManagement() {
                           <div className="flex items-center gap-2">
                             <Icon className="w-4 h-4 text-primary" />
                             <span className="font-medium">{dept.name}</span>
+                            {!dept.is_active && <Badge variant="secondary">Inactive</Badge>}
                           </div>
                         </TableCell>
                         <TableCell>
@@ -232,8 +238,8 @@ export default function DepartmentManagement() {
                             <Button variant="ghost" size="icon" onClick={() => openEdit(dept)}>
                               <Pencil className="w-4 h-4" />
                             </Button>
-                            <Button variant="ghost" size="icon" onClick={() => handleDelete(dept)}>
-                              <Trash2 className="w-4 h-4 text-destructive" />
+                            <Button variant="outline" size="sm" disabled={updateDept.isPending} onClick={() => void handleToggleActive(dept)}>
+                              {dept.is_active ? 'Deactivate' : 'Reactivate'}
                             </Button>
                           </div>
                         </TableCell>
