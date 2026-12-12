@@ -105,6 +105,11 @@ jobs:
           test "$DEPTS" = "1"
           test "$SLUG" = "$ORG_ID"
 
+      - name: Rehearse logical backup and restore (local synthetic data only)
+        env:
+          CI: 'true'
+        run: bash scripts/ci-local-restore.sh
+
       - name: Stop local Supabase
         if: always()
         run: |

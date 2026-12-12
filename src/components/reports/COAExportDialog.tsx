@@ -193,6 +193,7 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="excel">Excel (.xlsx) - Styled</SelectItem>
+                    <SelectItem value="pdf">PDF (.pdf) - Working copy</SelectItem>
                     <SelectItem value="csv">CSV (.csv) - Plain</SelectItem>
                   </SelectContent>
                 </Select>

@@ -89,6 +89,32 @@ export default function CompletedProjects() {
     }
   };
 
+  const exportLaboratoryRecords = async () => {
+    if (!isAdmin || !orgId || !user?.id || exportingId) return;
+    const actorId = user.id;
+    setExportingId('laboratory');
+    try {
+      const { data: archive, error } = await supabase.rpc('export_laboratory_records');
+      if (error || typeof archive !== 'string' || !archive) throw new Error('Archive unavailable');
+      const session = await supabase.auth.getSession();
+      if (session.error || session.data.session?.user.id !== actorId) throw new Error('Session changed');
+      const url = URL.createObjectURL(new Blob([archive], { type: 'application/json;charset=utf-8' }));
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `LABORATORY_RECORDS_${orgId}.json`;
+        link.click();
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      toast.success('Laboratory records exported. Store this confidential file securely.');
+    } catch {
+      toast.error('Laboratory archive unavailable. Verify administrator access; contact support for oversized archives.');
+    } finally {
+      setExportingId(null);
+    }
+  };
+
   const filteredProjects = projects?.filter(p =>
     p.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
     p.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -122,7 +148,13 @@ export default function CompletedProjects() {
           />
         </div>
 
-        {isAdmin && <p className="text-sm text-muted-foreground">Archive JSON downloads the released project's analytical records and available approval, calculation and audit evidence. It is not an issued certificate or a complete laboratory backup.</p>}
+        {isAdmin && <div className="space-y-2">
+          <Button variant="outline" disabled={!orgId || !!exportingId} onClick={() => void exportLaboratoryRecords()}>
+            {exportingId === 'laboratory' ? 'Exporting…' : 'Export laboratory records (JSON)'}
+          </Button>
+          <p className="text-sm text-muted-foreground">Confidential administrator export: all retained operational records, including active and released projects, configuration, and available analytical evidence. Authentication, invitations, notifications and binary files are excluded. This is not a complete database backup. Large exports require controlled support.</p>
+          <p className="text-sm text-muted-foreground">Archive JSON on a project exports only that released project's records.</p>
+        </div>}
         {/* Projects Table */}
         <div className="lab-section-card">
           <div className="lab-section-header">

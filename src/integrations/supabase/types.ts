@@ -1494,6 +1494,7 @@ export type Database = {
         Returns: number
       }
       export_released_project_records: { Args: { _project_id: string }; Returns: string }
+      export_laboratory_records: { Args: Record<PropertyKey, never>; Returns: string }
       release_project: {
         Args: { _project_id: string; _release_notes?: string }
         Returns: undefined
