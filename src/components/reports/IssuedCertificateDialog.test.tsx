@@ -5,7 +5,7 @@ const state=vi.hoisted(()=>({rpc:vi.fn(),invoke:vi.fn(),getUser:vi.fn(),from:vi.
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>state.auth}));
 vi.mock('@/integrations/supabase/client',()=>({supabase:{rpc:state.rpc,functions:{invoke:state.invoke},auth:{getUser:state.getUser},from:state.from}}));
 vi.mock('sonner',()=>({toast:{error:vi.fn()}}));
-const original=JSON.stringify({number:'COA-F3300000000040008000000000000008',pdf_base64:btoa('%PDF-1.4\nsynthetic')});
+const original=JSON.stringify({number:'COA-F3300000000040008000000000000008',version:1,pdf_base64:btoa('%PDF-1.4\nsynthetic')});
 describe('certificate issuance entry point',()=>{
  beforeEach(()=>{
    state.auth={user:{id:'qa'},profile:{id:'qa',organization_id:'lab'},isQaOfficer:true};
@@ -38,6 +38,25 @@ describe('certificate issuance entry point',()=>{
    fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
    await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Stored original retrieved'));
    expect(state.invoke).not.toHaveBeenCalled();
+ });
+ it('retrieves latest evidence before a reasoned scope-only amendment and retrieves the new immutable version',async()=>{
+   const latest=JSON.stringify({...JSON.parse(original),include_calculated:true});
+   const amended=JSON.stringify({...JSON.parse(original),version:2,include_calculated:false});
+   state.rpc.mockResolvedValueOnce({data:latest,error:null}).mockResolvedValueOnce({data:amended,error:null});
+   open();
+   fireEvent.click(screen.getByRole('button',{name:'Retrieve latest issued version'}));
+   await screen.findByText('Reporting-scope amendment to version 1');
+   const issue=screen.getByRole('button',{name:'Authorize amended certificate'});
+   expect(issue).toBeDisabled();
+   fireEvent.click(screen.getByRole('radio',{name:'Exclude calculated results under the applicable laboratory policy'}));
+   fireEvent.change(screen.getByLabelText('Amendment reason'),{target:{value:'Correct reporting scope'}});
+   expect(issue).toBeDisabled();
+   fireEvent.click(screen.getByRole('checkbox',{name:/I authorize this reporting-scope amendment/}));
+   fireEvent.click(issue);
+   await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('version 2'));
+   expect(state.invoke).toHaveBeenCalledWith('issue-certificate',{body:{projectId:'project',includeCalculated:false,confirmAuthorization:true,expectedVersion:1,amendmentReason:'Correct reporting scope'}});
+   expect(state.rpc).toHaveBeenLastCalledWith('get_issued_certificate_version',{_project_id:'project',_version:2});
+   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(2);
  });
  it('does not expose first issuance to a non-QA actor',()=>{
    state.auth.isQaOfficer=false;

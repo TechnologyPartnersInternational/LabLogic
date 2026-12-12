@@ -21,17 +21,26 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if(authError || !user) return respond(401,{error:"Authentication required"});
     const input: unknown=await req.json();
     if(!input || typeof input!=="object" || Array.isArray(input)) return respond(400,{error:"Invalid request"});
-    const {projectId,includeCalculated,confirmAuthorization}=input as Record<string,unknown>;
+    const {projectId,includeCalculated,confirmAuthorization,expectedVersion,amendmentReason}=input as Record<string,unknown>;
     if(typeof projectId!=="string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(projectId) || typeof includeCalculated!=="boolean" || confirmAuthorization!==true)
       return respond(400,{error:"Project and explicit reporting decision required"});
     const server=createClient(url,service,{auth:{persistSession:false,autoRefreshToken:false}});
     const args={_actor:user.id,_project_id:projectId,_include_calculated:includeCalculated};
-    const {data:source,error:sourceError}=await server.rpc("certificate_source",args);
+    const amendment=expectedVersion!==undefined || amendmentReason!==undefined;
+    if(amendment && (typeof expectedVersion!=="number" || !Number.isInteger(expectedVersion) || expectedVersion<1 || expectedVersion>999 ||
+       typeof amendmentReason!=="string" || !amendmentReason.trim() || amendmentReason.trim().length>500))
+      return respond(400,{error:"Current certificate version and amendment reason required"});
+    const amendmentArgs={...args,_expected_version:expectedVersion,_reason:amendmentReason};
+    const {data:source,error:sourceError}=amendment
+      ? await server.rpc("certificate_amendment_source",amendmentArgs)
+      : await server.rpc("certificate_source",args);
     if(sourceError || typeof source!=="string") return respond(409,{error:"Certificate evidence or QA authorization unavailable"});
     const pdf=renderCertificate(JSON.parse(source));
-    const {data:number,error:storeError}=await server.rpc("store_first_certificate",{...args,_manifest:source,_pdf_base64:pdf});
+    const {data:number,error:storeError}=amendment
+      ? await server.rpc("store_certificate_amendment",{...amendmentArgs,_manifest:source,_pdf_base64:pdf})
+      : await server.rpc("store_first_certificate",{...args,_manifest:source,_pdf_base64:pdf});
     if(storeError || typeof number!=="string") return respond(409,{error:"Certificate not issued; check whether an original already exists or evidence changed"});
-    return respond(200,{number});
+    return respond(200,{number,version:amendment ? Number(expectedVersion)+1 : 1});
   } catch {
     // Never log analytical data, bearer tokens or renderer source.
     return respond(422,{error:"Certificate could not be rendered or issued. No unverified PDF was stored."});

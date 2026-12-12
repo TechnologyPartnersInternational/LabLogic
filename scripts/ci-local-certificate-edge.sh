@@ -77,3 +77,28 @@ retrieve "$work/second.pdf"
 cmp "$work/first.pdf" "$work/second.pdf"
 request "$admin_token" rest/v1/rpc/get_issued_certificate "$get_body" 403
 echo 'Local edge issuance: actual QA authentication, corrected and measured hardness, duplicate refusal, exact original retrieval and cross-laboratory denial verified.'
+
+# Real scope amendment; no changes to released analytical data.
+version_body=$(jq -nc --arg p "$project" '{_project_id:$p,_version:null}')
+amend_body=$(jq '. + {includeCalculated:false,expectedVersion:1,amendmentReason:"Correct reporting scope"}' <<<"$issue_body")
+request "$admin_token" functions/v1/issue-certificate "$amend_body" 409
+request "$qa_token" functions/v1/issue-certificate "$(jq '.amendmentReason=""' <<<"$amend_body")" 400
+request "$qa_token" functions/v1/issue-certificate "$(jq '.includeCalculated=true' <<<"$amend_body")" 409
+request "$qa_token" functions/v1/issue-certificate "$amend_body" 200
+jq -e --arg number "$number" '.number==$number and .version==2' "$work/response.json" >/dev/null
+request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$version_body" 200
+jq -er 'fromjson | select(.version==2 and .include_calculated==false) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/amended.pdf"
+pdftotext "$work/amended.pdf" "$work/amended.txt"
+grep -Fq 'AMENDED CERTIFICATE - supersedes version 1' "$work/amended.txt"
+grep -Fq 'Correct reporting scope' "$work/amended.txt"
+grep -Fq 'Result: 150 mg/L as CaCO3' "$work/amended.txt"
+if grep -Fq '174.3 mg/L as CaCO3' "$work/amended.txt" || grep -Fq '149.3 mg/L as CaCO3' "$work/amended.txt"; then exit 1; fi
+request "$qa_token" functions/v1/issue-certificate "$amend_body" 409
+request "$admin_token" rest/v1/rpc/get_issued_certificate_version "$version_body" 403
+request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$(jq '._version=1' <<<"$version_body")" 200
+jq -er 'fromjson | select(.version==1 and .include_calculated==true) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/old.pdf"
+cmp "$work/first.pdf" "$work/old.pdf"
+request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$(jq '._version=2' <<<"$version_body")" 200
+jq -er 'fromjson | select(.version==2) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/amended-again.pdf"
+cmp "$work/amended.pdf" "$work/amended-again.pdf"
+echo 'Local scope amendment: reasoned QA authorization, prior version reference, stale/no-op refusal, cross-lab denial, measured-only PDF and byte-identical prior/current retrieval verified.'

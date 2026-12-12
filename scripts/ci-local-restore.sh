@@ -82,7 +82,7 @@ test "$("${db[@]}" psql "${psql_args[@]}" -d "$source_db" -c "SELECT count(*) FR
 rm -f "$tmp" "$tap"
 trap - EXIT
 if [ "$edge" = 1 ]; then
-  echo 'Local logical restore: released synthetic project, approvals, provenance and actual edge-issued PDF bytes/manifest matched; scratch database removed.'
+  echo 'Local logical restore: released synthetic project, approvals, provenance and actual original and amended edge-issued PDF bytes/manifests matched; scratch database removed.'
 else
   echo 'Local logical restore: released synthetic project, current and historical analytical approvals, calculation provenance and exact stored synthetic certificate PDF bytes/manifest matched; scratch database removed.'
 fi

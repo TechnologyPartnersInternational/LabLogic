@@ -66,11 +66,19 @@ function printable(s: string): string {
 }
 export function certificateLines(source: unknown): string[] {
   const m = obj(source);
-  if (m.schema_version !== 1 || m.version !== 1 || typeof m.include_calculated !== "boolean" ||
+  if (m.schema_version !== 1 || typeof m.version !== "number" || !Number.isInteger(m.version) || m.version<1 || m.version>1000 || typeof m.include_calculated !== "boolean" ||
       !Array.isArray(m.results) || !m.results.length) throw new Error("Invalid certificate manifest");
+  const amended=m.version>1;
+  if (amended && (m.amends_version!==m.version-1 || m.original_certificate_number!==m.certificate_number ||
+      typeof m.amendment_reason!=="string" || !m.amendment_reason.trim() || m.amendment_reason.length>500 ||
+      typeof m.amendment_date!=="string" || !/^\d{4}-\d{2}-\d{2}$/.test(m.amendment_date))) throw new Error("Invalid amendment evidence");
   const lines = [
     required(m.lab_name), "Laboratory address: " + optional(m.lab_address),
-    "Certificate of analysis: " + required(m.certificate_number) + " | Version 1",
+    "Certificate of analysis: " + required(m.certificate_number) + " | Version " + m.version,
+    ...(amended ? ["AMENDED CERTIFICATE - supersedes version " + m.amends_version,
+      "Original certificate: " + required(m.original_certificate_number) + " | Version 1",
+      "Amendment date: " + required(m.amendment_date),
+      "Reason (reporting scope only): " + required(m.amendment_reason)] : []),
     "Recorded release date: " + required(m.release_date),
     "Client: " + required(m.client_name), "Client address: " + optional(m.client_address),
     "Project: " + required(m.project_code) + " / " + required(m.project_title),

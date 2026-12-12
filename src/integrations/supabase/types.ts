@@ -1494,6 +1494,7 @@ export type Database = {
         Returns: number
       }
       get_issued_certificate: { Args: { _project_id: string }; Returns: string | null }
+      get_issued_certificate_version: { Args: { _project_id: string; _version?: number | null }; Returns: string | null }
       export_released_project_records: { Args: { _project_id: string }; Returns: string }
       export_laboratory_records: { Args: Record<PropertyKey, never>; Returns: string }
       release_project: {

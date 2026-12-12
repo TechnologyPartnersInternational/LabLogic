@@ -27,6 +27,12 @@ WITH lab AS (
  WHERE c.version=1 AND c.release_date=p.results_issued_date AND c.issued_by IS NOT NULL
  AND btrim(c.issuer_name)<>'' AND c.certificate_number='COA-'||upper(replace(p.id::text,'-',''))
  AND octet_length(c.pdf_bytes)>8 AND substring(c.pdf_bytes FROM 1 FOR 5)=convert_to('%PDF-','UTF8')
+), amendment AS (
+ SELECT a.* FROM public.issued_certificate_amendments a JOIN certificate c
+ ON c.project_id=a.project_id AND c.organization_id=a.organization_id
+ WHERE a.version=2 AND a.amends_version=1 AND a.reason='Correct reporting scope'
+ AND a.manifest->'include_calculated'='false'::jsonb
+ AND octet_length(a.pdf_bytes)>8 AND substring(a.pdf_bytes FROM 1 FOR 5)=convert_to('%PDF-','UTF8')
 )
 SELECT jsonb_build_object(
  'registration', (SELECT to_jsonb(l) FROM lab l),
@@ -35,7 +41,8 @@ SELECT jsonb_build_object(
  'results', (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM results r),
  'approval_history', (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.result_id,a.approved_at) FROM approvals a),
  'calculation_history', (SELECT jsonb_agg(to_jsonb(q) ORDER BY q.id) FROM proofs q),
- 'issued_certificate', (SELECT (to_jsonb(c)-'pdf_bytes') || jsonb_build_object('pdf_base64',encode(c.pdf_bytes,'base64')) FROM certificate c)
+ 'issued_certificate', (SELECT (to_jsonb(c)-'pdf_bytes') || jsonb_build_object('pdf_base64',encode(c.pdf_bytes,'base64')) FROM certificate c),
+ 'certificate_amendments',(SELECT coalesce(jsonb_agg((to_jsonb(a)-'pdf_bytes') || jsonb_build_object('pdf_base64',encode(a.pdf_bytes,'base64')) ORDER BY a.version),'[]'::jsonb) FROM amendment a)
 )::text
 WHERE (SELECT count(*) FROM lab)=1
  AND (SELECT count(*) FROM project)=1 AND (SELECT count(*) FROM sample)=1
@@ -51,6 +58,14 @@ WHERE (SELECT count(*) FROM lab)=1
  AND EXISTS (SELECT 1 FROM approvals a JOIN results r ON a.result_id=r.id AND a.approved_at=r.approved_at AND a.approved_by=r.approved_by
  WHERE r.id='f3300000-0000-4000-8000-000000000020' AND (a.analytical_value->>'canonical_value')::numeric=174.3)
  AND (SELECT count(*) FROM certificate)=1
+ -- Stub-only control path has no amendment. The actual edge path must have one.
+ AND (NOT EXISTS (SELECT 1 FROM certificate WHERE issuer_name='CI Certificate QA') OR (
+   (SELECT count(*) FROM amendment)=1
+   AND EXISTS (SELECT 1 FROM amendment a CROSS JOIN LATERAL jsonb_array_elements(a.manifest->'results') v
+     WHERE v->>'result_id'='f3300000-0000-4000-8000-000000000022' AND (v->'analytical_value'->>'canonical_value_text')::numeric=150)
+   AND NOT EXISTS (SELECT 1 FROM amendment a CROSS JOIN LATERAL jsonb_array_elements(a.manifest->'results') v
+     WHERE v->'analytical_value'->>'is_calculated'='true')
+ ))
  AND EXISTS (SELECT 1 FROM certificate c CROSS JOIN LATERAL jsonb_array_elements(c.manifest->'results') a
  WHERE a->>'result_id'='f3300000-0000-4000-8000-000000000020'
  AND (a->'analytical_value'->>'canonical_value_text')::numeric=174.3

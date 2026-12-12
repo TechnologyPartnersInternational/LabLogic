@@ -33,6 +33,23 @@ describe('permanent certificate content',()=>{
    expect(reportValue({...value,entered_value:'ND',qualifier:'non_detect'},meta)).toBe('ND');
    expect(()=>reportValue({...value,canonical_unit:'g/L'},meta)).toThrow();
  });
+ it('labels a scope-only amended certificate and rejects malformed version evidence',()=>{
+   const amended={...source,version:2,amends_version:1,original_certificate_number:source.certificate_number,
+     amendment_reason:'Correct reporting scope',amendment_date:'2026-12-13',include_calculated:false,excluded_calculated_count:1,
+     results:[source.results[1]]};
+   const text=certificateLines(amended).join('\n');
+   expect(text).toContain('Version 2');
+   expect(text).toContain('AMENDED CERTIFICATE - supersedes version 1');
+   expect(text).toContain('Original certificate: COA-SYNTHETIC | Version 1');
+   expect(text).toContain('Reason (reporting scope only): Correct reporting scope');
+   expect(text).toContain('Amendment date: 2026-12-13');
+   expect(text).toContain('Recorded release date: 2026-12-12');
+   expect(text).toContain('Result: 150 mg/L as CaCO3');
+   expect(text).not.toContain('174.3');
+   expect(()=>certificateLines({...amended,amends_version:0})).toThrow();
+   expect(()=>certificateLines({...amended,amendment_reason:''})).toThrow();
+   expect(()=>certificateLines({...amended,original_certificate_number:'OTHER'})).toThrow();
+ });
  it('rejects duplicate or unsupported evidence rather than silently corrupting it',()=>{
    expect(()=>certificateLines({...source,results:[sample,sample]})).toThrow();
    expect(()=>certificateLines({...source,issuer_name:''})).toThrow();
