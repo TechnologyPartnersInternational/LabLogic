@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Exercise the real edge function against only the disposable CI stack.
+set -euo pipefail
+set +x
+umask 077
+test "${CI:-}" = true
+test "${GITHUB_ACTIONS:-}" = true
+status=$(supabase status -o json)
+api=$(jq -er '.API_URL' <<<"$status")
+key=$(jq -er '.ANON_KEY // .PUBLISHABLE_KEY' <<<"$status")
+[[ "$api" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]]
+test -n "$key"
+project_id=$(sed -n 's/^project_id = "\([a-zA-Z0-9_-]*\)"$/\1/p' supabase/config.toml)
+test -n "$project_id"
+container="supabase_db_$project_id"
+test "$(docker inspect --format '{{.State.Running}}' "$container")" = true
+db=(docker exec -i "$container" sh -c 'set -eu; export PGPASSWORD="${POSTGRES_PASSWORD:?Local database password unavailable}"; exec "$@"' sh)
+psql_args=(-X -w -h /var/run/postgresql -U supabase_admin -v ON_ERROR_STOP=1 -At -d postgres)
+project=f3300000-0000-4000-8000-000000000008
+lab=f3300000-0000-4000-8000-000000000001
+number=COA-F3300000000040008000000000000008
+# Require both known fixtures and the absence of an issued certificate.
+test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.organizations WHERE slug='ci-laboratory' AND name='CI Laboratory'")" = 1
+test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.projects p JOIN public.organizations o ON o.id=p.organization_id WHERE p.id='$project' AND o.id='$lab' AND o.slug='hardness-synthetic-lab' AND p.status='completed' AND NOT EXISTS (SELECT 1 FROM public.issued_certificates c WHERE c.project_id=p.id)")" = 1
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+H=(-sS --max-time 120 -H "apikey: $key" -H 'Content-Type: application/json')
+qa_email=ci-certificate-qa@lablogic.test
+password=ci-local-only-Certificate-Passw0rd
+signup=$(curl "${H[@]}" --fail "$api/auth/v1/signup" --data "$(jq -nc --arg e "$qa_email" --arg p "$password" '{email:$e,password:$p,data:{full_name:"CI Certificate QA"}}')")
+qa_id=$(jq -er '.user.id // .id' <<<"$signup")
+[[ "$qa_id" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]
+# Only the newly created synthetic account can receive the fixture QA role.
+"${db[@]}" psql "${psql_args[@]}" -v qa_id="$qa_id" -v lab="$lab" <<'SQL' >/dev/null
+BEGIN;
+UPDATE public.profiles SET organization_id=:'lab'::uuid,full_name='CI Certificate QA'
+ WHERE id=:'qa_id'::uuid AND organization_id IS NULL
+ AND EXISTS (SELECT 1 FROM auth.users WHERE id=:'qa_id'::uuid AND email='ci-certificate-qa@lablogic.test');
+INSERT INTO public.user_roles(user_id,role,organization_id)
+ SELECT p.id,'qa_officer',p.organization_id FROM public.profiles p JOIN auth.users a ON a.id=p.id
+ WHERE p.id=:'qa_id'::uuid AND p.organization_id=:'lab'::uuid AND a.email='ci-certificate-qa@lablogic.test';
+COMMIT;
+SQL
+test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.user_roles WHERE user_id='$qa_id' AND organization_id='$lab' AND role='qa_officer'")" = 1
+login() {
+  curl "${H[@]}" --fail "$api/auth/v1/token?grant_type=password" --data "$(jq -nc --arg e "$1" --arg p "$2" '{email:$e,password:$p}')" | jq -er '.access_token'
+}
+qa_token=$(login "$qa_email" "$password")
+admin_token=$(login "$TEST_EMAIL" "$TEST_PASSWORD")
+request() {
+  local token=$1 path=$2 body=$3 expected=$4 got
+  got=$(curl "${H[@]}" -H "Authorization: Bearer $token" --output "$work/response.json" --write-out '%{http_code}' "$api/$path" --data "$body")
+  if [ "$got" != "$expected" ]; then printf 'Local certificate endpoint: expected HTTP %s, got %s\n' "$expected" "$got" >&2; return 1; fi
+}
+get_body=$(jq -nc --arg p "$project" '{_project_id:$p}')
+issue_body=$(jq -nc --arg p "$project" '{projectId:$p,includeCalculated:true,confirmAuthorization:true}')
+request "$qa_token" rest/v1/rpc/get_issued_certificate "$get_body" 200
+jq -e '. == null' "$work/response.json" >/dev/null
+request "$admin_token" functions/v1/issue-certificate "$issue_body" 409
+request "$qa_token" functions/v1/issue-certificate "$(jq '.confirmAuthorization=false' <<<"$issue_body")" 400
+request "$qa_token" functions/v1/issue-certificate "$issue_body" 200
+jq -e --arg number "$number" '.number==$number' "$work/response.json" >/dev/null
+retrieve() {
+  request "$qa_token" rest/v1/rpc/get_issued_certificate "$get_body" 200
+  jq -er 'fromjson | select(.number=="COA-F3300000000040008000000000000008" and .version==1 and .issuer_name=="CI Certificate QA") | .pdf_base64' "$work/response.json" | base64 --decode > "$1"
+}
+retrieve "$work/first.pdf"
+pdftotext "$work/first.pdf" "$work/text.txt"
+grep -Fq 'Authenticated QA issuance authorization: CI Certificate QA' "$work/text.txt"
+grep -Fq 'Result: 174.3 mg/L as CaCO3' "$work/text.txt"
+grep -Fq 'Result: 150 mg/L as CaCO3' "$work/text.txt"
+grep -Fiq 'Total Hardness (TH) - calculated' "$work/text.txt"
+grep -Fiq 'Total Hardness (TH) - measured' "$work/text.txt"
+if grep -Fq '149.3 mg/L as CaCO3' "$work/text.txt"; then exit 1; fi
+request "$qa_token" functions/v1/issue-certificate "$issue_body" 409
+retrieve "$work/second.pdf"
+cmp "$work/first.pdf" "$work/second.pdf"
+request "$admin_token" rest/v1/rpc/get_issued_certificate "$get_body" 403
+echo 'Local edge issuance: actual QA authentication, corrected and measured hardness, duplicate refusal, exact original retrieval and cross-laboratory denial verified.'

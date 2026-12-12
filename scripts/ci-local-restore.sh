@@ -35,14 +35,32 @@ cleanup() {
   rm -f "$tmp" "$tap"
 }
 trap cleanup EXIT
-{ printf '%s\n' 'SET search_path TO public, extensions;'; sed '$s/^ROLLBACK;$/COMMIT;/' "$fixture"; } |
-  "${db[@]}" psql "${psql_args[@]}" -d "$source_db" > "$tap"
+# In integrated CI, stop the fixture before its synthetic PDF stub is stored.
+# The normal pgTAP suite still exercises the separate storage/RPC tests.
+edge=${CI_CERTIFICATE_EDGE:-0}
+case "$edge" in 0|1) ;; *) exit 1 ;; esac
+if [ "$edge" = 1 ]; then
+  marker='-- Certificate source must select only the final approval revision and preserve measured hardness.'
+  test "$(grep -Fxc -- "$marker" "$fixture")" = 1
+  {
+    printf '%s\n' 'SET search_path TO public, extensions;'
+    awk -v marker="$marker" '$0==marker{exit}{print}' "$fixture"
+    printf '%s\n' 'RESET ROLE;' 'SELECT * FROM finish();' 'COMMIT;'
+  } | "${db[@]}" psql "${psql_args[@]}" -d "$source_db" > "$tap"
+else
+  { printf '%s\n' 'SET search_path TO public, extensions;'; sed '$s/^ROLLBACK;$/COMMIT;/' "$fixture"; } |
+    "${db[@]}" psql "${psql_args[@]}" -d "$source_db" > "$tap"
+fi
 # pgTAP failures can be successful SQL statements; require a plan and reject
 # any failing TAP assertion before backing up the fixture.
 grep -Eq '^[[:space:]]*1\.\.[1-9][0-9]*' "$tap"
 if grep -Eq '^[[:space:]]*(not ok|Bail out!)' "$tap"; then
   echo 'Synthetic hardness fixture failed; refusing to run restore rehearsal.' >&2
   exit 1
+fi
+if [ "$edge" = 1 ]; then
+  # The helper fails closed: no dump/restore on incomplete HTTP evidence.
+  bash scripts/ci-local-certificate-edge.sh
 fi
 read_evidence() {
   "${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-evidence.sql
@@ -63,5 +81,9 @@ created=false
 test "$("${db[@]}" psql "${psql_args[@]}" -d "$source_db" -c "SELECT count(*) FROM pg_database WHERE datname='lablogic_ci_restore'")" = 0
 rm -f "$tmp" "$tap"
 trap - EXIT
-echo 'Local logical restore: released synthetic project, current and historical analytical approvals, calculation provenance and exact stored synthetic certificate PDF bytes/manifest matched; scratch database removed.'
+if [ "$edge" = 1 ]; then
+  echo 'Local logical restore: released synthetic project, approvals, provenance and actual edge-issued PDF bytes/manifest matched; scratch database removed.'
+else
+  echo 'Local logical restore: released synthetic project, current and historical analytical approvals, calculation provenance and exact stored synthetic certificate PDF bytes/manifest matched; scratch database removed.'
+fi
 echo 'Hosted backup scheduling, ownership/grants and external object storage binary recovery remain unverified.'
