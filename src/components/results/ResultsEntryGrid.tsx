@@ -14,7 +14,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { Save, AlertTriangle, CheckCircle, Info, Loader2, MessageSquare, Calculator } from 'lucide-react';
 import { useSamplesByProject } from '@/hooks/useSamples';
-import { useResultsByProject, useSaveDraftResults } from '@/hooks/useResults';
+import { useResultsByProject, useSaveDraftResults, type Result } from '@/hooks/useResults';
 import { useParameterConfigs } from '@/hooks/useParameterConfigs';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
@@ -67,7 +67,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   );
   // Get unique parameter_config_ids from the results for this category
   const relevantResultsMap = useMemo(() => {
-    if (!allResults) return new Map();
+    if (!allResults) return new Map<string, Map<string, Result>>();
     
     // Filter results that match this lab section and analyte groups
     const filtered = allResults.filter((result) => {
@@ -83,7 +83,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
     });
     
     // Build map: sample_id -> parameter_config_id -> result
-    const map = new Map<string, Map<string, typeof allResults[0]>>();
+    const map = new Map<string, Map<string, Result>>();
     filtered.forEach((result) => {
       if (!map.has(result.sample_id)) {
         map.set(result.sample_id, new Map());

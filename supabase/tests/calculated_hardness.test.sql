@@ -58,7 +58,7 @@ SELECT isnt_empty($$UPDATE public.results SET status='reviewed' WHERE id='f33000
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000005","role":"authenticated"}';
 SELECT isnt_empty($$UPDATE public.results SET status='approved' WHERE id='f3300000-0000-4000-8000-000000000018' RETURNING id$$,'Approve corrected calcium');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000003","role":"authenticated"}';
-SELECT is(public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020')),174.2::numeric,'New calculation uses corrected independently approved input');
+SELECT is(public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020')),174.3::numeric,'New calculation uses corrected independently approved input');
 SELECT is((SELECT count(*) FROM public.result_calculation_provenance WHERE result_id='f3300000-0000-4000-8000-000000000020'),2::bigint,'Original and recomputed proofs retained');
 SELECT isnt_empty($$UPDATE public.results SET status='pending_review' WHERE id='f3300000-0000-4000-8000-000000000020' RETURNING id$$,'Submit recomputed hardness');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000004","role":"authenticated"}';

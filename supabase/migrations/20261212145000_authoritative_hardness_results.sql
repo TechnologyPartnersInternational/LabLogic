@@ -90,9 +90,10 @@ DECLARE
  cfg public.parameter_configs%ROWTYPE; param public.parameters%ROWTYPE; meth public.methods%ROWTYPE;
  rule public.calculation_rule_configs%ROWTYPE;
  src public.results%ROWTYPE; snap public.result_approval_snapshots%ROWTYPE;
+ src_cfg public.parameter_configs%ROWTYPE; src_param public.parameters%ROWTYPE;
  input_ids uuid[]; element text; required_elements text[]; source_snapshots jsonb:='[]'::jsonb;
  concentration numeric; calculated numeric:=0; proof_id uuid;
- output_aliases text[]; src_aliases text[]; allowed_units text[]; val jsonb; meta jsonb;
+ output_aliases text[]; src_aliases text[]; opposite_aliases text[]; allowed_units text[]; val jsonb; meta jsonb;
 BEGIN
  IF current_setting('transaction_isolation')<>'read committed' THEN RAISE EXCEPTION 'Calculation requires read committed isolation' USING ERRCODE='25001'; END IF;
  IF actor IS NULL OR lab IS NULL OR _expected_updated_at IS NULL THEN RAISE EXCEPTION 'Authenticated laboratory analyst and result version required' USING ERRCODE='42501'; END IF;
@@ -129,12 +130,16 @@ BEGIN
   OR cfg.canonical_unit NOT IN ('mg/L as CaCO₃','mg/L as CaCO3') OR cfg.decimal_places<>1 THEN
   RAISE EXCEPTION 'Calculation target must have matching matrix, analyte, unit and one decimal place' USING ERRCODE='23514';
  END IF;
+ IF (SELECT count(*) FROM public.calculation_rule_configs WHERE organization_id=lab AND rule_id=meth.code)<>1 THEN
+  RAISE EXCEPTION 'Missing or ambiguous hardness rule configuration' USING ERRCODE='23514';
+ END IF;
  SELECT * INTO rule FROM public.calculation_rule_configs WHERE organization_id=lab AND rule_id=meth.code FOR SHARE;
  IF NOT FOUND OR NOT rule.enabled OR rule.overrides->'persist_authorized' IS DISTINCT FROM '1'::jsonb THEN
   RAISE EXCEPTION 'Laboratory has not explicitly authorized persistence for this rule' USING ERRCODE='23514';
  END IF;
  FOREACH element IN ARRAY required_elements LOOP
   src_aliases:=CASE WHEN element='Ca' THEN ARRAY['ca','calcium','ca2+'] ELSE ARRAY['mg','magnesium','mg2+'] END;
+  opposite_aliases:=CASE WHEN element='Ca' THEN ARRAY['mg','magnesium','mg2+'] ELSE ARRAY['ca','calcium','ca2+'] END;
   allowed_units:=CASE WHEN element='Ca' THEN ARRAY['mg/L','mg/L as Ca'] ELSE ARRAY['mg/L','mg/L as Mg'] END;
   -- Select across the full sample, not an analyst's filtered UI. Ambiguous
   -- methods or duplicate candidates are deliberately withheld.
@@ -148,12 +153,24 @@ BEGIN
   IF src.status<>'approved' OR src.entered_by IS DISTINCT FROM actor OR NOT public.result_department_role(src.parameter_config_id,false) THEN
    RAISE EXCEPTION 'Hardness inputs require the same assigned analyst and independent approval' USING ERRCODE='23514';
   END IF;
+  SELECT * INTO STRICT src_cfg FROM public.parameter_configs WHERE id=src.parameter_config_id AND organization_id=lab FOR SHARE;
+  SELECT * INTO STRICT src_param FROM public.parameters WHERE id=src_cfg.parameter_id AND organization_id=lab FOR SHARE;
+  IF src_param.department_id IS DISTINCT FROM param.department_id
+   OR (param.department_id IS NULL AND src_param.lab_section IS DISTINCT FROM param.lab_section)
+   OR src_param.result_type<>'numeric'
+   OR lower(btrim(src_param.abbreviation))=ANY(opposite_aliases) OR lower(btrim(src_param.name))=ANY(opposite_aliases)
+   OR source_snapshots @> jsonb_build_array(jsonb_build_object('result_id',src.id)) THEN
+   RAISE EXCEPTION 'Hardness inputs must be distinct, unambiguous numeric results in the same department' USING ERRCODE='23514';
+  END IF;
   SELECT * INTO snap FROM public.result_approval_snapshots
     WHERE result_id=src.id AND approved_at=src.approved_at AND approved_by=src.approved_by
       AND organization_id=lab AND sample_id=src.sample_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'Measured input has no approval snapshot' USING ERRCODE='23514'; END IF;
   val:=snap.analytical_value; meta:=snap.metadata;
   IF meta->>'parameter_config_id' IS DISTINCT FROM src.parameter_config_id::text
+   OR meta->>'parameter_id' IS DISTINCT FROM src_cfg.parameter_id::text
+   OR coalesce(lower(btrim(meta->>'parameter_abbr'))=ANY(opposite_aliases),false)
+   OR coalesce(lower(btrim(meta->>'parameter_name'))=ANY(opposite_aliases),false)
    OR meta->>'matrix' IS DISTINCT FROM sample_row.matrix::text
    OR NOT coalesce((lower(btrim(meta->>'parameter_abbr'))=ANY(src_aliases) OR lower(btrim(meta->>'parameter_name'))=ANY(src_aliases)),false)
    OR NOT coalesce((meta->>'canonical_unit')=ANY(allowed_units),false)
@@ -339,7 +356,11 @@ BEGIN
    RAISE EXCEPTION 'Cannot change analytical data during a workflow transition' USING ERRCODE='42501';
  END IF;
  IF NEW.status IN ('pending_review','reviewed','approved') AND OLD.is_calculated
-   AND NOT public.hardness_provenance_current(OLD.id,OLD.calculation_provenance_id,true) THEN
+   AND (NOT public.hardness_provenance_current(OLD.id,OLD.calculation_provenance_id,true)
+     OR NOT EXISTS (SELECT 1 FROM public.result_calculation_provenance p WHERE p.id=OLD.calculation_provenance_id
+        AND p.result_id=OLD.id AND p.organization_id=lab AND p.sample_id=OLD.sample_id
+        AND p.output_value=OLD.canonical_value AND p.output_value::text=OLD.entered_value
+        AND p.output_unit=OLD.canonical_unit AND p.output_unit=OLD.entered_unit)) THEN
    RAISE EXCEPTION 'Calculated evidence is missing or stale; recalculate before review' USING ERRCODE='23514';
  END IF;
  -- Discard all caller-supplied approval actors and timestamps.
@@ -500,7 +521,11 @@ BEGIN
            SELECT 1 FROM public.results r WHERE r.sample_id=s.id AND (
              r.organization_id IS DISTINCT FROM lab OR r.status<>'approved'
              OR nullif(btrim(r.entered_value),'') IS NULL
-             OR (r.is_calculated AND NOT public.hardness_provenance_current(r.id,r.calculation_provenance_id,false))
+             OR (r.is_calculated AND (NOT public.hardness_provenance_current(r.id,r.calculation_provenance_id,false)
+               OR NOT EXISTS (SELECT 1 FROM public.result_calculation_provenance cp WHERE cp.id=r.calculation_provenance_id
+                 AND cp.result_id=r.id AND cp.organization_id=lab AND cp.sample_id=r.sample_id
+                 AND cp.output_value=r.canonical_value AND cp.output_value::text=r.entered_value
+                 AND cp.output_unit=r.canonical_unit AND cp.output_unit=r.entered_unit)))
              OR r.entered_by IS NULL OR r.reviewed_by IS NULL OR r.reviewed_at IS NULL
              OR r.approved_by IS NULL OR r.approved_at IS NULL
              OR r.entered_by=r.reviewed_by OR r.entered_by=r.approved_by OR r.reviewed_by=r.approved_by
