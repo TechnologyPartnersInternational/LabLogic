@@ -18,7 +18,7 @@ import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Upload, Download, FileSpreadsheet, CheckCircle, AlertTriangle, Loader2 } from 'lucide-react';
 import { useSamplesByProject } from '@/hooks/useSamples';
-import { useResultsByProject, useUpdateResultsBatch } from '@/hooks/useResults';
+import { useResultsByProject, useSaveDraftResults } from '@/hooks/useResults';
 import { useParameterConfigs } from '@/hooks/useParameterConfigs';
 import { useAuth } from '@/hooks/useAuth';
 import { toast } from 'sonner';
@@ -51,7 +51,8 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
   const { data: samples } = useSamplesByProject(projectId);
   const { data: allResults } = useResultsByProject(projectId);
   const { data: parameterConfigs } = useParameterConfigs();
-  const updateResults = useUpdateResultsBatch();
+  const updateResults = useSaveDraftResults(projectId);
+  const previewVersions = useRef(new Map<string, string>());
 
   // Get relevant configs for this lab section
   const getRelevantConfigs = () => {
@@ -217,6 +218,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     const file = event.target.files?.[0];
     if (!file) return;
     setUploadedData(null);
+    previewVersions.current.clear();
     setParseErrors([]);
 
     const problem = checkUpload(file, 'bulkUpload');
@@ -319,6 +321,8 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
           if (typeof cellValue !== 'string' && typeof cellValue !== 'number') { errors.push(where + ': formulas and non-scalar cells are not accepted'); return; }
           const parsed = parseResultEntry(String(cellValue),{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
           if (!parsed.ok) { errors.push(where + ': ' + ('error' in parsed ? parsed.error : 'Invalid value')); return; }
+          if (result.is_calculated) { errors.push(where + ': calculated results cannot be imported as measured'); return; }
+          previewVersions.current.set(result.id, result.updated_at);
           parsedData[sample.id][config.id] = String(cellValue).trim();
         });
       });
@@ -359,9 +363,9 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
         if (!result || result.status !== 'draft' || !config?.parameter) { errors.push(sampleId + ' / ' + configId + ': result not editable'); continue; }
         const parsed = parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
         if (!parsed.ok) { errors.push(sampleId + ' / ' + configId + ': ' + ('error' in parsed ? parsed.error : 'Invalid value')); continue; }
-        updates.push({id:result.id,requireDraft:true,entered_value:parsed.text,entered_unit:config.canonical_unit,
+        updates.push({id:result.id,expectedUpdatedAt:previewVersions.current.get(result.id) || '',entered_value:parsed.text,entered_unit:config.canonical_unit,
           canonical_unit:config.canonical_unit,canonical_value:parsed.value,qualifier:parsed.qualifier,
-          is_below_mdl:parsed.belowMdl,entered_by:user.id,entered_at:new Date().toISOString()});
+          is_below_mdl:parsed.belowMdl});
       }
     }
     if (errors.length) { setParseErrors(errors); setIsUploading(false); toast.error('Results changed or are invalid; upload a corrected file.'); return; }
@@ -382,7 +386,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
       }
     } catch (error) {
       console.error('Error uploading results:', error);
-      toast.error('Failed to upload results');
+      toast.error(error instanceof Error ? error.message : 'Upload not confirmed. Verify stored values before retrying.');
     } finally {
       setIsUploading(false);
     }

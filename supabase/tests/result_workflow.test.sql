@@ -30,7 +30,24 @@ SELECT is((SELECT count(*) FROM public.results WHERE id='f6000000-0000-4000-8000
 SELECT throws_ok($$UPDATE public.results SET status='approved' WHERE id='f6000000-0000-4000-8000-000000000015'$$,'42501',NULL,'Analyst cannot skip workflow');
 SELECT isnt_empty($$UPDATE public.results SET entered_value='1.2',canonical_value=1.2,entered_by='f6000000-0000-4000-8000-000000000003' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Assigned analyst claims placeholder');
 SELECT throws_ok($$UPDATE public.results SET reviewed_by='f6000000-0000-4000-8000-000000000005' WHERE id='f6000000-0000-4000-8000-000000000015'$$,'42501',NULL,'Analyst cannot forge reviewer on draft');
-SELECT isnt_empty($$UPDATE public.results SET status='pending_review' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Analyst submits saved value');
+-- #27: exercise atomic measured draft save with existing synthetic actor and row.
+SELECT is(public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
+  'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),
+  'patch',jsonb_build_object('analyst_notes','batch note')))),1,'Assigned analyst saves draft atomically');
+SELECT throws_ok($SELECT public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
+  'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt','2000-01-01T00:00:00Z',
+  'patch',jsonb_build_object('analyst_notes','stale'))))$,'40001',NULL,'Stale editor rejected');
+SELECT throws_ok($SELECT public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
+  'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),
+  'patch',jsonb_build_object('analyst_notes','must roll back')),jsonb_build_object(
+  'id','ffffffff-ffff-4fff-8fff-ffffffffffff','expectedUpdatedAt','2000-01-01T00:00:00Z',
+  'patch',jsonb_build_object('analyst_notes','missing'))))$,'40001',NULL,'Missing second result rolls back first update');
+SELECT is((SELECT analyst_notes FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'batch note','Earlier update was rolled back');
+SELECT throws_ok($SELECT public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
+  'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),
+  'patch',jsonb_build_object('status','approved'))))$,'22023',NULL,'Batch cannot bypass approval workflow');
+SELECT ok(NOT has_function_privilege('anon','public.save_draft_results(uuid,jsonb)','EXECUTE'),'Anonymous batch save forbidden');
+SELECT isnt_empty($UPDATE public.results SET status='pending_review' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Analyst submits saved value');
 SELECT throws_ok($$UPDATE public.results SET status='reviewed' WHERE id='f6000000-0000-4000-8000-000000000015'$$,'42501',NULL,'Dual-role analyst cannot review own entry');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT is_empty($$UPDATE public.results SET status='approved' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Admin alone cannot bypass review');

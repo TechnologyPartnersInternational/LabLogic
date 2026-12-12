@@ -1,5 +1,5 @@
 import { matchesDepartment } from '@/lib/accessPolicy';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { parseResultEntry } from '@/lib/resultEntryParser';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
@@ -13,7 +13,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { Save, AlertTriangle, CheckCircle, Info, Loader2, MessageSquare, Calculator } from 'lucide-react';
 import { useSamplesByProject } from '@/hooks/useSamples';
-import { useResultsByProject, useUpdateResultsBatch } from '@/hooks/useResults';
+import { useResultsByProject, useSaveDraftResults } from '@/hooks/useResults';
 import { useParameterConfigs } from '@/hooks/useParameterConfigs';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
@@ -42,7 +42,9 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   const { data: samples, isLoading: samplesLoading } = useSamplesByProject(projectId);
   const { data: allResults, isLoading: resultsLoading } = useResultsByProject(projectId);
   const { data: parameterConfigs } = useParameterConfigs();
-  const updateResults = useUpdateResultsBatch();
+  const updateResults = useSaveDraftResults(projectId);
+  // Capture the version when the edit begins; a background refetch cannot silently rebase edits.
+  const editVersions = useRef(new Map<string, string>());
   
   // Scientific validation on all project results
   const { validations, warningCount: sciWarningCount } = useScientificValidation(allResults || [], undefined, samples, editedCells);
@@ -114,6 +116,9 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   }, [samples, relevantResultsMap]);
   
   const handleCellChange = (sampleId: string, configId: string, value: string) => {
+    const result = relevantResultsMap.get(sampleId)?.get(configId);
+    if (!result || result.status !== 'draft' || result.is_calculated || updateResults.isPending) return;
+    if (!editVersions.current.has(result.id)) editVersions.current.set(result.id, result.updated_at);
     setEditedCells(prev => ({
       ...prev,
       [sampleId]: {
@@ -171,6 +176,9 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   };
 
   const handleAnalystResponseChange = (resultId: string, value: string) => {
+    const result = allResults?.find(r => r.id === resultId);
+    if (!result || result.status !== 'draft' || result.is_calculated || updateResults.isPending) return;
+    if (!editVersions.current.has(resultId)) editVersions.current.set(resultId, result.updated_at);
     setAnalystResponses(prev => ({
       ...prev,
       [resultId]: value,
@@ -196,11 +204,10 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
         const parsed = parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
         if (!parsed.ok) { errors.push(label + ': ' + ('error' in parsed ? parsed.error : 'Invalid value')); continue; }
         updates.push({
-          id:result.id, requireDraft:true, entered_value:parsed.text,
+          id:result.id, expectedUpdatedAt:editVersions.current.get(result.id) || '', entered_value:parsed.text,
           entered_unit:parsed.text === null ? null : config.canonical_unit,
           canonical_unit:parsed.text === null ? null : config.canonical_unit,
           canonical_value:parsed.value, qualifier:parsed.qualifier, is_below_mdl:parsed.belowMdl,
-          entered_by:user.id, entered_at:new Date().toISOString(),
           analyst_notes:analystResponses[result.id] || undefined
         });
         addedResultIds.add(result.id);
@@ -210,7 +217,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
       if (addedResultIds.has(id) || !response.trim()) continue;
       const result = [...relevantResultsMap.values()].flatMap(m => [...m.values()]).find(r => r.id === id);
       if (!result || result.status !== 'draft') { errors.push('A response refers to a result that is no longer editable.'); continue; }
-      updates.push({id,requireDraft:true,analyst_notes:response});
+      updates.push({id,expectedUpdatedAt:editVersions.current.get(id) || '',analyst_notes:response});
     }
     if (errors.length) { setEntryErrors(errors); toast.error('Correct the listed results before saving. Nothing was submitted.'); return; }
     setEntryErrors([]);
@@ -224,15 +231,22 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
       toast.success(`${updates.length} result(s) saved`);
       setEditedCells({});
       setAnalystResponses({});
+      editVersions.current.clear();
     } catch (error) {
       console.error('Error saving results:', error);
-      toast.error('Failed to save results');
+      toast.error(error instanceof Error ? error.message : 'Save not confirmed. Verify stored values before retrying; your edits have been retained.');
     }
   };
 
   const hasChanges = Object.keys(editedCells).some(sampleId => 
     Object.keys(editedCells[sampleId]).length > 0
   ) || Object.values(analystResponses).some(r => r.trim() !== '');
+  useEffect(() => {
+    if (!hasChanges) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasChanges]);
   const isLoading = projectId && (samplesLoading || resultsLoading);
 
   // Count stats

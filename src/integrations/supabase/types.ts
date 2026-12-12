@@ -1420,6 +1420,10 @@ export type Database = {
       is_lab_supervisor: { Args: { _user_id: string }; Returns: boolean }
       is_qa_officer: { Args: { _user_id: string }; Returns: boolean }
       is_result_editable: { Args: { _result_id: string }; Returns: boolean }
+      save_draft_results: {
+        Args: { _project_id: string; _updates: Json }
+        Returns: number
+      }
       release_project: {
         Args: { _project_id: string; _release_notes?: string }
         Returns: undefined

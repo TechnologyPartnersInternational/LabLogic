@@ -212,3 +212,43 @@ export function useUpdateResultsBatch() {
     },
   });
 }
+
+type DraftResultUpdate = Pick<ResultUpdate, 'entered_value' | 'entered_unit' | 'canonical_value' |
+  'canonical_unit' | 'qualifier' | 'is_below_mdl' | 'analyst_notes'> & {
+  id: string;
+  expectedUpdatedAt: string;
+};
+
+/** One transaction for measured draft saves/imports. Workflow transitions use their existing path. */
+export function useSaveDraftResults(projectId: string) {
+  const queryClient = useQueryClient();
+  const { user, profile } = useAuth();
+  return useMutation({
+    mutationFn: async (updates: DraftResultUpdate[]) => {
+      if (!projectId || !user || profile?.id !== user.id || !profile.organization_id) {
+        throw new Error('Laboratory login required');
+      }
+      if (updates.length === 0 || updates.length > 5000) throw new Error('Select 1 to 5000 results.');
+      const payload = updates.map(({ id, expectedUpdatedAt, ...patch }) => {
+        if (!expectedUpdatedAt) throw new Error('Missing edit version. Reload and review the result.');
+        return { id, expectedUpdatedAt, patch };
+      });
+      const { data, error } = await supabase.rpc('save_draft_results', {
+        _project_id: projectId, _updates: payload,
+      });
+      if (error) {
+        if (error.code === '40001') throw new Error('A result changed or is no longer editable. Reload and review before saving again.');
+        throw error;
+      }
+      if (data !== updates.length) throw new Error('Save acknowledgement is incomplete. Verify stored values before retrying.');
+      return data;
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['results'] });
+      queryClient.invalidateQueries({ queryKey: ['sample-progress'] });
+      queryClient.invalidateQueries({ queryKey: ['project-samples-progress'] });
+      queryClient.invalidateQueries({ queryKey: ['releasable-projects'] });
+      queryClient.invalidateQueries({ queryKey: ['project-report'] });
+    },
+  });
+}
