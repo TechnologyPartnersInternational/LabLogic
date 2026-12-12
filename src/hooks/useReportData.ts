@@ -39,6 +39,7 @@ export interface ProjectReportData {
     analysis_start_date: string | null;
     analysis_end_date: string | null;
     results_issued_date: string | null;
+    released_by_name?: string | null;
     regulatory_program: string | null;
     tat: string | null;
   };
@@ -82,7 +83,7 @@ export function useProjectReportData(projectId: string) {
         .select(`
           id, code, title, location, 
           sample_collection_date, sample_receipt_date, 
-          analysis_start_date, analysis_end_date, results_issued_date,
+          analysis_start_date, analysis_end_date, results_issued_date, released_by_name,
           regulatory_program, tat,
           client:clients(name, address, contact_name, email)
         `)
@@ -114,6 +115,7 @@ export function useProjectReportData(projectId: string) {
             analysis_start_date: project.analysis_start_date,
             analysis_end_date: project.analysis_end_date,
             results_issued_date: project.results_issued_date,
+            released_by_name: project.released_by_name,
             regulatory_program: project.regulatory_program,
             tat: project.tat,
           },
@@ -166,7 +168,10 @@ export function useProjectReportData(projectId: string) {
         .filter(r => r.status === 'approved')
         .map(r => {
           const sample = sampleMap.get(r.sample_id);
-          const config = r.parameter_config as any;
+          const config = r.parameter_config;
+          if (!sample || !config?.parameter || !config.method || config.mdl == null || config.loq == null) {
+            throw new Error('Approved result is missing its sample, parameter, method or limits');
+          }
           return {
             id: r.id,
             sample_id: r.sample_id,
@@ -184,8 +189,8 @@ export function useProjectReportData(projectId: string) {
             parameter_abbr: config?.parameter?.abbreviation || '',
             lab_section: config?.parameter?.lab_section || '',
             analyte_group: config?.parameter?.analyte_group || '',
-            mdl: config?.mdl || 0,
-            loq: config?.loq || 0,
+            mdl: config.mdl,
+            loq: config.loq,
             method_code: config?.method?.code || '',
             approved_at: r.approved_at,
             approved_by: r.approved_by,
@@ -205,6 +210,7 @@ export function useProjectReportData(projectId: string) {
           analysis_start_date: project.analysis_start_date,
           analysis_end_date: project.analysis_end_date,
           results_issued_date: project.results_issued_date,
+            released_by_name: project.released_by_name,
           regulatory_program: project.regulatory_program,
           tat: project.tat,
         },
