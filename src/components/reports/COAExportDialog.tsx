@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useAuth } from '@/hooks/useAuth';
+import { supabase } from '@/integrations/supabase/client';
 import { useProjectReportData } from '@/hooks/useReportData';
 import { useLabSettings } from '@/hooks/useLabSettings';
 import { useOrganization } from '@/hooks/useOrganization';
@@ -51,20 +53,33 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
   const [isExporting, setIsExporting] = useState(false);
 
   const { data: reportData, isLoading, isFetching, error, refetch } = useProjectReportData(projectId);
-  const { data: labSettings } = useLabSettings();
+  const { refetch: refetchSettings } = useLabSettings();
   const { organization } = useOrganization();
+  const { user, profile } = useAuth();
+  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
 
   const handleExport = async () => {
-    if (!reportData || !reportData.summary.allApproved || error || isFetching) {
+    if (!orgId || !user?.id || organization?.id !== orgId || !reportData || !reportData.summary.allApproved || error || isFetching) {
       toast.error('Export requires complete, approved results for every sample.');
       return;
     }
 
     setIsExporting(true);
+    const actorId = user.id;
+    const assertSession = async () => {
+      const session = await supabase.auth.getSession();
+      if (session.error || session.data.session?.user.id !== actorId) throw new Error('Session changed');
+      const { data, error: profileError } = await supabase.from('profiles')
+        .select('organization_id').eq('id', actorId).single();
+      if (profileError || data?.organization_id !== orgId) throw new Error('Laboratory changed');
+    };
     const sanitizedCode = projectCode.replace(/[^a-zA-Z0-9-_]/g, '_');
     try {
-      const refreshed = await refetch();
+      const [refreshed, refreshedSettings] = await Promise.all([refetch(), refetchSettings()]);
       const fresh = refreshed.data;
+      if (refreshedSettings.isError || !refreshedSettings.data) throw new Error('Laboratory branding could not be verified.');
+      const labSettings = { ...refreshedSettings.data, lab_name: refreshedSettings.data.lab_name || organization.name };
+      await assertSession();
       if (refreshed.isError || !fresh?.summary.allApproved) {
         throw new Error('Approved report data could not be verified; retry before exporting.');
       }
@@ -80,6 +95,7 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
           labSettings,
         });
         const fileName = `${prefix}_${sanitizedCode}_${dateStr}.xlsx`;
+        await assertSession();
         await downloadWorkbook(workbook, fileName);
         toast.success(`Report exported: ${fileName}`);
       } else if (format === 'pdf') {
@@ -91,6 +107,7 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
           labSettings,
         });
         const fileName = `${prefix}_${sanitizedCode}_${dateStr}.pdf`;
+        await assertSession();
         downloadPdf(pdf, fileName);
         toast.success(`Report exported: ${fileName}`);
       } else {
@@ -100,6 +117,7 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
           includeMethodInfo,
           includeMDLs
         );
+        await assertSession();
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
@@ -243,7 +261,7 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
               </Button>
               <Button
                 onClick={handleExport}
-                disabled={!reportData.summary.allApproved || isFetching || !!error || isExporting}
+                disabled={!orgId || organization?.id !== orgId || !reportData.summary.allApproved || isFetching || !!error || isExporting}
                 className="gap-2"
               >
                 {isExporting ? (
