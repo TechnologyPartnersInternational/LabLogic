@@ -1,8 +1,12 @@
 import { useState } from 'react';
+import { toast } from 'sonner';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/hooks/useAuth';
+import { readReportPages } from '@/lib/reportIntegrity';
 
+import { IssuedCertificateDialog } from '@/components/reports/IssuedCertificateDialog';
 import { COAExportDialog } from '@/components/reports/COAExportDialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -28,46 +32,94 @@ import {
 
 export default function CompletedProjects() {
   const [searchTerm, setSearchTerm] = useState('');
+  const [exportingId, setExportingId] = useState<string | null>(null);
 
-  // Fetch completed/released projects
-  const { data: projects, isLoading } = useQuery({
-    queryKey: ['completed-projects'],
+  const { user, profile, roles, isAdmin, isLabSupervisor, isQaOfficer } = useAuth();
+  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
+  const roleKey = roles.map(r => `${r.role}:${r.department_id ?? ''}`).sort().join('|');
+  const canRead = isAdmin || isLabSupervisor || isQaOfficer;
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['completed-projects', orgId, user?.id, roleKey],
+    enabled: !!orgId && !!user?.id && canRead,
     queryFn: async () => {
-      const { data, error } = await supabase
+      if (!orgId || !user?.id || !canRead) throw new Error('Laboratory reporting access required');
+      const rows = await readReportPages((from, to) => supabase
         .from('projects')
-        .select(`
-          id, code, title, status, location,
-          sample_collection_date, sample_receipt_date, results_issued_date,
-          client:clients(name)
-        `)
+        .select('id, code, title, status, location, sample_collection_date, sample_receipt_date, results_issued_date, released_at, released_by, released_by_name, release_notes, client:clients(name)', { count: 'exact' })
+        .eq('organization_id', orgId)
         .eq('status', 'completed')
-        .order('results_issued_date', { ascending: false });
-
-      if (error) throw error;
-
-      // Get sample counts for each project
-      const projectsWithCounts = await Promise.all(
-        (data || []).map(async (project) => {
-          const { count } = await supabase
-            .from('samples')
-            .select('*', { count: 'exact', head: true })
-            .eq('project_id', project.id);
-
-          return {
-            ...project,
-            sampleCount: count || 0,
-          };
-        })
-      );
-
+        .order('results_issued_date', { ascending: false }).order('id').range(from, to));
+      const projectsWithCounts = [];
+      for (const project of rows) {
+        const { count, error } = await supabase
+          .from('samples').select('id', { count: 'exact', head: true })
+          .eq('organization_id', orgId).eq('project_id', project.id);
+        if (error || count === null) throw new Error('Sample count unavailable');
+        projectsWithCounts.push({ ...project, sampleCount: count });
+      }
       return projectsWithCounts;
     },
   });
+  const projects = isError ? undefined : data;
+
+  const exportReleasedRecords = async (projectId: string, projectCode: string) => {
+    if (!isAdmin || !orgId || !user?.id || exportingId) return;
+    const actorId = user.id;
+    setExportingId(projectId);
+    try {
+      const { data: archive, error } = await supabase.rpc('export_released_project_records', { _project_id: projectId });
+      if (error || typeof archive !== 'string' || !archive) throw new Error('Archive could not be retrieved');
+      // Do not download a response after the authenticated account has changed.
+      const session = await supabase.auth.getSession();
+      if (session.error || session.data.session?.user.id !== actorId) throw new Error('Session changed');
+      // Save the server's JSON text verbatim, preserving decimal precision.
+      const url = URL.createObjectURL(new Blob([archive], { type: 'application/json;charset=utf-8' }));
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `RELEASED_RECORDS_${projectCode.replace(/[^a-zA-Z0-9_-]/g, '_')}_${projectId}.json`;
+        link.click();
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      toast.success('Released project records exported. Store this file securely.');
+    } catch {
+      toast.error('Released records could not be exported. Verify access and release status; contact support for large archives.');
+    } finally {
+      setExportingId(null);
+    }
+  };
+
+  const exportLaboratoryRecords = async () => {
+    if (!isAdmin || !orgId || !user?.id || exportingId) return;
+    const actorId = user.id;
+    setExportingId('laboratory');
+    try {
+      const { data: archive, error } = await supabase.rpc('export_laboratory_records');
+      if (error || typeof archive !== 'string' || !archive) throw new Error('Archive unavailable');
+      const session = await supabase.auth.getSession();
+      if (session.error || session.data.session?.user.id !== actorId) throw new Error('Session changed');
+      const url = URL.createObjectURL(new Blob([archive], { type: 'application/json;charset=utf-8' }));
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `LABORATORY_RECORDS_${orgId}.json`;
+        link.click();
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      toast.success('Laboratory records exported. Store this confidential file securely.');
+    } catch {
+      toast.error('Laboratory archive unavailable. Verify administrator access; contact support for oversized archives.');
+    } finally {
+      setExportingId(null);
+    }
+  };
 
   const filteredProjects = projects?.filter(p =>
     p.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
     p.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    (p.client as any)?.name?.toLowerCase().includes(searchTerm.toLowerCase())
+    p.client?.name?.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   return (
@@ -80,7 +132,7 @@ export default function CompletedProjects() {
               <Archive className="w-6 h-6 text-emerald-500" />
             </div>
             <div>
-              <p className="text-2xl font-bold">{projects?.length || 0}</p>
+              <p className="text-2xl font-bold">{isLoading || isError ? '—' : projects?.length || 0}</p>
               <p className="text-sm text-muted-foreground">Completed & Released Projects</p>
             </div>
           </div>
@@ -97,6 +149,13 @@ export default function CompletedProjects() {
           />
         </div>
 
+        {isAdmin && <div className="space-y-2">
+          <Button variant="outline" disabled={!orgId || !!exportingId} onClick={() => void exportLaboratoryRecords()}>
+            {exportingId === 'laboratory' ? 'Exporting…' : 'Export laboratory records (JSON)'}
+          </Button>
+          <p className="text-sm text-muted-foreground">Confidential administrator export: all retained operational records, including active and released projects, configuration, and available analytical evidence. Authentication, invitations, notifications and binary files other than stored certificate PDFs are excluded. This is not a complete database backup. Large exports require controlled support.</p>
+          <p className="text-sm text-muted-foreground">Archive JSON on a project exports only that released project's records.</p>
+        </div>}
         {/* Projects Table */}
         <div className="lab-section-card">
           <div className="lab-section-header">
@@ -110,6 +169,11 @@ export default function CompletedProjects() {
             <div className="flex items-center justify-center py-12">
               <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
             </div>
+          ) : isError ? (
+            <div role="alert" className="p-6 text-center space-y-3">
+              <p className="text-sm text-destructive">Released projects could not be loaded.</p>
+              <Button variant="outline" onClick={() => void refetch()}>Retry</Button>
+            </div>
           ) : filteredProjects && filteredProjects.length > 0 ? (
             <Table>
               <TableHeader>
@@ -118,7 +182,8 @@ export default function CompletedProjects() {
                   <TableHead>Title</TableHead>
                   <TableHead>Client</TableHead>
                   <TableHead>Samples</TableHead>
-                  <TableHead>Released Date</TableHead>
+                  <TableHead>Released (WAT)</TableHead>
+                  <TableHead>Release record</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
@@ -137,7 +202,7 @@ export default function CompletedProjects() {
                     <TableCell>
                       <span className="flex items-center gap-1 text-sm">
                         <Building2 className="w-3 h-3 text-muted-foreground" />
-                        {(project.client as any)?.name || 'N/A'}
+                        {project.client?.name || 'N/A'}
                       </span>
                     </TableCell>
                     <TableCell>{project.sampleCount}</TableCell>
@@ -145,9 +210,18 @@ export default function CompletedProjects() {
                       <span className="flex items-center gap-1 text-sm">
                         <Calendar className="w-3 h-3 text-muted-foreground" />
                         {project.results_issued_date 
-                          ? new Date(project.results_issued_date).toLocaleDateString()
+                          ? new Date(project.results_issued_date + 'T00:00:00Z').toLocaleDateString('en-NG', { timeZone: 'Africa/Lagos' })
                           : 'N/A'}
                       </span>
+                    </TableCell>
+                    <TableCell className="max-w-[260px]">
+                      {project.released_by ? (
+                        <div className="space-y-1 text-sm">
+                          <p title={project.released_by} className="break-words">{project.released_by_name || project.released_by}</p>
+                          {project.released_at && <p className="text-muted-foreground">{new Date(project.released_at).toLocaleString('en-NG', { timeZone: 'Africa/Lagos' })}</p>}
+                          {project.release_notes && <p className="whitespace-pre-wrap break-words">{project.release_notes}</p>}
+                        </div>
+                      ) : <span className="text-sm text-muted-foreground">Legacy release — actor not recorded</span>}
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center justify-end gap-2">
@@ -156,10 +230,17 @@ export default function CompletedProjects() {
                             <Eye className="w-4 h-4" />
                           </Link>
                         </Button>
+                        <IssuedCertificateDialog projectId={project.id} />
                         <COAExportDialog
                           projectId={project.id}
                           projectCode={project.code}
                         />
+                        {isAdmin && (project.results_issued_date || project.released_at) && (
+                          <Button variant="outline" size="sm" disabled={!!exportingId}
+                            onClick={() => void exportReleasedRecords(project.id, project.code)}>
+                            {exportingId === project.id ? 'Exporting…' : 'Archive JSON'}
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>

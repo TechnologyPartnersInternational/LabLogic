@@ -5,7 +5,8 @@ import {
 } from '@/lib/scientificValidation';
 import { validateContextualResults, ContextValidationRow } from '@/lib/contextualScientificValidation';
 import { resultToContextRow } from '@/hooks/useLabCalculations';
-import { useCalculationRuleConfigsMap } from '@/hooks/useCalculationRuleConfigs';
+import { useCalculationRuleConfigs } from '@/hooks/useCalculationRuleConfigs';
+import { indexRuleConfigs, ruleConfigReadiness, RuleConfigReadiness } from '@/lib/ruleConfigReadiness';
 import { Result } from '@/hooks/useResults';
 import { useValidationRuleConfigs } from '@/hooks/useValidationRuleConfigs';
 
@@ -24,9 +25,14 @@ export function useScientificValidation(
   hasWarnings: boolean;
   warningCount: number;
   infoCount: number;
+  readiness: RuleConfigReadiness;
 } {
-  const { data: dbConfigs } = useValidationRuleConfigs();
-  const calculationConfigs = useCalculationRuleConfigsMap();
+  const validationQuery = useValidationRuleConfigs();
+  const calculationQuery = useCalculationRuleConfigs(false);
+  const { data: dbConfigs } = validationQuery;
+  const states = [ruleConfigReadiness(validationQuery), ruleConfigReadiness(calculationQuery)];
+  const readiness: RuleConfigReadiness = states.includes('unavailable') ? 'unavailable' : states.includes('loading') ? 'loading' : 'ready';
+  const calculationConfigs = useMemo(() => calculationQuery.data ? indexRuleConfigs(calculationQuery.data) : {}, [calculationQuery.data]);
 
   // Convert DB configs to the format expected by validation engine
   const configs = useMemo(() => {
@@ -42,13 +48,14 @@ export function useScientificValidation(
   }, [dbConfigs]);
 
   return useMemo(() => {
-    if (!results || results.length === 0) {
+    if (readiness !== 'ready' || !results || results.length === 0) {
       return {
         validations: [],
         validationsBySample: new Map(),
         hasWarnings: false,
         warningCount: 0,
         infoCount: 0,
+        readiness,
       };
     }
 
@@ -93,8 +100,9 @@ export function useScientificValidation(
       hasWarnings: warningCount > 0,
       warningCount,
       infoCount,
+      readiness,
     };
-  }, [results, sampleId, configs, samples, calculationConfigs, localEdits]);
+  }, [results, sampleId, configs, samples, calculationConfigs, localEdits, readiness]);
 }
 
 /**

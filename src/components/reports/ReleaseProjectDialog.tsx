@@ -40,29 +40,15 @@ export function ReleaseProjectDialog({
   const { user } = useAuth();
   const queryClient = useQueryClient();
 
-  const { data: reportData, isLoading } = useProjectReportData(projectId);
+  const { data: reportData, isLoading, isFetching, error } = useProjectReportData(projectId);
 
   const releaseMutation = useMutation({
     mutationFn: async () => {
-      // 1. Update all samples to 'released' status
-      const { error: samplesError } = await supabase
-        .from('samples')
-        .update({ status: 'released' })
-        .eq('project_id', projectId);
-
-      if (samplesError) throw samplesError;
-
-      // 2. Update project with results_issued_date
-      // Note: The project update triggers audit logging automatically via the log_audit_change trigger
-      const { error: projectError } = await supabase
-        .from('projects')
-        .update({ 
-          results_issued_date: new Date().toISOString().split('T')[0],
-          status: 'completed',
-        })
-        .eq('id', projectId);
-
-      if (projectError) throw projectError;
+      const { error: releaseError } = await supabase.rpc('release_project', {
+        _project_id: projectId,
+        _release_notes: releaseNotes,
+      });
+      if (releaseError) throw releaseError;
 
       return true;
     },
@@ -71,6 +57,7 @@ export function ReleaseProjectDialog({
       queryClient.invalidateQueries({ queryKey: ['project', projectId] });
       queryClient.invalidateQueries({ queryKey: ['samples'] });
       queryClient.invalidateQueries({ queryKey: ['releasable-projects'] });
+      queryClient.invalidateQueries({ queryKey: ['completed-projects'] });
       queryClient.invalidateQueries({ queryKey: ['project-report', projectId] });
       toast.success(`Project ${projectCode} has been released to client`);
       setOpen(false);
@@ -78,11 +65,12 @@ export function ReleaseProjectDialog({
     },
     onError: (error) => {
       console.error('Release error:', error);
-      toast.error('Failed to release project: ' + error.message);
+      toast.error('Project was not released. Verify all analytical approvals and retry.');
     },
   });
 
   const handleRelease = () => {
+    if (!isReadyForRelease || !reportData?.summary.allApproved || isFetching || error || !user) return;
     releaseMutation.mutate();
   };
 
@@ -113,6 +101,8 @@ export function ReleaseProjectDialog({
           <div className="flex items-center justify-center py-8">
             <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
           </div>
+        ) : error ? (
+          <p role="alert" className="text-sm text-destructive">Report data could not be loaded. Reopen the dialog to retry.</p>
         ) : reportData ? (
           <div className="space-y-6">
             {/* Status Check */}
@@ -148,7 +138,7 @@ export function ReleaseProjectDialog({
             {!reportData.summary.allApproved && (
               <div className="p-3 rounded-md bg-amber-500/10 border border-amber-500/30 text-sm text-amber-700 dark:text-amber-400">
                 <AlertTriangle className="w-4 h-4 inline mr-2" />
-                Not all results are approved. Please complete the approval process before releasing.
+                Every sample must have nonblank approved results before release.
               </div>
             )}
 
@@ -171,8 +161,8 @@ export function ReleaseProjectDialog({
               <ul className="list-disc list-inside mt-1 space-y-1">
                 <li>Mark all samples as "Released"</li>
                 <li>Set project status to "Completed"</li>
-                <li>Record today as the results issued date</li>
-                <li>Lock all data from further modifications</li>
+                <li>Record the Nigerian local issue date, releaser and release notes</li>
+                <li>Lock project, sample and result records from ordinary edits</li>
               </ul>
             </div>
 
@@ -183,7 +173,7 @@ export function ReleaseProjectDialog({
               </Button>
               <Button
                 onClick={handleRelease}
-                disabled={!reportData.summary.allApproved || releaseMutation.isPending}
+                disabled={!isReadyForRelease || !reportData.summary.allApproved || isFetching || !!error || !user || releaseMutation.isPending}
                 className="gap-2"
               >
                 {releaseMutation.isPending ? (

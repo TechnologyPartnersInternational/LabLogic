@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: database-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   migrations:
     name: Replay migrations on a clean local Supabase
@@ -100,6 +104,14 @@ jobs:
           test "$ROLE" = "admin"
           test "$DEPTS" = "1"
           test "$SLUG" = "$ORG_ID"
+
+      - name: Check local restore control flow (no database access)
+        run: bash scripts/ci-local-restore-control-test.sh
+
+      - name: Rehearse logical backup and restore (local synthetic data only)
+        env:
+          CI: 'true'
+        run: bash scripts/ci-local-restore.sh
 
       - name: Stop local Supabase
         if: always()

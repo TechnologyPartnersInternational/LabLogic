@@ -2,6 +2,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { Database } from '@/integrations/supabase/types';
 import { useAuth } from '@/hooks/useAuth';
+import { readReportPages } from '@/lib/reportIntegrity';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
 
 type ParameterConfig = Database['public']['Tables']['parameter_configs']['Row'];
 type ParameterConfigInsert = Database['public']['Tables']['parameter_configs']['Insert'];
@@ -13,23 +15,18 @@ export interface ParameterConfigWithRelations extends ParameterConfig {
 }
 
 export function useParameterConfigs() {
-  const { profile } = useAuth();
-  const orgId = profile?.organization_id;
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
-    queryKey: ['parameter_configs', orgId],
-    enabled: !!orgId,
+    queryKey: ['parameter_configs', scope.orgId, ...scope.key],
+    enabled: scope.enabled,
     queryFn: async () => {
-      const { data, error } = await supabase
+      if (!scope.orgId) throw new Error('Laboratory is required.');
+      const data = await readReportPages((from, to) => supabase
         .from('parameter_configs')
-        .select(`
-          *,
-          parameter:parameters(*),
-          method:methods(*)
-        `)
-        .eq('organization_id', orgId!)
-        .order('created_at');
-      
-      if (error) throw error;
+        .select('*, parameter:parameters(*), method:methods(*)', { count: 'exact' })
+        .eq('organization_id', scope.orgId!)
+        .order('created_at').order('id').range(from, to));
       return data as ParameterConfigWithRelations[];
     },
   });

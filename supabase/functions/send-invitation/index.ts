@@ -1,6 +1,5 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-// @ts-ignore
 import { Resend } from "https://esm.sh/resend@2.0.0";
 import { allowedOrigins, authorizeLabAdmin, corsHeadersFor } from "./auth.ts";
 
@@ -25,11 +24,13 @@ function generateToken(): string {
   return Array.from(array, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function getDepartmentNames(supabase: any, departmentIds: string[]): Promise<Record<string, string>> {
+async function getDepartmentNames(supabase: ReturnType<typeof createClient>, departmentIds: string[]): Promise<Record<string, string>> {
   if (departmentIds.length === 0) return {};
   const { data } = await supabase.from('departments').select('id, name').in('id', departmentIds);
   const map: Record<string, string> = {};
-  data?.forEach((d: any) => { map[d.id] = d.name; });
+  for (const row of data ?? []) {
+    if (row && typeof row.id === 'string' && typeof row.name === 'string') map[row.id] = row.name;
+  }
   return map;
 }
 

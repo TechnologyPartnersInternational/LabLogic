@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import { ProjectReportData } from '@/hooks/useReportData';
 import { LabSettings } from '@/hooks/useLabSettings';
 import appLogoUrl from '@/assets/lablogic-logo.png';
+import { assertCertificateMatrix } from './certificateIntegrity';
 
 interface SampleInfo {
   id: string;
@@ -17,9 +18,8 @@ interface ResultInfo {
   field_id: string | null;
   matrix: string;
   parameter_abbr: string;
-  entered_value: string | null;
+  report_value: string;
   canonical_unit: string | null;
-  is_below_mdl: boolean | null;
   mdl: number;
   loq: number;
   method_code: string;
@@ -52,6 +52,7 @@ export async function buildCOAWorkbook(
     labSettings?: LabSettings;
   }
 ): Promise<ExcelJS.Workbook> {
+  assertCertificateMatrix(reportData.samples, reportData.results);
   const labName = options.labSettings?.lab_name || 'Laboratory';
   
   const workbook = new ExcelJS.Workbook();
@@ -175,7 +176,7 @@ async function createCoverSheet(workbook: ExcelJS.Workbook, reportData: ProjectR
   // COA Title
   const titleRow = sheet.getRow(row);
   sheet.mergeCells(`A${row}:B${row}`);
-  titleRow.getCell(1).value = 'CERTIFICATE OF ANALYSIS';
+  titleRow.getCell(1).value = 'ANALYTICAL WORKING COPY - NOT ISSUED';
   titleRow.getCell(1).font = { bold: true, size: 22, color: { argb: COLORS.darkBlue } };
   titleRow.getCell(1).alignment = { horizontal: 'center' };
   titleRow.height = 35;
@@ -249,7 +250,8 @@ async function createCoverSheet(workbook: ExcelJS.Workbook, reportData: ProjectR
     ['Sample Receipt Date:', reportData.project.sample_receipt_date],
     ['Analysis Start Date:', reportData.project.analysis_start_date],
     ['Analysis End Date:', reportData.project.analysis_end_date],
-    ['Report Issue Date:', new Date().toLocaleDateString()],
+    ['Recorded Release Date:', reportData.project.results_issued_date || 'Not recorded'],
+    ['Recorded Release By:', reportData.project.released_by_name || 'Not recorded'],
     ['Total Samples Analyzed:', reportData.summary.totalSamples],
     ['Total Parameters Reported:', reportData.summary.approvedResults],
   ]);
@@ -325,7 +327,7 @@ function createResultsSheet(
   // Title row
   sheet.mergeCells(row, 1, row, totalCols);
   const titleCell = sheet.getCell(row, 1);
-  titleCell.value = `${sectionName} Results for ${projectTitle}`;
+  titleCell.value = `WORKING COPY - ${sectionName} Results for ${projectTitle}`;
   titleCell.font = { bold: true, size: 16, color: { argb: COLORS.darkBlue } };
   titleCell.alignment = { horizontal: 'center' };
   titleCell.border = { bottom: thickBorder };
@@ -449,7 +451,7 @@ function createResultsSheet(
       const cell = sheet.getCell(row, fixedCols + paramIdx + 1);
       
       if (result) {
-        cell.value = result.is_below_mdl ? `<${result.mdl}` : (result.entered_value || '');
+        cell.value = result.report_value;
       } else {
         cell.value = '';
       }

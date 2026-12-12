@@ -2,6 +2,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { Database } from '@/integrations/supabase/types';
 import { useAuth } from '@/hooks/useAuth';
+import { readReportPages } from '@/lib/reportIntegrity';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
 
 type ResultInsert = Database['public']['Tables']['results']['Insert'];
 type ResultUpdate = Database['public']['Tables']['results']['Update'];
@@ -34,6 +36,7 @@ export interface Result {
     loq: number;
     canonical_unit: string;
     decimal_places: number;
+    method?: { code: string } | null;
     parameter?: {
       id: string;
       name: string;
@@ -45,70 +48,54 @@ export interface Result {
   };
 }
 
-export function useResultsBySample(sampleId: string) {
-  return useQuery({
-    queryKey: ['results', 'sample', sampleId],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('results')
-        .select(`
-          *,
-          parameter_config:parameter_configs(
-            id,
-            parameter_id,
-            matrix,
-            mdl,
-            loq,
-            canonical_unit,
-            decimal_places,
-            parameter:parameters(id, name, abbreviation, lab_section, department_id, analyte_group)
-          )
-        `)
-        .eq('sample_id', sampleId);
+const RESULT_READ_COLUMNS = `
+  *,
+  parameter_config:parameter_configs(
+    id, parameter_id, matrix, mdl, loq, canonical_unit, decimal_places, method:methods(code),
+    parameter:parameters(id, name, abbreviation, lab_section, department_id, analyte_group)
+  )
+` as const;
 
-      if (error) throw error;
+export function useResultsBySample(sampleId: string) {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
+  return useQuery({
+    queryKey: ['results', 'sample', sampleId, ...scope.key],
+    queryFn: async () => {
+      if (!scope.orgId || !sampleId) throw new Error('Laboratory and sample are required.');
+      const data = await readReportPages((from, to) => supabase
+        .from('results').select(RESULT_READ_COLUMNS, { count: 'exact' })
+        .eq('organization_id', scope.orgId!).eq('sample_id', sampleId)
+        .order('id').range(from, to));
       return data as Result[];
     },
-    enabled: !!sampleId,
+    enabled: !!sampleId && scope.enabled,
   });
 }
 
 export function useResultsByProject(projectId: string) {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
-    queryKey: ['results', 'project', projectId],
+    queryKey: ['results', 'project', projectId, ...scope.key],
     queryFn: async () => {
-      // First get all sample IDs for this project
-      const { data: samples, error: samplesError } = await supabase
-        .from('samples')
-        .select('id')
-        .eq('project_id', projectId);
-
-      if (samplesError) throw samplesError;
-      if (!samples || samples.length === 0) return [];
-
-      const sampleIds = samples.map(s => s.id);
-
-      const { data, error } = await supabase
-        .from('results')
-        .select(`
-          *,
-          parameter_config:parameter_configs(
-            id,
-            parameter_id,
-            matrix,
-            mdl,
-            loq,
-            canonical_unit,
-            decimal_places,
-            parameter:parameters(id, name, abbreviation, lab_section, department_id, analyte_group)
-          )
-        `)
-        .in('sample_id', sampleIds);
-
-      if (error) throw error;
-      return data as Result[];
+      if (!scope.orgId || !projectId) throw new Error('Laboratory and project are required.');
+      const samples = await readReportPages((from, to) => supabase
+        .from('samples').select('id', { count: 'exact' })
+        .eq('organization_id', scope.orgId!).eq('project_id', projectId)
+        .order('id').range(from, to));
+      const ids = samples.map(s => s.id);
+      const results: Result[] = [];
+      for (let i = 0; i < ids.length; i += 50) {
+        const page = await readReportPages((from, to) => supabase
+          .from('results').select(RESULT_READ_COLUMNS, { count: 'exact' })
+          .eq('organization_id', scope.orgId!).in('sample_id', ids.slice(i, i + 50))
+          .order('id').range(from, to));
+        results.push(...page as Result[]);
+      }
+      return results;
     },
-    enabled: !!projectId,
+    enabled: !!projectId && scope.enabled,
   });
 }
 
@@ -209,6 +196,46 @@ export function useUpdateResultsBatch() {
       // Also invalidate progress queries so UI updates immediately
       queryClient.invalidateQueries({ queryKey: ['sample-progress'] });
       queryClient.invalidateQueries({ queryKey: ['project-samples-progress'] });
+    },
+  });
+}
+
+type DraftResultUpdate = Pick<ResultUpdate, 'entered_value' | 'entered_unit' | 'canonical_value' |
+  'canonical_unit' | 'qualifier' | 'is_below_mdl' | 'analyst_notes'> & {
+  id: string;
+  expectedUpdatedAt: string;
+};
+
+/** One transaction for measured draft saves/imports. Workflow transitions use their existing path. */
+export function useSaveDraftResults(projectId: string) {
+  const queryClient = useQueryClient();
+  const { user, profile } = useAuth();
+  return useMutation({
+    mutationFn: async (updates: DraftResultUpdate[]) => {
+      if (!projectId || !user || profile?.id !== user.id || !profile.organization_id) {
+        throw new Error('Laboratory login required');
+      }
+      if (updates.length === 0 || updates.length > 5000) throw new Error('Select 1 to 5000 results.');
+      const payload = updates.map(({ id, expectedUpdatedAt, ...patch }) => {
+        if (!expectedUpdatedAt) throw new Error('Missing edit version. Reload and review the result.');
+        return { id, expectedUpdatedAt, patch };
+      });
+      const { data, error } = await supabase.rpc('save_draft_results', {
+        _project_id: projectId, _updates: payload,
+      });
+      if (error) {
+        if (error.code === '40001') throw new Error('A result changed or is no longer editable. Reload and review before saving again.');
+        throw error;
+      }
+      if (data !== updates.length) throw new Error('Save acknowledgement is incomplete. Verify stored values before retrying.');
+      return data;
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['results'] });
+      queryClient.invalidateQueries({ queryKey: ['sample-progress'] });
+      queryClient.invalidateQueries({ queryKey: ['project-samples-progress'] });
+      queryClient.invalidateQueries({ queryKey: ['releasable-projects'] });
+      queryClient.invalidateQueries({ queryKey: ['project-report'] });
     },
   });
 }

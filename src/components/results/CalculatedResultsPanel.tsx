@@ -44,7 +44,7 @@ export function CalculatedResultsPanel({ calculatedValues, skippedBySample, samp
 
       {isExpanded && (
         <div className="px-4 pb-4 space-y-4">
-          <p className="text-xs text-muted-foreground">Read-only calculations and estimates. These do not replace measured results and are not yet saved for review or certificates.</p>
+          <p className="text-xs text-muted-foreground">Read-only calculation previews and estimates. These do not replace measured results. Use the separate authorized hardness persistence action for eligible results; other previews are not saved.</p>
           {Object.entries(grouped).map(([category, values]) => (
             <div key={category}>
               <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2">

@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useAuth } from '@/hooks/useAuth';
+import { supabase } from '@/integrations/supabase/client';
 import { useProjectReportData } from '@/hooks/useReportData';
 import { useLabSettings } from '@/hooks/useLabSettings';
 import { useOrganization } from '@/hooks/useOrganization';
@@ -32,6 +34,8 @@ import {
   FileText,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { escapeReportCSVCell } from '@/lib/reportIntegrity';
+import { assertCertificateMatrix } from '@/lib/certificateIntegrity';
 
 interface COAExportDialogProps {
   projectId: string;
@@ -42,60 +46,83 @@ type ExportFormat = 'excel' | 'pdf' | 'csv';
 
 export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps) {
   const [open, setOpen] = useState(false);
-  const [format, setFormat] = useState<ExportFormat>('pdf');
+  const [format, setFormat] = useState<ExportFormat>('excel');
   const [includeMethodInfo, setIncludeMethodInfo] = useState(true);
   const [includeMDLs, setIncludeMDLs] = useState(true);
   const [groupByLabSection, setGroupByLabSection] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
 
-  const { data: reportData, isLoading, error } = useProjectReportData(projectId);
-  const { data: labSettings } = useLabSettings();
+  const { data: reportData, isLoading, isFetching, error, refetch } = useProjectReportData(projectId);
+  const { refetch: refetchSettings } = useLabSettings();
   const { organization } = useOrganization();
+  const { user, profile } = useAuth();
+  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
 
   const handleExport = async () => {
-    if (!reportData || reportData.results.length === 0) {
-      toast.error('No approved results to export');
+    if (!orgId || !user?.id || organization?.id !== orgId || !reportData || !reportData.summary.allApproved || error || isFetching) {
+      toast.error('Export requires complete, approved results for every sample.');
       return;
     }
 
     setIsExporting(true);
+    const actorId = user.id;
+    const assertSession = async () => {
+      const session = await supabase.auth.getSession();
+      if (session.error || session.data.session?.user.id !== actorId) throw new Error('Session changed');
+      const { data, error: profileError } = await supabase.from('profiles')
+        .select('organization_id').eq('id', actorId).single();
+      if (profileError || data?.organization_id !== orgId) throw new Error('Laboratory changed');
+    };
     const sanitizedCode = projectCode.replace(/[^a-zA-Z0-9-_]/g, '_');
-    const dateStr = new Date().toISOString().split('T')[0];
-
     try {
+      const [refreshed, refreshedSettings] = await Promise.all([refetch(), refetchSettings()]);
+      const fresh = refreshed.data;
+      if (refreshedSettings.isError || !refreshedSettings.data) throw new Error('Laboratory branding could not be verified.');
+      const labSettings = { ...refreshedSettings.data, lab_name: refreshedSettings.data.lab_name || organization.name };
+      await assertSession();
+      if (refreshed.isError || !fresh?.summary.allApproved) {
+        throw new Error('Approved report data could not be verified; retry before exporting.');
+      }
+      assertCertificateMatrix(fresh.samples, fresh.results);
+      const dateStr = fresh.project.results_issued_date || 'unreleased';
+      const legacy = fresh.results.some(r => r.approval_metadata_source !== 'snapshot');
+      const prefix = legacy ? 'UNVERIFIED_LEGACY_WORKING_COPY' : 'WORKING_COPY';
       if (format === 'excel') {
-        const workbook = await buildCOAWorkbook(reportData, {
+        const workbook = await buildCOAWorkbook(fresh, {
           includeMethodInfo,
           includeMDLs,
           groupByLabSection,
           labSettings,
         });
-        const fileName = `COA_${sanitizedCode}_${dateStr}.xlsx`;
+        const fileName = `${prefix}_${sanitizedCode}_${dateStr}.xlsx`;
+        await assertSession();
         await downloadWorkbook(workbook, fileName);
         toast.success(`Report exported: ${fileName}`);
       } else if (format === 'pdf') {
-        const pdf = await buildCOAPdf(reportData, {
+        const pdf = await buildCOAPdf(fresh, {
           includeMethodInfo,
           includeMDLs,
           groupByLabSection,
           organization,
           labSettings,
         });
-        const fileName = `COA_${sanitizedCode}_${dateStr}.pdf`;
+        const fileName = `${prefix}_${sanitizedCode}_${dateStr}.pdf`;
+        await assertSession();
         downloadPdf(pdf, fileName);
         toast.success(`Report exported: ${fileName}`);
       } else {
         const csv = createCSVContent(
-          reportData.results,
-          reportData.samples,
+          fresh.results,
+          fresh.samples,
           includeMethodInfo,
           includeMDLs
         );
+        await assertSession();
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        const fileName = `COA_${sanitizedCode}_${dateStr}.csv`;
+        const fileName = `${prefix}_${sanitizedCode}_${dateStr}.csv`;
         link.download = fileName;
         link.click();
         URL.revokeObjectURL(url);
@@ -105,7 +132,7 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
       setOpen(false);
     } catch (err) {
       console.error('Export error:', err);
-      toast.error('Failed to export report');
+      toast.error(err instanceof Error ? err.message : 'Failed to export report');
     } finally {
       setIsExporting(false);
     }
@@ -116,17 +143,17 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
       <DialogTrigger asChild>
         <Button variant="outline" className="gap-2">
           <FileSpreadsheet className="w-4 h-4" />
-          Export COA
+          Export Results
         </Button>
       </DialogTrigger>
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <FileText className="w-5 h-5" />
-            Export Certificate of Analysis
+            Export analytical working copy
           </DialogTitle>
           <DialogDescription>
-            Export approved results for project {projectCode}
+            Export approved results for project {projectCode}. This is not an issued certificate.
           </DialogDescription>
         </DialogHeader>
 
@@ -152,7 +179,7 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
                 ) : (
                   <Badge variant="secondary" className="gap-1">
                     <AlertTriangle className="w-3 h-3" />
-                    {reportData.summary.pendingResults} Pending
+                    Incomplete ({reportData.summary.pendingResults} pending)
                   </Badge>
                 )}
               </div>
@@ -166,6 +193,14 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
               </div>
             </div>
 
+            {!reportData.summary.allApproved && (
+              <p role="alert" className="text-sm text-destructive">Every sample must have nonblank approved results before export.</p>
+            )}
+
+            {reportData.results.some(r => r.approval_metadata_source !== 'snapshot') && (
+              <p role="alert" className="text-sm text-amber-700">Some historical approvals have no approval-time metadata snapshot. Their working copy uses current configuration and is not a verified historical report.</p>
+            )}
+
             {/* Export Options */}
             <div className="space-y-4">
               <div>
@@ -176,6 +211,7 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="excel">Excel (.xlsx) - Styled</SelectItem>
+                    <SelectItem value="pdf">PDF (.pdf) - Working copy</SelectItem>
                     <SelectItem value="csv">CSV (.csv) - Plain</SelectItem>
                   </SelectContent>
                 </Select>
@@ -225,7 +261,7 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
               </Button>
               <Button
                 onClick={handleExport}
-                disabled={reportData.summary.approvedResults === 0 || isExporting}
+                disabled={!orgId || organization?.id !== orgId || !reportData.summary.allApproved || isFetching || !!error || isExporting}
                 className="gap-2"
               >
                 {isExporting ? (
@@ -255,20 +291,11 @@ interface SampleInfo {
 interface ResultInfo {
   sample_name: string;
   parameter_abbr: string;
-  entered_value: string | null;
+  report_value: string;
   canonical_unit: string | null;
-  is_below_mdl: boolean | null;
   mdl: number;
   loq: number;
   method_code: string;
-}
-
-// Escape CSV cell value
-function escapeCSVCell(value: string): string {
-  if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-    return `"${value.replace(/"/g, '""')}"`;
-  }
-  return value;
 }
 
 function createCSVContent(
@@ -339,7 +366,7 @@ function createCSVContent(
     for (const param of parameters) {
       const result = sampleResults?.get(param);
       if (result) {
-        row.push(result.is_below_mdl ? `<${result.mdl}` : (result.entered_value || ''));
+        row.push(result.report_value);
       } else {
         row.push('');
       }
@@ -353,5 +380,5 @@ function createCSVContent(
   }
 
   // Convert to CSV string
-  return rows.map(row => row.map(cell => escapeCSVCell(cell)).join(',')).join('\n');
+  return rows.map(row => row.map(cell => escapeReportCSVCell(cell)).join(',')).join('\n');
 }

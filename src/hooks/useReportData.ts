@@ -1,5 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/hooks/useAuth';
+import { readReportPages, summarizeReport } from '@/lib/reportIntegrity';
+import { summarizeReleaseReadiness } from '@/lib/releaseReadiness';
+import { assertReportUnit, formatReportValue } from '@/lib/reportValue';
+import { readApprovalSnapshot } from '@/lib/approvalSnapshot';
+import { workingCopyParameterLabel } from '@/lib/workingCopyParameterLabel';
 
 export interface ApprovedResultData {
   id: string;
@@ -11,6 +17,7 @@ export interface ApprovedResultData {
   collection_date: string;
   location: string | null;
   entered_value: string | null;
+  report_value: string;
   canonical_value: number | null;
   canonical_unit: string | null;
   is_below_mdl: boolean | null;
@@ -23,6 +30,8 @@ export interface ApprovedResultData {
   method_code: string;
   approved_at: string | null;
   approved_by: string | null;
+  approval_metadata_source?: 'snapshot' | 'legacy_live';
+  approver_name?: string | null;
 }
 
 export interface ProjectReportData {
@@ -36,6 +45,7 @@ export interface ProjectReportData {
     analysis_start_date: string | null;
     analysis_end_date: string | null;
     results_issued_date: string | null;
+    released_by_name?: string | null;
     regulatory_program: string | null;
     tat: string | null;
   };
@@ -65,10 +75,13 @@ export interface ProjectReportData {
 }
 
 export function useProjectReportData(projectId: string) {
+  const { user, profile, roles } = useAuth();
+  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
+  const roleKey = roles.map(r => `${r.role}:${r.department_id ?? ''}`).sort().join('|');
   return useQuery({
-    queryKey: ['project-report', projectId],
+    queryKey: ['project-report', projectId, orgId, user?.id, roleKey],
     queryFn: async (): Promise<ProjectReportData | null> => {
-      if (!projectId) return null;
+      if (!projectId || !orgId || !user?.id) return null;
 
       // Fetch project with client info
       const { data: project, error: projectError } = await supabase
@@ -76,23 +89,24 @@ export function useProjectReportData(projectId: string) {
         .select(`
           id, code, title, location, 
           sample_collection_date, sample_receipt_date, 
-          analysis_start_date, analysis_end_date, results_issued_date,
+          analysis_start_date, analysis_end_date, results_issued_date, released_by_name,
           regulatory_program, tat,
           client:clients(name, address, contact_name, email)
         `)
         .eq('id', projectId)
+        .eq('organization_id', orgId)
         .single();
 
       if (projectError) throw projectError;
 
       // Fetch samples
-      const { data: samples, error: samplesError } = await supabase
+      const samples = await readReportPages((from, to) => supabase
         .from('samples')
-        .select('id, sample_id, field_id, matrix, depth, location, collection_date, status')
+        .select('id, sample_id, field_id, matrix, depth, location, collection_date, status', { count: 'exact' })
         .eq('project_id', projectId)
-        .order('sample_id');
-
-      if (samplesError) throw samplesError;
+        .eq('organization_id', orgId)
+        .order('sample_id').order('id')
+        .range(from, to));
 
       const sampleIds = samples?.map(s => s.id) || [];
       if (sampleIds.length === 0) {
@@ -107,6 +121,7 @@ export function useProjectReportData(projectId: string) {
             analysis_start_date: project.analysis_start_date,
             analysis_end_date: project.analysis_end_date,
             results_issued_date: project.results_issued_date,
+            released_by_name: project.released_by_name,
             regulatory_program: project.regulatory_program,
             tat: project.tat,
           },
@@ -123,18 +138,24 @@ export function useProjectReportData(projectId: string) {
       }
 
       // Fetch all results with parameter config and method info
-      const { data: results, error: resultsError } = await supabase
+      const loadResultChunk = (ids: string[]) => readReportPages((from, to) => supabase
         .from('results')
         .select(`
           id,
           sample_id,
           entered_value,
+          entered_unit,
+          qualifier,
           canonical_value,
           canonical_unit,
           is_below_mdl,
+          is_calculated,
+          calculation_provenance_id,
           status,
           approved_at,
           approved_by,
+          parameter_config_id,
+          approval_snapshots:result_approval_snapshots(result_id, organization_id, sample_id, approved_at, approved_by, approver_name, metadata, analytical_value),
           parameter_config:parameter_configs(
             mdl,
             loq,
@@ -142,10 +163,14 @@ export function useProjectReportData(projectId: string) {
             method:methods(code),
             parameter:parameters(name, abbreviation, lab_section, analyte_group)
           )
-        `)
-        .in('sample_id', sampleIds);
-
-      if (resultsError) throw resultsError;
+        `, { count: 'exact' })
+        .eq('organization_id', orgId)
+        .in('sample_id', ids)
+        .order('id').range(from, to));
+      const results: Awaited<ReturnType<typeof loadResultChunk>> = [];
+      for (let i = 0; i < sampleIds.length; i += 50) {
+        results.push(...await loadResultChunk(sampleIds.slice(i, i + 50)));
+      }
 
       // Create sample lookup
       const sampleMap = new Map(samples?.map(s => [s.id, s]) || []);
@@ -155,7 +180,24 @@ export function useProjectReportData(projectId: string) {
         .filter(r => r.status === 'approved')
         .map(r => {
           const sample = sampleMap.get(r.sample_id);
-          const config = r.parameter_config as any;
+          if (!sample) throw new Error('Approved result is missing its sample');
+          const snapshot = readApprovalSnapshot(r.approval_snapshots, r, orgId);
+          const config = r.parameter_config;
+          // Legacy approvals remain available only as explicitly unverified working copies.
+          const metadata = snapshot?.metadata ?? (() => {
+            if (!config?.parameter || !config.method || config.mdl == null || config.loq == null) {
+              throw new Error('Legacy approved result is missing its parameter, method or limits');
+            }
+            return {
+              canonical_unit: config.canonical_unit, mdl: config.mdl, loq: config.loq,
+              parameter_name: config.parameter.name, parameter_abbr: config.parameter.abbreviation,
+              lab_section: config.parameter.lab_section, analyte_group: config.parameter.analyte_group,
+              method_code: config.method.code,
+            };
+          })();
+          const value = snapshot?.value ?? r;
+          const reportUnit = assertReportUnit(value.canonical_unit, metadata.canonical_unit);
+          const reportValue = formatReportValue(value) + (r.is_calculated ? ' (calculated)' : '');
           return {
             id: r.id,
             sample_id: r.sample_id,
@@ -165,25 +207,26 @@ export function useProjectReportData(projectId: string) {
             depth: sample?.depth || null,
             collection_date: sample?.collection_date || '',
             location: sample?.location || null,
-            entered_value: r.entered_value,
-            canonical_value: r.canonical_value,
-            canonical_unit: r.canonical_unit || config?.canonical_unit || '',
-            is_below_mdl: r.is_below_mdl,
-            parameter_name: config?.parameter?.name || '',
-            parameter_abbr: config?.parameter?.abbreviation || '',
-            lab_section: config?.parameter?.lab_section || '',
-            analyte_group: config?.parameter?.analyte_group || '',
-            mdl: config?.mdl || 0,
-            loq: config?.loq || 0,
-            method_code: config?.method?.code || '',
+            entered_value: value.entered_value,
+            report_value: reportValue,
+            canonical_value: value.canonical_value,
+            canonical_unit: reportUnit,
+            is_below_mdl: value.is_below_mdl,
+            parameter_name: metadata.parameter_name,
+            parameter_abbr: workingCopyParameterLabel(metadata.parameter_abbr, r.is_calculated),
+            lab_section: metadata.lab_section,
+            analyte_group: metadata.analyte_group,
+            mdl: metadata.mdl,
+            loq: metadata.loq,
+            method_code: metadata.method_code,
             approved_at: r.approved_at,
             approved_by: r.approved_by,
+            approval_metadata_source: snapshot ? 'snapshot' : 'legacy_live',
+            approver_name: snapshot?.approver_name ?? null,
           };
         });
 
-      const approvedCount = transformedResults.length;
-      const totalResults = results?.length || 0;
-      const pendingCount = totalResults - approvedCount;
+      const summary = summarizeReport(samples, results);
 
       return {
         project: {
@@ -196,64 +239,58 @@ export function useProjectReportData(projectId: string) {
           analysis_start_date: project.analysis_start_date,
           analysis_end_date: project.analysis_end_date,
           results_issued_date: project.results_issued_date,
+            released_by_name: project.released_by_name,
           regulatory_program: project.regulatory_program,
           tat: project.tat,
         },
         client: project.client as ProjectReportData['client'],
         samples: samples || [],
         results: transformedResults,
-        summary: {
-          totalSamples: samples?.length || 0,
-          approvedResults: approvedCount,
-          pendingResults: pendingCount,
-          allApproved: pendingCount === 0 && approvedCount > 0,
-        },
+        summary,
       };
     },
-    enabled: !!projectId,
+    enabled: !!projectId && !!orgId && !!user?.id,
   });
 }
 
-// Hook to get projects ready for release (all samples completed)
+// Active projects, with readiness derived from all visible analytical rows.
 export function useReleasableProjects() {
+  const { user, profile, roles, isAdmin, isLabSupervisor, isQaOfficer } = useAuth();
+  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
+  const roleKey = roles.map(r => `${r.role}:${r.department_id ?? ''}`).sort().join('|');
+  const canRead = isAdmin || isLabSupervisor || isQaOfficer;
   return useQuery({
-    queryKey: ['releasable-projects'],
+    queryKey: ['releasable-projects', orgId, user?.id, roleKey],
+    enabled: !!orgId && !!user?.id && canRead,
     queryFn: async () => {
-      // Get all active projects
-      const { data: projects, error: projectsError } = await supabase
+      if (!orgId || !user?.id || !canRead) throw new Error('Laboratory reporting access required');
+      const projects = await readReportPages((from, to) => supabase
         .from('projects')
-        .select(`
-          id, code, title, status,
-          client:clients(name)
-        `)
+        .select('id, code, title, status, results_issued_date, client:clients(name)', { count: 'exact' })
+        .eq('organization_id', orgId)
         .eq('status', 'active')
-        .order('code');
-
-      if (projectsError) throw projectsError;
-
-      // For each project, check if all samples are completed
-      const projectsWithStatus = await Promise.all(
-        (projects || []).map(async (project) => {
-          const { data: samples } = await supabase
-            .from('samples')
-            .select('id, status')
-            .eq('project_id', project.id);
-
-          const totalSamples = samples?.length || 0;
-          const completedSamples = samples?.filter(s => s.status === 'completed' || s.status === 'released').length || 0;
-          const releasedSamples = samples?.filter(s => s.status === 'released').length || 0;
-
-          return {
-            ...project,
-            totalSamples,
-            completedSamples,
-            releasedSamples,
-            isReadyForRelease: totalSamples > 0 && completedSamples === totalSamples,
-            isFullyReleased: totalSamples > 0 && releasedSamples === totalSamples,
-          };
-        })
-      );
-
+        .order('code').order('id').range(from, to));
+      const projectsWithStatus = [];
+      for (const project of projects) {
+        const samples = await readReportPages((from, to) => supabase
+          .from('samples').select('id, status', { count: 'exact' })
+          .eq('organization_id', orgId).eq('project_id', project.id)
+          .order('id').range(from, to));
+        const ids = samples.map(s => s.id);
+        const loadChunk = (chunk: string[]) => readReportPages((from, to) => supabase
+          .from('results').select('id, sample_id, status, entered_value', { count: 'exact' })
+          .eq('organization_id', orgId).in('sample_id', chunk)
+          .order('id').range(from, to));
+        const results: Awaited<ReturnType<typeof loadChunk>> = [];
+        for (let i = 0; i < ids.length; i += 50) {
+          results.push(...await loadChunk(ids.slice(i, i + 50)));
+        }
+        const readiness = summarizeReleaseReadiness(samples, results);
+        projectsWithStatus.push({
+          ...project, ...readiness,
+          isReadyForRelease: readiness.isReadyForRelease && !project.results_issued_date,
+        });
+      }
       return projectsWithStatus;
     },
   });

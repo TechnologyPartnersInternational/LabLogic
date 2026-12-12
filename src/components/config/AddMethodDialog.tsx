@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/errorMessage';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -63,11 +64,11 @@ export function AddMethodDialog({ open, onOpenChange }: AddMethodDialogProps) {
       toast.success('Method created successfully');
       form.reset();
       onOpenChange(false);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast.error(
         isDuplicateKeyError(error)
           ? `A method with code ${data.code} already exists in your laboratory`
-          : error.message || 'Failed to create method'
+          : errorMessage(error, 'Failed to create method')
       );
     }
   };

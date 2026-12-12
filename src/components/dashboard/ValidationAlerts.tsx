@@ -1,5 +1,6 @@
-import { AlertTriangle, AlertCircle, Info, X, CheckCircle } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { useDashboardScope } from '@/hooks/useDashboardScope';
+import { Link } from 'react-router-dom';
+import { AlertTriangle, AlertCircle, Info, CheckCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
@@ -16,12 +17,16 @@ interface ValidationError {
 }
 
 export function ValidationAlerts() {
-  const { data: alerts = [], isLoading } = useQuery({
-    queryKey: ['validation-alerts'],
+  const scope = useDashboardScope();
+  const { data: alerts = [], isPending: isLoading, isError, refetch } = useQuery({
+    queryKey: ['validation-alerts', ...scope.key],
+    enabled: scope.enabled && scope.canVisit('/validations'),
     queryFn: async () => {
+      if (!scope.orgId) throw new Error('Laboratory unavailable');
       const { data, error } = await supabase
         .from('validation_errors')
         .select('*')
+        .eq('organization_id', scope.orgId)
         .eq('resolved', false)
         .order('created_at', { ascending: false })
         .limit(10);
@@ -57,12 +62,14 @@ export function ValidationAlerts() {
   const errorCount = alerts.filter(a => a.severity === 'error' || a.severity === 'critical').length;
   const warningCount = alerts.filter(a => a.severity === 'warning').length;
 
+  if (!scope.canVisit('/validations')) return null;
+
   return (
     <div className="lab-section-card">
       <div className="lab-section-header">
-        <h2 className="font-semibold text-foreground">Validation Alerts</h2>
+        <h2 className="font-semibold text-foreground">Recorded Validation Alerts</h2>
         <span className="text-sm text-muted-foreground">
-          {errorCount} errors, {warningCount} warnings
+          {isError || isLoading ? '—' : `${errorCount} errors, ${warningCount} warnings shown (latest 10)`}
         </span>
       </div>
       
@@ -73,11 +80,13 @@ export function ValidationAlerts() {
               <Skeleton key={i} className="h-16" />
             ))}
           </div>
+        ) : isError ? (
+          <div role="alert">Recorded alerts unavailable. <button className="underline" onClick={() => void refetch()}>Retry</button></div>
         ) : alerts.length === 0 ? (
           <div className="text-center py-8 text-muted-foreground">
             <CheckCircle className="w-12 h-12 mx-auto mb-3 text-success" />
-            <p className="font-medium">All Clear</p>
-            <p className="text-sm">No validation alerts at this time</p>
+            <p className="font-medium">No recorded alerts</p>
+            <p className="text-sm">This is not evidence that all scientific checks passed.</p>
           </div>
         ) : (
           alerts.map((alert) => {
@@ -96,9 +105,7 @@ export function ValidationAlerts() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-start justify-between gap-2">
                     <h4 className="font-medium text-foreground text-sm">{alert.error_code}</h4>
-                    <Button variant="ghost" size="icon" className="h-6 w-6 -mt-1 -mr-1">
-                      <X className="w-4 h-4" />
-                    </Button>
+                    <Link className="text-xs underline" to="/validations">View validation dashboard</Link>
                   </div>
                   <p className="mt-1 text-sm text-muted-foreground">{alert.message}</p>
                   {alert.field && (

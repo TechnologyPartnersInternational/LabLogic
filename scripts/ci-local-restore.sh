@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# CI-only logical backup and restore rehearsal. No hosted connection.
+set -euo pipefail
+set +x
+umask 077
+test "${CI:-}" = true
+project_id=$(sed -n 's/^project_id = "\([a-zA-Z0-9_-]*\)"$/\1/p' supabase/config.toml)
+test -n "$project_id"
+container="supabase_db_$project_id"
+test "$(docker inspect --format '{{.State.Running}}' "$container")" = true
+# Read only the ephemeral container's initialization password, inside the
+# container; no host DB URL, printed credentials, or interactive prompts.
+# A failed authentication must stop before any dump or database creation.
+db=(docker exec -i "$container" sh -c 'set -eu; export PGPASSWORD="${POSTGRES_PASSWORD:?Local database password unavailable}"; exec "$@"' sh)
+connection=(-w -h /var/run/postgresql -U supabase_admin)
+psql_args=(-X "${connection[@]}" -v ON_ERROR_STOP=1 -At)
+source_db=postgres
+restore_db=lablogic_ci_restore
+test "$source_db" != "$restore_db"
+check="SELECT count(*) FROM public.organizations WHERE slug='ci-laboratory' AND name='CI Laboratory'"
+test "$("${db[@]}" psql "${psql_args[@]}" -d "$source_db" -c "$check")" = 1
+# Reuse the tested synthetic calculation workflow. The normal pgTAP suite
+# rolls it back; here alone, in CI's disposable source, keep the fixture.
+fixture=supabase/tests/calculated_hardness.test.sql
+test "$(head -n 1 "$fixture")" = 'BEGIN;'
+test "$(tail -n 1 "$fixture")" = 'ROLLBACK;'
+test "$(grep -c '^ROLLBACK;$' "$fixture")" = 1
+tmp=$(mktemp)
+tap=$(mktemp)
+created=false
+cleanup() {
+  if [ "$created" = true ]; then
+    "${db[@]}" dropdb "${connection[@]}" --if-exists "$restore_db" || { rm -f "$tmp" "$tap"; return 1; }
+  fi
+  rm -f "$tmp" "$tap"
+}
+trap cleanup EXIT
+{ printf '%s\n' 'SET search_path TO public, extensions;'; sed '$s/^ROLLBACK;$/COMMIT;/' "$fixture"; } |
+  "${db[@]}" psql "${psql_args[@]}" -d "$source_db" > "$tap"
+# pgTAP failures can be successful SQL statements; require a plan and reject
+# any failing TAP assertion before backing up the fixture.
+grep -Eq '^[[:space:]]*1\.\.[1-9][0-9]*' "$tap"
+if grep -Eq '^[[:space:]]*(not ok|Bail out!)' "$tap"; then
+  echo 'Synthetic hardness fixture failed; refusing to run restore rehearsal.' >&2
+  exit 1
+fi
+read_evidence() {
+  "${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-evidence.sql
+}
+source_evidence=$(read_evidence "$source_db")
+test -n "$source_evidence"
+"${db[@]}" pg_dump "${connection[@]}" --format=custom --dbname="$source_db" > "$tmp"
+test -s "$tmp"
+"${db[@]}" createdb "${connection[@]}" -T template0 "$restore_db"
+created=true
+"${db[@]}" pg_restore "${connection[@]}" --exit-on-error --no-owner --no-privileges --dbname="$restore_db" < "$tmp"
+restore_evidence=$(read_evidence "$restore_db")
+test -n "$restore_evidence"
+test "$source_evidence" = "$restore_evidence"
+# On success, prove cleanup rather than relying on an unverified EXIT trap.
+"${db[@]}" dropdb "${connection[@]}" "$restore_db"
+created=false
+test "$("${db[@]}" psql "${psql_args[@]}" -d "$source_db" -c "SELECT count(*) FROM pg_database WHERE datname='lablogic_ci_restore'")" = 0
+rm -f "$tmp" "$tap"
+trap - EXIT
+echo 'Local logical restore: released synthetic project, current and historical analytical approvals, calculation provenance and exact stored synthetic certificate PDF bytes/manifest matched; scratch database removed.'
+echo 'Hosted backup scheduling, ownership/grants and external object storage binary recovery remain unverified.'

@@ -1,5 +1,6 @@
 import { matchesDepartment } from '@/lib/accessPolicy';
-import { useState, useMemo } from 'react';
+import { analyticalGridIssue } from '@/lib/analyticalReadScope';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { parseResultEntry } from '@/lib/resultEntryParser';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
@@ -13,7 +14,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { Save, AlertTriangle, CheckCircle, Info, Loader2, MessageSquare, Calculator } from 'lucide-react';
 import { useSamplesByProject } from '@/hooks/useSamples';
-import { useResultsByProject, useUpdateResultsBatch } from '@/hooks/useResults';
+import { useResultsByProject, useSaveDraftResults, type Result } from '@/hooks/useResults';
 import { useParameterConfigs } from '@/hooks/useParameterConfigs';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
@@ -21,6 +22,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ChemicalFormula } from '@/components/ui/chemical-formula';
 import { ScientificValidationPanel } from './ScientificValidationPanel';
 import { CalculatedResultsPanel } from './CalculatedResultsPanel';
+import { PersistHardnessPanel, isHardnessTarget } from './PersistHardnessPanel';
 import { RejectedResultsAlert, extractSpecificComment } from './RejectedResultsAlert';
 import { useScientificValidation } from '@/hooks/useScientificValidation';
 import { useLabCalculations } from '@/hooks/useLabCalculations';
@@ -39,16 +41,25 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   const [analystResponses, setAnalystResponses] = useState<Record<string, string>>({});
   
   const { user } = useAuth();
-  const { data: samples, isLoading: samplesLoading } = useSamplesByProject(projectId);
-  const { data: allResults, isLoading: resultsLoading } = useResultsByProject(projectId);
-  const { data: parameterConfigs } = useParameterConfigs();
-  const updateResults = useUpdateResultsBatch();
+  const samplesQuery = useSamplesByProject(projectId);
+  const resultsQuery = useResultsByProject(projectId);
+  const configsQuery = useParameterConfigs();
+  const { data: samples, isLoading: samplesLoading } = samplesQuery;
+  const { data: allResults, isLoading: resultsLoading } = resultsQuery;
+  const { data: parameterConfigs } = configsQuery;
+  const gridIssue = useMemo(() => allResults && parameterConfigs
+    ? analyticalGridIssue(allResults, new Set(parameterConfigs.map(c => c.id))) : null,
+    [allResults, parameterConfigs]);
+  const dataUnavailable = samplesQuery.isError || resultsQuery.isError || configsQuery.isError || !!gridIssue;
+  const updateResults = useSaveDraftResults(projectId);
+  // Capture the version when the edit begins; a background refetch cannot silently rebase edits.
+  const editVersions = useRef(new Map<string, string>());
   
   // Scientific validation on all project results
-  const { validations, warningCount: sciWarningCount } = useScientificValidation(allResults || [], undefined, samples, editedCells);
+  const { validations, warningCount: sciWarningCount, readiness: validationReadiness } = useScientificValidation(allResults || [], undefined, samples, editedCells);
 
   // Automated calculations
-  const { calculatedValues, calculatedBySample, skippedBySample } = useLabCalculations(
+  const { calculatedValues, calculatedBySample, skippedBySample, readiness: calculationReadiness } = useLabCalculations(
     allResults || [],
     undefined,
     editedCells,
@@ -56,7 +67,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   );
   // Get unique parameter_config_ids from the results for this category
   const relevantResultsMap = useMemo(() => {
-    if (!allResults) return new Map();
+    if (!allResults) return new Map<string, Map<string, Result>>();
     
     // Filter results that match this lab section and analyte groups
     const filtered = allResults.filter((result) => {
@@ -72,7 +83,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
     });
     
     // Build map: sample_id -> parameter_config_id -> result
-    const map = new Map<string, Map<string, typeof allResults[0]>>();
+    const map = new Map<string, Map<string, Result>>();
     filtered.forEach((result) => {
       if (!map.has(result.sample_id)) {
         map.set(result.sample_id, new Map());
@@ -114,6 +125,9 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   }, [samples, relevantResultsMap]);
   
   const handleCellChange = (sampleId: string, configId: string, value: string) => {
+    const result = relevantResultsMap.get(sampleId)?.get(configId);
+    if (!result || result.status !== 'draft' || result.is_calculated || isHardnessTarget(result) || updateResults.isPending) return;
+    if (!editVersions.current.has(result.id)) editVersions.current.set(result.id, result.updated_at);
     setEditedCells(prev => ({
       ...prev,
       [sampleId]: {
@@ -167,10 +181,13 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   // Check if result is editable (only draft status can be edited by analysts)
   const isEditable = (sampleId: string, configId: string) => {
     const result = relevantResultsMap.get(sampleId)?.get(configId);
-    return result?.status === 'draft';
+    return result?.status === 'draft' && !result.is_calculated && !isHardnessTarget(result);
   };
 
   const handleAnalystResponseChange = (resultId: string, value: string) => {
+    const result = allResults?.find(r => r.id === resultId);
+    if (!result || result.status !== 'draft' || result.is_calculated || isHardnessTarget(result) || updateResults.isPending) return;
+    if (!editVersions.current.has(resultId)) editVersions.current.set(resultId, result.updated_at);
     setAnalystResponses(prev => ({
       ...prev,
       [resultId]: value,
@@ -182,7 +199,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   };
 
   const handleSaveAll = async () => {
-    if (!user) return;
+    if (!user || dataUnavailable || !samples || !allResults || !parameterConfigs) return;
     const updates: Parameters<typeof updateResults.mutateAsync>[0] = [];
     const errors: string[] = [];
     const addedResultIds = new Set<string>();
@@ -192,15 +209,14 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
         const result = getResult(sampleId, configId);
         const config = configs.get(configId);
         const label = (samples?.find(s => s.id === sampleId)?.sample_id || sampleId) + ' / ' + (config?.parameter?.abbreviation || configId);
-        if (!result || result.status !== 'draft' || !config?.parameter) { errors.push(label + ': result is no longer editable or configuration is missing'); continue; }
+        if (!result || result.status !== 'draft' || result.is_calculated || !config?.parameter) { errors.push(label + ': result is no longer editable or configuration is missing'); continue; }
         const parsed = parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
         if (!parsed.ok) { errors.push(label + ': ' + ('error' in parsed ? parsed.error : 'Invalid value')); continue; }
         updates.push({
-          id:result.id, requireDraft:true, entered_value:parsed.text,
+          id:result.id, expectedUpdatedAt:editVersions.current.get(result.id) || '', entered_value:parsed.text,
           entered_unit:parsed.text === null ? null : config.canonical_unit,
           canonical_unit:parsed.text === null ? null : config.canonical_unit,
           canonical_value:parsed.value, qualifier:parsed.qualifier, is_below_mdl:parsed.belowMdl,
-          entered_by:user.id, entered_at:new Date().toISOString(),
           analyst_notes:analystResponses[result.id] || undefined
         });
         addedResultIds.add(result.id);
@@ -209,8 +225,8 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
     for (const [id,response] of Object.entries(analystResponses)) {
       if (addedResultIds.has(id) || !response.trim()) continue;
       const result = [...relevantResultsMap.values()].flatMap(m => [...m.values()]).find(r => r.id === id);
-      if (!result || result.status !== 'draft') { errors.push('A response refers to a result that is no longer editable.'); continue; }
-      updates.push({id,requireDraft:true,analyst_notes:response});
+      if (!result || result.status !== 'draft' || result.is_calculated) { errors.push('A response refers to a result that is no longer editable.'); continue; }
+      updates.push({id,expectedUpdatedAt:editVersions.current.get(id) || '',analyst_notes:response});
     }
     if (errors.length) { setEntryErrors(errors); toast.error('Correct the listed results before saving. Nothing was submitted.'); return; }
     setEntryErrors([]);
@@ -224,16 +240,23 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
       toast.success(`${updates.length} result(s) saved`);
       setEditedCells({});
       setAnalystResponses({});
+      editVersions.current.clear();
     } catch (error) {
       console.error('Error saving results:', error);
-      toast.error('Failed to save results');
+      toast.error(error instanceof Error ? error.message : 'Save not confirmed. Verify stored values before retrying; your edits have been retained.');
     }
   };
 
   const hasChanges = Object.keys(editedCells).some(sampleId => 
     Object.keys(editedCells[sampleId]).length > 0
   ) || Object.values(analystResponses).some(r => r.trim() !== '');
-  const isLoading = projectId && (samplesLoading || resultsLoading);
+  useEffect(() => {
+    if (!hasChanges) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasChanges]);
+  const isLoading = projectId && (samplesLoading || resultsLoading || configsQuery.isLoading);
 
   // Count stats
   const belowMdlCount = useMemo(() => {
@@ -257,31 +280,12 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
     return count;
   }, [samplesWithResults, relevantResultsMap]);
 
-  // Group configs by parameter name for display (different matrices may have same parameter)
-  const configColumns = useMemo(() => {
-    // Get unique parameter names and their abbreviations from the configs
-    const uniqueParams = new Map<string, { abbreviation: string; configs: Map<string, typeof relevantConfigs[0]> }>();
-    
-    relevantConfigs.forEach(config => {
-      const paramId = config.parameter_id;
-      const paramName = config.parameter?.name || '';
-      const paramAbbr = config.parameter?.abbreviation || '';
-      
-      if (!uniqueParams.has(paramId)) {
-        uniqueParams.set(paramId, {
-          abbreviation: paramAbbr,
-          configs: new Map(),
-        });
-      }
-      uniqueParams.get(paramId)!.configs.set(config.matrix, config);
-    });
-    
-    return Array.from(uniqueParams.entries()).map(([paramId, data]) => ({
-      paramId,
-      abbreviation: data.abbreviation,
-      configsByMatrix: data.configs,
-    }));
-  }, [relevantConfigs]);
+  // A configuration is its own column; never overwrite same-matrix methods.
+  const configColumns = useMemo(() => relevantConfigs.map(config => ({
+    paramId: config.id,
+    abbreviation: config.parameter?.abbreviation || 'Parameter',
+    config,
+  })), [relevantConfigs]);
 
   // Group samples by Field ID to support nested row rendering
   const groupedSamples = useMemo(() => {
@@ -307,6 +311,16 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
     return groups;
   }, [samplesWithResults]);
 
+  if (projectId && (dataUnavailable || (!isLoading && (!samples || !allResults || !parameterConfigs)))) {
+    return (
+      <div role="alert" className="rounded-md border border-destructive p-4 space-y-3">
+        <p className="text-sm text-destructive">{gridIssue || 'The complete visible analytical dataset could not be verified. Entry and scientific previews are unavailable.'}</p>
+        <p className="text-xs text-muted-foreground">Unsaved edits have been retained.</p>
+        <Button variant="outline" onClick={() => { void samplesQuery.refetch(); void resultsQuery.refetch(); void configsQuery.refetch(); }}>Retry</Button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       {/* Toolbar */}
@@ -326,7 +340,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
           )}
         </div>
         
-        <Button onClick={handleSaveAll} disabled={!hasChanges || updateResults.isPending}>
+        <Button onClick={handleSaveAll} disabled={!hasChanges || !!isLoading || dataUnavailable || updateResults.isPending}>
           {updateResults.isPending ? (
             <Loader2 className="w-4 h-4 mr-2 animate-spin" />
           ) : (
@@ -410,6 +424,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                     <th key={col.paramId} className="text-center min-w-[100px]">
                       <div className="flex flex-col items-center">
                         <ChemicalFormula formula={col.abbreviation} />
+                        <span className="text-[10px] text-muted-foreground">{col.config.matrix} · {col.config.method?.code || 'Method unavailable'}</span>
                       </div>
                     </th>
                   ))}
@@ -453,7 +468,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                         
                         {configColumns.map(col => {
                           // Find the config for this sample's matrix
-                          const config = col.configsByMatrix.get(sampleMatrix);
+                          const config = col.config.matrix === sampleMatrix ? col.config : undefined;
                           if (!config) {
                             return (
                               <td key={col.paramId} className="p-1">
@@ -610,19 +625,29 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
           <div>
             <p className="text-sm font-medium">Validation Summary</p>
             <p className="text-sm text-muted-foreground">
-              {belowMdlCount} results below MDL • {sciWarningCount > 0 ? `${sciWarningCount} scientific warnings${hasChanges ? ' (unsaved preview)' : ''}` : ''} • {hasChanges ? 'Unsaved changes' : 'All changes saved'}
+              {belowMdlCount} results below MDL • {validationReadiness !== 'ready' ? 'Scientific checks not verified' : ''} {sciWarningCount > 0 ? `${sciWarningCount} scientific warnings${hasChanges ? ' (unsaved preview)' : ''}` : ''} • {hasChanges ? 'Unsaved changes' : 'All changes saved'}
             </p>
           </div>
         </div>
       )}
 
+      {projectId && (calculationReadiness !== 'ready' || validationReadiness !== 'ready') && (
+        <p role="status" className="rounded-md border p-3 text-sm text-muted-foreground">
+          {calculationReadiness === 'loading' || validationReadiness === 'loading'
+            ? 'Loading laboratory scientific rules. Unavailable checks are not verified passes.'
+            : 'Scientific rule configuration could not be verified. Affected calculations and checks are withheld; reload before relying on them.'}
+        </p>
+      )}
+      {projectId && !dataUnavailable && <PersistHardnessPanel projectId={projectId}
+        results={Array.from(relevantResultsMap.values()).flatMap(rows=>Array.from(rows.values()))}
+        samples={samples??[]} disabled={hasChanges||updateResults.isPending||resultsQuery.isFetching||samplesQuery.isFetching}/>}
       {/* Automated Calculations Panel */}
       {projectId && (calculatedValues.length > 0 || skippedBySample.size > 0) && (
         <CalculatedResultsPanel calculatedValues={calculatedValues} skippedBySample={skippedBySample} samples={samples} />
       )}
 
       {/* Scientific Validation Panel */}
-      {projectId && allResults && allResults.length > 0 && (
+      {projectId && validationReadiness === 'ready' && allResults && allResults.length > 0 && (
         <ScientificValidationPanel validations={validations} />
       )}
     </div>

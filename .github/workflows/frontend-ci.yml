@@ -42,7 +42,6 @@ jobs:
       - name: Production bundle (no deployment)
         if: ${{ !cancelled() && steps.types.outcome != 'skipped' }}
         run: npm run build
-      - name: Lint baseline (advisory until issue 58)
+      - name: Lint (errors block integration; warnings tracked in issue 58)
         if: ${{ !cancelled() && steps.types.outcome != 'skipped' }}
-        continue-on-error: true
         run: npm run lint

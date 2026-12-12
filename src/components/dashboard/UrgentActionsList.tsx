@@ -1,3 +1,5 @@
+import { useDashboardScope } from '@/hooks/useDashboardScope';
+import { requireExactCount } from '@/lib/dashboardCounts';
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -26,14 +28,17 @@ interface UrgentItem {
 }
 
 export function UrgentActionsList() {
-  const { data: urgentItems = [], isLoading } = useQuery({
-    queryKey: ['urgent-actions'],
+  const scope = useDashboardScope();
+  const { data: urgentItems = [], isPending: isLoading, isError, refetch } = useQuery({
+    queryKey: ['urgent-actions', ...scope.key],
+    enabled: scope.enabled,
     queryFn: async () => {
+      if (!scope.orgId) throw new Error('Laboratory unavailable');
       const items: UrgentItem[] = [];
       const now = new Date();
 
       // 1. Overdue samples (pending for more than 5 days)
-      const { data: overdueSamples } = await supabase
+      const { data: overdueSamples, error: overdueError } = await supabase
         .from('samples')
         .select(`
           id,
@@ -41,11 +46,13 @@ export function UrgentActionsList() {
           created_at,
           project:projects(code)
         `)
+        .eq('organization_id', scope.orgId)
         .in('status', ['received', 'in_progress'])
         .order('created_at', { ascending: true })
         .limit(5);
 
-      (overdueSamples || []).forEach((sample: any) => {
+      if (overdueError) throw overdueError;
+      (overdueSamples || []).forEach((sample) => {
         const daysOld = differenceInDays(now, new Date(sample.created_at));
         if (daysOld >= 5) {
           items.push({
@@ -64,7 +71,7 @@ export function UrgentActionsList() {
       const twoDaysAgo = new Date();
       twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
       
-      const { data: pendingReview } = await supabase
+      const { data: pendingReview, error: reviewError } = await supabase
         .from('results')
         .select(`
           id,
@@ -72,13 +79,17 @@ export function UrgentActionsList() {
           sample_id,
           sample:samples(sample_id, project:projects(code))
         `)
+        .eq('organization_id', scope.orgId)
         .eq('status', 'pending_review')
         .lt('updated_at', twoDaysAgo.toISOString())
+        .order('updated_at', { ascending: true })
+        .order('id', { ascending: true })
         .limit(50);
+      if (reviewError) throw reviewError;
 
       // Group results by sample_id to avoid duplicate entries
       const sampleGroups = new Map<string, { sampleLabel: string; projectCode: string; oldestDate: Date; count: number }>();
-      (pendingReview || []).forEach((result: any) => {
+      (pendingReview || []).forEach((result) => {
         const key = result.sample_id;
         const existing = sampleGroups.get(key);
         const resultDate = new Date(result.updated_at);
@@ -103,7 +114,7 @@ export function UrgentActionsList() {
           id: `review-${sampleId}`,
           type: 'pending_review',
           title: `Review pending: ${group.sampleLabel}`,
-          subtitle: `${group.projectCode} • ${group.count} result${group.count > 1 ? 's' : ''} • Waiting ${daysOld} days`,
+          subtitle: `${group.projectCode} • ${group.count} shown • Waiting ${daysOld} days`,
           link: `/review`,
           urgency: daysOld >= 5 ? 'high' : 'medium',
           daysOld,
@@ -111,7 +122,7 @@ export function UrgentActionsList() {
       });
 
       // 3. Unresolved validation errors
-      const { data: validationErrors } = await supabase
+      const { data: validationErrors, error: validationError } = await supabase
         .from('validation_errors')
         .select(`
           id,
@@ -120,27 +131,31 @@ export function UrgentActionsList() {
           severity,
           result:results(sample:samples(sample_id))
         `)
+        .eq('organization_id', scope.orgId)
         .eq('resolved', false)
-        .eq('severity', 'error')
+        .in('severity', ['error', 'critical'])
+        .order('created_at', { ascending: true })
         .limit(3);
 
-      (validationErrors || []).forEach((error: any) => {
+      if (validationError) throw validationError;
+      (validationErrors || []).forEach((error) => {
         items.push({
           id: `error-${error.id}`,
           type: 'validation_error',
           title: error.error_code,
           subtitle: `${error.result?.sample?.sample_id} • ${error.message.slice(0, 40)}...`,
-          link: '/validation',
+          link: '/validations',
           urgency: 'high',
         });
       });
 
       // 4. Results awaiting QA approval
-      const { data: qaApprovals, count: qaCount } = await supabase
+      const qaResponse = await supabase
         .from('results')
-        .select('id', { count: 'exact' })
-        .eq('status', 'reviewed')
-        .limit(1);
+        .select('id', { count: 'exact', head: true })
+        .eq('organization_id', scope.orgId)
+        .eq('status', 'reviewed');
+      const qaCount = requireExactCount(qaResponse);
 
       if (qaCount && qaCount > 0) {
         items.push({
@@ -154,7 +169,7 @@ export function UrgentActionsList() {
       }
 
       // Sort by urgency
-      return items.sort((a, b) => {
+      return items.filter(item => scope.canVisit(item.link.split('?')[0])).sort((a, b) => {
         const urgencyOrder = { high: 0, medium: 1, low: 2 };
         return urgencyOrder[a.urgency] - urgencyOrder[b.urgency];
       }).slice(0, 6);
@@ -204,7 +219,7 @@ export function UrgentActionsList() {
           <h2 className="font-semibold text-foreground">Requires Attention</h2>
         </div>
         <span className="text-sm text-muted-foreground">
-          {urgentItems.length} items
+          {isError || isLoading ? '—' : urgentItems.length + ' shown (up to 6)'}
         </span>
       </div>
       
@@ -215,11 +230,13 @@ export function UrgentActionsList() {
               <Skeleton key={i} className="h-16" />
             ))}
           </div>
+        ) : isError ? (
+          <div role="alert" className="p-4">Urgent actions unavailable. <button className="underline" onClick={() => void refetch()}>Retry</button></div>
         ) : urgentItems.length === 0 ? (
           <div className="p-8 text-center text-muted-foreground">
             <Beaker className="w-10 h-10 mx-auto mb-2 text-success" />
-            <p className="font-medium text-success">All Caught Up!</p>
-            <p className="text-sm">No urgent items requiring attention</p>
+            <p className="font-medium text-success">No items in this summary</p>
+            <p className="text-sm">Check the relevant work queues for a complete view</p>
           </div>
         ) : (
           urgentItems.map((item) => (

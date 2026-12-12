@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/errorMessage';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
@@ -155,11 +156,11 @@ export default function CreateProject() {
       });
       toast.success('Project created successfully');
       navigate(`/projects/${project.id}`);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast.error(
         isDuplicateKeyError(error)
           ? `A project with code ${data.code} already exists in your laboratory`
-          : error.message || 'Failed to create project'
+          : errorMessage(error, 'Failed to create project')
       );
     }
   };
@@ -187,11 +188,11 @@ export default function CreateProject() {
       });
       toast.success('Project created successfully');
       navigate(`/projects/${project.id}`);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast.error(
         isDuplicateKeyError(error)
           ? `A project with code ${data.code} already exists in your laboratory`
-          : error.message || 'Failed to create project'
+          : errorMessage(error, 'Failed to create project')
       );
     }
   };
@@ -213,8 +214,8 @@ export default function CreateProject() {
       
       setShowNewClient(false);
       clientForm.reset();
-    } catch (error: any) {
-      toast.error(error.message || 'Failed to create client');
+    } catch (error: unknown) {
+      toast.error(errorMessage(error, 'Failed to create client'));
     }
   };
 

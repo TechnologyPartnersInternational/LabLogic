@@ -44,7 +44,8 @@ export function LabTemplateSelector({ open, onOpenChange, onApplied }: LabTempla
   const toggleExpand = (id: string) => {
     setExpandedCards(prev => {
       const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   };
@@ -66,8 +67,8 @@ export function LabTemplateSelector({ open, onOpenChange, onApplied }: LabTempla
       setShowConfirm(false);
       onOpenChange(false);
       onApplied?.();
-    } catch (error: any) {
-      toast.error('Failed to apply template: ' + error.message);
+    } catch {
+      toast.error('Template could not be applied. Check for existing department slugs and verify administrator access.');
     }
   };
 
