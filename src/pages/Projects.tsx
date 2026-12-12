@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/errorMessage';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -57,8 +58,8 @@ export default function Projects() {
       await deleteProject.mutateAsync(projectToDelete.id);
       toast.success(`Project ${projectToDelete.code} deleted successfully`);
       setProjectToDelete(null);
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to delete project');
+    } catch (err: unknown) {
+      toast.error(errorMessage(err, 'Failed to delete project'));
     }
   };
 

@@ -75,6 +75,17 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002"
 SELECT lives_ok($$SELECT public.release_project('f3300000-0000-4000-8000-000000000008')$$,'Release only after all results approved');
 SELECT ok((SELECT canonical_value=150 AND status='approved' AND is_calculated IS FALSE FROM public.results WHERE id='f3300000-0000-4000-8000-000000000022'),'Measured hardness remains distinct after corrected calculation and release');
 SELECT ok((SELECT analytical_value->>'is_calculated'='false' AND (analytical_value->>'canonical_value')::numeric=150 FROM public.result_approval_snapshots WHERE result_id='f3300000-0000-4000-8000-000000000022'),'Measured hardness approval carries its own analytical value');
+-- Certificate source must select only the final approval revision and preserve measured hardness.
+RESET ROLE;
+SELECT ok(NOT has_function_privilege('authenticated','public.store_first_certificate(uuid,uuid,boolean,text,text)','EXECUTE'),'Browser cannot supply certificate PDF');
+SELECT ok(NOT has_table_privilege('authenticated','public.issued_certificates','UPDATE'),'Certificate cannot be overwritten by browser');
+SET LOCAL ROLE service_role;
+SELECT throws_ok($SELECT public.certificate_source('f3300000-0000-4000-8000-000000000003','f3300000-0000-4000-8000-000000000008',true)$,'42501',NULL,'Analyst cannot authorize certificate');
+SELECT is((SELECT a->'analytical_value'->>'canonical_value_text' FROM jsonb_array_elements(public.certificate_source('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true)::jsonb->'results') a WHERE a->>'result_id'='f3300000-0000-4000-8000-000000000020'),'174.3','Certificate source uses final hardness approval, not invalidated 149.3');
+SELECT is((SELECT a->'analytical_value'->>'canonical_value_text' FROM jsonb_array_elements(public.certificate_source('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true)::jsonb->'results') a WHERE a->>'result_id'='f3300000-0000-4000-8000-000000000022'),'150','Measured hardness distinct in certificate source');
+SELECT is(jsonb_array_length(public.certificate_source('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',false)::jsonb->'results'),3,'Explicit exclusion omits only calculated result');
+SELECT throws_ok($SELECT public.store_first_certificate('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true,'{}','AA==')$,'40001',NULL,'Stale/forged manifest refused');
+SELECT throws_ok($SELECT public.store_first_certificate('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true,public.certificate_source('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true),'AA==')$,'22023',NULL,'Invalid artifact refused');
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

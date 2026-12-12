@@ -207,7 +207,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
              sample_type: registrationSampleType(sample.sample_type, sample.qc_type),
              preservation_type: sample.preservation_types?.length ? sample.preservation_types.join(',') : null,
              container_type: sample.container_types?.length ? sample.container_types : null,
-              sample_condition: (sample.container_conditions || {}) as any,
+              sample_condition: (sample.container_conditions || {}),
              container_count: sample.container_count || 1,
            });
         } else {
@@ -225,7 +225,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                sample_type: registrationSampleType(sample.sample_type, sample.qc_type),
                preservation_type: sample.preservation_types?.length ? sample.preservation_types.join(',') : null,
                container_type: sample.container_types?.length ? sample.container_types : null,
-               sample_condition: (sample.container_conditions || {}) as any,
+               sample_condition: (sample.container_conditions || {}),
                container_count: sample.container_count || 1,
              });
            });
@@ -308,7 +308,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
     const currentLocation = fields[0]?.location || '';
     const currentPreservations = fields[0]?.preservation_types || [];
     const currentContainers = fields[0]?.container_types || [];
-    const currentConditions = (fields[0] as any)?.container_conditions || {};
+    const currentConditions = fields[0]?.container_conditions || {};
     const currentCount = fields[0]?.container_count || 1;
     
     // Build all samples at once and append them together

@@ -6,6 +6,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { readReportPages } from '@/lib/reportIntegrity';
 
+import { IssuedCertificateDialog } from '@/components/reports/IssuedCertificateDialog';
 import { COAExportDialog } from '@/components/reports/COAExportDialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -229,6 +230,7 @@ export default function CompletedProjects() {
                             <Eye className="w-4 h-4" />
                           </Link>
                         </Button>
+                        <IssuedCertificateDialog projectId={project.id} />
                         <COAExportDialog
                           projectId={project.id}
                           projectCode={project.code}

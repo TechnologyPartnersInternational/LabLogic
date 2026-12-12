@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/errorMessage';
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { useNavigate } from "react-router-dom";
@@ -224,9 +225,9 @@ export default function RegisterLab() {
       toast.success("Laboratory registered successfully!");
       // Small delay to let auth session establish
       setTimeout(() => navigate("/"), 500);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Registration error:", err);
-      setError(err.message || "Registration failed");
+      setError(errorMessage(err, "Registration failed"));
     } finally {
       setIsSubmitting(false);
     }

@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/errorMessage';
 import { useState, useEffect } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -63,8 +64,8 @@ export default function JoinOrganization() {
         } else {
           setError('No invitation token provided.');
         }
-      } catch (err: any) {
-        setError(err.message || 'Failed to load invitation');
+      } catch (err: unknown) {
+        setError(errorMessage(err, 'Failed to load invitation'));
       } finally {
         setLoading(false);
       }
@@ -104,11 +105,11 @@ export default function JoinOrganization() {
         // Trigger a hard reload to ensure all contexts (Auth, Organization) are fresh
         window.location.href = '/';
       }, 500);
-    } catch (err: any) {
-      if (err.message?.includes('already registered')) {
+    } catch (err: unknown) {
+      if (errorMessage(err, '').includes('already registered')) {
         setError('This email is already registered. Please sign in instead.');
       } else {
-        setError(err.message || 'Registration failed');
+        setError(errorMessage(err, 'Registration failed'));
       }
     } finally {
       setIsSubmitting(false);

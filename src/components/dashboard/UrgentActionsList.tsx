@@ -52,7 +52,7 @@ export function UrgentActionsList() {
         .limit(5);
 
       if (overdueError) throw overdueError;
-      (overdueSamples || []).forEach((sample: any) => {
+      (overdueSamples || []).forEach((sample) => {
         const daysOld = differenceInDays(now, new Date(sample.created_at));
         if (daysOld >= 5) {
           items.push({
@@ -89,7 +89,7 @@ export function UrgentActionsList() {
 
       // Group results by sample_id to avoid duplicate entries
       const sampleGroups = new Map<string, { sampleLabel: string; projectCode: string; oldestDate: Date; count: number }>();
-      (pendingReview || []).forEach((result: any) => {
+      (pendingReview || []).forEach((result) => {
         const key = result.sample_id;
         const existing = sampleGroups.get(key);
         const resultDate = new Date(result.updated_at);
@@ -138,7 +138,7 @@ export function UrgentActionsList() {
         .limit(3);
 
       if (validationError) throw validationError;
-      (validationErrors || []).forEach((error: any) => {
+      (validationErrors || []).forEach((error) => {
         items.push({
           id: `error-${error.id}`,
           type: 'validation_error',
