@@ -40,20 +40,20 @@ SELECT throws_ok($$UPDATE public.results SET reviewed_by='f6000000-0000-4000-800
 SELECT is(public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
   'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),
   'patch',jsonb_build_object('analyst_notes','batch note')))),1,'Assigned analyst saves draft atomically');
-SELECT throws_ok($SELECT public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
+SELECT throws_ok($$SELECT public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
   'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt','2000-01-01T00:00:00Z',
-  'patch',jsonb_build_object('analyst_notes','stale'))))$,'40001',NULL,'Stale editor rejected');
-SELECT throws_ok($SELECT public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
+  'patch',jsonb_build_object('analyst_notes','stale'))))$$,'40001',NULL,'Stale editor rejected');
+SELECT throws_ok($$SELECT public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
   'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),
   'patch',jsonb_build_object('analyst_notes','must roll back')),jsonb_build_object(
   'id','ffffffff-ffff-4fff-8fff-ffffffffffff','expectedUpdatedAt','2000-01-01T00:00:00Z',
-  'patch',jsonb_build_object('analyst_notes','missing'))))$,'40001',NULL,'Missing second result rolls back first update');
+  'patch',jsonb_build_object('analyst_notes','missing'))))$$,'40001',NULL,'Missing second result rolls back first update');
 SELECT is((SELECT analyst_notes FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'batch note','Earlier update was rolled back');
-SELECT throws_ok($SELECT public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
+SELECT throws_ok($$SELECT public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
   'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),
-  'patch',jsonb_build_object('status','approved'))))$,'22023',NULL,'Batch cannot bypass approval workflow');
+  'patch',jsonb_build_object('status','approved'))))$$,'22023',NULL,'Batch cannot bypass approval workflow');
 SELECT ok(NOT has_function_privilege('anon','public.save_draft_results(uuid,jsonb)','EXECUTE'),'Anonymous batch save forbidden');
-SELECT isnt_empty($UPDATE public.results SET status='pending_review' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Analyst submits saved value');
+SELECT isnt_empty($$UPDATE public.results SET status='pending_review' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Analyst submits saved value');
 SELECT throws_ok($$UPDATE public.results SET status='reviewed' WHERE id='f6000000-0000-4000-8000-000000000015'$$,'42501',NULL,'Dual-role analyst cannot review own entry');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT is_empty($$UPDATE public.results SET status='approved' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Admin alone cannot bypass review');
@@ -85,7 +85,7 @@ SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0
 SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000015' AND (organization_id IS DISTINCT FROM 'f6000000-0000-4000-8000-000000000001'::uuid OR user_id='f6000000-0000-4000-8000-000000000022')),0::bigint,'No cross-lab workflow notifications');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000022","role":"authenticated"}';
-SELECT throws_ok($INSERT INTO public.validation_errors(result_id,organization_id,error_code,message,severity) VALUES ('f6000000-0000-4000-8000-000000000015','f6000000-0000-4000-8000-000000000021','TEST','Synthetic warning','warning')$,'42501',NULL,'Cannot attach validation to foreign result');
+SELECT throws_ok($$INSERT INTO public.validation_errors(result_id,organization_id,error_code,message,severity) VALUES ('f6000000-0000-4000-8000-000000000015','f6000000-0000-4000-8000-000000000021','TEST','Synthetic warning','warning')$$,'42501',NULL,'Cannot attach validation to foreign result');
 RESET ROLE;
 SET LOCAL "request.jwt.claims" TO '{}';
 INSERT INTO public.validation_errors(id,result_id,organization_id,error_code,message,severity) VALUES ('f6000000-0000-4000-8000-000000000023','f6000000-0000-4000-8000-000000000015','f6000000-0000-4000-8000-000000000001','TEST','Synthetic warning','warning');
