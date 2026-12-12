@@ -832,6 +832,48 @@ export type Database = {
           },
         ]
       }
+      result_approval_snapshots: {
+        Row: {
+          result_id: string
+          organization_id: string
+          sample_id: string
+          approved_at: string
+          approved_by: string
+          approver_name: string | null
+          metadata: Json
+          analytical_value: Json
+        }
+        ComputedFields: never
+        Insert: {
+          result_id: string
+          organization_id: string
+          sample_id: string
+          approved_at: string
+          approved_by: string
+          approver_name?: string | null
+          metadata: Json
+          analytical_value: Json
+        }
+        Update: {
+          result_id?: string
+          organization_id?: string
+          sample_id?: string
+          approved_at?: string
+          approved_by?: string
+          approver_name?: string | null
+          metadata?: Json
+          analytical_value?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "result_approval_snapshots_result_id_fkey"
+            columns: ["result_id"]
+            isOneToOne: false
+            referencedRelation: "results"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       results: {
         Row: {
           analysis_date: string | null

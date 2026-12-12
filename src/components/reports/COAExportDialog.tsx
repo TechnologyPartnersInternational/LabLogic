@@ -70,6 +70,8 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
       }
       assertCertificateMatrix(fresh.samples, fresh.results);
       const dateStr = fresh.project.results_issued_date || 'unreleased';
+      const legacy = fresh.results.some(r => r.approval_metadata_source !== 'snapshot');
+      const prefix = legacy ? 'UNVERIFIED_LEGACY_WORKING_COPY' : 'WORKING_COPY';
       if (format === 'excel') {
         const workbook = await buildCOAWorkbook(fresh, {
           includeMethodInfo,
@@ -77,7 +79,7 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
           groupByLabSection,
           labSettings,
         });
-        const fileName = `WORKING_COPY_${sanitizedCode}_${dateStr}.xlsx`;
+        const fileName = `${prefix}_${sanitizedCode}_${dateStr}.xlsx`;
         await downloadWorkbook(workbook, fileName);
         toast.success(`Report exported: ${fileName}`);
       } else if (format === 'pdf') {
@@ -88,7 +90,7 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
           organization,
           labSettings,
         });
-        const fileName = `WORKING_COPY_${sanitizedCode}_${dateStr}.pdf`;
+        const fileName = `${prefix}_${sanitizedCode}_${dateStr}.pdf`;
         downloadPdf(pdf, fileName);
         toast.success(`Report exported: ${fileName}`);
       } else {
@@ -102,7 +104,7 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        const fileName = `WORKING_COPY_${sanitizedCode}_${dateStr}.csv`;
+        const fileName = `${prefix}_${sanitizedCode}_${dateStr}.csv`;
         link.download = fileName;
         link.click();
         URL.revokeObjectURL(url);
@@ -175,6 +177,10 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
 
             {!reportData.summary.allApproved && (
               <p role="alert" className="text-sm text-destructive">Every sample must have nonblank approved results before export.</p>
+            )}
+
+            {reportData.results.some(r => r.approval_metadata_source !== 'snapshot') && (
+              <p role="alert" className="text-sm text-amber-700">Some historical approvals have no approval-time metadata snapshot. Their working copy uses current configuration and is not a verified historical report.</p>
             )}
 
             {/* Export Options */}

@@ -4,6 +4,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { readReportPages, summarizeReport } from '@/lib/reportIntegrity';
 import { summarizeReleaseReadiness } from '@/lib/releaseReadiness';
 import { assertReportUnit, formatReportValue } from '@/lib/reportValue';
+import { readApprovalSnapshot } from '@/lib/approvalSnapshot';
 
 export interface ApprovedResultData {
   id: string;
@@ -28,6 +29,8 @@ export interface ApprovedResultData {
   method_code: string;
   approved_at: string | null;
   approved_by: string | null;
+  approval_metadata_source?: 'snapshot' | 'legacy_live';
+  approver_name?: string | null;
 }
 
 export interface ProjectReportData {
@@ -148,6 +151,8 @@ export function useProjectReportData(projectId: string) {
           status,
           approved_at,
           approved_by,
+          parameter_config_id,
+          approval_snapshots:result_approval_snapshots(result_id, organization_id, sample_id, approved_at, approved_by, approver_name, metadata, analytical_value),
           parameter_config:parameter_configs(
             mdl,
             loq,
@@ -172,12 +177,24 @@ export function useProjectReportData(projectId: string) {
         .filter(r => r.status === 'approved')
         .map(r => {
           const sample = sampleMap.get(r.sample_id);
+          if (!sample) throw new Error('Approved result is missing its sample');
+          const snapshot = readApprovalSnapshot(r.approval_snapshots, r, orgId);
           const config = r.parameter_config;
-          if (!sample || !config?.parameter || !config.method || config.mdl == null || config.loq == null) {
-            throw new Error('Approved result is missing its sample, parameter, method or limits');
-          }
-          const reportUnit = assertReportUnit(r.canonical_unit, config.canonical_unit);
-          const reportValue = formatReportValue(r);
+          // Legacy approvals remain available only as explicitly unverified working copies.
+          const metadata = snapshot?.metadata ?? (() => {
+            if (!config?.parameter || !config.method || config.mdl == null || config.loq == null) {
+              throw new Error('Legacy approved result is missing its parameter, method or limits');
+            }
+            return {
+              canonical_unit: config.canonical_unit, mdl: config.mdl, loq: config.loq,
+              parameter_name: config.parameter.name, parameter_abbr: config.parameter.abbreviation,
+              lab_section: config.parameter.lab_section, analyte_group: config.parameter.analyte_group,
+              method_code: config.method.code,
+            };
+          })();
+          const value = snapshot?.value ?? r;
+          const reportUnit = assertReportUnit(value.canonical_unit, metadata.canonical_unit);
+          const reportValue = formatReportValue(value);
           return {
             id: r.id,
             sample_id: r.sample_id,
@@ -187,20 +204,22 @@ export function useProjectReportData(projectId: string) {
             depth: sample?.depth || null,
             collection_date: sample?.collection_date || '',
             location: sample?.location || null,
-            entered_value: r.entered_value,
+            entered_value: value.entered_value,
             report_value: reportValue,
-            canonical_value: r.canonical_value,
+            canonical_value: value.canonical_value,
             canonical_unit: reportUnit,
-            is_below_mdl: r.is_below_mdl,
-            parameter_name: config?.parameter?.name || '',
-            parameter_abbr: config?.parameter?.abbreviation || '',
-            lab_section: config?.parameter?.lab_section || '',
-            analyte_group: config?.parameter?.analyte_group || '',
-            mdl: config.mdl,
-            loq: config.loq,
-            method_code: config?.method?.code || '',
+            is_below_mdl: value.is_below_mdl,
+            parameter_name: metadata.parameter_name,
+            parameter_abbr: metadata.parameter_abbr,
+            lab_section: metadata.lab_section,
+            analyte_group: metadata.analyte_group,
+            mdl: metadata.mdl,
+            loq: metadata.loq,
+            method_code: metadata.method_code,
             approved_at: r.approved_at,
             approved_by: r.approved_by,
+            approval_metadata_source: snapshot ? 'snapshot' : 'legacy_live',
+            approver_name: snapshot?.approver_name ?? null,
           };
         });
 

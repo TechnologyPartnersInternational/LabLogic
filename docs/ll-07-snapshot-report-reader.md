@@ -1,0 +1,5 @@
+# LL-07 #40 — report reader consumes approval-time snapshots
+
+Working-copy exports now read the immutable value, units, limits, parameter and method metadata for the exact approval timestamp and actual approver. A mismatched approval identity, ambiguous revision, malformed payload or invalid limits blocks the report. Historical results with no visible snapshot remain available as explicitly unverified legacy working copies (warning and filename); this is not authorization to issue or reconstruct a historical certificate. No old snapshot is substituted for a new approval. No historical records are backfilled.
+
+The helper was exercised with 18 synthetic standalone JavaScript assertions using the same logic as the TypeScript source. Vitest tests and the generated-schema relationship have been added; full typecheck, frontend and local Supabase integration tests remain pending. Permanent certificate numbering, authorizer signatures, stored PDF bytes and release-time project/sample metadata remain outstanding. Approval snapshots and working copies are not issued certificates.
