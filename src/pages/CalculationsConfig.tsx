@@ -67,7 +67,7 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
   const ruleDefinition = CALCULATION_RULES.find(r => r.id === config.rule_id);
   const overrideFields = [
     ...(['CALC_TH','CALC_CA_H','CALC_MG_H','CALC_FREE_CO2'].includes(config.rule_id) ? [] : RULE_OVERRIDES[config.rule_id] || []),
-    ...(['CALC_TH','CALC_CA_H','CALC_MG_H'].includes(config.rule_id) ? [{key:'persist_authorized',label:'Authorize persistence after SOP approval (1/0)',defaultValue:0,step:'1',description:'Requires a matching CALC_* analytical method, quantified independently approved inputs, same analyst and the verified reporting basis.'}] : []),
+    ...(['CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN'].includes(config.rule_id) ? [{key:'persist_authorized',label:'Authorize persistence after SOP approval (1/0)',defaultValue:0,step:'1',description:'Requires a matching CALC_* analytical method, quantified independently approved inputs, same analyst and the verified reporting basis.'}] : []),
     ...(['CALC_LSI','CALC_BICARB','CALC_CARB','CALC_FREE_CO2'].includes(config.rule_id) ? [{key:'freshwater_method_approved',label:'Freshwater SOP approved (1/0)',defaultValue:0,step:'1',description:'Set 1 only after method scope and limitations are verified.'}] : []),
   ];
   const Icon = categoryIcons[config.category] || Calculator;

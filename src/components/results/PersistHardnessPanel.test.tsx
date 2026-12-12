@@ -45,6 +45,15 @@ describe('hardness calculation entry point (#33)', () => {
       _project_id: 'project', _result_id: draft.id, _expected_updated_at: draft.updated_at,
     });
   });
+  it.each(['CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN'])('offers an authorized %s draft through the same server-only entry point', async (code) => {
+    const row: Result = {...draft, parameter_config: {...draft.parameter_config!, method: {code}}};
+    renderPanel([row]);
+    fireEvent.change(screen.getByLabelText('Calculation target'), {target: {value: row.id}});
+    fireEvent.click(screen.getByRole('button', {name:'Calculate and store draft'}));
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('persist_hardness_result', {
+      _project_id:'project',_result_id:row.id,_expected_updated_at:row.updated_at,
+    }));
+  });
   it('blocks a changed draft until it has been explicitly selected again', () => {
     const view = renderPanel([draft]);
     fireEvent.change(screen.getByLabelText('Calculation target'), { target: { value: draft.id } });
