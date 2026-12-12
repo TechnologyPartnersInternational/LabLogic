@@ -50,8 +50,10 @@ for case_name in success auth tap mismatch restore; do
   else
     test "$case_name" != success
     if [[ "$case_name" = auth || "$case_name" = tap ]]; then
-      ! grep -q '^pg_dump ' "$MOCK_LOG"
-      ! grep -q '^createdb ' "$MOCK_LOG"
+      if grep -Eq '^(pg_dump|createdb) ' "$MOCK_LOG"; then
+        echo 'Unexpected dump or database creation after a failed prerequisite' >&2
+        exit 1
+      fi
     else
       grep -q '^dropdb ' "$MOCK_LOG"
     fi
