@@ -832,6 +832,13 @@ export type Database = {
           },
         ]
       }
+      result_calculation_provenance: {
+        Row: { id: string; result_id: string; organization_id: string; sample_id: string; rule_id: string; formula_version: string; rule_config: Json; target_metadata: Json; input_snapshots: Json; output_value: number; output_unit: string; calculated_by: string; calculated_at: string }
+        ComputedFields: never
+        Insert: { id?: string; result_id: string; organization_id: string; sample_id: string; rule_id: string; formula_version: string; rule_config: Json; target_metadata: Json; input_snapshots: Json; output_value: number; output_unit: string; calculated_by: string; calculated_at?: string }
+        Update: { id?: string; result_id?: string; organization_id?: string; sample_id?: string; rule_id?: string; formula_version?: string; rule_config?: Json; target_metadata?: Json; input_snapshots?: Json; output_value?: number; output_unit?: string; calculated_by?: string; calculated_at?: string }
+        Relationships: [{ foreignKeyName: "result_calculation_provenance_result_id_fkey"; columns: ["result_id"]; isOneToOne: false; referencedRelation: "results"; referencedColumns: ["id"] }]
+      }
       result_approval_snapshots: {
         Row: {
           result_id: string
@@ -882,6 +889,7 @@ export type Database = {
           approved_at: string | null
           approved_by: string | null
           batch_id: string | null
+          calculation_provenance_id: string | null
           canonical_unit: string | null
           canonical_value: number | null
           created_at: string
@@ -917,6 +925,7 @@ export type Database = {
           approved_at?: string | null
           approved_by?: string | null
           batch_id?: string | null
+          calculation_provenance_id?: string | null
           canonical_unit?: string | null
           canonical_value?: number | null
           created_at?: string
@@ -951,6 +960,7 @@ export type Database = {
           approved_at?: string | null
           approved_by?: string | null
           batch_id?: string | null
+          calculation_provenance_id?: string | null
           canonical_unit?: string | null
           canonical_value?: number | null
           created_at?: string
@@ -979,6 +989,7 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          { foreignKeyName: "results_calculation_provenance_id_fkey"; columns: ["calculation_provenance_id"]; isOneToOne: false; referencedRelation: "result_calculation_provenance"; referencedColumns: ["id"] },
           {
             foreignKeyName: "results_approved_by_fkey"
             columns: ["approved_by"]
@@ -1462,6 +1473,14 @@ export type Database = {
       is_lab_supervisor: { Args: { _user_id: string }; Returns: boolean }
       is_qa_officer: { Args: { _user_id: string }; Returns: boolean }
       is_result_editable: { Args: { _result_id: string }; Returns: boolean }
+      persist_hardness_result: {
+        Args: { _project_id: string; _result_id: string; _expected_updated_at: string }
+        Returns: number
+      }
+      hardness_provenance_current: {
+        Args: { _result_id: string; _provenance_id: string; _check_config: boolean }
+        Returns: boolean
+      }
       reopen_approved_result: {
         Args: { _project_id: string; _result_id: string; _expected_updated_at: string; _expected_approved_at: string; _reason: string }
         Returns: undefined

@@ -195,9 +195,8 @@ export default function ReviewQueue() {
   });
   const project = projects?.find(p => p.id === selectedProjectId);
   const canCorrect = isQaOfficer && project?.status === 'active' && !project.results_issued_date && !unavailable;
-  const calculatedSamples = new Set(allRows.filter(r => r.is_calculated).map(r => r.sample_id));
   const correctionCandidates = canCorrect ? allRows.filter(r => r.status === 'approved' && r.approved_at &&
-    !r.is_calculated && !calculatedSamples.has(r.sample_id) && r.entered_by && r.entered_by !== user?.id &&
+    !r.is_calculated && r.entered_by && r.entered_by !== user?.id &&
     samples?.some(s => s.id === r.sample_id && s.status !== 'released')) : [];
   const currentCorrection = correctionCandidates.find(r => r.id === correctionTarget?.id);
   const correctionReady = !!correctionTarget && !!currentCorrection &&
@@ -314,7 +313,7 @@ export default function ReviewQueue() {
         {!canAct && selectedProjectId && <p className="text-sm text-muted-foreground">Read-only review stage. An assigned supervisor or QA officer must authorize results at the appropriate stage.</p>}
         {canCorrect && <section className="rounded-lg border p-4 space-y-3">
           <h3 className="font-semibold">Correct an approved result before release</h3>
-          <p className="text-sm text-muted-foreground">QA may return an eligible measured result to its original analyst. The prior approval is retained; the result must be reviewed and approved again. Released projects and calculated dependencies cannot be reopened here.</p>
+          <p className="text-sm text-muted-foreground">QA may return an eligible measured result to its original analyst. The prior approval is retained; the result must be reviewed and approved again. Released projects cannot be reopened. Persisted dependent calculations will be invalidated and must be recalculated; unverified legacy dependencies may block correction.</p>
           <label htmlFor="approved-correction-result" className="text-sm font-medium">Approved result</label>
           <select id="approved-correction-result" className="block w-full rounded border bg-background p-2 text-sm"
             value={correctionTarget?.id ?? ''} disabled={isPending || refreshing}

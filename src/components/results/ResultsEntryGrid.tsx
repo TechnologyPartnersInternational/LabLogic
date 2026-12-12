@@ -22,6 +22,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ChemicalFormula } from '@/components/ui/chemical-formula';
 import { ScientificValidationPanel } from './ScientificValidationPanel';
 import { CalculatedResultsPanel } from './CalculatedResultsPanel';
+import { PersistHardnessPanel, isHardnessTarget } from './PersistHardnessPanel';
 import { RejectedResultsAlert, extractSpecificComment } from './RejectedResultsAlert';
 import { useScientificValidation } from '@/hooks/useScientificValidation';
 import { useLabCalculations } from '@/hooks/useLabCalculations';
@@ -125,7 +126,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   
   const handleCellChange = (sampleId: string, configId: string, value: string) => {
     const result = relevantResultsMap.get(sampleId)?.get(configId);
-    if (!result || result.status !== 'draft' || result.is_calculated || updateResults.isPending) return;
+    if (!result || result.status !== 'draft' || result.is_calculated || isHardnessTarget(result) || updateResults.isPending) return;
     if (!editVersions.current.has(result.id)) editVersions.current.set(result.id, result.updated_at);
     setEditedCells(prev => ({
       ...prev,
@@ -180,12 +181,12 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   // Check if result is editable (only draft status can be edited by analysts)
   const isEditable = (sampleId: string, configId: string) => {
     const result = relevantResultsMap.get(sampleId)?.get(configId);
-    return result?.status === 'draft' && !result.is_calculated;
+    return result?.status === 'draft' && !result.is_calculated && !isHardnessTarget(result);
   };
 
   const handleAnalystResponseChange = (resultId: string, value: string) => {
     const result = allResults?.find(r => r.id === resultId);
-    if (!result || result.status !== 'draft' || result.is_calculated || updateResults.isPending) return;
+    if (!result || result.status !== 'draft' || result.is_calculated || isHardnessTarget(result) || updateResults.isPending) return;
     if (!editVersions.current.has(resultId)) editVersions.current.set(resultId, result.updated_at);
     setAnalystResponses(prev => ({
       ...prev,
@@ -637,6 +638,9 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
             : 'Scientific rule configuration could not be verified. Affected calculations and checks are withheld; reload before relying on them.'}
         </p>
       )}
+      {projectId && !dataUnavailable && <PersistHardnessPanel projectId={projectId}
+        results={Array.from(relevantResultsMap.values()).flatMap(rows=>Array.from(rows.values()))}
+        samples={samples??[]} disabled={hasChanges||updateResults.isPending||resultsQuery.isFetching||samplesQuery.isFetching}/>}
       {/* Automated Calculations Panel */}
       {projectId && (calculatedValues.length > 0 || skippedBySample.size > 0) && (
         <CalculatedResultsPanel calculatedValues={calculatedValues} skippedBySample={skippedBySample} samples={samples} />

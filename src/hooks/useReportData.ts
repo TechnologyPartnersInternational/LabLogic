@@ -148,6 +148,8 @@ export function useProjectReportData(projectId: string) {
           canonical_value,
           canonical_unit,
           is_below_mdl,
+          is_calculated,
+          calculation_provenance_id,
           status,
           approved_at,
           approved_by,
@@ -194,7 +196,7 @@ export function useProjectReportData(projectId: string) {
           })();
           const value = snapshot?.value ?? r;
           const reportUnit = assertReportUnit(value.canonical_unit, metadata.canonical_unit);
-          const reportValue = formatReportValue(value);
+          const reportValue = formatReportValue(value) + (r.is_calculated ? ' (calculated)' : '');
           return {
             id: r.id,
             sample_id: r.sample_id,

@@ -1,0 +1,72 @@
+BEGIN;
+CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
+SELECT no_plan();
+INSERT INTO auth.users(id,email) VALUES ('f3300000-0000-4000-8000-000000000002','hardness-admin@synthetic.test'),('f3300000-0000-4000-8000-000000000003','hardness-analyst@synthetic.test'),('f3300000-0000-4000-8000-000000000004','hardness-supervisor@synthetic.test'),('f3300000-0000-4000-8000-000000000005','hardness-qa@synthetic.test');
+INSERT INTO public.organizations(id,name,slug) VALUES ('f3300000-0000-4000-8000-000000000001','Hardness synthetic lab','hardness-synthetic-lab');
+UPDATE public.profiles SET organization_id='f3300000-0000-4000-8000-000000000001',full_name='Synthetic Analyst' WHERE id IN ('f3300000-0000-4000-8000-000000000002','f3300000-0000-4000-8000-000000000003','f3300000-0000-4000-8000-000000000004','f3300000-0000-4000-8000-000000000005');
+INSERT INTO public.departments(id,name,slug,organization_id) VALUES ('f3300000-0000-4000-8000-000000000006','Hardness','hardness-synthetic','f3300000-0000-4000-8000-000000000001');
+INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES
+ ('f3300000-0000-4000-8000-000000000002','admin',NULL,'f3300000-0000-4000-8000-000000000001'),('f3300000-0000-4000-8000-000000000003','wet_chemistry_analyst','f3300000-0000-4000-8000-000000000006','f3300000-0000-4000-8000-000000000001'),('f3300000-0000-4000-8000-000000000004','lab_supervisor','f3300000-0000-4000-8000-000000000006','f3300000-0000-4000-8000-000000000001'),('f3300000-0000-4000-8000-000000000005','qa_officer',NULL,'f3300000-0000-4000-8000-000000000001');
+INSERT INTO public.clients(id,name,organization_id) VALUES ('f3300000-0000-4000-8000-000000000007','Synthetic client','f3300000-0000-4000-8000-000000000001');
+INSERT INTO public.projects(id,code,title,client_id,organization_id) VALUES ('f3300000-0000-4000-8000-000000000008','HARD-01','Synthetic hardness','f3300000-0000-4000-8000-000000000007','f3300000-0000-4000-8000-000000000001');
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id) VALUES ('f3300000-0000-4000-8000-000000000009','f3300000-0000-4000-8000-000000000008','HARD-S1','surface_water',current_date,'f3300000-0000-4000-8000-000000000001');
+INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES ('f3300000-0000-4000-8000-000000000010','HARD-M','Synthetic measured method','EPA','f3300000-0000-4000-8000-000000000001'),('f3300000-0000-4000-8000-000000000011','CALC_TH','Fixed hardness calculation','Laboratory','f3300000-0000-4000-8000-000000000001');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id) VALUES
+ ('f3300000-0000-4000-8000-000000000012','Calcium','Ca','wet_chemistry','Physico-Chemical','f3300000-0000-4000-8000-000000000006','f3300000-0000-4000-8000-000000000001'),('f3300000-0000-4000-8000-000000000013','Magnesium','Mg','wet_chemistry','Physico-Chemical','f3300000-0000-4000-8000-000000000006','f3300000-0000-4000-8000-000000000001'),('f3300000-0000-4000-8000-000000000014','Total Hardness','TH','wet_chemistry','Physico-Chemical','f3300000-0000-4000-8000-000000000006','f3300000-0000-4000-8000-000000000001');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id) VALUES
+ ('f3300000-0000-4000-8000-000000000015','f3300000-0000-4000-8000-000000000012','surface_water','f3300000-0000-4000-8000-000000000010','mg/L',0.1,0.5,1,'f3300000-0000-4000-8000-000000000001'),('f3300000-0000-4000-8000-000000000016','f3300000-0000-4000-8000-000000000013','surface_water','f3300000-0000-4000-8000-000000000010','mg/L',0.1,0.5,1,'f3300000-0000-4000-8000-000000000001'),('f3300000-0000-4000-8000-000000000017','f3300000-0000-4000-8000-000000000014','surface_water','f3300000-0000-4000-8000-000000000011','mg/L as CaCO3',0,0,1,'f3300000-0000-4000-8000-000000000001');
+INSERT INTO public.calculation_rule_configs(organization_id,rule_id,rule_name,category,enabled,overrides) VALUES ('f3300000-0000-4000-8000-000000000001','CALC_TH','Total Hardness','water_quality',true,'{"persist_authorized":1}'::jsonb);
+INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl) VALUES
+ ('f3300000-0000-4000-8000-000000000018','f3300000-0000-4000-8000-000000000009','f3300000-0000-4000-8000-000000000015','f3300000-0000-4000-8000-000000000003','f3300000-0000-4000-8000-000000000001','draft','40',40,'mg/L','mg/L',false),
+ ('f3300000-0000-4000-8000-000000000019','f3300000-0000-4000-8000-000000000009','f3300000-0000-4000-8000-000000000016','f3300000-0000-4000-8000-000000000003','f3300000-0000-4000-8000-000000000001','draft','12',12,'mg/L','mg/L',false),
+ ('f3300000-0000-4000-8000-000000000020','f3300000-0000-4000-8000-000000000009','f3300000-0000-4000-8000-000000000017','f3300000-0000-4000-8000-000000000002','f3300000-0000-4000-8000-000000000001','draft',NULL,NULL,NULL,NULL,false);
+SELECT ok(NOT has_function_privilege('anon','public.persist_hardness_result(uuid,uuid,timestamptz)','EXECUTE'),'Anonymous calculation denied');
+SELECT ok(NOT has_table_privilege('authenticated','public.result_calculation_provenance','INSERT'),'Client cannot forge calculation proof');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT throws_ok($$SELECT public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020'))$$,'23514',NULL,'Unapproved measured input withheld');
+SELECT throws_ok($$UPDATE public.results SET entered_value='999',canonical_value=999,entered_by='f3300000-0000-4000-8000-000000000003' WHERE id='f3300000-0000-4000-8000-000000000020'$$,'42501',NULL,'Reserved calculation method cannot be manually filled');
+SELECT isnt_empty($$UPDATE public.results SET status='pending_review' WHERE id IN ('f3300000-0000-4000-8000-000000000018','f3300000-0000-4000-8000-000000000019') RETURNING id$$,'Measured inputs submitted');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT isnt_empty($$UPDATE public.results SET status='reviewed' WHERE id IN ('f3300000-0000-4000-8000-000000000018','f3300000-0000-4000-8000-000000000019') RETURNING id$$,'Measured inputs reviewed');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT isnt_empty($$UPDATE public.results SET status='approved' WHERE id IN ('f3300000-0000-4000-8000-000000000018','f3300000-0000-4000-8000-000000000019') RETURNING id$$,'Measured inputs approved');
+SELECT throws_ok($$SELECT public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020'))$$,'42501',NULL,'QA cannot enter calculated result as analyst');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT is(public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020')),149.3::numeric,'Server persists fixed-factor total hardness');
+SELECT is((SELECT canonical_value FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020'),149.3::numeric,'Authoritative value in ordinary results row');
+SELECT ok((SELECT is_calculated AND calculation_provenance_id IS NOT NULL FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020'),'Calculation identity and proof stored');
+SELECT is((SELECT jsonb_array_length(input_snapshots) FROM public.result_calculation_provenance WHERE result_id='f3300000-0000-4000-8000-000000000020'),2,'Both measured approval events preserved');
+SELECT throws_ok($$UPDATE public.results SET entered_value='1',canonical_value=1 WHERE id='f3300000-0000-4000-8000-000000000020'$$,'42501',NULL,'Direct client cannot edit calculated value');
+SELECT isnt_empty($$UPDATE public.results SET status='pending_review' WHERE id='f3300000-0000-4000-8000-000000000020' RETURNING id$$,'Calculated result submitted through normal review');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT isnt_empty($$UPDATE public.results SET status='reviewed' WHERE id='f3300000-0000-4000-8000-000000000020' RETURNING id$$,'Calculated result reviewed');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT isnt_empty($$UPDATE public.results SET status='approved' WHERE id='f3300000-0000-4000-8000-000000000020' RETURNING id$$,'Calculated result independently approved');
+SELECT ok((SELECT (analytical_value->>'is_calculated')::boolean AND analytical_value->>'calculation_provenance_id' IS NOT NULL FROM public.result_approval_snapshots WHERE result_id='f3300000-0000-4000-8000-000000000020'),'Approval snapshot identifies derived result and proof');
+SELECT lives_ok($$SELECT public.reopen_approved_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000018',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000018'),(SELECT approved_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000018'),'Synthetic correction')$$,'QA reopens measured input');
+SELECT ok((SELECT status='draft' AND entered_value IS NULL AND canonical_value IS NULL AND calculation_provenance_id IS NULL FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020'),'Dependent output invalidated atomically');
+SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE result_id='f3300000-0000-4000-8000-000000000020'),1::bigint,'Original calculation approval retained');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT throws_ok($$SELECT public.release_project('f3300000-0000-4000-8000-000000000008')$$,'23514',NULL,'Invalidated result blocks release');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT throws_ok($$SELECT public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020'))$$,'23514',NULL,'Cannot recompute from unapproved revision');
+SELECT isnt_empty($$UPDATE public.results SET entered_value='50',canonical_value=50 WHERE id='f3300000-0000-4000-8000-000000000018' RETURNING id$$,'Correct calcium measurement');
+SELECT isnt_empty($$UPDATE public.results SET status='pending_review' WHERE id='f3300000-0000-4000-8000-000000000018' RETURNING id$$,'Resubmit calcium');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT isnt_empty($$UPDATE public.results SET status='reviewed' WHERE id='f3300000-0000-4000-8000-000000000018' RETURNING id$$,'Review correction');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT isnt_empty($$UPDATE public.results SET status='approved' WHERE id='f3300000-0000-4000-8000-000000000018' RETURNING id$$,'Approve corrected calcium');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT is(public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020')),174.2::numeric,'New calculation uses corrected independently approved input');
+SELECT is((SELECT count(*) FROM public.result_calculation_provenance WHERE result_id='f3300000-0000-4000-8000-000000000020'),2::bigint,'Original and recomputed proofs retained');
+SELECT isnt_empty($$UPDATE public.results SET status='pending_review' WHERE id='f3300000-0000-4000-8000-000000000020' RETURNING id$$,'Submit recomputed hardness');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT isnt_empty($$UPDATE public.results SET status='reviewed' WHERE id='f3300000-0000-4000-8000-000000000020' RETURNING id$$,'Review recomputed hardness');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT isnt_empty($$UPDATE public.results SET status='approved' WHERE id='f3300000-0000-4000-8000-000000000020' RETURNING id$$,'Approve recomputed hardness');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT lives_ok($$SELECT public.release_project('f3300000-0000-4000-8000-000000000008')$$,'Release only after all results approved');
+RESET ROLE;
+SELECT * FROM finish();
+ROLLBACK;
