@@ -56,6 +56,8 @@ interface ResultWithDetails {
   entered_by: string | null;
   reviewed_by: string | null;
   updated_at: string;
+  approved_at: string | null;
+  is_calculated: boolean;
   parameter_config: {
     id: string;
     mdl: number;
@@ -80,6 +82,8 @@ export default function ReviewQueue() {
   const [comments, setComments] = useState<Map<string, string>>(new Map());
   const [showRejectDialog, setShowRejectDialog] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
+  const [correctionTarget, setCorrectionTarget] = useState<ResultWithDetails | null>(null);
+  const [correctionReason, setCorrectionReason] = useState('');
 
   const { data: projects } = useProjects();
   const sampleQuery = useSamplesByProject(selectedProjectId);
@@ -101,7 +105,7 @@ export default function ReviewQueue() {
       const rows:ResultWithDetails[]=[];
       for(let i=0;i<ids.length;i+=50) {
         const chunk=await readReportPages((from,to)=>supabase.from('results')
-          .select('id,sample_id,entered_value,canonical_value,canonical_unit,is_below_mdl,status,analyst_notes,entered_by,reviewed_by,updated_at,parameter_config:parameter_configs(id,mdl,canonical_unit,parameter:parameters(id,name,abbreviation,lab_section,department_id))',{count:'exact'})
+          .select('id,sample_id,entered_value,canonical_value,canonical_unit,is_below_mdl,status,analyst_notes,entered_by,reviewed_by,updated_at,approved_at,is_calculated,parameter_config:parameter_configs(id,mdl,canonical_unit,parameter:parameters(id,name,abbreviation,lab_section,department_id))',{count:'exact'})
           .eq('organization_id',scope.orgId!).in('sample_id',ids.slice(i,i+50)).order('id').range(from,to));
         rows.push(...chunk as unknown as ResultWithDetails[]);
       }
@@ -135,6 +139,8 @@ export default function ReviewQueue() {
   // Clear comments when project changes
   const handleProjectChange = (projectId: string) => {
     setSelectedProjectId(projectId);
+    setCorrectionTarget(null);
+    setCorrectionReason('');
     resetSelection();
   };
 
@@ -187,7 +193,39 @@ export default function ReviewQueue() {
     onError:()=>toast.error('Review batch failed or acknowledgement was lost. Refresh and verify before retrying.'),
     onSettled:()=>{for(const key of ['review-queue','results','sample-progress','project-samples-progress','releasable-projects','project-report'])queryClient.invalidateQueries({queryKey:[key]});},
   });
-  const isPending=transition.isPending;
+  const project = projects?.find(p => p.id === selectedProjectId);
+  const canCorrect = isQaOfficer && project?.status === 'active' && !project.results_issued_date && !unavailable;
+  const calculatedSamples = new Set(allRows.filter(r => r.is_calculated).map(r => r.sample_id));
+  const correctionCandidates = canCorrect ? allRows.filter(r => r.status === 'approved' && r.approved_at &&
+    !r.is_calculated && !calculatedSamples.has(r.sample_id) && r.entered_by && r.entered_by !== user?.id &&
+    samples?.some(s => s.id === r.sample_id && s.status !== 'released')) : [];
+  const currentCorrection = correctionCandidates.find(r => r.id === correctionTarget?.id);
+  const correctionReady = !!correctionTarget && !!currentCorrection &&
+    currentCorrection.updated_at === correctionTarget.updated_at &&
+    currentCorrection.approved_at === correctionTarget.approved_at &&
+    !!correctionTarget.approved_at && !!correctionReason.trim() && correctionReason.trim().length <= 2000 &&
+    !refreshing && !transition.isPending;
+  const correction = useMutation({
+    mutationFn: async () => {
+      if (!correctionReady || !correctionTarget?.approved_at) throw new Error('Refresh and select an eligible approval.');
+      const { error } = await supabase.rpc('reopen_approved_result', {
+        _project_id: selectedProjectId, _result_id: correctionTarget.id,
+        _expected_updated_at: correctionTarget.updated_at, _expected_approved_at: correctionTarget.approved_at,
+        _reason: correctionReason.trim(),
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      setCorrectionTarget(null); setCorrectionReason(''); resetSelection();
+      toast.success('Returned to the original analyst for correction and independent re-approval.');
+    },
+    onError: () => toast.error('Correction was blocked or acknowledgement was lost. Refresh and verify before retrying.'),
+    onSettled: () => {
+      for (const key of ['review-queue','results','samples','sample-progress','project-samples-progress','releasable-projects','project-report','notifications'])
+        queryClient.invalidateQueries({queryKey:[key]});
+    },
+  });
+  const isPending=transition.isPending||correction.isPending;
   const actionDisabled=isPending||refreshing||unavailable||!chosen?.length||chosen.length>5000;
   const handleApproveAll=()=>{if(!actionDisabled&&!commentCount)setShowApproveDialog(true);};
   const handleRejectAll=()=>{if(!actionDisabled&&rejectReason.trim())transition.mutate('reject');};
@@ -274,6 +312,30 @@ export default function ReviewQueue() {
         )}
 
         {!canAct && selectedProjectId && <p className="text-sm text-muted-foreground">Read-only review stage. An assigned supervisor or QA officer must authorize results at the appropriate stage.</p>}
+        {canCorrect && <section className="rounded-lg border p-4 space-y-3">
+          <h3 className="font-semibold">Correct an approved result before release</h3>
+          <p className="text-sm text-muted-foreground">QA may return an eligible measured result to its original analyst. The prior approval is retained; the result must be reviewed and approved again. Released projects and calculated dependencies cannot be reopened here.</p>
+          <label htmlFor="approved-correction-result" className="text-sm font-medium">Approved result</label>
+          <select id="approved-correction-result" className="block w-full rounded border bg-background p-2 text-sm"
+            value={correctionTarget?.id ?? ''} disabled={isPending || refreshing}
+            onChange={e => setCorrectionTarget(correctionCandidates.find(r => r.id === e.target.value) ?? null)}>
+            <option value="">Select an eligible approval</option>
+            {correctionCandidates.map(r => <option key={r.id} value={r.id}>
+              {samples?.find(s => s.id === r.sample_id)?.sample_id} — {r.parameter_config.parameter.name}: {r.entered_value} {r.canonical_unit}
+            </option>)}
+          </select>
+          {correctionTarget && <>
+            <label htmlFor="approved-correction-reason" className="text-sm font-medium">Reason for correction (required)</label>
+            <Textarea id="approved-correction-reason" value={correctionReason} maxLength={2000}
+              disabled={isPending} onChange={e => setCorrectionReason(e.target.value)} />
+            {!currentCorrection || currentCorrection.updated_at !== correctionTarget.updated_at || currentCorrection.approved_at !== correctionTarget.approved_at
+              ? <p role="alert" className="text-sm text-destructive">Approval changed. Select it again after refreshing.</p> : null}
+            <Button variant="destructive" disabled={isPending || !correctionReady} onClick={() => correction.mutate()}>
+              Return approval for correction
+            </Button>
+          </>}
+          {!correctionCandidates.length && <p className="text-sm text-muted-foreground">No eligible approved measured results.</p>}
+        </section>}
         {/* Review Grid */}
         {!selectedProjectId ? (
           <div className="lab-section-card p-12 text-center text-muted-foreground">

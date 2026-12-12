@@ -1462,6 +1462,10 @@ export type Database = {
       is_lab_supervisor: { Args: { _user_id: string }; Returns: boolean }
       is_qa_officer: { Args: { _user_id: string }; Returns: boolean }
       is_result_editable: { Args: { _result_id: string }; Returns: boolean }
+      reopen_approved_result: {
+        Args: { _project_id: string; _result_id: string; _expected_updated_at: string; _expected_approved_at: string; _reason: string }
+        Returns: undefined
+      }
       transition_review_results: {
         Args: { _project_id: string; _stage: Database['public']['Enums']['result_status']; _action: string; _items: Json }
         Returns: number
