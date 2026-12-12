@@ -28,7 +28,7 @@ export function IssuedCertificateDialog({projectId}: {projectId:string}) {
       let stored=await supabase.rpc('get_issued_certificate',{_project_id:projectId});
       if(stored.error) throw new Error('Certificate access unavailable');
       if(!stored.data && issue) {
-        const result=await supabase.functions.invoke('issue-certificate',{body:{projectId,includeCalculated:choice}});
+        const result=await supabase.functions.invoke('issue-certificate',{body:{projectId,includeCalculated:choice,confirmAuthorization:true}});
         if(result.error) throw new Error('Issuance not confirmed. Check for an existing original before retrying.');
         await verifySession();
         stored=await supabase.rpc('get_issued_certificate',{_project_id:projectId});

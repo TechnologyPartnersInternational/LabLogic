@@ -21,8 +21,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if(authError || !user) return respond(401,{error:"Authentication required"});
     const input: unknown=await req.json();
     if(!input || typeof input!=="object" || Array.isArray(input)) return respond(400,{error:"Invalid request"});
-    const {projectId,includeCalculated}=input as Record<string,unknown>;
-    if(typeof projectId!=="string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(projectId) || typeof includeCalculated!=="boolean")
+    const {projectId,includeCalculated,confirmAuthorization}=input as Record<string,unknown>;
+    if(typeof projectId!=="string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(projectId) || typeof includeCalculated!=="boolean" || confirmAuthorization!==true)
       return respond(400,{error:"Project and explicit reporting decision required"});
     const server=createClient(url,service,{auth:{persistSession:false,autoRefreshToken:false}});
     const args={_actor:user.id,_project_id:projectId,_include_calculated:includeCalculated};

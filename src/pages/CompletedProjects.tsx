@@ -153,7 +153,7 @@ export default function CompletedProjects() {
           <Button variant="outline" disabled={!orgId || !!exportingId} onClick={() => void exportLaboratoryRecords()}>
             {exportingId === 'laboratory' ? 'Exporting…' : 'Export laboratory records (JSON)'}
           </Button>
-          <p className="text-sm text-muted-foreground">Confidential administrator export: all retained operational records, including active and released projects, configuration, and available analytical evidence. Authentication, invitations, notifications and binary files are excluded. This is not a complete database backup. Large exports require controlled support.</p>
+          <p className="text-sm text-muted-foreground">Confidential administrator export: all retained operational records, including active and released projects, configuration, and available analytical evidence. Authentication, invitations, notifications and binary files other than stored certificate PDFs are excluded. This is not a complete database backup. Large exports require controlled support.</p>
           <p className="text-sm text-muted-foreground">Archive JSON on a project exports only that released project's records.</p>
         </div>}
         {/* Projects Table */}

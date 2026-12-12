@@ -61,6 +61,11 @@ BEGIN
       OR a.analytical_value->>'revision_number' IS DISTINCT FROM r.revision_number::text
       OR a.analytical_value->>'canonical_unit' IS DISTINCT FROM r.canonical_unit
       OR a.analytical_value->>'entered_value' IS DISTINCT FROM r.entered_value
+      OR a.analytical_value->>'entered_unit' IS DISTINCT FROM r.entered_unit
+      OR a.analytical_value->'canonical_value' IS DISTINCT FROM coalesce(to_jsonb(r.canonical_value),'null'::jsonb)
+      OR a.analytical_value->>'qualifier' IS DISTINCT FROM r.qualifier
+      OR a.analytical_value->>'is_below_mdl' IS DISTINCT FROM r.is_below_mdl::text
+      OR r.is_calculated IS NULL
       OR a.analytical_value->>'is_calculated' IS DISTINCT FROM r.is_calculated::text
       OR (r.is_calculated IS TRUE AND (
          r.calculation_provenance_id IS NULL
@@ -88,7 +93,7 @@ BEGIN
    'results',(SELECT jsonb_agg(jsonb_build_object(
        'result_id',r.id,'sample_id',s.sample_id,'field_id',s.field_id,'matrix',s.matrix,
        'collection_date',s.collection_date,'depth',s.depth,'location',s.location,
-       'metadata',a.metadata,'analytical_value',a.analytical_value ||
+       'metadata',a.metadata || jsonb_build_object('mdl_text',a.metadata->>'mdl','loq_text',a.metadata->>'loq'),'analytical_value',a.analytical_value ||
            jsonb_build_object('canonical_value_text',a.analytical_value->>'canonical_value'),
        'approved_at',a.approved_at,'approver_name',a.approver_name
      ) ORDER BY s.sample_id,s.id,r.id)
