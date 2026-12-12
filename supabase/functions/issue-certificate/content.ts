@@ -97,7 +97,7 @@ export function certificateLines(source: unknown): string[] {
     const id = required(r.result_id);
     if (ids.has(id)) throw new Error("Duplicate result");
     ids.add(id);
-    if (typeof v.is_calculated !== "boolean") throw new Error("Missing result basis");
+    if (typeof v.is_calculated !== "boolean" || (!m.include_calculated && v.is_calculated)) throw new Error("Invalid result basis for certificate scope");
     const mdl = required(md.mdl_text), loq = required(md.loq_text);
     if (!numeric.test(mdl) || !numeric.test(loq) || !finite(mdl) || !finite(loq)) throw new Error("Invalid analytical limits");
     if (Number(mdl)<0 || Number(loq)<Number(mdl)) throw new Error("Invalid analytical limits");

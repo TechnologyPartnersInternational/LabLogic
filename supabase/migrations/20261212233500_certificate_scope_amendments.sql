@@ -58,17 +58,23 @@ BEGIN
  -- Every previously published result must still match its original approved
  -- evidence exactly, even if omitted in the new version. The measured set
  -- may not change. No mutable analytical configuration is used.
+ IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(full_source->'results') AS candidate(v)
+    WHERE v->'analytical_value'->>'is_calculated'='true') THEN
+   RAISE EXCEPTION 'No calculated result scope to amend' USING ERRCODE='23514';
+ END IF;
  IF original.release_date IS DISTINCT FROM (full_source->>'release_date')::date
    OR EXISTS (SELECT 1 FROM jsonb_array_elements(original.manifest->'results') AS oldrow(v)
-      WHERE NOT (full_source->'results' @> jsonb_build_array(oldrow.v)))
-   OR EXISTS (SELECT 1 FROM jsonb_array_elements(prior->'results') AS oldrow(v)
-      WHERE NOT (full_source->'results' @> jsonb_build_array(oldrow.v)))
+      WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(full_source->'results') AS newrow(v) WHERE newrow.v=oldrow.v))
+   OR EXISTS (SELECT 1 FROM public.issued_certificate_amendments a
+      CROSS JOIN LATERAL jsonb_array_elements(a.manifest->'results') AS oldrow(v)
+      WHERE a.project_id=_project_id AND a.organization_id=original.organization_id
+      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(full_source->'results') AS newrow(v) WHERE newrow.v=oldrow.v))
    OR (SELECT coalesce(jsonb_agg(v ORDER BY v->>'result_id'),'[]'::jsonb)
-       FROM jsonb_array_elements(original.manifest->'results') AS row(v)
+       FROM jsonb_array_elements(original.manifest->'results') AS item(v)
        WHERE v->'analytical_value'->>'is_calculated'='false')
       IS DISTINCT FROM
       (SELECT coalesce(jsonb_agg(v ORDER BY v->>'result_id'),'[]'::jsonb)
-       FROM jsonb_array_elements(full_source->'results') AS row(v)
+       FROM jsonb_array_elements(full_source->'results') AS item(v)
        WHERE v->'analytical_value'->>'is_calculated'='false') THEN
    RAISE EXCEPTION 'Released analytical evidence differs from issued record; separate correction required' USING ERRCODE='23514';
  END IF;

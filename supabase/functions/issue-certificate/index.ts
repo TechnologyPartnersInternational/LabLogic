@@ -39,7 +39,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const {data:number,error:storeError}=amendment
       ? await server.rpc("store_certificate_amendment",{...amendmentArgs,_manifest:source,_pdf_base64:pdf})
       : await server.rpc("store_first_certificate",{...args,_manifest:source,_pdf_base64:pdf});
-    if(storeError || typeof number!=="string") return respond(409,{error:"Certificate not issued; check whether an original already exists or evidence changed"});
+    if(storeError || typeof number!=="string") return respond(409,{error:amendment?"Amendment not issued; retrieve latest version and verify evidence":"Certificate not issued; check whether an original already exists or evidence changed"});
     return respond(200,{number,version:amendment ? Number(expectedVersion)+1 : 1});
   } catch {
     // Never log analytical data, bearer tokens or renderer source.

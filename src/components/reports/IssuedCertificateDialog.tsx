@@ -6,7 +6,12 @@ import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 
 export function IssuedCertificateDialog({projectId}: {projectId:string}) {
-  const {user,profile,isQaOfficer}=useAuth();
+  const {user,profile}=useAuth();
+  return <IssuedCertificateDialogContent key={JSON.stringify([user?.id,profile?.organization_id,projectId])} projectId={projectId}/>;
+}
+
+function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
+  const {user,profile,isQaOfficer,isAdmin,isLabSupervisor}=useAuth();
   const org=profile?.id===user?.id ? profile?.organization_id : null;
   const [open,setOpen]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -18,8 +23,8 @@ export function IssuedCertificateDialog({projectId}: {projectId:string}) {
   const [versionText,setVersionText]=useState('');
   const [amendReason,setAmendReason]=useState('');
   const [amendConfirmed,setAmendConfirmed]=useState(false);
-  const {isAdmin,isLabSupervisor}=useAuth();
   const canRetrieveVersions=isQaOfficer || isAdmin || isLabSupervisor;
+  function selectScope(value:boolean) {setChoice(value);setConfirmed(false);setAmendConfirmed(false);}
   async function execute(mode:'original'|'issue'|'latest'|'version'|'amend') {
     const issue=mode==='issue', amend=mode==='amend', useVersion=mode==='latest'||mode==='version'||amend;
     const version=Number(versionText);
@@ -29,6 +34,7 @@ export function IssuedCertificateDialog({projectId}: {projectId:string}) {
          choice===baseScope || !amendConfirmed || !amendReason.trim() || amendReason.trim().length>500))) return;
     const actor=user.id;
     setBusy(true); setStatus('');
+    if(mode==='latest'){setBaseVersion(null);setBaseScope(null);setAmendConfirmed(false);}
     async function verifySession() {
       const {data,error}=await supabase.auth.getUser();
       if(error || data.user?.id!==actor) throw new Error('Session changed');
@@ -73,12 +79,12 @@ export function IssuedCertificateDialog({projectId}: {projectId:string}) {
       if((mode==='latest'||amend) && typeof storedScope==='boolean') {
         setBaseVersion(storedVersion);setBaseScope(storedScope);setChoice(null);setConfirmed(false);setAmendConfirmed(false);setAmendReason('');
       }
-    } catch(err) {toast.error(err instanceof Error?err.message:'Certificate unavailable');}
+    } catch(err) {if(amend){setBaseVersion(null);setBaseScope(null);setAmendConfirmed(false);}toast.error(err instanceof Error?err.message:'Certificate unavailable');}
     finally {setBusy(false);}
   }
   return <Dialog open={open} onOpenChange={v=>{setOpen(v);if(!v){setChoice(null);setConfirmed(false);setStatus('');setBaseVersion(null);setBaseScope(null);setVersionText('');setAmendReason('');setAmendConfirmed(false);}}}>
     <DialogTrigger asChild><Button variant="outline" size="sm" disabled={!org}>Issued certificate</Button></DialogTrigger>
-    <DialogContent>
+    <DialogContent className="max-h-[85vh] overflow-y-auto">
       <DialogHeader><DialogTitle>Permanent certificate record</DialogTitle>
         <DialogDescription>Retrieve the exact stored PDF. First issuance is restricted to a named QA officer after verified project release.</DialogDescription></DialogHeader>
       <Button variant="outline" disabled={busy} onClick={()=>void execute('original')}>Retrieve stored original</Button>
@@ -90,8 +96,8 @@ export function IssuedCertificateDialog({projectId}: {projectId:string}) {
       {isQaOfficer && <div className="space-y-3">
         <fieldset disabled={busy} className="space-y-2">
           <legend className="text-sm font-medium">Approved calculated results</legend>
-          <label className="flex gap-2 text-sm"><input type="radio" name="certificate-calculated" checked={choice===true} onChange={()=>setChoice(true)}/> Include and label calculated results</label>
-          <label className="flex gap-2 text-sm"><input type="radio" name="certificate-calculated" checked={choice===false} onChange={()=>setChoice(false)}/> Exclude calculated results under the applicable laboratory policy</label>
+          <label className="flex gap-2 text-sm"><input type="radio" name="certificate-calculated" checked={choice===true} onChange={()=>selectScope(true)}/> Include and label calculated results</label>
+          <label className="flex gap-2 text-sm"><input type="radio" name="certificate-calculated" checked={choice===false} onChange={()=>selectScope(false)}/> Exclude calculated results under the applicable laboratory policy</label>
           <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> I authorize this first issuance and confirm the approved scope and reporting policy. My identity will be retained.</label>
         </fieldset>
         <p className="text-xs text-muted-foreground">An authenticated issuance record is not a cryptographic signature. An issued version cannot be overwritten.</p>
@@ -100,7 +106,7 @@ export function IssuedCertificateDialog({projectId}: {projectId:string}) {
       {isQaOfficer && baseVersion!==null && baseScope!==null && <fieldset disabled={busy} className="space-y-2 border-t pt-3">
         <legend className="text-sm font-medium">Reporting-scope amendment to version {baseVersion}</legend>
         <p className="text-xs text-muted-foreground">The retrieved version {baseScope?'includes':'excludes'} calculated results. Select the opposite reporting scope above only when permitted by your SOP. No analytical values or released records can be edited here.</p>
-        <label className="block text-sm">Amendment reason <textarea className="block w-full border rounded p-2" maxLength={500} value={amendReason} onChange={e=>setAmendReason(e.target.value)}/></label>
+        <label className="block text-sm">Amendment reason <textarea className="block w-full border rounded p-2" maxLength={500} value={amendReason} onChange={e=>{setAmendReason(e.target.value);setAmendConfirmed(false);}}/></label>
         <label className="flex gap-2 text-sm"><input type="checkbox" checked={amendConfirmed} onChange={e=>setAmendConfirmed(e.target.checked)}/> I authorize this reporting-scope amendment under the laboratory policy. Previous versions will remain retrievable.</label>
         <Button disabled={busy||baseVersion>=1000||choice===null||choice===baseScope||!amendReason.trim()||!amendConfirmed} onClick={()=>void execute('amend')}>Authorize amended certificate</Button>
       </fieldset>}

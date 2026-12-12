@@ -52,6 +52,11 @@ describe('certificate issuance entry point',()=>{
    fireEvent.change(screen.getByLabelText('Amendment reason'),{target:{value:'Correct reporting scope'}});
    expect(issue).toBeDisabled();
    fireEvent.click(screen.getByRole('checkbox',{name:/I authorize this reporting-scope amendment/}));
+   expect(issue).not.toBeDisabled();
+   fireEvent.change(screen.getByLabelText('Amendment reason'),{target:{value:'Correct reporting scope again'}});
+   expect(issue).toBeDisabled();
+   fireEvent.change(screen.getByLabelText('Amendment reason'),{target:{value:'Correct reporting scope'}});
+   fireEvent.click(screen.getByRole('checkbox',{name:/I authorize this reporting-scope amendment/}));
    fireEvent.click(issue);
    await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('version 2'));
    expect(state.invoke).toHaveBeenCalledWith('issue-certificate',{body:{projectId:'project',includeCalculated:false,confirmAuthorization:true,expectedVersion:1,amendmentReason:'Correct reporting scope'}});

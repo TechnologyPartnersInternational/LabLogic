@@ -25,7 +25,7 @@ export function renderCertificateWith(source: unknown, doc: CertificatePdf): str
   const pages=doc.getNumberOfPages();
   for(let i=1;i<=pages;i++) {
     doc.setPage(i); doc.setFontSize(8);
-    doc.text(lines[2].split(" | Version")[0]+" | Page "+i+" of "+pages,15,288);
+    doc.text(lines[2]+" | Page "+i+" of "+pages,15,288);
   }
   const uri=doc.output("datauristring");
   const comma=uri.indexOf(",");
