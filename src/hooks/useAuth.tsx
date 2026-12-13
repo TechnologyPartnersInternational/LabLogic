@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 import type { Database } from '@/integrations/supabase/types';
@@ -45,12 +45,62 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const fetchProfile = async (userId: string): Promise<Profile | null> => {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error) {
+    console.error('Failed to fetch profile:', error);
+    return null;
+  }
+
+  return (data as Profile | null) ?? null;
+};
+
+type ScopedRole = UserRole & { organization_id: string | null };
+const fetchRoles = async (userId: string): Promise<ScopedRole[]> => {
+  const { data, error } = await supabase
+    .from('user_roles')
+    .select('role, lab_section, department_id, organization_id')
+    .eq('user_id', userId);
+
+  if (error) {
+    console.error('Failed to fetch user roles:', error);
+    return [];
+  }
+
+  return data ?? [];
+};
+
+const hydrateUserState = async (userId: string) => {
+  const [nextProfile, nextRoles] = await Promise.all([
+    fetchProfile(userId),
+    fetchRoles(userId),
+  ]);
+
+  const organizationId = nextProfile?.id === userId ? nextProfile.organization_id : null;
+  return {
+    profile: nextProfile?.id === userId ? nextProfile : null,
+    roles: organizationId ? nextRoles.filter(role => role.organization_id === organizationId) : [],
+  };
+};
+
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [roles, setRoles] = useState<UserRole[]>([]);
+  // Bind profile and roles to the session that fetched them. An earlier user
+  // must never retain access while another identity is being hydrated.
+  const [identity, setIdentity] = useState<{userId: string; profile: Profile | null; roles: UserRole[]} | null>(null);
   const [loading, setLoading] = useState(true);
+  const activeUserId = useRef<string | null>(null);
+  const revision = useRef(0);
+  const mounted = useRef(false);
+  const profile = identity && identity.userId === user?.id ? identity.profile : null;
+  const roles = identity && identity.userId === user?.id && profile?.organization_id ? identity.roles : [];
 
   // Derived permissions
   const isAdmin = roles.some(r => r.role === 'admin');
@@ -90,103 +140,65 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return isAdmin || isQaOfficer;
   };
 
-  const fetchProfile = async (userId: string): Promise<Profile | null> => {
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', userId)
-      .maybeSingle();
-
-    if (error) {
-      console.error('Failed to fetch profile:', error);
-      return null;
+  const hydrate = useCallback(async (userId: string, ticket: number) => {
+    const isCurrent = () => mounted.current && activeUserId.current === userId && revision.current === ticket;
+    if (!isCurrent()) return;
+    try {
+      const next = await hydrateUserState(userId);
+      if (isCurrent()) setIdentity({userId, ...next});
+    } catch {
+      // Fail closed on unexpected network or hydration failures.
+      if (isCurrent()) setIdentity(null);
+    } finally {
+      if (isCurrent()) setLoading(false);
     }
-
-    return (data as Profile | null) ?? null;
-  };
-
-  const fetchRoles = async (userId: string): Promise<UserRole[]> => {
-    const { data, error } = await supabase
-      .from('user_roles')
-      .select('role, lab_section, department_id')
-      .eq('user_id', userId);
-
-    if (error) {
-      console.error('Failed to fetch user roles:', error);
-      return [];
-    }
-
-    return (data as UserRole[]) ?? [];
-  };
-
-  const hydrateUserState = async (userId: string) => {
-    const [nextProfile, nextRoles] = await Promise.all([
-      fetchProfile(userId),
-      fetchRoles(userId),
-    ]);
-
-    return { profile: nextProfile, roles: nextRoles };
-  };
-
-  const resetUserState = () => {
-    setProfile(null);
-    setRoles([]);
-  };
+  }, []);
 
   useEffect(() => {
-    let isMounted = true;
+    mounted.current = true;
+    let subscribed = true;
+    let receivedEvent = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
-    let initialised = false;
-
-    const applySession = async (event: string, nextSession: Session | null) => {
-      if (!isMounted) return;
-
+    const applySession = (event: string, nextSession: Session | null) => {
+      if (!subscribed) return;
+      const nextId = nextSession?.user.id ?? null;
+      const changed = activeUserId.current !== nextId;
       setSession(nextSession);
       setUser(nextSession?.user ?? null);
-
-      if (!nextSession?.user) {
-        resetUserState();
-        setLoading(false);
-        initialised = true;
-        return;
-      }
-
-      // Only show full-screen loader on first load, not on token refresh
-      if (!initialised) {
-        setLoading(true);
-      }
-
-      // Skip re-fetching profile on token refresh — user data hasn't changed
-      if (event === 'TOKEN_REFRESHED') {
-        if (!initialised) {
-          initialised = true;
-          setLoading(false);
-        }
-        return;
-      }
-
-      const { profile: nextProfile, roles: nextRoles } = await hydrateUserState(nextSession.user.id);
-
-      if (!isMounted) return;
-      setProfile(nextProfile);
-      setRoles(nextRoles);
-      setLoading(false);
-      initialised = true;
+      // A same-user refresh must not cancel hydration already in flight.
+      if (event === 'TOKEN_REFRESHED' && nextId && !changed) return;
+      activeUserId.current = nextId;
+      const ticket = ++revision.current;
+      if (timer !== undefined) clearTimeout(timer);
+      setIdentity(null);
+      setLoading(Boolean(nextId));
+      if (!nextId) return;
+      // Do not issue another Supabase request inside its auth callback lock.
+      timer = setTimeout(() => { void hydrate(nextId, ticket); }, 0);
     };
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
-      void applySession(event, nextSession);
+      receivedEvent = true;
+      applySession(event, nextSession);
     });
 
     void supabase.auth.getSession().then(({ data: { session } }) => {
-      void applySession('INITIAL_SESSION', session);
+      // The subscription is authoritative if an event arrived during this read.
+      if (!receivedEvent) applySession('INITIAL_SESSION', session);
+    }).catch(() => {
+      if (!receivedEvent) applySession('INITIAL_SESSION', null);
     });
 
     return () => {
-      isMounted = false;
+      subscribed = false;
+      mounted.current = false;
+      activeUserId.current = null;
+      ++revision.current;
+      if (timer !== undefined) clearTimeout(timer);
       subscription.unsubscribe();
     };
-  }, []);
+  }, [hydrate]);
 
   const signIn = async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({
@@ -213,20 +225,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
+    const leavingId = activeUserId.current;
+    const ticket = revision.current;
     await supabase.auth.signOut();
-    setSession(null);
-    setUser(null);
-    resetUserState();
+    // An old sign-out completion must not clear a newer signed-in identity.
+    if (mounted.current && activeUserId.current === leavingId && revision.current === ticket) {
+      activeUserId.current = null;
+      ++revision.current;
+      setSession(null);
+      setUser(null);
+      setIdentity(null);
+      setLoading(false);
+    }
   };
 
   const refreshProfile = async () => {
-    if (!user) return;
-
+    const id = activeUserId.current;
+    if (!id || id !== user?.id || !mounted.current) return;
+    const ticket = ++revision.current;
+    setIdentity(null);
     setLoading(true);
-    const { profile: nextProfile, roles: nextRoles } = await hydrateUserState(user.id);
-    setProfile(nextProfile);
-    setRoles(nextRoles);
-    setLoading(false);
+    await hydrate(id, ticket);
   };
 
   return (

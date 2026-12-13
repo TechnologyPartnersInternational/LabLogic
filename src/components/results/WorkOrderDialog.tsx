@@ -18,13 +18,14 @@ import { format } from 'date-fns';
 interface WorkOrderDialogProps {
   projectId: string;
   labSection: string;
+  departmentId: string;
   labLabel: string;
 }
 
-export function WorkOrderDialog({ projectId, labSection, labLabel }: WorkOrderDialogProps) {
+export function WorkOrderDialog({ projectId, labSection, departmentId, labLabel }: WorkOrderDialogProps) {
   const [open, setOpen] = useState(false);
   const printRef = useRef<HTMLDivElement>(null);
-  const { data: workOrder, isLoading } = useLabWorkOrder(projectId, labSection);
+  const { data: workOrder, isLoading } = useLabWorkOrder(projectId, labSection, departmentId);
 
   // Helper function to escape HTML entities to prevent XSS
   const escapeHtml = (text: string): string => {

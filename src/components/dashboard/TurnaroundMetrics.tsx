@@ -1,5 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { useDashboardScope } from '@/hooks/useDashboardScope';
+import { readReportPages, readReportIdBatches } from '@/lib/reportIntegrity';
+import { requireExactCount } from '@/lib/dashboardCounts';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Clock, TrendingUp, TrendingDown, Minus } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -7,10 +10,14 @@ import { format, startOfMonth } from 'date-fns';
 import { averageAgeDays, averageTurnaround } from '@/lib/dashboardMetrics';
 
 export function TurnaroundMetrics() {
-  const { data: metrics, isLoading } = useQuery({
-    queryKey: ['turnaround-metrics'],
+  const scope = useDashboardScope();
+  const { data: metrics, isLoading, isError } = useQuery({
+    queryKey: ['turnaround-metrics', ...scope.key],
+    enabled: scope.enabled,
     queryFn: async () => {
-      const { data: samples, error } = await supabase
+      if (!scope.orgId) throw new Error('Laboratory access required');
+      const orgId = scope.orgId;
+      const samples = await readReportPages((from, to) => supabase
         .from('samples')
         .select(`
           id,
@@ -19,35 +26,44 @@ export function TurnaroundMetrics() {
           project:projects!inner(
             sample_receipt_date,
             results_issued_date
-          ),
-          results(approved_at)
-        `)
-        .in('status', ['completed', 'released']);
-
-      if (error) throw error;
+          )
+        `, { count: 'exact' })
+        .eq('organization_id', orgId).in('status', ['completed', 'released'])
+        .order('id').range(from, to));
+      const approvals = await readReportIdBatches(samples.map(s => s.id), (ids, from, to) => supabase
+        .from('results').select('id, sample_id, approved_at', { count: 'exact' })
+        .eq('organization_id', orgId).in('sample_id', ids).eq('status', 'approved')
+        .order('id').range(from, to));
+      const datesBySample = new Map<string, (string | null)[]>();
+      for (const row of approvals) {
+        const dates = datesBySample.get(row.sample_id) ?? [];
+        dates.push(row.approved_at);
+        datesBySample.set(row.sample_id, dates);
+      }
 
       const turnaround = averageTurnaround(
         (samples || []).map((sample) => ({
           receivedDate: sample.project?.sample_receipt_date ?? sample.created_at,
-          approvedDates: (sample.results || []).map((r) => r.approved_at),
+          approvedDates: datesBySample.get(sample.id) ?? [],
           releaseDate: sample.status === 'released' ? sample.project?.results_issued_date ?? null : null,
         })),
       );
 
-      const { data: pendingSamples } = await supabase
+      const pendingSamples = await readReportPages((from, to) => supabase
         .from('samples')
-        .select('created_at, project:projects!inner(sample_receipt_date)')
-        .in('status', ['received', 'in_progress']);
+        .select('id, created_at, project:projects!inner(sample_receipt_date)', { count: 'exact' })
+        .eq('organization_id', orgId).in('status', ['received', 'in_progress'])
+        .order('id').range(from, to));
 
       const avgPendingDays = averageAgeDays(
         (pendingSamples || []).map((s) => s.project?.sample_receipt_date ?? s.created_at),
         new Date(),
       );
 
-      const { data: releasedProjects } = await supabase
+      const releasedProjects = await supabase
         .from('projects')
-        .select('id')
-        .eq('status', 'completed')
+        .select('id', { count: 'exact', head: true })
+        .eq('organization_id', orgId).eq('status', 'completed')
         .gte('results_issued_date', format(startOfMonth(new Date()), 'yyyy-MM-dd'));
 
       return {
@@ -55,7 +71,7 @@ export function TurnaroundMetrics() {
         samplesCompleted: turnaround.sampleCount,
         avgPendingDays,
         pendingSampleCount: pendingSamples?.length || 0,
-        releasedThisMonth: releasedProjects?.length || 0,
+        releasedThisMonth: requireExactCount(releasedProjects),
       };
     }
   });
@@ -70,11 +86,13 @@ export function TurnaroundMetrics() {
       </div>
       
       <div className="p-4 space-y-4">
-        {isLoading ? (
+        {!scope.enabled || isLoading ? (
           <div className="space-y-4">
             <Skeleton className="h-20" />
             <Skeleton className="h-20" />
           </div>
+        ) : isError ? (
+          <p role="alert" className="text-sm text-destructive">Turnaround data could not be loaded. Please retry.</p>
         ) : (
           <>
             {/* Average Turnaround Time */}

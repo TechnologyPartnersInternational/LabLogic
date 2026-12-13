@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/errorMessage';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -77,8 +78,8 @@ export function AddParameterDialog({ open, onOpenChange }: AddParameterDialogPro
       toast.success('Parameter created successfully');
       form.reset();
       onOpenChange(false);
-    } catch (error: any) {
-      toast.error(error.message || 'Failed to create parameter');
+    } catch (error: unknown) {
+      toast.error(errorMessage(error, 'Failed to create parameter'));
     }
   };
 

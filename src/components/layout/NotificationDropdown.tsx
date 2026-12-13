@@ -1,5 +1,7 @@
 import { Bell, X, Check, CheckCheck, Trash2, AlertTriangle, Info, CheckCircle2, XCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '@/hooks/useAuth';
+import { canAccessRoute } from '@/lib/accessPolicy';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -105,6 +107,7 @@ function NotificationItem({
 
 export function NotificationDropdown() {
   const navigate = useNavigate();
+  const { isAdmin, isLabSupervisor, isQaOfficer } = useAuth();
   const { 
     notifications, 
     unreadCount, 
@@ -123,7 +126,8 @@ export function NotificationDropdown() {
     
     // Navigate if there's a link
     if (notification.link) {
-      navigate(notification.link);
+      const roles = { isAdmin, isLabSupervisor, isQaOfficer };
+      navigate(canAccessRoute(notification.link, roles) ? notification.link : '/results');
     }
   };
 

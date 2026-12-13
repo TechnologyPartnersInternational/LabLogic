@@ -20,12 +20,13 @@ import {
 import { Plus, Search, Filter, Settings2, Loader2, Pencil } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useParameters } from '@/hooks/useParameters';
-import { useParameterConfigs } from '@/hooks/useParameterConfigs';
+import { useParameterConfigs, ParameterConfigWithRelations } from '@/hooks/useParameterConfigs';
 import { AddParameterDialog } from './AddParameterDialog';
 import { EditParameterDialog } from './EditParameterDialog';
 import { ChemicalFormula } from '@/components/ui/chemical-formula';
 import { AddParameterConfigDialog } from './AddParameterConfigDialog';
 import { Database } from '@/integrations/supabase/types';
+import { matrixLabels } from '@/constants/matrices';
 
 type Parameter = Database['public']['Tables']['parameters']['Row'];
 
@@ -49,9 +50,10 @@ export function ParameterLibrary() {
   const [addConfigDialogOpen, setAddConfigDialogOpen] = useState(false);
   const [selectedParameterId, setSelectedParameterId] = useState<string | undefined>();
   const [selectedParameter, setSelectedParameter] = useState<Parameter | null>(null);
+  const [selectedConfig, setSelectedConfig] = useState<ParameterConfigWithRelations | null>(null);
   
-  const { data: parameters = [], isLoading } = useParameters();
-  const { data: configs = [] } = useParameterConfigs();
+  const { data: parameters = [], isLoading, isError: parametersError } = useParameters();
+  const { data: configs = [], isLoading: configsLoading, isError: configsError } = useParameterConfigs();
   
   const filteredParams = parameters.filter(param => {
     const matchesSearch = 
@@ -61,10 +63,15 @@ export function ParameterLibrary() {
     return matchesSearch && matchesCategory;
   });
 
-  const getConfig = (paramId: string) => 
-    configs.find(c => c.parameter_id === paramId);
+  const configsByParameter = new Map<string, ParameterConfigWithRelations[]>();
+  for (const config of configs) {
+    const group = configsByParameter.get(config.parameter_id) ?? [];
+    group.push(config);
+    configsByParameter.set(config.parameter_id, group);
+  }
 
   const handleConfigureParameter = (paramId: string) => {
+    setSelectedConfig(null);
     setSelectedParameterId(paramId);
     setAddConfigDialogOpen(true);
   };
@@ -74,7 +81,8 @@ export function ParameterLibrary() {
     setEditParamDialogOpen(true);
   };
 
-  if (isLoading) {
+  if (parametersError || configsError) return <p role="alert" className="text-destructive">Unable to load the parameter library. Refresh or check your laboratory access.</p>;
+  if (isLoading || configsLoading) {
     return (
       <div className="flex items-center justify-center h-64">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
@@ -85,7 +93,7 @@ export function ParameterLibrary() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold text-foreground">Parameter Library</h1>
           <p className="text-muted-foreground mt-1">
@@ -93,7 +101,7 @@ export function ParameterLibrary() {
           </p>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={() => setAddConfigDialogOpen(true)}>
+          <Button variant="outline" onClick={() => { setSelectedConfig(null); setSelectedParameterId(undefined); setAddConfigDialogOpen(true); }}>
             <Settings2 className="w-4 h-4 mr-2" />
             Add Configuration
           </Button>
@@ -130,7 +138,7 @@ export function ParameterLibrary() {
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="lab-section-card p-4">
           <p className="text-sm text-muted-foreground">Total Parameters</p>
           <p className="text-2xl font-semibold mt-1">{parameters.length}</p>
@@ -163,6 +171,7 @@ export function ParameterLibrary() {
               <TableHead>Parameter</TableHead>
               <TableHead>Category</TableHead>
               <TableHead>Analyte Group</TableHead>
+              <TableHead>Matrix</TableHead>
               <TableHead>Method</TableHead>
               <TableHead className="text-right">MDL</TableHead>
               <TableHead className="text-right">LOQ</TableHead>
@@ -173,19 +182,22 @@ export function ParameterLibrary() {
           <TableBody>
             {filteredParams.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
+                <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
                   {parameters.length === 0 
                     ? 'No parameters configured. Add your first parameter to get started.'
                     : 'No parameters match your search criteria.'}
                 </TableCell>
               </TableRow>
             ) : (
-              filteredParams.map((param) => {
-                const config = getConfig(param.id);
+              filteredParams.flatMap((param) => {
+                const group = configsByParameter.get(param.id) ?? [];
+                const rows: (ParameterConfigWithRelations | undefined)[] = group.length ? group : [undefined];
+                return rows.map(config => {
                 const method = config?.method;
+                const ambiguous = !!config && group.filter(c => c.matrix === config.matrix).length > 1;
                 
                 return (
-                  <TableRow key={param.id}>
+                  <TableRow key={config?.id ?? param.id}>
                     <TableCell>
                       <div>
                         <span className="font-medium">{param.name}</span>
@@ -209,6 +221,10 @@ export function ParameterLibrary() {
                       {param.analyte_group}
                     </TableCell>
                     <TableCell>
+                      {config ? matrixLabels[config.matrix] ?? (config.matrix === 'water' ? 'Water (legacy)' : config.matrix) : '—'}
+                      {ambiguous && <p className="text-xs text-amber-700 dark:text-amber-400">Multiple methods — QA review required</p>}
+                    </TableCell>
+                    <TableCell>
                       {method ? (
                         <span className="text-sm font-mono">{method.code}</span>
                       ) : (
@@ -224,7 +240,9 @@ export function ParameterLibrary() {
                     <TableCell>
                       {config?.canonical_unit ?? '—'}
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      {config ? <Button variant="outline" size="sm" onClick={() => { setSelectedConfig(config); setSelectedParameterId(undefined); setAddConfigDialogOpen(true); }}>Edit limits</Button> : null}
+                      <Button variant="ghost" size="icon" title="Add matrix configuration" aria-label="Add matrix configuration" onClick={() => handleConfigureParameter(param.id)}><Settings2 className="w-4 h-4" /></Button>
                       <Button 
                         variant="ghost" 
                         size="icon"
@@ -236,6 +254,7 @@ export function ParameterLibrary() {
                     </TableCell>
                   </TableRow>
                 );
+                });
               })
             )}
           </TableBody>
@@ -255,9 +274,10 @@ export function ParameterLibrary() {
         open={addConfigDialogOpen} 
         onOpenChange={(open) => {
           setAddConfigDialogOpen(open);
-          if (!open) setSelectedParameterId(undefined);
+          if (!open) { setSelectedParameterId(undefined); setSelectedConfig(null); }
         }}
         preselectedParameterId={selectedParameterId}
+        configuration={selectedConfig}
       />
     </div>
   );

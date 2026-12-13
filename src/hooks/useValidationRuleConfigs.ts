@@ -1,5 +1,9 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/hooks/useAuth';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
+import { readReportPages } from '@/lib/reportIntegrity';
+import { indexRuleConfigs } from '@/lib/ruleConfigReadiness';
 import { toast } from 'sonner';
 
 export interface ValidationRuleConfig {
@@ -15,22 +19,28 @@ export interface ValidationRuleConfig {
 }
 
 export function useValidationRuleConfigs() {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
+  const orgId = scope.orgId;
   return useQuery({
-    queryKey: ['validation-rule-configs'],
+    queryKey: ['validation-rule-configs', ...scope.key],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('validation_rule_configs')
-        .select('*')
-        .order('category', { ascending: true });
-
-      if (error) throw error;
+      if (!orgId) throw new Error('Select a laboratory first.');
+      const data = await readReportPages((from, to) => supabase
+        .from('validation_rule_configs').select('*', { count: 'exact' })
+        .eq('organization_id', orgId).order('category').order('id').range(from, to));
+      indexRuleConfigs(data);
       return data as ValidationRuleConfig[];
     },
+    enabled: scope.enabled,
   });
 }
 
 export function useUpdateValidationRuleConfig() {
   const queryClient = useQueryClient();
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
+  const orgId = scope.orgId;
 
   return useMutation({
     mutationFn: async ({
@@ -42,6 +52,7 @@ export function useUpdateValidationRuleConfig() {
       enabled?: boolean;
       thresholds?: Record<string, number>;
     }) => {
+      if (!orgId) throw new Error('Select a laboratory first.');
       const updates: Partial<ValidationRuleConfig> = {};
       if (enabled !== undefined) updates.enabled = enabled;
       if (thresholds !== undefined) updates.thresholds = thresholds;
@@ -50,6 +61,7 @@ export function useUpdateValidationRuleConfig() {
         .from('validation_rule_configs')
         .update(updates)
         .eq('id', id)
+        .eq('organization_id', orgId)
         .select()
         .single();
 
@@ -58,6 +70,7 @@ export function useUpdateValidationRuleConfig() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['validation-rule-configs'] });
+      queryClient.invalidateQueries({ queryKey: ['all-validations'] });
       toast.success('Validation rule updated');
     },
     onError: (error) => {

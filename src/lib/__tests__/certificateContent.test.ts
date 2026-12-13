@@ -1,0 +1,76 @@
+import { jsPDF } from 'jspdf';
+import { renderCertificateWith } from '../../../supabase/functions/issue-certificate/pdf';
+import { describe,expect,it } from 'vitest';
+import { reportValue,certificateLines } from '../../../supabase/functions/issue-certificate/content';
+const meta={canonical_unit:'mg/L as CaCO3',mdl_text:'0.1',loq_text:'0.5',parameter_name:'Total hardness',parameter_abbr:'TH',method_code:'CALC_TH'};
+const value={entered_value:'174.3',entered_unit:'mg/L as CaCO3',canonical_unit:'mg/L as CaCO3',canonical_value_text:'174.3',is_calculated:true,is_below_mdl:false,qualifier:null};
+const sample={result_id:'derived',sample_id:'HARD-S1',matrix:'surface_water',metadata:meta,analytical_value:value,approved_at:'2026-12-12T13:00:00Z',approver_name:'Synthetic QA'};
+const source={schema_version:1,version:1,include_calculated:true,lab_name:'Synthetic lab',certificate_number:'COA-SYNTHETIC',release_date:'2026-12-12',client_name:'Synthetic client',project_code:'HARD-01',project_title:'Synthetic hardness',released_by:'Synthetic release officer',issuer_name:'Synthetic QA',results:[sample,{...sample,result_id:'measured',metadata:{...meta,method_code:'HARD-M'},analytical_value:{...value,entered_value:'150',canonical_value_text:'150',is_calculated:false}}]};
+describe('permanent certificate content',()=>{
+ it('keeps measured and final calculated hardness distinct with named approver and fixed release date',()=>{
+   const text=certificateLines(source).join('\n');
+   expect(text).toContain('Result: 174.3 mg/L as CaCO3');
+   expect(text).toContain('Result: 150 mg/L as CaCO3');
+   expect(text).not.toContain('149.3');
+   expect(text).toContain('Total hardness (TH) - calculated');
+   expect(text).toContain('Total hardness (TH) - measured');
+   expect(text).toContain('Recorded release date: 2026-12-12');
+   expect(text).toContain('Authenticated QA issuance authorization: Synthetic QA');
+ });
+ it('renders the actual shared drawing code to a PDF containing both analytical values',()=>{
+   const doc=new jsPDF({unit:'mm',format:'a4',compress:false});
+   const artifact=renderCertificateWith(source,doc);
+   const raw=atob(artifact);
+   expect(raw.startsWith('%PDF-')).toBe(true);
+   expect(raw).toContain('174.3 mg/L as CaCO3');
+   expect(raw).toContain('150 mg/L as CaCO3');
+   expect(raw).not.toContain('149.3 mg/L as CaCO3');
+   expect(doc.getNumberOfPages()).toBeGreaterThan(0);
+ });
+ it('preserves qualifiers and rejects conflicting units',()=>{
+   expect(reportValue({...value,entered_value:'<0.5',qualifier:'<'},meta)).toBe('<0.5');
+   expect(reportValue({...value,entered_value:'0.2',qualifier:'below_loq'},meta)).toBe('<LOQ');
+   expect(reportValue({...value,entered_value:'ND',qualifier:'non_detect'},meta)).toBe('ND');
+   expect(()=>reportValue({...value,canonical_unit:'g/L'},meta)).toThrow();
+ });
+ it('labels a scope-only amended certificate and rejects malformed version evidence',()=>{
+   const amended={...source,version:2,amends_version:1,original_certificate_number:source.certificate_number,
+     amendment_reason:'Correct reporting scope',amendment_date:'2026-12-13',include_calculated:false,excluded_calculated_count:1,
+     results:[source.results[1]]};
+   const text=certificateLines(amended).join('\n');
+   expect(text).toContain('Version 2');
+   expect(text).toContain('AMENDED CERTIFICATE - supersedes version 1');
+   expect(text).toContain('Original certificate: COA-SYNTHETIC | Version 1');
+   expect(text).toContain('Reason (reporting scope only): Correct reporting scope');
+   expect(text).toContain('Amendment date: 2026-12-13');
+   expect(text).toContain('Recorded release date: 2026-12-12');
+   expect(text).toContain('Result: 150 mg/L as CaCO3');
+   expect(text).not.toContain('174.3');
+   expect(()=>certificateLines({...amended,amends_version:0})).toThrow();
+   expect(()=>certificateLines({...amended,amendment_reason:''})).toThrow();
+   expect(()=>certificateLines({...amended,results:source.results})).toThrow();
+   expect(()=>certificateLines({...amended,original_certificate_number:'OTHER'})).toThrow();
+ });
+ it('renders recorded sampling metadata, counts distinct samples, and leaves legacy manifests readable',()=>{
+   const extended={...source,report_metadata_version:1,sample_count:1,sampler_name:'Synthetic Sampler',sampler_company:'Synthetic Sampling Co',
+     results:source.results.map(r=>({...r,sampling_type:'grab',collection_time:'09:15:00',container_types:['Glass','Plastic'],container_count:2}))};
+   const text=certificateLines(extended).join('\n');
+   expect(text).toContain('Number of samples: 1');
+   expect(text).toContain('Sampled by: Synthetic Sampler | Company: Synthetic Sampling Co');
+   expect(text).toContain('Sampling type: grab | Time: 09:15:00');
+   expect(text).toContain('Containers: Glass, Plastic | Count: 2');
+   const doc=new jsPDF({unit:'mm',format:'a4',compress:false});
+   expect(atob(renderCertificateWith(extended,doc))).toContain('Sampling type: grab');
+   expect(certificateLines(source).join('\n')).not.toContain('Sampled by:');
+   expect(()=>certificateLines({...extended,sample_count:2})).toThrow();
+   expect(()=>certificateLines({...extended,report_metadata_version:2})).toThrow();
+   const missing={...extended,sampler_name:null,sampler_company:' ',results:extended.results.map(r=>({...r,container_types:null,container_count:null,collection_time:null}))};
+   expect(certificateLines(missing).join('\n')).toContain('Sampled by: Not recorded | Company: Not recorded');
+   expect(certificateLines(missing).join('\n')).toContain('Containers: Not recorded | Count: Not recorded');
+ });
+ it('rejects duplicate or unsupported evidence rather than silently corrupting it',()=>{
+   expect(()=>certificateLines({...source,results:[sample,sample]})).toThrow();
+   expect(()=>certificateLines({...source,issuer_name:''})).toThrow();
+   expect(()=>certificateLines({...source,client_name:'客户'})).toThrow();
+ });
+});

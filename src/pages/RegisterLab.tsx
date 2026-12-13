@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/errorMessage';
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { useNavigate } from "react-router-dom";
@@ -29,6 +30,7 @@ import {
 import { z } from "zod";
 import { toast } from "sonner";
 import { labTemplates } from "@/data/labTemplates";
+import { decodeDepartmentGroups } from "@/lib/departmentIntegrity";
 import appLogo from "@/assets/lablogic-logo.png";
 import { checkUpload, fileExtension, UPLOAD_RULES } from "@/lib/uploadLimits";
 
@@ -183,9 +185,8 @@ export default function RegisterLab() {
           _user_id: userId,
           _org_name: labName.trim(),
           _org_slug: slug,
-          _logo_url: null,
           _industry_suite: selectedSuite,
-          _accreditation: template?.standard || null,
+          _accreditation: template?.standard || undefined,
         },
       );
       if (rpcErr) throw rpcErr;
@@ -200,12 +201,12 @@ export default function RegisterLab() {
           name: dept.name,
           slug: dept.slug,
           icon: dept.icon,
-          analyte_groups: dept.analyteGroups,
+          analyte_groups: decodeDepartmentGroups(dept.analyteGroups),
           sort_order: i + 1,
           organization_id: orgId,
           created_by: userId,
         }));
-        const { error: deptErr } = await supabase.from("departments").insert(deptRows as any);
+        const { error: deptErr } = await supabase.from("departments").insert(deptRows);
         if (deptErr) {
           toast.warning("Your laboratory was created, but its departments could not be set up.");
         }
@@ -215,7 +216,7 @@ export default function RegisterLab() {
           setting_key: "lab_type",
           setting_value: selectedSuite,
           organization_id: orgId,
-        } as any);
+        });
         if (settingErr) {
           toast.warning("Your laboratory was created, but its laboratory type could not be saved.");
         }
@@ -224,9 +225,9 @@ export default function RegisterLab() {
       toast.success("Laboratory registered successfully!");
       // Small delay to let auth session establish
       setTimeout(() => navigate("/"), 500);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Registration error:", err);
-      setError(err.message || "Registration failed");
+      setError(errorMessage(err, "Registration failed"));
     } finally {
       setIsSubmitting(false);
     }

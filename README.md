@@ -33,12 +33,13 @@ You need Node.js 20 or later, Docker (Docker Desktop on Windows and macOS), and 
 3. Build the database from `supabase/migrations`. Run this again whenever you want a clean database.
 
    ```sh
-   npx supabase db reset
+   npx supabase db reset --local
    ```
 
-4. Point the app at the local stack. The committed `.env` points at the live project, so create `.env.local` next to it. Vite reads `.env.local` first, and git ignores it.
+4. Copy `.env.example` to `.env.local` and replace the placeholder with the local URL and publishable (anon) key printed by `npx supabase status`. The repository no longer supplies live credentials or a live fallback. Vite reads `.env.local`, which git ignores.
 
    ```sh
+   VITE_SUPABASE_PROJECT_ID=local
    VITE_SUPABASE_URL=http://127.0.0.1:54321
    VITE_SUPABASE_PUBLISHABLE_KEY=<the anon key printed by npx supabase status>
    ```
@@ -70,8 +71,12 @@ The `Database` workflow in `.github/workflows/db.yml` runs on every pull request
 
 - **Database, Auth, Storage and edge functions** run on Lovable Cloud, a Supabase project managed by Lovable (project ref `mixrgiygwtmygymempht`). Lovable applies schema changes when they are made in the Lovable editor, and writes each one to `supabase/migrations`. Lovable does not apply migration files that arrive from GitHub: `20260226231541_broaden_analyst_visibility.sql` was committed but never ran on the live database.
 - **Code** syncs both ways between the Lovable project and the `main` branch of this repository.
-- **Front end** has two deployments, both using the live project through the committed `.env`:
+- **Front end** has two deployments, which must receive their environment values through hosting configuration rather than a tracked `.env`:
   - `envirolab.lovable.app` is published from the Lovable editor with its Publish button.
   - `envirolab.vercel.app` is deployed by Vercel and serves the code on `main`. `vercel.json` holds its SPA rewrite and security headers.
+
+Before integrating removal of the tracked `.env` (#56), the hosting owner must verify the three VITE_SUPABASE_* variables in both Lovable and Vercel, scoped to the intended environment. Never expose service-role keys, Resend keys or other secrets via VITE_* variables (they are bundled in browser code). Do not assume staging is an isolated database; require an independently verified non-production endpoint and matching CSP before interactive staging tests. The existing production CSP remains unchanged. The `lablogic/**` development branch namespace is excluded from automatic Git deployments in `vercel.json`; verify suppression in Vercel before treating it as a billing guarantee. Other branch deployment rules are unchanged.
+
+For release acceptance, follow [the pilot verification protocol](docs/pilot-acceptance.md).
 
 Database changes go in a new file under `supabase/migrations`; never edit an existing migration. Because Lovable does not run files pushed from GitHub, a new migration must also be applied to the live database through Lovable, and it should be written so that it is safe to run again.

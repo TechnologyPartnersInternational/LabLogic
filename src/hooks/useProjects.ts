@@ -1,6 +1,11 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { Database } from '@/integrations/supabase/types';
+import { useAuth } from '@/hooks/useAuth';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
+import { readReportPages } from '@/lib/reportIntegrity';
+import { useCommercialScope, requireCommercialIdentity } from '@/hooks/useCommercialScope';
+import { projectDateIssue } from '@/lib/projectIntegrity';
 
 type ProjectInsert = Database['public']['Tables']['projects']['Insert'];
 type ProjectUpdate = Database['public']['Tables']['projects']['Update'];
@@ -30,71 +35,75 @@ export interface Project {
 }
 
 export function useProjects() {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
-    queryKey: ['projects'],
+    queryKey: ['projects', ...scope.key],
+    enabled: scope.enabled,
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('projects')
-        .select(`
-          *,
-          client:clients(id, name, contact_name, email, phone)
-        `)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
+      if (!scope.orgId) throw new Error('Laboratory access required');
+      const orgId = scope.orgId;
+      const data = await readReportPages((from, to) => supabase.from('projects')
+        .select('*, client:clients(id, name, contact_name, email, phone)', { count: 'exact' })
+        .eq('organization_id', orgId).order('created_at', { ascending: false })
+        .order('id').range(from, to));
       return data as Project[];
     },
   });
 }
 
 export function useProject(id: string) {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
-    queryKey: ['project', id],
+    queryKey: ['project', id, ...scope.key],
     queryFn: async () => {
+      if (!scope.orgId) throw new Error('Laboratory access required');
       const { data, error } = await supabase
         .from('projects')
         .select(`
           *,
           client:clients(id, name, contact_name, email, phone, address)
         `)
-        .eq('id', id)
+        .eq('organization_id', scope.orgId).eq('id', id)
         .single();
 
       if (error) throw error;
       return data as Project;
     },
-    enabled: !!id,
+    enabled: !!id && scope.enabled,
   });
 }
 
 export function useProjectSamples(projectId: string) {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
-    queryKey: ['project-samples', projectId],
+    queryKey: ['project-samples', projectId, ...scope.key],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('samples')
-        .select('*')
-        .eq('project_id', projectId)
-        .order('sample_id', { ascending: true });
-
-      if (error) throw error;
-      return data;
+      if (!scope.orgId) throw new Error('Laboratory access required');
+      const orgId = scope.orgId;
+      return readReportPages((from, to) => supabase.from('samples').select('*', { count: 'exact' })
+        .eq('organization_id', orgId).eq('project_id', projectId)
+        .order('sample_id').order('id').range(from, to));
     },
-    enabled: !!projectId,
+    enabled: !!projectId && scope.enabled,
   });
 }
 
 export function useCreateProject() {
+  const scope = useCommercialScope();
   const queryClient = useQueryClient();
   
   return useMutation({
     mutationFn: async (project: Omit<ProjectInsert, 'organization_id' | 'created_by'>) => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const { data: profile } = await supabase.from('profiles').select('organization_id').eq('id', user!.id).single();
+      const { orgId, userId } = await requireCommercialIdentity(scope);
+      const issue = projectDateIssue(project);
+      if (issue) throw new Error(issue.message);
       
       const { data, error } = await supabase
         .from('projects')
-        .insert({ ...project, organization_id: profile?.organization_id, created_by: user!.id })
+        .insert({ ...project, organization_id: orgId, created_by: userId })
         .select()
         .single();
       
@@ -108,14 +117,21 @@ export function useCreateProject() {
 }
 
 export function useUpdateProject() {
+  const scope = useCommercialScope();
   const queryClient = useQueryClient();
   
   return useMutation({
     mutationFn: async ({ id, ...updates }: { id: string } & ProjectUpdate) => {
+      const { orgId } = await requireCommercialIdentity(scope);
+      delete updates.organization_id;
+      delete updates.created_by;
+      delete updates.created_at;
+      const issue = projectDateIssue(updates);
+      if (issue) throw new Error(issue.message);
       const { data, error } = await supabase
         .from('projects')
         .update(updates)
-        .eq('id', id)
+        .eq('organization_id', orgId).eq('id', id)
         .select()
         .single();
       
@@ -130,16 +146,17 @@ export function useUpdateProject() {
 }
 
 export function useDeleteProject() {
+  const scope = useCommercialScope();
   const queryClient = useQueryClient();
   
   return useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase
-        .from('projects')
-        .delete()
-        .eq('id', id);
-      
+      const { orgId } = await requireCommercialIdentity(scope);
+      const { data, error } = await supabase.from('projects').delete()
+        .eq('organization_id', orgId).eq('id', id).select('id');
+      if (error?.code === '23503') throw new Error('This project has associated records and cannot be deleted.');
       if (error) throw error;
+      if (data?.length !== 1) throw new Error('Project was not deleted. Check access and current status.');
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['projects'] });

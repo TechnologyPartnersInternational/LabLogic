@@ -1,5 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
-import { supabase } from '@/integrations/supabase/client';
+import { useDashboardCounts } from '@/hooks/useDashboardCounts';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { FileEdit, Clock, CheckCircle, Award, Send } from 'lucide-react';
@@ -14,32 +13,7 @@ interface FunnelStage {
 }
 
 export function WorkflowFunnel() {
-  const { data: statusCounts, isLoading } = useQuery({
-    queryKey: ['result-status-counts'],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('results')
-        .select('status');
-      
-      if (error) throw error;
-      
-      const counts = {
-        draft: 0,
-        pending_review: 0,
-        reviewed: 0,
-        approved: 0,
-        rejected: 0,
-      };
-      
-      (data || []).forEach((result) => {
-        if (result.status in counts) {
-          counts[result.status as keyof typeof counts]++;
-        }
-      });
-      
-      return counts;
-    }
-  });
+  const { data: statusCounts, isPending: isLoading, isError, refetch } = useDashboardCounts();
 
   const stages: FunnelStage[] = [
     {
@@ -84,7 +58,7 @@ export function WorkflowFunnel() {
       <div className="lab-section-header">
         <h2 className="font-semibold text-foreground">Approval Pipeline</h2>
         <span className="text-sm text-muted-foreground">
-          {totalResults} total results
+          {isError || isLoading ? '—' : totalResults + rejectedCount} visible results
         </span>
       </div>
       
@@ -95,7 +69,9 @@ export function WorkflowFunnel() {
               <Skeleton key={i} className="h-12" />
             ))}
           </div>
-        ) : totalResults === 0 ? (
+        ) : isError ? (
+          <div role="alert">Pipeline counts unavailable. <button className="underline" onClick={() => void refetch()}>Retry</button></div>
+        ) : totalResults + rejectedCount === 0 ? (
           <div className="py-8 text-center text-muted-foreground">
             <Send className="w-8 h-8 mx-auto mb-2 opacity-50" />
             <p>No results in the pipeline</p>
@@ -151,7 +127,7 @@ export function WorkflowFunnel() {
                       </div>
                       
                       <span className="text-xs text-muted-foreground mt-0.5 block">
-                        {percentage}% of pipeline
+                        {percentage}% of non-rejected pipeline
                       </span>
                     </div>
                   </div>

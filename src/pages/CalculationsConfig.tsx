@@ -67,7 +67,9 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
   const ruleDefinition = CALCULATION_RULES.find(r => r.id === config.rule_id);
   const overrideFields = [
     ...(['CALC_TH','CALC_CA_H','CALC_MG_H','CALC_FREE_CO2'].includes(config.rule_id) ? [] : RULE_OVERRIDES[config.rule_id] || []),
-    ...(['CALC_LSI','CALC_BICARB','CALC_CARB','CALC_FREE_CO2'].includes(config.rule_id) ? [{key:'freshwater_method_approved',label:'Freshwater SOP approved (1/0)',defaultValue:0,step:'1',description:'Set 1 only after method scope and limitations are verified.'}] : []),
+    ...(['CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN'].includes(config.rule_id) ? [{key:'persist_authorized',label:'Authorize persistence after SOP approval (1/0)',defaultValue:0,step:'1',description:'Requires a matching CALC_* analytical method, quantified independently approved inputs, same analyst and the verified reporting basis.'}] : []),
+    ...(['CALC_LSI','CALC_BICARB','CALC_CARB','CALC_OH','CALC_FREE_CO2'].includes(config.rule_id) ? [{key:'freshwater_method_approved',label:'Freshwater SOP approved (1/0)',defaultValue:0,step:'1',description:'Set 1 only after method scope and limitations are verified.'}] : []),
+    ...(['CALC_BICARB','CALC_CARB','CALC_OH','CALC_FREE_CO2'].includes(config.rule_id) ? [{key:'carbonate_max_ph',label:'Validated maximum pH (8.3–10)',defaultValue:8.3,step:'0.1',description:'Preview only. Increase above 8.3 only after validation for the laboratory’s freshwater SOP at 25 °C; 10 is an engineering ceiling, not a validated method limit.'}] : []),
   ];
   const Icon = categoryIcons[config.category] || Calculator;
 
@@ -94,6 +96,8 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
       }
     }
     if (localOverrides.freshwater_method_approved !== undefined && ![0,1].includes(localOverrides.freshwater_method_approved)) { setConfigurationError('SOP approval must be 0 or 1.'); return; }
+    if (localOverrides.persist_authorized !== undefined && ![0,1].includes(localOverrides.persist_authorized)) { setConfigurationError('Persistence authorization must be 0 or 1.'); return; }
+    if (localOverrides.carbonate_max_ph !== undefined && (!Number.isFinite(localOverrides.carbonate_max_ph) || localOverrides.carbonate_max_ph < 8.3 || localOverrides.carbonate_max_ph > 10)) { setConfigurationError('Validated maximum pH must be between 8.3 and 10.'); return; }
     setConfigurationError('');
     onUpdate(config.id, undefined, localOverrides);
     setHasChanges(false);
@@ -133,6 +137,7 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
             <span>Unit: {ruleDefinition.outputUnit}</span>
             <span>Required: {ruleDefinition.inputParams.join(', ')}</span>
             {!!ruleDefinition.optionalParams?.length && <span>Optional: {ruleDefinition.optionalParams.join(', ')}</span>}
+            {['CALC_BICARB','CALC_CARB','CALC_OH','CALC_FREE_CO2'].includes(config.rule_id) && <span>Context required: verified freshwater and temperature at 25 °C. Estimate only.</span>}
           </div>
         )}
       </CardHeader>

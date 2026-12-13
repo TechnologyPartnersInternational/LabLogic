@@ -1,0 +1,140 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { useAuth } from '@/hooks/useAuth';
+import { supabase } from '@/integrations/supabase/client';
+import { toast } from 'sonner';
+import { verifiedCertificateBytes } from '@/lib/certificateArtifact';
+
+export function IssuedCertificateDialog({projectId}: {projectId:string}) {
+  const {user,profile,isQaOfficer,isAdmin,isLabSupervisor}=useAuth();
+  return <IssuedCertificateDialogContent key={JSON.stringify([user?.id,profile?.id,profile?.organization_id,projectId,isQaOfficer,isAdmin,isLabSupervisor])} projectId={projectId}/>;
+}
+
+function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
+  const {user,profile,isQaOfficer,isAdmin,isLabSupervisor}=useAuth();
+  const org=profile?.id===user?.id ? profile?.organization_id : null;
+  const [open,setOpen]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [choice,setChoice]=useState<boolean|null>(null);
+  const [confirmed,setConfirmed]=useState(false);
+  const [status,setStatus]=useState('');
+  const [baseVersion,setBaseVersion]=useState<number|null>(null);
+  const [baseScope,setBaseScope]=useState<boolean|null>(null);
+  const [versionText,setVersionText]=useState('');
+  const [amendReason,setAmendReason]=useState('');
+  const [amendConfirmed,setAmendConfirmed]=useState(false);
+  const canRetrieveVersions=isQaOfficer || isAdmin || isLabSupervisor;
+  const active=useRef(false);
+  const running=useRef(false);
+  useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
+  function ensureActive(){if(!active.current)throw new Error('Certificate session ended');}
+  function selectScope(value:boolean) {setChoice(value);setConfirmed(false);setAmendConfirmed(false);}
+  async function execute(mode:'original'|'issue'|'latest'|'version'|'amend') {
+    const issue=mode==='issue', amend=mode==='amend', useVersion=mode==='latest'||mode==='version'||amend;
+    const version=Number(versionText);
+    const requestedVersion=mode==='latest'?null:mode==='version'?version:amend&&baseVersion!==null?baseVersion+1:1;
+    if(!user?.id || !org || !active.current || running.current || busy || (issue && (!isQaOfficer || choice===null || !confirmed)) ||
+       (useVersion && !canRetrieveVersions) || (mode==='version' && (!Number.isInteger(version)||version<1||version>1000)) ||
+       (amend && (!isQaOfficer || baseVersion===null || baseVersion>=1000 || baseScope===null || choice===null ||
+         choice===baseScope || !amendConfirmed || !amendReason.trim() || amendReason.trim().length>500))) return;
+    const actor=user.id;
+    running.current=true;
+    setBusy(true); setStatus('');
+    if(mode==='latest'){setBaseVersion(null);setBaseScope(null);setAmendConfirmed(false);}
+    async function verifySession() {
+      ensureActive();
+      const {data,error}=await supabase.auth.getUser();
+      ensureActive();
+      if(error || data.user?.id!==actor) throw new Error('Session changed');
+      const p=await supabase.from('profiles').select('organization_id').eq('id',actor).single();
+      if(p.error || p.data?.organization_id!==org) throw new Error('Laboratory changed');
+      ensureActive();
+    }
+    try {
+      await verifySession();
+      if(amend) {
+        const result=await supabase.functions.invoke('issue-certificate',{body:{projectId,includeCalculated:choice,confirmAuthorization:true,expectedActor:actor,expectedLab:org,
+          expectedVersion:baseVersion,amendmentReason:amendReason.trim()}});
+        if(result.error) {setBaseVersion(null);setBaseScope(null);setAmendConfirmed(false);throw new Error('Amendment not confirmed. Retrieve the latest version before retrying.');}
+        await verifySession();
+      }
+      const retrieve=()=>supabase.rpc('get_issued_certificate_for_actor',{
+        _expected_actor:actor,_expected_lab:org,_project_id:projectId,_version:requestedVersion,
+      });
+      let created=false;
+      let stored=await retrieve();
+      ensureActive();
+      if(stored.error) throw new Error('Certificate access unavailable');
+      if(!stored.data && issue) {
+        await verifySession();
+        const result=await supabase.functions.invoke('issue-certificate',{body:{projectId,includeCalculated:choice,confirmAuthorization:true,expectedActor:actor,expectedLab:org}});
+        if(result.error) throw new Error('Issuance not confirmed. Check for an existing original before retrying.');
+        await verifySession();
+        created=true;
+        stored=await retrieve();
+      }
+      ensureActive();
+      if(stored.error) throw new Error('Certificate access unavailable');
+      if(!stored.data) {setStatus('No requested certificate version is stored for this project.');if(mode==='latest'){setBaseVersion(null);setBaseScope(null);}return;}
+      const value:unknown=JSON.parse(stored.data);
+      if(!value || typeof value!=='object' || Array.isArray(value)) throw new Error('Invalid stored certificate');
+      const {number,pdf_base64:base64,pdf_sha256:sha256,version:storedVersion,include_calculated:storedScope,
+        retrieved_by,organization_id,project_id,issuer_name,issued_at,release_date}=value as Record<string,unknown>;
+      const expectedNumber='COA-'+projectId.replace(/-/g,'').toUpperCase();
+      if(typeof number!=='string' || !/^COA-[A-F0-9]{32}$/.test(number) || number!==expectedNumber ||
+         retrieved_by!==actor || organization_id!==org || project_id!==projectId ||
+         typeof base64!=='string' || typeof storedVersion!=='number' || !Number.isInteger(storedVersion) ||
+         storedVersion<1 || storedVersion>1000 || (requestedVersion!==null&&storedVersion!==requestedVersion) ||
+         typeof storedScope!=='boolean' || ((created||amend)&&storedScope!==choice) ||
+         typeof issuer_name!=='string' || !issuer_name.trim() ||
+         typeof issued_at!=='string' || !Number.isFinite(Date.parse(issued_at)) ||
+         typeof release_date!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(release_date))
+        throw new Error('Invalid stored certificate identity or authorization evidence');
+      const bytes=await verifiedCertificateBytes(base64,sha256);
+      await verifySession();
+      const revoke=URL.revokeObjectURL.bind(URL);
+      const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+      try {const a=document.createElement('a');a.href=url;a.download=number+'_v'+storedVersion+'.pdf';a.click();}
+      finally {setTimeout(()=>revoke(url),1000);}
+      setStatus((storedVersion===1?'Stored original retrieved: ':'Stored amended certificate retrieved: ')+number+' / version '+storedVersion+
+        ' | Release date: '+release_date+' | Issued at: '+issued_at+' | Authorized by: '+issuer_name+
+        ' | Calculated results: '+(storedScope?'included':'excluded'));
+      if((mode==='latest'||amend) && typeof storedScope==='boolean') {
+        setBaseVersion(storedVersion);setBaseScope(storedScope);setChoice(null);setConfirmed(false);setAmendConfirmed(false);setAmendReason('');
+      }
+    } catch(err) {if(active.current){if(amend){setBaseVersion(null);setBaseScope(null);setAmendConfirmed(false);}toast.error(err instanceof Error?err.message:'Certificate unavailable');}}
+    finally {running.current=false;if(active.current)setBusy(false);}
+  }
+  return <Dialog open={open} onOpenChange={v=>{if(running.current)return;setOpen(v);if(!v){setChoice(null);setConfirmed(false);setStatus('');setBaseVersion(null);setBaseScope(null);setVersionText('');setAmendReason('');setAmendConfirmed(false);}}}>
+    <DialogTrigger asChild><Button variant="outline" size="sm" disabled={!org}>Issued certificate</Button></DialogTrigger>
+    <DialogContent className="max-h-[85vh] overflow-y-auto">
+      <DialogHeader><DialogTitle>Permanent certificate record</DialogTitle>
+        <DialogDescription>Retrieve the exact stored PDF. First issuance is restricted to a named QA officer after verified project release.</DialogDescription></DialogHeader>
+      <Button variant="outline" disabled={busy} onClick={()=>void execute('original')}>Retrieve stored original</Button>
+      {canRetrieveVersions && <div className="space-y-2">
+        <Button variant="outline" disabled={busy} onClick={()=>void execute('latest')}>Retrieve latest issued version</Button>
+        <div className="flex gap-2 items-center"><label className="text-sm">Version <input type="number" min={1} max={1000} step={1} value={versionText} onChange={e=>setVersionText(e.target.value)} className="border rounded px-2 w-20" /></label>
+          <Button variant="outline" disabled={busy || !Number.isInteger(Number(versionText)) || Number(versionText)<1 || Number(versionText)>1000} onClick={()=>void execute('version')}>Retrieve selected version</Button></div>
+      </div>}
+      {isQaOfficer && <div className="space-y-3">
+        <fieldset disabled={busy} className="space-y-2">
+          <legend className="text-sm font-medium">Approved calculated results</legend>
+          <label className="flex gap-2 text-sm"><input type="radio" name="certificate-calculated" checked={choice===true} onChange={()=>selectScope(true)}/> Include and label calculated results</label>
+          <label className="flex gap-2 text-sm"><input type="radio" name="certificate-calculated" checked={choice===false} onChange={()=>selectScope(false)}/> Exclude calculated results under the applicable laboratory policy</label>
+          <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> I authorize this first issuance and confirm the approved scope and reporting policy. My identity will be retained.</label>
+        </fieldset>
+        <p className="text-xs text-muted-foreground">An authenticated issuance record is not a cryptographic signature. An issued version cannot be overwritten.</p>
+        <Button disabled={busy || choice===null || !confirmed} onClick={()=>void execute('issue')}>Authorize and store original</Button>
+      </div>}
+      {isQaOfficer && baseVersion!==null && baseScope!==null && <fieldset disabled={busy} className="space-y-2 border-t pt-3">
+        <legend className="text-sm font-medium">Reporting-scope amendment to version {baseVersion}</legend>
+        <p className="text-xs text-muted-foreground">The retrieved version {baseScope?'includes':'excludes'} calculated results. Select the opposite reporting scope above only when permitted by your SOP. No analytical values or released records can be edited here.</p>
+        <label className="block text-sm">Amendment reason <textarea className="block w-full border rounded p-2" maxLength={500} value={amendReason} onChange={e=>{setAmendReason(e.target.value);setAmendConfirmed(false);}}/></label>
+        <label className="flex gap-2 text-sm"><input type="checkbox" checked={amendConfirmed} onChange={e=>setAmendConfirmed(e.target.checked)}/> I authorize this reporting-scope amendment under the laboratory policy. Previous versions will remain retrievable.</label>
+        <Button disabled={busy||baseVersion>=1000||choice===null||choice===baseScope||!amendReason.trim()||!amendConfirmed} onClick={()=>void execute('amend')}>Authorize amended certificate</Button>
+      </fieldset>}
+      {status && <p role="status" className="text-sm">{status}</p>}
+    </DialogContent>
+  </Dialog>;
+}

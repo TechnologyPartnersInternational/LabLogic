@@ -1,0 +1,9 @@
+# LL-07 / LL-04 — report value integrity (#25, #39, #40)
+
+Working-copy reports formerly printed entered values under canonical-unit headers and replaced any below-MDL record (including an explicit numeric bound) with the current configured MDL. Below-LOQ numeric entries could be represented as exact concentrations.
+
+The report read path now prepares one display value for Excel, CSV and PDF. It uses the entered text for same-unit unqualified values, the stored canonical numeric value for unqualified alternative-unit values, preserves explicit numeric bounds and ND, and displays recorded below-MDL/LOQ qualifiers symbolically. Missing or mismatched units, incompatible qualified values and inconsistent qualifiers fail closed. Case-sensitive unit matching deliberately avoids conflating mL with ML. The original result fields are not rewritten.
+
+This is an independent working-copy integrity slice, not permanent issuance or historical metadata preservation. Current method and numeric MDL/LOQ headers are still configuration reads; approval-time snapshot and immutable certificate storage/versioning (#40) are outstanding. Legacy rows without reliable recorded units require laboratory verification rather than inferred backfill. Symbolic qualification is a conservative working-copy choice pending laboratory SOP confirmation (#46). Calculated results remain previews (#33).
+
+Verification: strict standalone TypeScript compilation and 30 synthetic assertions covering recorded numeric values, alternate units, explicit bounds, non-detects, count notation, below-MDL/LOQ, missing units and conflicting qualifications. Equivalent Vitest cases included; full frontend integration/build and rendering checks await the next consolidated CI checkpoint. No production records or runtime database access.

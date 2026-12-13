@@ -24,10 +24,10 @@ const OrganizationContext = createContext<OrganizationContextType>({
 
 export function OrganizationProvider({ children }: { children: ReactNode }) {
   const { user, profile } = useAuth();
-  const orgId = (profile as any)?.organization_id;
+  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
 
   const { data: organization, isLoading } = useQuery({
-    queryKey: ['organization', orgId],
+    queryKey: ['organization', orgId, user?.id],
     queryFn: async () => {
       if (!orgId) return null;
       const { data, error } = await supabase

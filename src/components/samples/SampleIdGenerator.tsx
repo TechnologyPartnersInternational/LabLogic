@@ -18,6 +18,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ListPlus } from 'lucide-react';
+import { generateFieldIds } from '@/lib/sampleRegistration';
 
 interface SampleIdGeneratorProps {
   onGenerate: (fieldIds: string[]) => void;
@@ -34,40 +35,19 @@ const NUMBER_FORMAT_OPTIONS: { value: NumberFormat; label: string; example: stri
 export function SampleIdGenerator({ onGenerate }: SampleIdGeneratorProps) {
   const [open, setOpen] = useState(false);
   const [prefix, setPrefix] = useState('');
-  const [startNumber, setStartNumber] = useState(1);
-  const [count, setCount] = useState(5);
+  const [startNumber, setStartNumber] = useState('1');
+  const [count, setCount] = useState('5');
   const [numberFormat, setNumberFormat] = useState<NumberFormat>('three');
 
-  const formatNumber = (num: number): string => {
-    switch (numberFormat) {
-      case 'none':
-        return num.toString();
-      case 'two':
-        return num.toString().padStart(2, '0');
-      case 'three':
-        return num.toString().padStart(3, '0');
-      default:
-        return num.toString().padStart(3, '0');
-    }
-  };
-
+  const generated = generateFieldIds(prefix, startNumber, count, numberFormat === 'none' ? 0 : numberFormat === 'two' ? 2 : 3);
   const handleGenerate = () => {
-    const fieldIds: string[] = [];
-    const prefixPart = prefix.trim() ? `${prefix.trim()}-` : '';
-    for (let i = 0; i < count; i++) {
-      const num = startNumber + i;
-      fieldIds.push(`${prefixPart}${formatNumber(num)}`);
-    }
-    onGenerate(fieldIds);
+    if (!generated.length) return;
+    onGenerate(generated);
     setOpen(false);
   };
-
-  const previewIds = () => {
-    const prefixPart = prefix.trim() ? `${prefix.trim()}-` : '';
-    const first = `${prefixPart}${formatNumber(startNumber)}`;
-    const last = `${prefixPart}${formatNumber(startNumber + count - 1)}`;
-    return count > 1 ? `${first} to ${last}` : first;
-  };
+  const previewIds = () => generated.length > 1
+    ? `${generated[0]} to ${generated[generated.length - 1]}`
+    : generated[0] ?? 'Enter a whole start number and count from 1 to 100.';
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -119,20 +99,19 @@ export function SampleIdGenerator({ onGenerate }: SampleIdGeneratorProps) {
             <div className="space-y-2">
               <Label>Start Number</Label>
               <Input
-                type="number"
-                min={1}
+                type="text"
+                inputMode="numeric"
                 value={startNumber}
-                onChange={(e) => setStartNumber(Math.max(1, parseInt(e.target.value) || 1))}
+                onChange={(e) => setStartNumber(e.target.value)}
               />
             </div>
             <div className="space-y-2">
               <Label>Count</Label>
               <Input
-                type="number"
-                min={1}
-                max={100}
+                type="text"
+                inputMode="numeric"
                 value={count}
-                onChange={(e) => setCount(Math.min(100, Math.max(1, parseInt(e.target.value) || 1)))}
+                onChange={(e) => setCount(e.target.value)}
               />
             </div>
           </div>
@@ -142,8 +121,8 @@ export function SampleIdGenerator({ onGenerate }: SampleIdGeneratorProps) {
             <span className="font-medium">{previewIds()}</span>
           </div>
 
-          <Button type="button" className="w-full" onClick={handleGenerate}>
-            Generate {count} Sample{count !== 1 ? 's' : ''}
+          <Button type="button" className="w-full" onClick={handleGenerate} disabled={!generated.length}>
+            Generate {generated.length} Sample{generated.length !== 1 ? 's' : ''}
           </Button>
         </div>
       </DialogContent>

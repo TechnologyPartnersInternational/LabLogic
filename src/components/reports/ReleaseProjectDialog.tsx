@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -30,39 +30,38 @@ interface ReleaseProjectDialogProps {
   isReadyForRelease: boolean;
 }
 
-export function ReleaseProjectDialog({ 
+export function ReleaseProjectDialog(props: ReleaseProjectDialogProps) {
+  const {user,profile,isAdmin,isLabSupervisor}=useAuth();
+  if(!user || profile?.id!==user.id || !profile.organization_id || (!isAdmin&&!isLabSupervisor))return null;
+  return <ReleaseProjectDialogContent key={JSON.stringify([user.id,profile.organization_id,props.projectId,isAdmin,isLabSupervisor])}
+    {...props} actor={user.id} lab={profile.organization_id}/>;
+}
+
+function ReleaseProjectDialogContent({ 
   projectId, 
   projectCode, 
-  isReadyForRelease 
-}: ReleaseProjectDialogProps) {
+  isReadyForRelease, actor, lab
+}: ReleaseProjectDialogProps & {actor:string;lab:string}) {
   const [open, setOpen] = useState(false);
   const [releaseNotes, setReleaseNotes] = useState('');
-  const { user } = useAuth();
+  const active=useRef(false);
+  const running=useRef(false);
+  useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
   const queryClient = useQueryClient();
 
-  const { data: reportData, isLoading } = useProjectReportData(projectId);
+  const { data: reportData, isLoading, isFetching, error } = useProjectReportData(projectId);
 
   const releaseMutation = useMutation({
     mutationFn: async () => {
-      // 1. Update all samples to 'released' status
-      const { error: samplesError } = await supabase
-        .from('samples')
-        .update({ status: 'released' })
-        .eq('project_id', projectId);
-
-      if (samplesError) throw samplesError;
-
-      // 2. Update project with results_issued_date
-      // Note: The project update triggers audit logging automatically via the log_audit_change trigger
-      const { error: projectError } = await supabase
-        .from('projects')
-        .update({ 
-          results_issued_date: new Date().toISOString().split('T')[0],
-          status: 'completed',
-        })
-        .eq('id', projectId);
-
-      if (projectError) throw projectError;
+      if(!active.current)throw new Error('Release session ended');
+      const {data,error:authError}=await supabase.auth.getUser();
+      if(authError||data.user?.id!==actor||!active.current)throw new Error('Release identity changed');
+      const profile=await supabase.from('profiles').select('organization_id').eq('id',actor).single();
+      if(profile.error||profile.data?.organization_id!==lab||!active.current)throw new Error('Release laboratory changed');
+      const { error: releaseError } = await supabase.rpc('release_project_for_actor', {
+        _expected_actor:actor,_expected_lab:lab,_project_id:projectId,_release_notes:releaseNotes,
+      });
+      if (releaseError) throw releaseError;
 
       return true;
     },
@@ -71,23 +70,25 @@ export function ReleaseProjectDialog({
       queryClient.invalidateQueries({ queryKey: ['project', projectId] });
       queryClient.invalidateQueries({ queryKey: ['samples'] });
       queryClient.invalidateQueries({ queryKey: ['releasable-projects'] });
+      queryClient.invalidateQueries({ queryKey: ['completed-projects'] });
       queryClient.invalidateQueries({ queryKey: ['project-report', projectId] });
-      toast.success(`Project ${projectCode} has been released to client`);
-      setOpen(false);
-      setReleaseNotes('');
+      if(active.current){toast.success(`Project ${projectCode} has been released to client`);
+        setOpen(false);setReleaseNotes('');}
     },
-    onError: (error) => {
-      console.error('Release error:', error);
-      toast.error('Failed to release project: ' + error.message);
+    onError: () => {
+      if(active.current)toast.error('Project release was not confirmed. Verify the current session and analytical approvals before retrying.');
     },
+    onSettled:()=>{running.current=false;},
   });
 
   const handleRelease = () => {
+    if (!isReadyForRelease || !reportData?.summary.allApproved || isFetching || error || !active.current || running.current || releaseMutation.isPending) return;
+    running.current=true;
     releaseMutation.mutate();
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={v=>{if(!running.current){setOpen(v);if(!v)setReleaseNotes('');}}}>
       <DialogTrigger asChild>
         <Button 
           variant="default" 
@@ -113,6 +114,8 @@ export function ReleaseProjectDialog({
           <div className="flex items-center justify-center py-8">
             <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
           </div>
+        ) : error ? (
+          <p role="alert" className="text-sm text-destructive">Report data could not be loaded. Reopen the dialog to retry.</p>
         ) : reportData ? (
           <div className="space-y-6">
             {/* Status Check */}
@@ -148,7 +151,7 @@ export function ReleaseProjectDialog({
             {!reportData.summary.allApproved && (
               <div className="p-3 rounded-md bg-amber-500/10 border border-amber-500/30 text-sm text-amber-700 dark:text-amber-400">
                 <AlertTriangle className="w-4 h-4 inline mr-2" />
-                Not all results are approved. Please complete the approval process before releasing.
+                Every sample must have nonblank approved results before release.
               </div>
             )}
 
@@ -160,6 +163,7 @@ export function ReleaseProjectDialog({
                 value={releaseNotes}
                 onChange={(e) => setReleaseNotes(e.target.value)}
                 placeholder="Any notes about this release..."
+                disabled={releaseMutation.isPending}
                 rows={3}
                 className="mt-1"
               />
@@ -171,19 +175,19 @@ export function ReleaseProjectDialog({
               <ul className="list-disc list-inside mt-1 space-y-1">
                 <li>Mark all samples as "Released"</li>
                 <li>Set project status to "Completed"</li>
-                <li>Record today as the results issued date</li>
-                <li>Lock all data from further modifications</li>
+                <li>Record the Nigerian local issue date, releaser and release notes</li>
+                <li>Lock project, sample and result records from ordinary edits</li>
               </ul>
             </div>
 
             {/* Actions */}
             <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setOpen(false)}>
+              <Button variant="outline" disabled={releaseMutation.isPending} onClick={() => {setOpen(false);setReleaseNotes('');}}>
                 Cancel
               </Button>
               <Button
                 onClick={handleRelease}
-                disabled={!reportData.summary.allApproved || releaseMutation.isPending}
+                disabled={!isReadyForRelease || !reportData.summary.allApproved || isFetching || !!error || releaseMutation.isPending}
                 className="gap-2"
               >
                 {releaseMutation.isPending ? (

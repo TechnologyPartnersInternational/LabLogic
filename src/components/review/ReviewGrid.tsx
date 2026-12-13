@@ -62,6 +62,11 @@ interface ReviewGridProps {
   isLoading: boolean;
   comments: Map<string, string>;
   onCommentChange: (resultId: string, comment: string) => void;
+  selectedIds?: ReadonlySet<string>;
+  eligibleIds?: ReadonlySet<string>;
+  onToggleSelection?: (id:string)=>void;
+  onToggleGroup?: (ids: string[]) => void;
+  selectionDisabled?: boolean;
 }
 
 export function ReviewGrid({ 
@@ -69,7 +74,7 @@ export function ReviewGrid({
   results, 
   isLoading,
   comments,
-  onCommentChange,
+  onCommentChange, selectedIds, eligibleIds, onToggleSelection, onToggleGroup, selectionDisabled,
 }: ReviewGridProps) {
   const [activePopover, setActivePopover] = useState<string | null>(null);
   const [tempComment, setTempComment] = useState('');
@@ -84,6 +89,17 @@ export function ReviewGrid({
       map.get(result.sample_id)!.set(result.parameter_config.id, result);
     });
     return map;
+  }, [results]);
+
+  const columnRows = useMemo(() => {
+    const columns = new Map<string, ResultWithDetails[]>();
+    for (const row of results) {
+      const key = row.parameter_config.id;
+      const group = columns.get(key);
+      if (group) group.push(row);
+      else columns.set(key, [row]);
+    }
+    return columns;
   }, [results]);
 
   // Get unique parameter configs from results
@@ -126,7 +142,7 @@ export function ReviewGrid({
     onCommentChange(resultId, tempComment);
     setActivePopover(null);
     if (tempComment.trim()) {
-      toast.success('Comment saved');
+      toast.success('Draft added. Select the result and reject to send feedback.');
     }
   };
 
@@ -156,7 +172,16 @@ export function ReviewGrid({
     );
   }
 
-  const commentCount = Array.from(comments.values()).filter(c => c.trim()).length;
+  const commentCount = results.filter(row => comments.get(row.id)?.trim()).length;
+  const groupControl = (rows: ResultWithDetails[], label: string) => {
+    const eligible = rows.filter(row => eligibleIds?.has(row.id));
+    if (!onToggleGroup || !eligible.length) return null;
+    const count = eligible.filter(row => selectedIds?.has(row.id)).length;
+    return <input type="checkbox" aria-label={label} disabled={selectionDisabled}
+      checked={count === eligible.length}
+      ref={element => { if (element) element.indeterminate = count > 0 && count < eligible.length; }}
+      onChange={() => onToggleGroup(eligible.map(row => row.id))} />;
+  };
 
   return (
     <div className="space-y-4">
@@ -179,7 +204,7 @@ export function ReviewGrid({
       </div>
 
       {/* Legend */}
-      <div className="flex items-center gap-4 text-sm">
+      <div className="flex flex-wrap items-center gap-4 text-sm">
         <span className="flex items-center gap-1.5">
           <span className="w-3 h-3 rounded bg-info/20 border border-info/40"></span>
           Below MDL
@@ -190,14 +215,14 @@ export function ReviewGrid({
         </span>
         <span className="flex items-center gap-1.5">
           <MessageSquare className="w-3 h-3 text-muted-foreground" />
-          Click cell to add comment
+          Click a value for feedback. Use the row or column checkbox to select eligible results.
         </span>
       </div>
 
       {/* Data Grid */}
       <div className="lab-section-card overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="data-grid">
+        <div className="overflow-auto max-h-[60vh]">
+          <table aria-label="Project results" className="data-grid review-matrix">
             <thead>
               <tr>
                 <th className="sticky left-0 z-10 bg-[hsl(var(--table-header))] min-w-[140px]">
@@ -207,7 +232,10 @@ export function ReviewGrid({
                 {parameterColumns.map(col => (
                   <th key={col.configId} className="text-center min-w-[100px]">
                     <div className="flex flex-col items-center gap-0.5">
-                      <ChemicalFormula formula={col.abbreviation} />
+                      <div className="flex items-center gap-2" title={col.name}>
+                        {groupControl(columnRows.get(col.configId) ?? [], 'Select column '+col.name)}
+                        <ChemicalFormula formula={col.abbreviation} />
+                      </div>
                       <span className="text-[10px] font-normal text-muted-foreground">
                         ({col.unit})
                       </span>
@@ -223,7 +251,10 @@ export function ReviewGrid({
                 return (
                   <tr key={sample.id}>
                     <td className="sticky left-0 z-10 bg-card font-medium">
-                      {sample.sample_id}
+                      <span className="flex items-center gap-2">
+                        {groupControl(Array.from(sampleResultsMap?.values() ?? []), 'Select row '+sample.sample_id)}
+                        {sample.sample_id}
+                      </span>
                     </td>
                     <td className="text-center text-xs text-muted-foreground capitalize">
                       {sample.matrix}
@@ -246,6 +277,10 @@ export function ReviewGrid({
                       
                       return (
                         <td key={col.configId} className="p-1">
+                          <div className="flex items-center gap-1">
+                          {onToggleSelection && <label className="flex items-center gap-1 text-xs text-muted-foreground">
+                            <input type="checkbox" aria-label={`Select ${sample.sample_id} / ${col.name}`} checked={!!selectedIds?.has(result.id)&&!!eligibleIds?.has(result.id)} disabled={selectionDisabled||!eligibleIds?.has(result.id)} onChange={()=>onToggleSelection(result.id)}/>
+                          </label>}
                           <Popover 
                             open={activePopover === result.id} 
                             onOpenChange={(open) => {
@@ -258,6 +293,7 @@ export function ReviewGrid({
                           >
                             <PopoverTrigger asChild>
                               <button
+                                aria-label={`${sample.sample_id} · ${col.name} · ${result.entered_value || 'No value'} · Feedback`}
                                 className={cn(
                                   'w-full h-8 px-2 text-center text-sm rounded border transition-all',
                                   'hover:ring-2 hover:ring-primary/50 cursor-pointer',
@@ -307,8 +343,10 @@ export function ReviewGrid({
                                 )}
 
                                 <div>
-                                  <p className="text-xs text-muted-foreground mb-1">Review Comment:</p>
+                                  <p className="text-xs text-muted-foreground mb-1">Feedback draft · sent with rejection</p>
                                   <Textarea
+                                    aria-label="Feedback draft"
+                                    disabled={selectionDisabled || !eligibleIds?.has(result.id)}
                                     value={tempComment}
                                     onChange={(e) => setTempComment(e.target.value)}
                                     placeholder="Add a comment for the analyst..."
@@ -320,10 +358,11 @@ export function ReviewGrid({
                                   <Button
                                     className="flex-1"
                                     size="sm"
+                                    disabled={selectionDisabled || !eligibleIds?.has(result.id)}
                                     onClick={() => handleSaveComment(result.id)}
                                   >
                                     <Save className="w-4 h-4 mr-1" />
-                                    Save Comment
+                                    Save draft
                                   </Button>
                                   {tempComment.trim() && (
                                     <Button
@@ -338,6 +377,7 @@ export function ReviewGrid({
                               </div>
                             </PopoverContent>
                           </Popover>
+                          </div>
                         </td>
                       );
                     })}

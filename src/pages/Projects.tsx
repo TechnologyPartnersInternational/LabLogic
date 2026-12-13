@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/errorMessage';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -33,6 +34,7 @@ export default function Projects() {
   const [searchParams] = useSearchParams();
   const urlQuery = searchParams.get('q') ?? '';
   const [searchQuery, setSearchQuery] = useState(urlQuery);
+  const [page, setPage] = useState(0);
   useEffect(() => setSearchQuery(urlQuery), [urlQuery]);
   const [projectToDelete, setProjectToDelete] = useState<{ id: string; code: string } | null>(null);
   const { data: projects, isLoading, error } = useProjects();
@@ -50,6 +52,12 @@ export default function Projects() {
     project.client?.name?.toLowerCase().includes(searchQuery.toLowerCase())
   ) || [];
 
+  const pageSize = 50;
+  const pageCount = Math.max(1, Math.ceil(filteredProjects.length / pageSize));
+  const currentPage = Math.min(page, pageCount - 1);
+  const visibleProjects = filteredProjects.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  useEffect(() => setPage(0), [searchQuery]);
+
   const handleDeleteProject = async () => {
     if (!projectToDelete) return;
     
@@ -57,8 +65,8 @@ export default function Projects() {
       await deleteProject.mutateAsync(projectToDelete.id);
       toast.success(`Project ${projectToDelete.code} deleted successfully`);
       setProjectToDelete(null);
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to delete project');
+    } catch (err: unknown) {
+      toast.error(errorMessage(err, 'Failed to delete project'));
     }
   };
 
@@ -120,7 +128,7 @@ export default function Projects() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  filteredProjects.map((project) => (
+                  visibleProjects.map((project) => (
                     <TableRow key={project.id}>
                       <TableCell>
                         <Link 
@@ -185,6 +193,16 @@ export default function Projects() {
                 )}
               </TableBody>
             </Table>
+          )}
+          {!isLoading && filteredProjects.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t p-3 text-sm">
+              <span>Showing {currentPage * pageSize + 1}–{Math.min((currentPage + 1) * pageSize, filteredProjects.length)} of {filteredProjects.length} projects</span>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="sm" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+                <span>Page {currentPage + 1} of {pageCount}</span>
+                <Button variant="outline" size="sm" disabled={currentPage + 1 >= pageCount} onClick={() => setPage(currentPage + 1)}>Next</Button>
+              </div>
+            </div>
           )}
         </div>
       </div>

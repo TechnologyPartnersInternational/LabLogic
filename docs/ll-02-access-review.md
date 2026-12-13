@@ -1,0 +1,10 @@
+# LL-02 access-control slice (11 Dec 2026)
+Base: d588d94dad2503a8d038d4e1074e5d356c6fb6ac. Issues #13, #14, #9, #15, #35, #38 remain open.
+- Shared route decision for guard and sidebar; QA can open Review and Reports; analysts cannot open setup, completed certificates or privileged routes.
+- QA-only Reports is read-only (no release, draft export or client-driven status sync). Existing supervisor/admin release behavior is retained pending #38.
+- Review transitions are stage-specific; admin alone is read-only, dual-role users can select either stage. Status preconditions and returned-row counts reduce false success; rejection remains non-atomic and independent-person authorization remains a server-side requirement.
+- Department navigation uses explicit assignments; unauthorized direct URLs show refusal, and grid matching prefers explicit department ID over legacy sections.
+- Legacy-only user assignments will require verified backfill before release; do not infer access from old enum. Bulk upload, work order, submit-for-review and sample assignment still use legacy sections and require #13 follow-up. Start Analysis hidden for analyst-only users; department-specific sample scope remains #29.
+- Existing result RLS checks organization and entered_by but not parameter department on INSERT/UPDATE. This is a critical remaining API authorization gap; UI restrictions are not a substitute. Existing implicit WITH CHECK may block valid status transitions. Do not release this slice as complete #13/#14/#15. Next security slice: schema-level department checks, role/transition guards, synthetic two-lab tests.
+- Existing database workflow uses local Supabase; no runtime testing against live records. Branch protection and isolated Vercel/Supabase environment remain required. `vercel.json` CSP pins an existing Supabase host; configure a staging-specific policy before runtime verification.
+- No product-owner-approved role matrix was available. Conservative defaults: admin-only setup, supervisor/QA/admin completed-project access, QA-only read-only Reports, analytical roles for stage actions. Validate against signed role matrix.

@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -28,7 +30,8 @@ import {
 } from '@/components/ui/select';
 import { useParameters } from '@/hooks/useParameters';
 import { useMethods } from '@/hooks/useMethods';
-import { useCreateParameterConfig } from '@/hooks/useParameterConfigs';
+import { useCreateParameterConfig, useUpdateParameterConfig, ParameterConfigWithRelations } from '@/hooks/useParameterConfigs';
+import { validateParameterConfig } from '@/lib/parameterConfigValidation';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import { ChemicalFormula } from '@/components/ui/chemical-formula';
@@ -37,14 +40,19 @@ import { matrices, matrixValues, MatrixType } from '@/constants/matrices';
 const configSchema = z.object({
   parameter_id: z.string().uuid('Please select a parameter'),
   method_id: z.string().uuid('Please select a method'),
-  matrix: z.enum(matrixValues),
-  canonical_unit: z.string().min(1, 'Unit is required'),
-  mdl: z.coerce.number().min(0, 'MDL must be positive'),
-  loq: z.coerce.number().min(0, 'LOQ must be positive'),
-  min_value: z.coerce.number().optional(),
-  max_value: z.coerce.number().optional(),
-  decimal_places: z.coerce.number().int().min(0).max(10).default(2),
-  report_below_mdl_as: z.enum(['<MDL', 'ND', 'value']).default('<MDL'),
+  matrix: z.enum([...matrixValues, 'water'] as [MatrixType, ...MatrixType[]]),
+  canonical_unit: z.string(),
+  mdl: z.string(),
+  loq: z.string(),
+  min_value: z.string(),
+  max_value: z.string(),
+  decimal_places: z.string(),
+  report_below_mdl_as: z.enum(['<MDL', 'ND', 'value']),
+}).superRefine((data, ctx) => {
+  const result = validateParameterConfig(data);
+  if ('errors' in result) for (const [field, message] of Object.entries(result.errors)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message });
+  }
 });
 
 type ConfigFormData = z.infer<typeof configSchema>;
@@ -53,57 +61,64 @@ interface AddParameterConfigDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   preselectedParameterId?: string;
+  configuration?: ParameterConfigWithRelations | null;
 }
 
 export function AddParameterConfigDialog({ 
   open, 
   onOpenChange,
   preselectedParameterId,
+  configuration,
 }: AddParameterConfigDialogProps) {
   const { data: parameters = [] } = useParameters();
   const { data: methods = [] } = useMethods();
   const createConfig = useCreateParameterConfig();
+  const updateConfig = useUpdateParameterConfig();
   
   const form = useForm<ConfigFormData>({
     resolver: zodResolver(configSchema),
     defaultValues: {
-      parameter_id: preselectedParameterId || '',
-      method_id: '',
-      matrix: 'surface_water',
-      canonical_unit: 'mg/L',
-      mdl: 0.01,
-      loq: 0.05,
-      min_value: undefined,
-      max_value: undefined,
-      decimal_places: 2,
-      report_below_mdl_as: '<MDL',
+      parameter_id: '', method_id: '', matrix: 'surface_water', canonical_unit: '',
+      mdl: '', loq: '', min_value: '', max_value: '', decimal_places: '2', report_below_mdl_as: '<MDL',
     },
   });
+  const { reset } = form;
+  useEffect(() => {
+    if (!open) return;
+    reset({
+      parameter_id: configuration?.parameter_id ?? preselectedParameterId ?? '',
+      method_id: configuration?.method_id ?? '',
+      matrix: configuration?.matrix ?? 'surface_water',
+      canonical_unit: configuration?.canonical_unit ?? '',
+      mdl: configuration ? String(configuration.mdl) : '',
+      loq: configuration ? String(configuration.loq) : '',
+      min_value: configuration?.min_value == null ? '' : String(configuration.min_value),
+      max_value: configuration?.max_value == null ? '' : String(configuration.max_value),
+      decimal_places: String(configuration?.decimal_places ?? 2),
+      report_below_mdl_as: configuration?.report_below_mdl_as === 'ND' ? 'ND' : configuration?.report_below_mdl_as === 'value' ? 'value' : '<MDL',
+    });
+  }, [open, configuration, preselectedParameterId, reset]);
 
   const onSubmit = async (data: ConfigFormData) => {
+    const parsed = validateParameterConfig(data);
+    if (!parsed.ok) return;
     try {
-      if (data.loq < data.mdl) {
-        toast.error('LOQ must be greater than or equal to MDL');
+      if (!configuration && (!parameters.some(p => p.id === data.parameter_id) || !methods.some(m => m.id === data.method_id) || data.matrix === 'water')) {
+        toast.error('Choose an available parameter, method and specific matrix.');
         return;
       }
-
-      await createConfig.mutateAsync({
-        parameter_id: data.parameter_id,
-        method_id: data.method_id,
-        matrix: data.matrix as MatrixType,
-        canonical_unit: data.canonical_unit,
-        mdl: data.mdl,
-        loq: data.loq,
-        min_value: data.min_value ?? null,
-        max_value: data.max_value ?? null,
-        decimal_places: data.decimal_places,
-        report_below_mdl_as: data.report_below_mdl_as,
-      });
-      toast.success('Configuration created successfully');
-      form.reset();
+      const values = { ...parsed.values, report_below_mdl_as: data.report_below_mdl_as };
+      if (configuration) {
+        await updateConfig.mutateAsync({ id: configuration.id, ...values });
+      } else {
+        await createConfig.mutateAsync({ parameter_id: data.parameter_id, method_id: data.method_id, matrix: data.matrix, ...values });
+      }
+      toast.success(configuration ? 'Configuration updated' : 'Configuration created');
       onOpenChange(false);
-    } catch (error: any) {
-      toast.error(error.message || 'Failed to create configuration');
+    } catch (error: unknown) {
+      const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+      const message = error instanceof Error ? error.message : code === '23514' ? 'Configuration is invalid or already assigned to results. Review the fields and use a controlled revision for assigned configurations.' : code === '23505' ? 'This parameter and method already have a configuration for the selected matrix.' : 'Unable to save configuration. Check permissions and try again.';
+      toast.error(message);
     }
   };
 
@@ -111,22 +126,22 @@ export function AddParameterConfigDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Add Parameter Configuration</DialogTitle>
+          <DialogTitle>{configuration ? 'Edit Parameter Configuration' : 'Add Parameter Configuration'}</DialogTitle>
           <DialogDescription>
-            Configure MDL, LOQ, units, and validation rules for a parameter-method-matrix combination.
+            {configuration ? 'Only unassigned configurations can be edited. Assigned configurations require a controlled revision to preserve historical results.' : 'Enter your laboratory-approved method, reporting unit and limits. No detection limits are assumed; enter zero explicitly if applicable.'}
           </DialogDescription>
         </DialogHeader>
         
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
                 name="parameter_id"
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Parameter</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
+                    <Select disabled={!!configuration} onValueChange={field.onChange} value={field.value}>
                       <FormControl>
                         <SelectTrigger>
                           <SelectValue placeholder="Select parameter" />
@@ -157,7 +172,8 @@ export function AddParameterConfigDialog({
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Method</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
+                    {!configuration && <Link to="/config/methods" onClick={() => onOpenChange(false)} className="text-xs text-primary underline">Manage methods</Link>}
+                    <Select disabled={!!configuration} onValueChange={field.onChange} value={field.value}>
                       <FormControl>
                         <SelectTrigger>
                           <SelectValue placeholder="Select method" />
@@ -183,20 +199,21 @@ export function AddParameterConfigDialog({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
                 name="matrix"
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Matrix</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
+                    <Select disabled={!!configuration} onValueChange={field.onChange} value={field.value}>
                       <FormControl>
                         <SelectTrigger>
                           <SelectValue placeholder="Select matrix" />
                         </SelectTrigger>
                       </FormControl>
                       <SelectContent>
+                        {configuration?.matrix === 'water' && <SelectItem value="water">Water (legacy; unspecified)</SelectItem>}
                         {matrices.map((m) => (
                           <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>
                         ))}
@@ -222,7 +239,7 @@ export function AddParameterConfigDialog({
               />
             </div>
 
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <FormField
                 control={form.control}
                 name="mdl"
@@ -230,7 +247,7 @@ export function AddParameterConfigDialog({
                   <FormItem>
                     <FormLabel>MDL</FormLabel>
                     <FormControl>
-                      <Input type="number" step="0.0001" {...field} />
+                      <Input type="number" step="any" {...field} />
                     </FormControl>
                     <FormDescription className="text-xs">
                       Method Detection Limit
@@ -247,7 +264,7 @@ export function AddParameterConfigDialog({
                   <FormItem>
                     <FormLabel>LOQ</FormLabel>
                     <FormControl>
-                      <Input type="number" step="0.0001" {...field} />
+                      <Input type="number" step="any" {...field} />
                     </FormControl>
                     <FormDescription className="text-xs">
                       Limit of Quantification
@@ -272,7 +289,7 @@ export function AddParameterConfigDialog({
               />
             </div>
 
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <FormField
                 control={form.control}
                 name="min_value"
@@ -335,9 +352,9 @@ export function AddParameterConfigDialog({
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={createConfig.isPending}>
-                {createConfig.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-                Create Configuration
+              <Button type="submit" disabled={createConfig.isPending || updateConfig.isPending}>
+                {(createConfig.isPending || updateConfig.isPending) && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+                {configuration ? 'Save configuration' : 'Create configuration'}
               </Button>
             </div>
           </form>

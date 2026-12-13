@@ -3,6 +3,7 @@ import autoTable from 'jspdf-autotable';
 import type { ProjectReportData, ApprovedResultData } from '@/hooks/useReportData';
 import type { LabSettings } from '@/hooks/useLabSettings';
 import { matrixLabels } from '@/constants/matrices';
+import { assertCertificateMatrix } from './certificateIntegrity';
 
 // Replace unicode subscripts/superscripts with ASCII so jsPDF's built-in
 // Helvetica renders cleanly (no missing glyph boxes).
@@ -74,8 +75,7 @@ const formatDate = (d: string | null | undefined): string => {
 };
 
 const formatValue = (r: ApprovedResultData): string => {
-  if (r.is_below_mdl) return `<${r.mdl}`;
-  return sanitize(r.entered_value || '');
+  return sanitize(r.report_value);
 };
 
 function drawHeader(
@@ -117,10 +117,10 @@ function drawHeader(
   // Right: COA title
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
-  doc.text('CERTIFICATE OF ANALYSIS', pageW - 14, 11, { align: 'right' });
+  doc.text('ANALYTICAL WORKING COPY', pageW - 14, 11, { align: 'right' });
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
-  doc.text(`Issued: ${formatDate(new Date().toISOString())}`, pageW - 14, 17, { align: 'right' });
+  doc.text('Not an issued certificate', pageW - 14, 17, { align: 'right' });
 }
 
 function drawFooter(doc: jsPDF, pageW: number, pageH: number, opts: COAPdfOptions) {
@@ -134,7 +134,7 @@ function drawFooter(doc: jsPDF, pageW: number, pageH: number, opts: COAPdfOption
     doc.setFontSize(7.5);
     doc.setTextColor(...COLORS.muted);
     doc.setFont('helvetica', 'normal');
-    doc.text(`${lab} | Confidential Laboratory Report`, 14, pageH - 9);
+    doc.text(`${lab} | WORKING COPY - NOT ISSUED`, 14, pageH - 9);
     doc.text(`Page ${i} of ${totalPages}`, pageW - 14, pageH - 9, { align: 'right' });
     // small disclaimer on page 1 footer area only
     if (i === 1) {
@@ -231,6 +231,7 @@ function drawCoverPage(
     ['Receipt', formatDate(data.project.sample_receipt_date)],
     ['Analysis', `${formatDate(data.project.analysis_start_date)} - ${formatDate(data.project.analysis_end_date)}`],
     ['Program', data.project.regulatory_program || '-'],
+    ['Recorded release date', data.project.results_issued_date || 'Not recorded'],
   ];
 
   const leftBottom = drawInfoBox('CLIENT INFORMATION', clientRows, 14, colW);
@@ -429,41 +430,22 @@ function drawResultsTable(
   });
 }
 
-function drawSignatureBlock(doc: jsPDF, pageW: number, opts: COAPdfOptions) {
+function drawSignatureBlock(doc: jsPDF, pageW: number, data: ProjectReportData) {
   const lastTable = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable;
-  let y = lastTable?.finalY ?? 100;
-  y += 14;
+  let y = (lastTable?.finalY ?? 100) + 14;
   const pageH = doc.internal.pageSize.getHeight();
-  if (y > pageH - 60) {
+  if (y > pageH - 65) {
     doc.addPage();
     y = 40;
   }
-  const labMgr = sanitize(getSetting(opts.labSettings, 'lab_manager_name', 'Laboratory Manager'));
-  const qaOfficer = sanitize(getSetting(opts.labSettings, 'qa_officer_name', 'Quality Assurance Officer'));
-
-  doc.setFontSize(11);
   doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
   doc.setTextColor(...COLORS.primary);
-  doc.text('Authorisation', 14, y);
-  y += 6;
-
-  const colW = (pageW - 28 - 8) / 2;
-  const drawSig = (x: number, name: string, role: string) => {
-    doc.setDrawColor(...COLORS.border);
-    doc.setLineWidth(0.3);
-    doc.line(x, y + 18, x + colW, y + 18);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.setTextColor(...COLORS.text);
-    doc.text(name, x, y + 23);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(...COLORS.muted);
-    doc.text(role, x, y + 28);
-    doc.text(`Date: ${formatDate(new Date().toISOString())}`, x, y + 33);
-  };
-  drawSig(14, labMgr, 'Laboratory Manager');
-  drawSig(14 + colW + 8, qaOfficer, 'Quality Assurance Officer');
+  doc.text('Release record (not a certificate signature)', 14, y);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.text(sanitize('Recorded release by: ' + (data.project.released_by_name || 'Not recorded')), 14, y + 7, { maxWidth: pageW - 28 });
+  doc.text('Recorded release date: ' + (data.project.results_issued_date || 'Not recorded'), 14, y + 20);
 
   // Notes / legend
   y += 42;
@@ -478,11 +460,11 @@ function drawSignatureBlock(doc: jsPDF, pageW: number, opts: COAPdfOptions) {
   doc.setFontSize(7.5);
   doc.setTextColor(...COLORS.muted);
   doc.text(
-    'MDL: Method Detection Limit. LOQ: Limit of Quantification. Values reported as <MDL indicate the analyte was not',
+    'MDL: Method Detection Limit. LOQ: Limit of Quantification. ND: recorded non-detect. <LOQ: below quantitation.',
     18, y + 11
   );
   doc.text(
-    'detected at or above the stated detection limit. Results apply only to the samples as received and tested.',
+    '<MDL and <LOQ denote recorded qualifiers; explicit numeric reporting bounds are preserved.',
     18, y + 15
   );
   doc.text(
@@ -495,6 +477,7 @@ export async function buildCOAPdf(
   data: ProjectReportData,
   opts: COAPdfOptions
 ): Promise<jsPDF> {
+  assertCertificateMatrix(data.samples, data.results);
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
@@ -548,7 +531,7 @@ export async function buildCOAPdf(
   }
 
   // Signature & notes
-  drawSignatureBlock(doc, pageW, opts);
+  drawSignatureBlock(doc, pageW, data);
 
   // Footer (with page numbers) — drawn last so totalPages is final
   drawFooter(doc, pageW, pageH, opts);

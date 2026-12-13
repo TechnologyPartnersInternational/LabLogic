@@ -5,3 +5,6 @@ verify_jwt = true
 
 [db]
 major_version = 17
+
+[functions.issue-certificate]
+verify_jwt = true

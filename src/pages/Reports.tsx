@@ -1,9 +1,10 @@
 import { useState } from 'react';
+import { useAuth } from '@/hooks/useAuth';
+import { canReleaseFromReports } from '@/lib/accessPolicy';
 
 import { useReleasableProjects } from '@/hooks/useReportData';
 import { COAExportDialog } from '@/components/reports/COAExportDialog';
 import { ReleaseProjectDialog } from '@/components/reports/ReleaseProjectDialog';
-import { SampleStatusSyncManager } from '@/components/reports/SampleStatusSyncManager';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -41,16 +42,19 @@ import {
 import { cn } from '@/lib/utils';
 
 export default function Reports() {
+  const { isAdmin, isLabSupervisor, isQaOfficer } = useAuth();
+  const canRelease = canReleaseFromReports({ isAdmin, isLabSupervisor, isQaOfficer });
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'ready' | 'pending'>('all');
-  const { data: projects, isLoading } = useReleasableProjects();
+  const { data, isLoading, isError, refetch } = useReleasableProjects();
+  const projects = isError ? undefined : data;
 
   // Filter projects based on tab and search
   const filteredProjects = projects?.filter(p => {
     const matchesSearch = 
       p.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
       p.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (p.client as any)?.name?.toLowerCase().includes(searchTerm.toLowerCase());
+      p.client?.name?.toLowerCase().includes(searchTerm.toLowerCase());
 
     if (statusFilter === 'ready') {
       return matchesSearch && p.isReadyForRelease && !p.isFullyReleased;
@@ -66,10 +70,8 @@ export default function Reports() {
 
   return (
     <>
-      {/* Auto-sync sample statuses when results are approved */}
-      <SampleStatusSyncManager />
-      
       <div className="space-y-6">
+        {!canRelease && <p className="text-sm text-muted-foreground">QA reporting view. Release and draft certificate export are restricted to existing release roles.</p>}
         {/* Summary Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="lab-section-card p-4">
@@ -78,7 +80,7 @@ export default function Reports() {
                 <CheckCircle className="w-6 h-6 text-emerald-500" />
               </div>
               <div>
-                <p className="text-2xl font-bold">{readyCount}</p>
+                <p className="text-2xl font-bold">{isError || isLoading ? '—' : readyCount}</p>
                 <p className="text-sm text-muted-foreground">Ready for Release</p>
               </div>
             </div>
@@ -90,7 +92,7 @@ export default function Reports() {
                 <Clock className="w-6 h-6 text-amber-500" />
               </div>
               <div>
-                <p className="text-2xl font-bold">{pendingCount}</p>
+                <p className="text-2xl font-bold">{isError || isLoading ? '—' : pendingCount}</p>
                 <p className="text-sm text-muted-foreground">Pending Approval</p>
               </div>
             </div>
@@ -102,7 +104,7 @@ export default function Reports() {
                 <FileText className="w-6 h-6 text-primary" />
               </div>
               <div>
-                <p className="text-2xl font-bold">{projects?.length || 0}</p>
+                <p className="text-2xl font-bold">{isError || isLoading ? '—' : projects?.length || 0}</p>
                 <p className="text-sm text-muted-foreground">Active Projects</p>
               </div>
             </div>
@@ -146,6 +148,11 @@ export default function Reports() {
             <div className="flex items-center justify-center py-12">
               <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
             </div>
+          ) : isError ? (
+            <div role="alert" className="p-6 text-center space-y-3">
+              <p className="text-sm text-destructive">Project readiness could not be verified. Release actions are unavailable.</p>
+              <Button variant="outline" onClick={() => void refetch()}>Retry</Button>
+            </div>
           ) : filteredProjects && filteredProjects.length > 0 ? (
             <Table>
               <TableHeader>
@@ -163,7 +170,7 @@ export default function Reports() {
                   <TableRow key={project.id}>
                     <TableCell className="font-medium">{project.code}</TableCell>
                     <TableCell className="max-w-[200px] truncate">{project.title}</TableCell>
-                    <TableCell>{(project.client as any)?.name || 'N/A'}</TableCell>
+                    <TableCell>{project.client?.name || 'N/A'}</TableCell>
                     <TableCell>
                       <span className="text-sm">
                         {project.completedSamples}/{project.totalSamples} completed
@@ -184,15 +191,15 @@ export default function Reports() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center justify-end gap-2">
-                        <COAExportDialog
+                        {canRelease && <COAExportDialog
                           projectId={project.id}
                           projectCode={project.code}
-                        />
-                        <ReleaseProjectDialog
+                        />}
+                        {canRelease && <ReleaseProjectDialog
                           projectId={project.id}
                           projectCode={project.code}
                           isReadyForRelease={project.isReadyForRelease}
-                        />
+                        />}
                       </div>
                     </TableCell>
                   </TableRow>

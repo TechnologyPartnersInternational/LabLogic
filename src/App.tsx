@@ -24,6 +24,7 @@ const ValidationConfig = lazy(() => import("./pages/ValidationConfig"));
 const CalculationsConfig = lazy(() => import("./pages/CalculationsConfig"));
 const MatrixConfig = lazy(() => import("./pages/MatrixConfig"));
 const ValidationDashboard = lazy(() => import("./pages/ValidationDashboard"));
+const AuditHistoryPage = lazy(() => import("./pages/AuditHistory"));
 const ReviewQueue = lazy(() => import("./pages/ReviewQueue"));
 const Reports = lazy(() => import("./pages/Reports"));
 const CompletedProjects = lazy(() => import("./pages/CompletedProjects"));
@@ -83,18 +84,19 @@ const App = () => (
                 </Route>
 
                 {/* Supervisor routes */}
-                <Route element={<ProtectedRoute requireSupervisor><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
+                <Route element={<ProtectedRoute><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
                   <Route path="/review" element={<ReviewQueue />} />
                   <Route path="/reports" element={<Reports />} />
                 </Route>
 
                 {/* QA Officer routes */}
-                <Route element={<ProtectedRoute requireQaOfficer><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
+                <Route element={<ProtectedRoute><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
                   <Route path="/validations" element={<ValidationDashboard />} />
+                  <Route path="/audit" element={<AuditHistoryPage />} />
                 </Route>
 
                 {/* Admin routes */}
-                <Route element={<ProtectedRoute requireAdmin><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
+                <Route element={<ProtectedRoute><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
                   <Route path="/config/parameters" element={<ParameterConfig />} />
                   <Route path="/config/methods" element={<MethodsConfig />} />
                   <Route path="/config/validations" element={<ValidationConfig />} />

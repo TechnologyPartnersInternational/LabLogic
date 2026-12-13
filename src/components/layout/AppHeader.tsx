@@ -28,6 +28,7 @@ const routeTitles: Record<string, { title: string; subtitle?: string }> = {
   '/review': { title: 'Review Queue' },
   '/reports': { title: 'Reports' },
   '/validations': { title: 'Validation Dashboard' },
+  '/audit': { title: 'Audit History' },
   '/config/parameters': { title: 'Configuration', subtitle: 'Parameter Library' },
   '/config/methods': { title: 'Configuration', subtitle: 'Methods Library' },
   '/config/validations': { title: 'Configuration', subtitle: 'Validation Rules' },
