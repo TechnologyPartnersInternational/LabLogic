@@ -80,7 +80,25 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000005"
 SELECT isnt_empty($$UPDATE public.results SET status='approved' WHERE id='f3300000-0000-4000-8000-000000000020' RETURNING id$$,'Approve recomputed hardness');
 SELECT is((SELECT status FROM public.samples WHERE id='f3300000-0000-4000-8000-000000000009'),'completed'::public.sample_status,'Independent reapproval restores completed status');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002","role":"authenticated"}';
-SELECT lives_ok($$SELECT public.release_project('f3300000-0000-4000-8000-000000000008')$$,'Release only after all results approved');
+-- Simulate an old approval under a reserved calculation code before release.
+-- The current measured catalogue method stays unchanged.
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+CREATE TEMP TABLE legacy_release_method_fixture ON COMMIT DROP AS
+ SELECT result_id,approved_at,metadata FROM public.result_approval_snapshots
+ WHERE result_id='f3300000-0000-4000-8000-000000000022';
+UPDATE public.result_approval_snapshots SET metadata=jsonb_set(metadata,'{method_code}','"CALC_LSI"'::jsonb)
+ WHERE result_id='f3300000-0000-4000-8000-000000000022';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT throws_ok($q$SELECT public.release_project('f3300000-0000-4000-8000-000000000008')$q$,'23514',NULL,'Historical reserved approval blocks release before project is locked');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.result_approval_snapshots a SET metadata=t.metadata FROM legacy_release_method_fixture t
+ WHERE a.result_id=t.result_id AND a.approved_at=t.approved_at;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT lives_ok($SELECT public.release_project('f3300000-0000-4000-8000-000000000008')$,'Release only after all results approved');
 SELECT ok((SELECT canonical_value=150 AND status='approved' AND is_calculated IS FALSE FROM public.results WHERE id='f3300000-0000-4000-8000-000000000022'),'Measured hardness remains distinct after corrected calculation and release');
 SELECT ok((SELECT analytical_value->>'is_calculated'='false' AND (analytical_value->>'canonical_value')::numeric=150 FROM public.result_approval_snapshots WHERE result_id='f3300000-0000-4000-8000-000000000022'),'Measured hardness approval carries its own analytical value');
 -- Certificate source must select only the final approval revision and preserve measured hardness.

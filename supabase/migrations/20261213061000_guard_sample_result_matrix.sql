@@ -94,6 +94,11 @@ BEGIN
              OR (r.is_calculated IS NOT TRUE AND EXISTS (
                 SELECT 1 FROM public.parameter_configs rc JOIN public.methods rm ON rm.id=rc.method_id AND rm.organization_id=lab
                 WHERE rc.id=r.parameter_config_id AND rc.organization_id=lab AND upper(btrim(rm.code)) IN ('CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN','CALC_TDS_EC','CALC_SAR','CALC_LSI','CALC_ION_BAL','CALC_BICARB','CALC_CARB','CALC_OH','CALC_FREE_CO2')))
+             OR (r.is_calculated IS NOT TRUE AND EXISTS (
+                SELECT 1 FROM public.result_approval_snapshots ap
+                WHERE ap.result_id=r.id AND ap.organization_id=lab AND ap.sample_id=r.sample_id
+                  AND ap.approved_at=r.approved_at AND ap.approved_by=r.approved_by
+                  AND upper(btrim(ap.metadata->>'method_code')) IN ('CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN','CALC_TDS_EC','CALC_SAR','CALC_LSI','CALC_ION_BAL','CALC_BICARB','CALC_CARB','CALC_OH','CALC_FREE_CO2')))
              OR (r.is_calculated AND (NOT public.hardness_provenance_current(r.id,r.calculation_provenance_id,false)
                OR NOT EXISTS (SELECT 1 FROM public.result_calculation_provenance cp WHERE cp.id=r.calculation_provenance_id
                  AND cp.result_id=r.id AND cp.organization_id=lab AND cp.sample_id=r.sample_id
