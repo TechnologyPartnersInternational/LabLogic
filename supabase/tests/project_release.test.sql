@@ -88,7 +88,7 @@ SET LOCAL "request.jwt.claims" TO '{}';
 UPDATE public.samples SET matrix='water' WHERE id='f3800000-0000-4000-8000-000000000016';
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000002","role":"authenticated"}';
-SELECT lives_ok($SELECT public.release_project('f3800000-0000-4000-8000-000000000010','Synthetic release note')$,'Authorized release of complete project');
+SELECT lives_ok($q$SELECT public.release_project('f3800000-0000-4000-8000-000000000010','Synthetic release note')$q$,'Authorized release of complete project');
 SELECT is((SELECT status FROM public.projects WHERE id='f3800000-0000-4000-8000-000000000010'),'completed','Project completed');
 SELECT is((SELECT count(*) FROM public.samples WHERE project_id='f3800000-0000-4000-8000-000000000010' AND status='released'),2::bigint,'All samples released together');
 SELECT is((SELECT released_by FROM public.projects WHERE id='f3800000-0000-4000-8000-000000000010'),'f3800000-0000-4000-8000-000000000002'::uuid,'Release actor stamped by database');

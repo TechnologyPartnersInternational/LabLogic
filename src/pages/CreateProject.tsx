@@ -38,6 +38,7 @@ import { useClients, useCreateClient } from '@/hooks/useClients';
 import { useCreateProject } from '@/hooks/useProjects';
 import { toast } from 'sonner';
 import { isDuplicateKeyError } from '@/lib/supabaseErrors';
+import { projectDateIssue } from '@/lib/projectIntegrity';
 import { Loader2, Plus, Zap, ClipboardList } from 'lucide-react';
 
 const quickProjectSchema = z.object({
@@ -80,6 +81,9 @@ const fullProjectSchema = quickProjectSchema.extend({
   receipt_discrepancies: z.string().max(2000).optional(),
   relinquished_by: z.string().max(100).optional(),
   received_by: z.string().max(100).optional(),
+}).superRefine((dates, context) => {
+  const issue = projectDateIssue(dates);
+  if (issue) context.addIssue({ code: 'custom', path: [issue.field], message: issue.message });
 });
 
 const newClientSchema = z.object({
