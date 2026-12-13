@@ -4,8 +4,13 @@ import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import type { Result } from '@/hooks/useResults';
 import { toast } from 'sonner';
+import { CALCULATION_RULES } from '@/lib/labCalculations';
 
 const rules = new Set(['CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN']);
+const reservedRules = new Set(CALCULATION_RULES.map(rule => rule.id));
+export function isReservedCalculationTarget(result: Result) {
+  return reservedRules.has((result.parameter_config?.method?.code ?? '').trim().toUpperCase());
+}
 export function isHardnessTarget(result: Result) {
   return rules.has(result.parameter_config?.method?.code ?? '');
 }

@@ -22,7 +22,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ChemicalFormula } from '@/components/ui/chemical-formula';
 import { ScientificValidationPanel } from './ScientificValidationPanel';
 import { CalculatedResultsPanel } from './CalculatedResultsPanel';
-import { PersistHardnessPanel, isHardnessTarget } from './PersistHardnessPanel';
+import { PersistHardnessPanel, isHardnessTarget, isReservedCalculationTarget } from './PersistHardnessPanel';
 import { RejectedResultsAlert, extractSpecificComment } from './RejectedResultsAlert';
 import { useScientificValidation } from '@/hooks/useScientificValidation';
 import { useLabCalculations } from '@/hooks/useLabCalculations';
@@ -126,7 +126,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   
   const handleCellChange = (sampleId: string, configId: string, value: string) => {
     const result = relevantResultsMap.get(sampleId)?.get(configId);
-    if (!result || result.status !== 'draft' || result.is_calculated || isHardnessTarget(result) || updateResults.isPending) return;
+    if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result) || updateResults.isPending) return;
     if (!editVersions.current.has(result.id)) editVersions.current.set(result.id, result.updated_at);
     setEditedCells(prev => ({
       ...prev,
@@ -181,12 +181,12 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   // Check if result is editable (only draft status can be edited by analysts)
   const isEditable = (sampleId: string, configId: string) => {
     const result = relevantResultsMap.get(sampleId)?.get(configId);
-    return result?.status === 'draft' && !result.is_calculated && !isHardnessTarget(result);
+    return result?.status === 'draft' && !result.is_calculated && !isReservedCalculationTarget(result);
   };
 
   const handleAnalystResponseChange = (resultId: string, value: string) => {
     const result = allResults?.find(r => r.id === resultId);
-    if (!result || result.status !== 'draft' || result.is_calculated || isHardnessTarget(result) || updateResults.isPending) return;
+    if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result) || updateResults.isPending) return;
     if (!editVersions.current.has(resultId)) editVersions.current.set(resultId, result.updated_at);
     setAnalystResponses(prev => ({
       ...prev,
@@ -209,7 +209,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
         const result = getResult(sampleId, configId);
         const config = configs.get(configId);
         const label = (samples?.find(s => s.id === sampleId)?.sample_id || sampleId) + ' / ' + (config?.parameter?.abbreviation || configId);
-        if (!result || result.status !== 'draft' || result.is_calculated || !config?.parameter) { errors.push(label + ': result is no longer editable or configuration is missing'); continue; }
+        if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result) || !config?.parameter) { errors.push(label + ': result is no longer editable or configuration is missing'); continue; }
         const parsed = parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
         if (!parsed.ok) { errors.push(label + ': ' + ('error' in parsed ? parsed.error : 'Invalid value')); continue; }
         updates.push({
@@ -225,7 +225,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
     for (const [id,response] of Object.entries(analystResponses)) {
       if (addedResultIds.has(id) || !response.trim()) continue;
       const result = [...relevantResultsMap.values()].flatMap(m => [...m.values()]).find(r => r.id === id);
-      if (!result || result.status !== 'draft' || result.is_calculated) { errors.push('A response refers to a result that is no longer editable.'); continue; }
+      if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result)) { errors.push('A response refers to a result that is no longer editable.'); continue; }
       updates.push({id,expectedUpdatedAt:editVersions.current.get(id) || '',analyst_notes:response});
     }
     if (errors.length) { setEntryErrors(errors); toast.error('Correct the listed results before saving. Nothing was submitted.'); return; }
@@ -600,7 +600,8 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                                   {config.canonical_unit}
                                 </span>
                                 {result.qualifier === 'below_loq' && <span className="text-[10px] text-center text-warning">Below LOQ</span>}
-                                {value && <span className="text-[10px] text-center text-muted-foreground">{result.is_calculated ? 'Stored calculated' : 'Measured'}</span>}
+                                {value && <span className="text-[10px] text-center text-muted-foreground">{result.is_calculated ? 'Stored calculated' : fullResult && isReservedCalculationTarget(fullResult) ? 'Unverified calculation — review required' : 'Measured'}</span>}
+                                {fullResult && isReservedCalculationTarget(fullResult) && !isHardnessTarget(fullResult) && <span className="text-[10px] text-center text-warning">Preview only — no authorized persistence</span>}
                                 {calcMatch && <span className="text-[10px] text-center text-primary">
                                   {calcMatch.source}: {calcMatch.value} {calcMatch.outputUnit}
                                 </span>}

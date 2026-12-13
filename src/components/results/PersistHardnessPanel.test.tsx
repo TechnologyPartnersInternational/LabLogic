@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { PersistHardnessPanel } from './PersistHardnessPanel';
+import { PersistHardnessPanel, isHardnessTarget, isReservedCalculationTarget } from './PersistHardnessPanel';
 import type { Result } from '@/hooks/useResults';
 
 const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }));
@@ -53,6 +53,18 @@ describe('hardness calculation entry point (#33)', () => {
     await waitFor(() => expect(rpc).toHaveBeenCalledWith('persist_hardness_result', {
       _project_id:'project',_result_id:row.id,_expected_updated_at:row.updated_at,
     }));
+  });
+  it.each(['CALC_LSI','CALC_TDS_EC','CALC_SAR','CALC_ION_BAL','CALC_BICARB','CALC_CARB','CALC_FREE_CO2',' calc_lsi '])('reserves preview-only method %s without offering persistence', (code) => {
+    const row: Result = {...draft, parameter_config: {...draft.parameter_config!, method: {code}}};
+    expect(isReservedCalculationTarget(row)).toBe(true);
+    expect(isHardnessTarget(row)).toBe(false);
+    renderPanel([row]);
+    expect(screen.queryByLabelText('Calculation target')).toBeNull();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+  it('does not reserve a normal measured method', () => {
+    const row: Result = {...draft, parameter_config: {...draft.parameter_config!, method: {code:'SM 2340 C'}}};
+    expect(isReservedCalculationTarget(row)).toBe(false);
   });
   it('blocks a changed draft until it has been explicitly selected again', () => {
     const view = renderPanel([draft]);
