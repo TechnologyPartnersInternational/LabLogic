@@ -114,13 +114,28 @@ SELECT is(jsonb_array_length(public.export_laboratory_records()::jsonb->'results
 SELECT ok(NOT (public.export_laboratory_records()::jsonb ? 'pending_invitations'),'Invitation tokens omitted');
 SELECT ok(NOT (public.export_laboratory_records()::jsonb ? 'notifications'),'Notifications omitted');
 SELECT is(public.export_laboratory_records()::jsonb->'coverage'->>'full_database_backup','false','Operational archive is not a database backup');
+SELECT ok(NOT has_function_privilege('anon','public.export_laboratory_archive_page(uuid,uuid,text,text,integer)','EXECUTE'),'Anon page denied');
+SELECT ok(NOT has_function_privilege('service_role','public.export_laboratory_archive_page(uuid,uuid,text,text,integer)','EXECUTE'),'Service role page denied');
+SELECT is((public.export_laboratory_archive_page('f3800000-0000-4000-8000-000000000002','f3800000-0000-4000-8000-000000000001','projects',NULL,1)::jsonb->>'total_count')::integer,2,'Count includes all lab projects');
+SELECT is(jsonb_array_length(public.export_laboratory_archive_page('f3800000-0000-4000-8000-000000000002','f3800000-0000-4000-8000-000000000001','projects',NULL,1)::jsonb->'records'),1,'Page limited');
+SELECT is(public.export_laboratory_archive_page('f3800000-0000-4000-8000-000000000002','f3800000-0000-4000-8000-000000000001','projects',NULL,1)::jsonb->>'has_more','true','First page has continuation');
+SELECT is(public.export_laboratory_archive_page('f3800000-0000-4000-8000-000000000002','f3800000-0000-4000-8000-000000000001','projects',(public.export_laboratory_archive_page('f3800000-0000-4000-8000-000000000002','f3800000-0000-4000-8000-000000000001','projects',NULL,1)::jsonb->>'next_cursor'),1)::jsonb->>'has_more','false','Second page ends collection');
+SELECT is(public.export_laboratory_archive_page('f3800000-0000-4000-8000-000000000002','f3800000-0000-4000-8000-000000000001','projects',(public.export_laboratory_archive_page('f3800000-0000-4000-8000-000000000002','f3800000-0000-4000-8000-000000000001','projects',NULL,1)::jsonb->>'next_cursor'),1)::jsonb->'records'->0->'record'->>'id','f3800000-0000-4000-8000-000000000017','Second page next project');
+SELECT is((public.export_laboratory_archive_page('f3800000-0000-4000-8000-000000000002','f3800000-0000-4000-8000-000000000001','clients',NULL,1)::jsonb->>'total_count')::integer,1,'External clients excluded');
+SELECT ok(NOT (public.export_laboratory_archive_page('f3800000-0000-4000-8000-000000000002','f3800000-0000-4000-8000-000000000001','profiles',NULL,1)::jsonb->'records'->0->'record' ? 'avatar_url'),'Profile projection explicit');
+SELECT is(public.export_laboratory_archive_page('f3800000-0000-4000-8000-000000000002','f3800000-0000-4000-8000-000000000001','organizations',NULL,1)::jsonb->'records'->0->'record'->>'id','f3800000-0000-4000-8000-000000000001','Organization scoped');
+SELECT throws_ok($q$SELECT public.export_laboratory_archive_page('f3800000-0000-4000-8000-000000000002','f3800000-0000-4000-8000-000000000001','pending_invitations',NULL,1)$q$,'22023',NULL,'Invitation export refused');
+SELECT throws_ok($q$SELECT public.export_laboratory_archive_page('f3800000-0000-4000-8000-000000000002','f3800000-0000-4000-8000-000000000001','projects',NULL,201)$q$,'22023',NULL,'Invalid page limit');
+
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000022","role":"authenticated"}';
 SELECT throws_ok($q$SELECT public.export_released_project_records('f3800000-0000-4000-8000-000000000010')$q$,'42501',NULL,'Other laboratory admin cannot archive');
+SELECT throws_ok($q$SELECT public.export_laboratory_archive_page('f3800000-0000-4000-8000-000000000002','f3800000-0000-4000-8000-000000000001','projects',NULL,1)$q$,'42501',NULL,'External admin cannot reuse first lab scope');
 SELECT is(jsonb_array_length(public.export_laboratory_records()::jsonb->'projects'),0,'Other laboratory archive excludes first laboratory projects');
 SELECT is(jsonb_array_length(public.export_laboratory_records()::jsonb->'clients'),1,'Other laboratory sees its own client only');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000005","role":"authenticated"}';
 SELECT throws_ok($q$SELECT public.export_released_project_records('f3800000-0000-4000-8000-000000000010')$q$,'42501',NULL,'QA-only role cannot export raw archive');
 SELECT throws_ok($q$SELECT public.export_laboratory_records()$q$,'42501',NULL,'QA-only role cannot export laboratory archive');
+SELECT throws_ok($q$SELECT public.export_laboratory_archive_page('f3800000-0000-4000-8000-000000000005','f3800000-0000-4000-8000-000000000001','projects',NULL,1)$q$,'42501',NULL,'QA-only cannot export pages');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT throws_ok($q$SELECT public.export_released_project_records('f3800000-0000-4000-8000-000000000010')$q$,'42501',NULL,'Non-admin cannot export raw archive');
 SELECT throws_ok($q$SELECT public.export_laboratory_records()$q$,'42501',NULL,'Analyst cannot export laboratory archive');

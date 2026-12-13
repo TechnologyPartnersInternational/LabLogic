@@ -1,0 +1,54 @@
+import {useState} from 'react';
+import {useAuth} from '@/hooks/useAuth';
+import {supabase} from '@/integrations/supabase/client';
+import {archiveCollections,validateArchivePage,type ArchiveCollection} from '@/lib/pagedArchive';
+import {Button} from '@/components/ui/button';
+import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle,DialogTrigger} from '@/components/ui/dialog';
+import {toast} from 'sonner';
+
+export function PagedArchiveDialog(){
+ const {user,profile,isAdmin}=useAuth();
+ if(!isAdmin||!user||profile?.id!==user.id||!profile.organization_id)return null;
+ return <ArchiveDownload key={JSON.stringify([user.id,profile.organization_id])} actor={user.id} lab={profile.organization_id}/>;
+}
+function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
+ const [open,setOpen]=useState(false),[collection,setCollection]=useState<ArchiveCollection>('projects');
+ const [limit,setLimit]=useState(100),[cursor,setCursor]=useState<string|null>(null);
+ const [total,setTotal]=useState<number|null>(null),[downloaded,setDownloaded]=useState(0),[page,setPage]=useState(1);
+ const [done,setDone]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const binary=collection==='issued_certificates'||collection==='certificate_amendments';
+ function reset(){setCursor(null);setTotal(null);setDownloaded(0);setPage(1);setDone(false);setError('');}
+ async function verify(){
+ const u=await supabase.auth.getUser();
+ if(u.error||u.data.user?.id!==actor)throw new Error('Session changed');
+ const p=await supabase.from('profiles').select('organization_id').eq('id',actor).single();
+ if(p.error||p.data?.organization_id!==lab)throw new Error('Laboratory changed');
+ }
+ async function next(){
+ if(busy||done)return;
+ setBusy(true);setError('');
+ try{
+ await verify();
+ const size=binary?1:limit;
+ const {data,error:rpcError}=await supabase.rpc('export_laboratory_archive_page',{_expected_actor:actor,_expected_lab:lab,_collection:collection,_after:cursor,_limit:size});
+ if(rpcError||typeof data!=='string')throw new Error('Page unavailable. Verify access or reduce page size.');
+ const checked=validateArchivePage(data,{actor,lab,collection,after:cursor,total,downloaded,limit:size});
+ await verify();
+ const url=URL.createObjectURL(new Blob([data],{type:'application/json;charset=utf-8'}));
+ try{const a=document.createElement('a');a.href=url;a.download='LAB_RECORDS_'+lab+'_'+collection+'_page_'+String(page).padStart(5,'0')+'.json';a.click();}
+ finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ setTotal(checked.total);setDownloaded(downloaded+checked.count);setCursor(checked.next);setPage(page+1);setDone(checked.next===null);
+ toast.success('Archive page downloaded. Store securely.');
+ }catch(e){setError(e instanceof Error?e.message:'Archive page unavailable');}finally{setBusy(false);}
+ }
+ return <Dialog open={open} onOpenChange={v=>{if(!busy){setOpen(v);if(!v)reset();}}}>
+ <DialogTrigger asChild><Button variant="outline">Export large collections (JSON pages)</Button></DialogTrigger>
+ <DialogContent><DialogHeader><DialogTitle>Laboratory collection export</DialogTitle>
+ <DialogDescription>Each numbered page is a consistent read, not a point-in-time backup across pages. Avoid concurrent edits and keep all files together. Authentication, unknown settings and other binary objects are excluded.</DialogDescription></DialogHeader>
+ <label className="block text-sm">Collection<select className="block w-full border rounded p-2" value={collection} disabled={busy} onChange={e=>{const v=archiveCollections.find(c=>c===e.target.value);if(v){setCollection(v);reset();}}}>{archiveCollections.map(c=><option key={c} value={c}>{c.replace(/_/g,' ')}</option>)}</select></label>
+ <label className="block text-sm">Rows per page<select className="block w-full border rounded p-2" disabled={busy||binary} value={binary?1:limit} onChange={e=>setLimit(Number(e.target.value))}>{[1,10,50,100,200].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+ <p role="status" className="text-sm">{total===null?'Ready to start':downloaded+' of '+total+' records downloaded'+(done?' — collection complete':'')}</p>
+ {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+ <div className="flex gap-2"><Button disabled={busy||done} onClick={()=>void next()}>{busy?'Exporting…':'Download page '+page}</Button><Button variant="outline" disabled={busy} onClick={reset}>Restart collection</Button></div>
+ </DialogContent></Dialog>;
+}

@@ -7,6 +7,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { readReportPages } from '@/lib/reportIntegrity';
 import { assertArchiveScope } from '@/lib/archiveScope';
 
+import { PagedArchiveDialog } from '@/components/reports/PagedArchiveDialog';
 import { IssuedCertificateDialog } from '@/components/reports/IssuedCertificateDialog';
 import { COAExportDialog } from '@/components/reports/COAExportDialog';
 import { Button } from '@/components/ui/button';
@@ -163,7 +164,8 @@ export default function CompletedProjects() {
           <Button variant="outline" disabled={!orgId || !!exportingId} onClick={() => void exportLaboratoryRecords()}>
             {exportingId === 'laboratory' ? 'Exporting…' : 'Export laboratory records (JSON)'}
           </Button>
-          <p className="text-sm text-muted-foreground">Confidential administrator export: all retained operational records, including active and released projects, configuration, and available analytical evidence. Authentication, invitations, notifications and binary files other than stored certificate PDFs are excluded. This is not a complete database backup. Large exports require controlled support.</p>
+          <PagedArchiveDialog />
+          <p className="text-sm text-muted-foreground">Confidential administrator export: all retained operational records, including active and released projects, configuration, and available analytical evidence. Authentication, invitations, notifications and binary files other than stored certificate PDFs are excluded. This is not a complete database backup. Larger collections can be downloaded in numbered pages; a coordinated offline backup is needed for a cross-collection point-in-time snapshot.</p>
           <p className="text-sm text-muted-foreground">Archive JSON on a project exports only that released project's records.</p>
         </div>}
         {/* Projects Table */}

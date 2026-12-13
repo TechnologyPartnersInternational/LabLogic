@@ -189,6 +189,9 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002"
 SELECT is(jsonb_array_length(public.export_released_project_records('f3300000-0000-4000-8000-000000000008')::jsonb->'certificate_amendments'),1,'Project archive includes amendment');
 SELECT is(public.export_released_project_records('f3300000-0000-4000-8000-000000000008')::jsonb->'certificate_amendments'->0->>'pdf_base64',public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',2)::jsonb->>'pdf_base64','Project archive amendment bytes match retrieval');
 SELECT is(public.export_laboratory_records()::jsonb->'certificate_amendments'->0->>'pdf_base64',public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',2)::jsonb->>'pdf_base64','Laboratory archive amendment bytes match retrieval');
+SELECT is(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'certificate_amendments',NULL,100)::jsonb->'records'->0->'record'->>'pdf_base64',public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',2)::jsonb->>'pdf_base64','Paged archive exact amendment PDF');
+SELECT is(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'issued_certificates',NULL,100)::jsonb->'records'->0->'record'->>'pdf_base64',public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',1)::jsonb->>'pdf_base64','Paged archive exact original PDF');
+SELECT is(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'certificate_amendments',NULL,100)::jsonb->>'page_size','1','One certificate per page');
 RESET ROLE;
 SELECT set_config('request.jwt.claims','{}',true);
 -- Both retrieval entry points use the same departmental guard.
