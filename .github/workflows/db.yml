@@ -121,6 +121,9 @@ jobs:
           CI_CERTIFICATE_EDGE: '1'
         run: bash scripts/ci-local-restore.sh
 
+      - name: Rehearse synthetic local object-storage backup and replay
+        run: bash scripts/ci-local-storage-restore.sh
+
       - name: Stop local Supabase
         if: always()
         run: |
