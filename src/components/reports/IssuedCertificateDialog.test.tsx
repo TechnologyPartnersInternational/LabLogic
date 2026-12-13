@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {IssuedCertificateDialog} from './IssuedCertificateDialog';
 const state=vi.hoisted(()=>({rpc:vi.fn(),invoke:vi.fn(),getUser:vi.fn(),from:vi.fn(),auth:{user:{id:'qa'},profile:{id:'qa',organization_id:'lab'},isQaOfficer:true,isLabSupervisor:false,isAdmin:false}}));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>state.auth}));
@@ -89,6 +89,35 @@ describe('certificate issuance entry point',()=>{
      expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
      cleanup();
    }
+ });
+
+ it('does not deliver an abandoned retrieval after switching project and returning',async()=>{
+   let resolve!: (value:{data:string;error:null})=>void;
+   state.rpc.mockReturnValueOnce(new Promise(r=>{resolve=r;}));
+   const view=render(<IssuedCertificateDialog projectId={project}/>);
+   fireEvent.click(screen.getByRole('button',{name:'Issued certificate'}));
+   fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
+   await waitFor(()=>expect(state.rpc).toHaveBeenCalledTimes(1));
+   view.rerender(<IssuedCertificateDialog projectId="f3300000-0000-4000-8000-000000000009"/>);
+   view.rerender(<IssuedCertificateDialog projectId={project}/>);
+   await act(async()=>{resolve({data:original,error:null});});
+   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+ });
+ it('does not issue after the initial lookup returns to a superseded QA authorization',async()=>{
+   let resolve!: (value:{data:null;error:null})=>void;
+   state.rpc.mockReturnValueOnce(new Promise(r=>{resolve=r;}));
+   const view=render(<IssuedCertificateDialog projectId={project}/>);
+   fireEvent.click(screen.getByRole('button',{name:'Issued certificate'}));
+   fireEvent.click(screen.getByRole('radio',{name:'Include and label calculated results'}));
+   fireEvent.click(screen.getByRole('checkbox'));
+   fireEvent.click(screen.getByRole('button',{name:'Authorize and store original'}));
+   await waitFor(()=>expect(state.rpc).toHaveBeenCalledTimes(1));
+   state.auth.isQaOfficer=false;
+   state.auth.isLabSupervisor=true;
+   view.rerender(<IssuedCertificateDialog projectId={project}/>);
+   await act(async()=>{resolve({data:null,error:null});});
+   expect(state.invoke).not.toHaveBeenCalled();
+   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
  });
  it('does not expose first issuance to a non-QA actor',()=>{
    state.auth.isQaOfficer=false;
