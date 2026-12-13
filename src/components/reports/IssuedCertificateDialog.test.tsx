@@ -28,7 +28,7 @@ describe('certificate issuance entry point',()=>{
    fireEvent.click(screen.getByRole('checkbox'));
    fireEvent.click(issue);
    await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Stored original retrieved'));
-   expect(state.invoke).toHaveBeenCalledWith('issue-certificate',{body:{projectId:'project',includeCalculated:true,confirmAuthorization:true}});
+   expect(state.invoke).toHaveBeenCalledWith('issue-certificate',{body:{projectId:'project',includeCalculated:true,confirmAuthorization:true,expectedActor:'qa',expectedLab:'lab'}});
    expect(state.rpc).toHaveBeenCalledTimes(2);
    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
  });
@@ -59,7 +59,7 @@ describe('certificate issuance entry point',()=>{
    fireEvent.click(screen.getByRole('checkbox',{name:/I authorize this reporting-scope amendment/}));
    fireEvent.click(issue);
    await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('version 2'));
-   expect(state.invoke).toHaveBeenCalledWith('issue-certificate',{body:{projectId:'project',includeCalculated:false,confirmAuthorization:true,expectedVersion:1,amendmentReason:'Correct reporting scope'}});
+   expect(state.invoke).toHaveBeenCalledWith('issue-certificate',{body:{projectId:'project',includeCalculated:false,confirmAuthorization:true,expectedActor:'qa',expectedLab:'lab',expectedVersion:1,amendmentReason:'Correct reporting scope'}});
    expect(state.rpc).toHaveBeenLastCalledWith('get_issued_certificate_version',{_project_id:'project',_version:2});
    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(2);
  });

@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { readReportPages } from '@/lib/reportIntegrity';
+import { assertArchiveScope } from '@/lib/archiveScope';
 
 import { IssuedCertificateDialog } from '@/components/reports/IssuedCertificateDialog';
 import { COAExportDialog } from '@/components/reports/COAExportDialog';
@@ -62,16 +63,24 @@ export default function CompletedProjects() {
   });
   const projects = isError ? undefined : data;
 
+  const verifyArchiveSession = async (actorId: string, expectedLab: string) => {
+    const { data, error } = await supabase.auth.getUser();
+    if (error || data.user?.id !== actorId) throw new Error('Session changed');
+    const profile = await supabase.from('profiles').select('organization_id').eq('id', actorId).single();
+    if (profile.error || profile.data?.organization_id !== expectedLab) throw new Error('Laboratory changed');
+  };
+
   const exportReleasedRecords = async (projectId: string, projectCode: string) => {
     if (!isAdmin || !orgId || !user?.id || exportingId) return;
     const actorId = user.id;
     setExportingId(projectId);
     try {
+      await verifyArchiveSession(actorId, orgId);
       const { data: archive, error } = await supabase.rpc('export_released_project_records', { _project_id: projectId });
       if (error || typeof archive !== 'string' || !archive) throw new Error('Archive could not be retrieved');
       // Do not download a response after the authenticated account has changed.
-      const session = await supabase.auth.getSession();
-      if (session.error || session.data.session?.user.id !== actorId) throw new Error('Session changed');
+      assertArchiveScope(archive, actorId, orgId, projectId);
+      await verifyArchiveSession(actorId, orgId);
       // Save the server's JSON text verbatim, preserving decimal precision.
       const url = URL.createObjectURL(new Blob([archive], { type: 'application/json;charset=utf-8' }));
       try {
@@ -95,10 +104,11 @@ export default function CompletedProjects() {
     const actorId = user.id;
     setExportingId('laboratory');
     try {
+      await verifyArchiveSession(actorId, orgId);
       const { data: archive, error } = await supabase.rpc('export_laboratory_records');
       if (error || typeof archive !== 'string' || !archive) throw new Error('Archive unavailable');
-      const session = await supabase.auth.getSession();
-      if (session.error || session.data.session?.user.id !== actorId) throw new Error('Session changed');
+      assertArchiveScope(archive, actorId, orgId);
+      await verifyArchiveSession(actorId, orgId);
       const url = URL.createObjectURL(new Blob([archive], { type: 'application/json;charset=utf-8' }));
       try {
         const link = document.createElement('a');

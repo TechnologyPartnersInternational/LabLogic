@@ -21,9 +21,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if(authError || !user) return respond(401,{error:"Authentication required"});
     const input: unknown=await req.json();
     if(!input || typeof input!=="object" || Array.isArray(input)) return respond(400,{error:"Invalid request"});
-    const {projectId,includeCalculated,confirmAuthorization,expectedVersion,amendmentReason}=input as Record<string,unknown>;
+    const {projectId,includeCalculated,confirmAuthorization,expectedActor,expectedLab,expectedVersion,amendmentReason}=input as Record<string,unknown>;
     if(typeof projectId!=="string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(projectId) || typeof includeCalculated!=="boolean" || confirmAuthorization!==true)
       return respond(400,{error:"Project and explicit reporting decision required"});
+    // Bind confirmation to the intended identity even if the session changes during a request.
+    if (expectedActor!==user.id || typeof expectedLab!=="string" ||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(expectedLab))
+      return respond(409,{error:"Certificate authorization identity changed"});
     const server=createClient(url,service,{auth:{persistSession:false,autoRefreshToken:false}});
     const args={_actor:user.id,_project_id:projectId,_include_calculated:includeCalculated};
     const amendment=expectedVersion!==undefined || amendmentReason!==undefined;
@@ -35,7 +39,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
       ? await server.rpc("certificate_amendment_source",amendmentArgs)
       : await server.rpc("certificate_source",args);
     if(sourceError || typeof source!=="string") return respond(409,{error:"Certificate evidence or QA authorization unavailable"});
-    const pdf=renderCertificate(JSON.parse(source));
+    const manifest=JSON.parse(source) as Record<string,unknown>;
+    if (manifest.issuer_id!==expectedActor || manifest.organization_id!==expectedLab || manifest.project_id!==projectId)
+      return respond(409,{error:"Certificate authorization scope changed"});
+    const pdf=renderCertificate(manifest);
     const {data:number,error:storeError}=amendment
       ? await server.rpc("store_certificate_amendment",{...amendmentArgs,_manifest:source,_pdf_base64:pdf})
       : await server.rpc("store_first_certificate",{...args,_manifest:source,_pdf_base64:pdf});

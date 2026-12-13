@@ -53,7 +53,9 @@ request() {
   if [ "$got" != "$expected" ]; then printf 'Local certificate endpoint: expected HTTP %s, got %s\n' "$expected" "$got" >&2; return 1; fi
 }
 get_body=$(jq -nc --arg p "$project" '{_project_id:$p}')
-issue_body=$(jq -nc --arg p "$project" '{projectId:$p,includeCalculated:true,confirmAuthorization:true}')
+issue_body=$(jq -nc --arg p "$project" --arg a "$qa_id" --arg l "$lab" '{projectId:$p,includeCalculated:true,confirmAuthorization:true,expectedActor:$a,expectedLab:$l}')
+request "$qa_token" functions/v1/issue-certificate "$(jq '.expectedActor="f3300000-0000-4000-8000-000000000002"' <<<"$issue_body")" 409
+request "$qa_token" functions/v1/issue-certificate "$(jq '.expectedLab="f3300000-0000-4000-8000-000000000099"' <<<"$issue_body")" 409
 request "$qa_token" rest/v1/rpc/get_issued_certificate "$get_body" 200
 jq -e '. == null' "$work/response.json" >/dev/null
 request "$admin_token" functions/v1/issue-certificate "$issue_body" 409
@@ -172,6 +174,6 @@ cmp "$work/first.pdf" "$work/reader-original.pdf"
 request "$reader_token" rest/v1/rpc/get_issued_certificate_version "$version_body" 200
 jq -er 'fromjson | select(.version==3) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/reader-latest.pdf"
 cmp "$work/third.pdf" "$work/reader-latest.pdf"
-request "$reader_token" functions/v1/issue-certificate "$issue_body" 409
-request "$reader_token" functions/v1/issue-certificate "$(jq '.expectedVersion=3 | .includeCalculated=false | .amendmentReason="Unauthorized scope change"' <<<"$issue_body")" 409
+request "$reader_token" functions/v1/issue-certificate "$(jq --arg a "$reader_id" '.expectedActor=$a' <<<"$issue_body")" 409
+request "$reader_token" functions/v1/issue-certificate "$(jq --arg a "$reader_id" '.expectedActor=$a | .expectedVersion=3 | .includeCalculated=false | .amendmentReason="Unauthorized scope change"' <<<"$issue_body")" 409
 echo 'Local assigned supervisor-only retrieval: original and latest PDF byte-identical; issuance and amendment denied.'

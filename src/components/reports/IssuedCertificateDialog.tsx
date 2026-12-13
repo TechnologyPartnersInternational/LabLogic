@@ -44,7 +44,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
     try {
       await verifySession();
       if(amend) {
-        const result=await supabase.functions.invoke('issue-certificate',{body:{projectId,includeCalculated:choice,confirmAuthorization:true,
+        const result=await supabase.functions.invoke('issue-certificate',{body:{projectId,includeCalculated:choice,confirmAuthorization:true,expectedActor:actor,expectedLab:org,
           expectedVersion:baseVersion,amendmentReason:amendReason.trim()}});
         if(result.error) {setBaseVersion(null);setBaseScope(null);setAmendConfirmed(false);throw new Error('Amendment not confirmed. Retrieve the latest version before retrying.');}
         await verifySession();
@@ -54,7 +54,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
         : await supabase.rpc('get_issued_certificate',{_project_id:projectId});
       if(stored.error) throw new Error('Certificate access unavailable');
       if(!stored.data && issue) {
-        const result=await supabase.functions.invoke('issue-certificate',{body:{projectId,includeCalculated:choice,confirmAuthorization:true}});
+        const result=await supabase.functions.invoke('issue-certificate',{body:{projectId,includeCalculated:choice,confirmAuthorization:true,expectedActor:actor,expectedLab:org}});
         if(result.error) throw new Error('Issuance not confirmed. Check for an existing original before retrying.');
         await verifySession();
         stored=await supabase.rpc('get_issued_certificate',{_project_id:projectId});
