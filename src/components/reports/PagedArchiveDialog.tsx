@@ -7,6 +7,7 @@ import {organizationLogoReference,packOrganizationLogoPage} from '@/lib/logoArch
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle,DialogTrigger} from '@/components/ui/dialog';
 import {toast} from 'sonner';
+import {verifiedCertificateBytes} from '@/lib/certificateArtifact';
 
 export function PagedArchiveDialog(){
  const {user,profile,isAdmin}=useAuth();
@@ -44,6 +45,12 @@ function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
  const checked=validateArchivePage(data,{actor,lab,collection,after:cursor,total,downloaded,limit:size});
  await verify();
  let content=data;
+ if(collection==='issued_certificates'||collection==='certificate_amendments'){
+  // Identity/row count was checked above. Verify each stored artifact before delivery.
+  const page=JSON.parse(data) as {records:{record:{pdf_base64?:unknown;pdf_sha256?:unknown}}[]};
+  for(const row of page.records)await verifiedCertificateBytes(row.record.pdf_base64,row.record.pdf_sha256);
+  await verify();
+ }
  let externalReference=false;
  if(compliance||logo){
  const bucket=compliance?'compliance-documents':'org-logos';

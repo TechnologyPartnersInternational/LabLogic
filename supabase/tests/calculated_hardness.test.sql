@@ -223,6 +223,15 @@ SELECT is(public.export_laboratory_records()::jsonb->'certificate_amendments'->0
 SELECT is(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'certificate_amendments',NULL,100)::jsonb->'records'->0->'record'->>'pdf_base64',public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',2)::jsonb->>'pdf_base64','Paged archive exact amendment PDF');
 SELECT is(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'issued_certificates',NULL,100)::jsonb->'records'->0->'record'->>'pdf_base64',public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',1)::jsonb->>'pdf_base64','Paged archive exact original PDF');
 SELECT is(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'certificate_amendments',NULL,100)::jsonb->>'page_size','1','One certificate per page');
+-- Verify the authorized fingerprint against the exact stored bytes for both versions.
+SELECT is(v->>'pdf_sha256',encode(sha256(decode(v->>'pdf_base64','base64')),'hex'),'Original retrieval fingerprint covers exact bytes')
+FROM (SELECT public.get_issued_certificate_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',1)::jsonb v) q;
+SELECT is(v->>'pdf_sha256',encode(sha256(decode(v->>'pdf_base64','base64')),'hex'),'Amended retrieval fingerprint covers exact bytes')
+FROM (SELECT public.get_issued_certificate_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',2)::jsonb v) q;
+SELECT is(v->>'pdf_sha256',encode(sha256(decode(v->>'pdf_base64','base64')),'hex'),'Original paged archive fingerprint covers exact bytes')
+FROM (SELECT public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'issued_certificates',NULL,100)::jsonb->'records'->0->'record' v) q;
+SELECT is(v->>'pdf_sha256',encode(sha256(decode(v->>'pdf_base64','base64')),'hex'),'Amended paged archive fingerprint covers exact bytes')
+FROM (SELECT public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'certificate_amendments',NULL,100)::jsonb->'records'->0->'record' v) q;
 RESET ROLE;
 SELECT set_config('request.jwt.claims','{}',true);
 -- Both retrieval entry points use the same departmental guard.

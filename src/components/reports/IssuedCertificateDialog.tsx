@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
+import { verifiedCertificateBytes } from '@/lib/certificateArtifact';
 
 export function IssuedCertificateDialog({projectId}: {projectId:string}) {
   const {user,profile,isQaOfficer,isAdmin,isLabSupervisor}=useAuth();
@@ -78,7 +79,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
       if(!stored.data) {setStatus('No requested certificate version is stored for this project.');if(mode==='latest'){setBaseVersion(null);setBaseScope(null);}return;}
       const value:unknown=JSON.parse(stored.data);
       if(!value || typeof value!=='object' || Array.isArray(value)) throw new Error('Invalid stored certificate');
-      const {number,pdf_base64:base64,version:storedVersion,include_calculated:storedScope,
+      const {number,pdf_base64:base64,pdf_sha256:sha256,version:storedVersion,include_calculated:storedScope,
         retrieved_by,organization_id,project_id,issuer_name,issued_at,release_date}=value as Record<string,unknown>;
       const expectedNumber='COA-'+projectId.replace(/-/g,'').toUpperCase();
       if(typeof number!=='string' || !/^COA-[A-F0-9]{32}$/.test(number) || number!==expectedNumber ||
@@ -90,8 +91,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
          typeof issued_at!=='string' || !Number.isFinite(Date.parse(issued_at)) ||
          typeof release_date!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(release_date))
         throw new Error('Invalid stored certificate identity or authorization evidence');
-      const bytes=Uint8Array.from(atob(base64),ch=>ch.charCodeAt(0));
-      if(new TextDecoder().decode(bytes.slice(0,5))!=='%PDF-') throw new Error('Invalid PDF');
+      const bytes=await verifiedCertificateBytes(base64,sha256);
       await verifySession();
       const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
       try {const a=document.createElement('a');a.href=url;a.download=number+'_v'+storedVersion+'.pdf';a.click();}
