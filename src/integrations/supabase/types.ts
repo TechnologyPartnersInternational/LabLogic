@@ -1489,6 +1489,10 @@ export type Database = {
         Args: { _project_id: string; _stage: Database['public']['Enums']['result_status']; _action: string; _items: Json }
         Returns: number
       }
+      submit_draft_results: {
+        Args: { _project_id: string; _department_id: string; _items: Json }
+        Returns: number
+      }
       save_draft_results: {
         Args: { _project_id: string; _updates: Json }
         Returns: number

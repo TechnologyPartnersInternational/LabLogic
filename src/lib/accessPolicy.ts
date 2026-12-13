@@ -47,3 +47,18 @@ export function departmentDraftResults<T extends {status:string; entered_value:s
 export function departmentProgressKey(parameter?: {department_id?:string|null;lab_section?:string|null}|null):string {
   return parameter?.department_id ? `department:${parameter.department_id}` : parameter?.lab_section || 'unknown';
 }
+
+/** Counts describe only rows visible to this actor under the server's access policy. */
+export function departmentSubmissionSummary<T extends {status:string;entered_value:string|null;entered_by:string|null;parameter_config?:{parameter?:{department_id?:string|null;lab_section?:string|null}|null}|null}>(rows:readonly T[], departmentId:string, legacySection:string, actorId:string|null|undefined) {
+  if (!departmentId || !actorId) return {eligible:[] as T[],blank:0,other:0};
+  const draft=rows.filter(row => {
+    const parameter=row.parameter_config?.parameter;
+    return row.status==='draft' && !!parameter && matchesDepartment(parameter,departmentId,legacySection);
+  });
+  const filled=departmentDraftResults(draft,departmentId,legacySection);
+  return {
+    eligible:filled.filter(row=>row.entered_by===actorId),
+    blank:draft.length-filled.length,
+    other:filled.filter(row=>row.entered_by!==actorId).length,
+  };
+}

@@ -240,3 +240,27 @@ export function useSaveDraftResults(projectId: string) {
     },
   });
 }
+
+/** Version-bound, own-result submission. The RPC commits the entire selection or none. */
+export function useSubmitDraftResults(projectId:string,departmentId:string) {
+  const queryClient=useQueryClient();
+  const {user,profile,isAnalyst}=useAuth();
+  return useMutation({
+    mutationFn:async (items:Array<{id:string;expectedUpdatedAt:string}>)=>{
+      if (!projectId || !departmentId || !user || profile?.id!==user.id || !profile.organization_id || !isAnalyst)
+        throw new Error('Assigned analyst login required');
+      if (!items.length || items.length>5000 || items.some(item=>!item.expectedUpdatedAt))
+        throw new Error('Reload the selected draft results before submitting');
+      const {data,error}=await supabase.rpc('submit_draft_results',{
+        _project_id:projectId,_department_id:departmentId,_items:items,
+      });
+      if (error) throw error;
+      if (data!==items.length) throw new Error('Submission acknowledgement is incomplete');
+      return data;
+    },
+    onSettled:()=>{
+      for(const key of ['results','sample-progress','project-samples-progress','lab-work-order','review-queue','releasable-projects','project-report'])
+        void queryClient.invalidateQueries({queryKey:[key]});
+    },
+  });
+}

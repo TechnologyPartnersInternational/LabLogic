@@ -12,8 +12,9 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
-import { useResultsByProject, useUpdateResultsBatch } from '@/hooks/useResults';
-import { departmentDraftResults } from '@/lib/accessPolicy';
+import { useResultsByProject, useSubmitDraftResults } from '@/hooks/useResults';
+import { useAuth } from '@/hooks/useAuth';
+import { departmentSubmissionSummary } from '@/lib/accessPolicy';
 import { toast } from 'sonner';
 
 interface SubmitForReviewButtonProps {
@@ -24,52 +25,46 @@ interface SubmitForReviewButtonProps {
 }
 
 export function SubmitForReviewButton({ projectId, labSection, departmentId, labLabel }: SubmitForReviewButtonProps) {
-  const [open, setOpen] = useState(false);
-  const { data: results } = useResultsByProject(projectId);
-  const updateResults = useUpdateResultsBatch();
-
-  // Use the same identity as the selected results grid; legacy fallback only
-  // applies to unmapped standard departments.
-  const draftResults = departmentDraftResults(results ?? [], departmentId, labSection);
-
-  const handleSubmit = async () => {
-    if (draftResults.length === 0) {
-      toast.info('No draft results to submit');
-      setOpen(false);
-      return;
-    }
-
-    const updates = draftResults.map((result) => ({
-      id: result.id,
-      status: 'pending_review' as const,
-      requireDraft: true,
-    }));
-
+  const {user,profile,isAnalyst}=useAuth();
+  const actor=profile?.id===user?.id && profile?.organization_id && isAnalyst ? user?.id : undefined;
+  const {data:results}=useResultsByProject(projectId);
+  const updateResults=useSubmitDraftResults(projectId,departmentId);
+  const summary=departmentSubmissionSummary(results??[],departmentId,labSection,actor);
+  const key=JSON.stringify([actor,profile?.organization_id,projectId,departmentId]);
+  const [selection,setSelection]=useState<{key:string;items:Array<{id:string;expectedUpdatedAt:string}>;blank:number;other:number}|null>(null);
+  const current=selection?.key===key ? selection : null;
+  function changeOpen(next:boolean) {
+    if (!next) {setSelection(null);return;}
+    if (!actor || !summary.eligible.length || summary.eligible.length>5000 || summary.eligible.some(row=>!row.updated_at)) return;
+    setSelection({key,items:summary.eligible.map(row=>({id:row.id,expectedUpdatedAt:row.updated_at})),blank:summary.blank,other:summary.other});
+  }
+  async function handleSubmit() {
+    if (!actor || !current || !current.items.length || updateResults.isPending) return;
     try {
-      await updateResults.mutateAsync(updates);
-      toast.success(`${updates.length} result(s) submitted for review`);
-      setOpen(false);
-    } catch (error) {
-      console.error('Error submitting results:', error);
-      toast.error('Submission incomplete or changed. Reload the results and verify which rows remain drafts before retrying.');
+      await updateResults.mutateAsync(current.items);
+      toast.success(`${current.items.length} result(s) submitted for review`);
+    } catch {
+      toast.error('Submission not confirmed. The selection may have changed; reload and check the stored statuses before retrying.');
+    } finally {
+      setSelection(null);
     }
-  };
+  }
 
-  if (!projectId) return null;
+  if (!projectId || !actor) return null;
 
   return (
-    <AlertDialog open={open} onOpenChange={setOpen}>
+    <AlertDialog open={!!current} onOpenChange={changeOpen}>
       <AlertDialogTrigger asChild>
         <Button 
           variant="default" 
-          disabled={draftResults.length === 0 || updateResults.isPending}
+          disabled={!summary.eligible.length || summary.eligible.length>5000 || updateResults.isPending}
           className="gap-2"
         >
           <SendHorizonal className="w-4 h-4" />
           Submit for Review
-          {draftResults.length > 0 && (
+          {summary.eligible.length > 0 && (
             <span className="ml-1 px-1.5 py-0.5 text-xs rounded-full bg-primary-foreground/20">
-              {draftResults.length}
+              {summary.eligible.length}
             </span>
           )}
         </Button>
@@ -82,9 +77,10 @@ export function SubmitForReviewButton({ projectId, labSection, departmentId, lab
           </AlertDialogTitle>
           <AlertDialogDescription className="space-y-2">
             <p>
-              You are about to submit <strong>{draftResults.length}</strong> result(s) from 
+              You are about to submit <strong>{current?.items.length??0}</strong> of your own saved result(s) from 
               the <strong>{labLabel}</strong> section for supervisor review.
             </p>
+            <p>Visible blank drafts: <strong>{current?.blank??0}</strong>. Visible filled drafts owned by other users: <strong>{current?.other??0}</strong>. Neither is included in this submission.</p>
             <p className="text-warning">
               Once submitted, you will not be able to edit these results unless they are rejected.
             </p>
@@ -93,8 +89,8 @@ export function SubmitForReviewButton({ projectId, labSection, departmentId, lab
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction 
-            onClick={handleSubmit}
-            disabled={updateResults.isPending}
+            onClick={event=>{event.preventDefault();void handleSubmit();}}
+            disabled={!current || updateResults.isPending}
           >
             {updateResults.isPending ? (
               <>

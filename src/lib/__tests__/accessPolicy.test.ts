@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canAccessRoute, canAccessDepartment, matchesDepartment, canActOnReviewStage, canReleaseFromReports, nextReviewStatus, departmentDraftResults, departmentProgressKey } from '../accessPolicy';
+import { canAccessRoute, canAccessDepartment, matchesDepartment, canActOnReviewStage, canReleaseFromReports, nextReviewStatus, departmentDraftResults, departmentProgressKey, departmentSubmissionSummary } from '../accessPolicy';
 const analyst = { isAdmin: false, isLabSupervisor: false, isQaOfficer: false };
 const qa = { ...analyst, isQaOfficer: true };
 const supervisor = { ...analyst, isLabSupervisor: true };
@@ -56,5 +56,22 @@ describe('three-department and custom-department workflow identity',()=>{
     expect(departmentProgressKey(rows[3].parameter_config.parameter)).toBe('department:custom');
     expect(departmentProgressKey(rows[4].parameter_config.parameter)).toBe('wet_chemistry');
     expect(departmentProgressKey(null)).toBe('unknown');
+  });
+});
+
+describe('own-draft submission eligibility',()=>{
+  const row=(id:string,entered_by:string|null,entered_value:string|null,department_id='wet',status='draft')=>
+    ({id,entered_by,entered_value,status,parameter_config:{parameter:{department_id,lab_section:'wet_chemistry'}}});
+  const rows=[row('mine','a','40'),row('colleague','b','15'),row('blank',null,null),
+    row('space','a',' '),row('other-dept','a','12','custom'),row('approved','a','50','wet','approved')];
+  it('keeps colleague drafts and blanks out of the selected submission',()=>{
+    const result=departmentSubmissionSummary(rows,'wet','wet_chemistry','a');
+    expect(result.eligible.map(r=>r.id)).toEqual(['mine']);
+    expect(result.blank).toBe(2);
+    expect(result.other).toBe(1);
+  });
+  it('requires an authenticated actor and explicit department',()=>{
+    expect(departmentSubmissionSummary(rows,'wet','wet_chemistry',null).eligible).toEqual([]);
+    expect(departmentSubmissionSummary(rows,'','wet_chemistry','a').eligible).toEqual([]);
   });
 });
