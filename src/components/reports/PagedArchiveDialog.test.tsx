@@ -2,11 +2,11 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {PagedArchiveDialog} from './PagedArchiveDialog';
 const state=vi.hoisted(()=>({
- rpc:vi.fn(),getUser:vi.fn(),from:vi.fn(),
+ rpc:vi.fn(),getUser:vi.fn(),from:vi.fn(),download:vi.fn(),
  auth:{user:{id:'admin'},profile:{id:'admin',organization_id:'lab'},isAdmin:true},
 }));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>state.auth}));
-vi.mock('@/integrations/supabase/client',()=>({supabase:{rpc:state.rpc,auth:{getUser:state.getUser},from:state.from}}));
+vi.mock('@/integrations/supabase/client',()=>({supabase:{rpc:state.rpc,auth:{getUser:state.getUser},from:state.from,storage:{from:()=>({download:state.download})}}}));
 vi.mock('sonner',()=>({toast:{success:vi.fn()}}));
 const first={schema_version:1,archive_type:'laboratory_operational_page',exported_by:'admin',organization_id:'lab',
  collection:'projects',after:null,page_size:1,total_count:2,has_more:true,next_cursor:'a',
@@ -14,7 +14,7 @@ const first={schema_version:1,archive_type:'laboratory_operational_page',exporte
 describe('large collection export entry point',()=>{
  beforeEach(()=>{
   state.auth={user:{id:'admin'},profile:{id:'admin',organization_id:'lab'},isAdmin:true};
-  state.rpc.mockReset();state.getUser.mockReset();state.from.mockReset();
+  state.rpc.mockReset();state.getUser.mockReset();state.from.mockReset();state.download.mockReset();
   state.getUser.mockResolvedValue({data:{user:{id:'admin'}},error:null});
   state.from.mockReturnValue({select:()=>({eq:()=>({single:async()=>({data:{organization_id:'lab'},error:null})})})});
   vi.stubGlobal('URL',Object.assign(class extends URL {},{createObjectURL:vi.fn(()=> 'blob:synthetic'),revokeObjectURL:vi.fn()}));
@@ -49,5 +49,44 @@ describe('large collection export entry point',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
   await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('export_laboratory_archive_page',{_expected_actor:'admin',_expected_lab:'lab',_collection:'issued_certificates',_after:null,_limit:1}));
   await screen.findByText('1 of 1 records downloaded — collection complete');
+ });
+
+ it('archives compliance metadata and exact bytes only after a second authorized page read',async()=>{
+  const record={key:'doc',record:{id:'doc',organization_id:'lab',file_url:'lab/record.pdf',updated_at:'v1'}};
+  const payload=JSON.stringify({...first,collection:'compliance_documents',total_count:1,has_more:false,next_cursor:null,records:[record]});
+  state.rpc.mockResolvedValue({data:payload,error:null});
+  const bytes=new Uint8Array([37,80,68,70]);
+  state.download.mockResolvedValue({data:{size:4,type:'application/pdf',arrayBuffer:async()=>bytes.buffer},error:null});
+  vi.stubGlobal('crypto',{subtle:{digest:vi.fn(async()=>new Uint8Array(32).buffer)}});
+  open();fireEvent.change(screen.getByLabelText('Collection'),{target:{value:'compliance_documents'}});
+  fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
+  await screen.findByText('1 of 1 records downloaded — collection complete');
+  expect(state.download).toHaveBeenCalledTimes(1);
+  expect(state.download).toHaveBeenCalledWith('lab/record.pdf');
+  expect(state.rpc).toHaveBeenCalledTimes(2);
+  expect(state.rpc).toHaveBeenLastCalledWith('export_laboratory_archive_page',{_expected_actor:'admin',_expected_lab:'lab',_collection:'compliance_documents',_after:null,_limit:1});
+  expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
+ });
+ it('never follows a legacy external reference or fetches a foreign laboratory path',async()=>{
+  const payload=(file_url:string)=>JSON.stringify({...first,collection:'compliance_documents',total_count:1,has_more:false,next_cursor:null,records:[{key:'doc',record:{id:'doc',organization_id:'lab',file_url}}]});
+  state.rpc.mockResolvedValue({data:payload('other/record.pdf'),error:null});
+  open();fireEvent.change(screen.getByLabelText('Collection'),{target:{value:'compliance_documents'}});
+  fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
+  await screen.findByRole('alert');
+  expect(state.download).not.toHaveBeenCalled();
+  expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+  state.rpc.mockResolvedValue({data:payload('https://example.test/record.pdf'),error:null});
+  fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
+  await screen.findByText('1 of 1 records downloaded — collection complete');
+  expect(state.download).not.toHaveBeenCalled();
+  expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
+ });
+ it('does not deliver a compliance page when the second server authorization fails',async()=>{
+  const payload=JSON.stringify({...first,collection:'compliance_documents',total_count:1,has_more:false,next_cursor:null,records:[{key:'doc',record:{id:'doc',organization_id:'lab',file_url:null}}]});
+  state.rpc.mockResolvedValueOnce({data:payload,error:null}).mockResolvedValueOnce({data:null,error:{message:'denied'}});
+  open();fireEvent.change(screen.getByLabelText('Collection'),{target:{value:'compliance_documents'}});
+  fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
+  await screen.findByRole('alert');
+  expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
  });
 });
