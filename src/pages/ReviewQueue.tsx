@@ -1,5 +1,5 @@
 import { useDepartments } from '@/hooks/useDepartments';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useLayoutEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -86,6 +86,8 @@ export default function ReviewQueue() {
 function SessionReviewQueue() {
   const { user, profile, roles, loading, isLabSupervisor, isQaOfficer, isAdmin } = useAuth();
   const queryClient = useQueryClient();
+  const active=useRef(false), running=useRef(false);
+  useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
   const [activeTab, setActiveTab] = useState<'pending_review' | 'reviewed'>('pending_review');
   const [selected, setSelected] = useState<Map<string,string>>(new Map());
@@ -221,19 +223,19 @@ function SessionReviewQueue() {
 
   const transition = useMutation({
     mutationFn: async (action:'approve'|'reject') => {
-      if(!canAct||unavailable||refreshing||!chosen?.length||chosen.length>5000) throw new Error('Refresh and select eligible results.');
+      if(!active.current||!user||!scope.orgId||!canAct||unavailable||refreshing||!chosen?.length||chosen.length>5000) throw new Error('Refresh and select eligible results.');
       if(action==='approve'&&commentCount)throw new Error('Resolve selected comments before approval.');
       if(action==='reject'&&!rejectReason.trim())throw new Error('Provide rejection reason.');
       const items=chosen.map(r=>({id:r.id,expectedUpdatedAt:r.updated_at,
         ...(action==='reject'?{reason:[rejectReason.trim(),comments.get(r.id)?.trim()].filter(Boolean).join('\n\n')}: {})}));
-      const {data,error}=await supabase.rpc('transition_review_results',{_project_id:selectedProjectId,_stage:targetStatus,_action:action,_items:items});
+      const {data,error}=await supabase.rpc('transition_review_results_for_actor',{_expected_actor:user.id,_expected_lab:scope.orgId,_project_id:selectedProjectId,_stage:targetStatus,_action:action,_items:items});
       if(error)throw error;
       if(data!==items.length)throw new Error('Incomplete acknowledgement');
       return data;
     },
-    onSuccess:(count,action)=>{toast.success(`${count} results ${action==='reject'?'returned for revision':targetStatus==='pending_review'?'reviewed':'approved'}`);resetSelection();setRejectReason('');},
-    onError:()=>toast.error('Review batch failed or acknowledgement was lost. Refresh and verify before retrying.'),
-    onSettled:()=>{for(const key of ['review-queue','results','samples','sample','dashboard-exact-counts','sample-progress','project-samples-progress','releasable-projects','project-report','all-validations','duplicate-qc'])queryClient.invalidateQueries({queryKey:[key]});},
+    onSuccess:(count,action)=>{if(!active.current)return;toast.success(`${count} results ${action==='reject'?'returned for revision':targetStatus==='pending_review'?'reviewed':'approved'}`);resetSelection();setRejectReason('');},
+    onError:()=>{if(active.current)toast.error('Review batch failed or acknowledgement was lost. Refresh and verify before retrying.');},
+    onSettled:()=>{running.current=false;for(const key of ['review-queue','results','samples','sample','dashboard-exact-counts','sample-progress','project-samples-progress','releasable-projects','project-report','all-validations','duplicate-qc'])queryClient.invalidateQueries({queryKey:[key]});},
   });
   const project = projects?.find(p => p.id === selectedProjectId);
   const canCorrect = isQaOfficer && project?.status === 'active' && !project.results_issued_date && !unavailable;
@@ -248,7 +250,7 @@ function SessionReviewQueue() {
     !refreshing && !transition.isPending;
   const correction = useMutation({
     mutationFn: async () => {
-      if (!correctionReady || !correctionTarget?.approved_at || !user || !scope.orgId) throw new Error('Refresh and select an eligible approval.');
+      if (!active.current || !correctionReady || !correctionTarget?.approved_at || !user || !scope.orgId) throw new Error('Refresh and select an eligible approval.');
       const { error } = await supabase.rpc('reopen_approval_for_actor', {
         _expected_actor:user.id,_expected_lab:scope.orgId,
         _project_id: selectedProjectId, _result_id: correctionTarget.id,
@@ -258,11 +260,13 @@ function SessionReviewQueue() {
       if (error) throw error;
     },
     onSuccess: () => {
+      if(!active.current)return;
       setCorrectionTarget(null); setCorrectionReason(''); resetSelection();
       toast.success('Returned to the original analyst for correction and independent re-approval.');
     },
-    onError: () => toast.error('Correction was blocked or acknowledgement was lost. Refresh and verify before retrying.'),
+    onError: () => {if(active.current)toast.error('Correction was blocked or acknowledgement was lost. Refresh and verify before retrying.');},
     onSettled: () => {
+      running.current=false;
       for (const key of ['review-queue','results','samples','sample','dashboard-exact-counts','sample-progress','project-samples-progress','releasable-projects','project-report','all-validations','duplicate-qc','notifications'])
         queryClient.invalidateQueries({queryKey:[key]});
     },
@@ -270,7 +274,15 @@ function SessionReviewQueue() {
   const isPending=transition.isPending||correction.isPending;
   const actionDisabled=isPending||refreshing||unavailable||!chosen?.length||chosen.length>5000;
   const handleApproveAll=()=>{if(!actionDisabled&&!commentCount)setShowApproveDialog(true);};
-  const handleRejectAll=()=>{if(!actionDisabled&&rejectReason.trim())transition.mutate('reject');};
+  const runTransition=(action:'approve'|'reject')=>{
+    if(!active.current||running.current||actionDisabled||(action==='approve'?commentCount>0:!rejectReason.trim()))return;
+    running.current=true;transition.mutate(action);
+  };
+  const handleRejectAll=()=>runTransition('reject');
+  const runCorrection=()=>{
+    if(!active.current||running.current||isPending||!correctionReady)return;
+    running.current=true;correction.mutate();
+  };
 
   return (
     <>
@@ -413,7 +425,7 @@ function SessionReviewQueue() {
               disabled={isPending} onChange={e => setCorrectionReason(e.target.value)} />
             {!currentCorrection || currentCorrection.updated_at !== correctionTarget.updated_at || currentCorrection.approved_at !== correctionTarget.approved_at
               ? <p role="alert" className="text-sm text-destructive">Approval changed. Select it again after refreshing.</p> : null}
-            <Button variant="destructive" disabled={isPending || !correctionReady} onClick={() => correction.mutate()}>
+            <Button variant="destructive" disabled={isPending || !correctionReady} onClick={runCorrection}>
               Return approval for correction
             </Button>
           </>}
@@ -428,7 +440,7 @@ function SessionReviewQueue() {
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction disabled={actionDisabled||commentCount>0} onClick={()=>transition.mutate('approve')}>Confirm approval</AlertDialogAction>
+              <AlertDialogAction disabled={actionDisabled||commentCount>0} onClick={()=>runTransition('approve')}>Confirm approval</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>

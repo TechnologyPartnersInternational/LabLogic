@@ -1526,6 +1526,14 @@ export type Database = {
         Args: { _project_id: string; _result_id: string; _expected_updated_at: string; _expected_approved_at: string; _reason: string }
         Returns: undefined
       }
+      transition_review_results_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _stage: Database['public']['Enums']['result_status']; _action: string; _items: Json }
+        Returns: number
+      }
+      submit_draft_results_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _department_id: string; _items: Json }
+        Returns: number
+      }
       transition_review_results: {
         Args: { _project_id: string; _stage: Database['public']['Enums']['result_status']; _action: string; _items: Json }
         Returns: number
