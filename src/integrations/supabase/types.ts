@@ -1502,6 +1502,14 @@ export type Database = {
         Args: { _project_id: string; _result_id: string; _expected_updated_at: string }
         Returns: number
       }
+      persist_calculation_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _result_id: string; _expected_updated_at: string }
+        Returns: number
+      }
+      reopen_approval_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _result_id: string; _expected_updated_at: string; _expected_approved_at: string; _reason: string }
+        Returns: undefined
+      }
       hardness_provenance_current: {
         Args: { _result_id: string; _provenance_id: string; _check_config: boolean }
         Returns: boolean

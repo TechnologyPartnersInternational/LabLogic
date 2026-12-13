@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PersistHardnessPanel, isHardnessTarget, isReservedCalculationTarget } from './PersistHardnessPanel';
 import type { Result } from '@/hooks/useResults';
 
-const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }));
+const { rpc, identity } = vi.hoisted(() => ({ rpc: vi.fn(), identity:{actor:'analyst',lab:'lab',loading:false} }));
+vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({user:{id:identity.actor},profile:{id:identity.actor,organization_id:identity.lab},roles:[{role:'wet_chemistry_analyst',department_id:'wet',lab_section:null}],loading:identity.loading})}));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc } }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -22,15 +23,15 @@ const measured: Result = { ...draft, id: 'measured', entered_value: '150', canon
 const samples = [{ id: 's', sample_id: 'HARD-S1' }];
 const renderPanel = (rows: Result[], disabled = false) => {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
-  const element = (results: Result[]) => <QueryClientProvider client={client}>
-    <PersistHardnessPanel projectId="project" results={results} samples={samples} disabled={disabled} />
+  const element = (results: Result[], projectId='project') => <QueryClientProvider client={client}>
+    <PersistHardnessPanel projectId={projectId} results={results} samples={samples} disabled={disabled} />
   </QueryClientProvider>;
   const view = render(element(rows));
-  return { ...view, refresh: (results: Result[]) => view.rerender(element(results)) };
+  return { ...view, refresh: (results: Result[], projectId='project') => view.rerender(element(results,projectId)) };
 };
 
 describe('hardness calculation entry point (#33)', () => {
-  beforeEach(() => { rpc.mockReset(); rpc.mockResolvedValue({ data: 174.3, error: null }); });
+  beforeEach(() => { identity.actor='analyst';identity.lab='lab';identity.loading=false;rpc.mockReset(); rpc.mockResolvedValue({ data: 174.3, error: null }); });
   afterEach(cleanup);
   it('offers only the eligible draft and sends the exact version, not a caller-supplied concentration', async () => {
     renderPanel([draft, measured, { ...draft, id: 'approved', status: 'approved' }]);
@@ -41,7 +42,8 @@ describe('hardness calculation entry point (#33)', () => {
     fireEvent.change(select, { target: { value: draft.id } });
     fireEvent.click(submit);
     await waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
-    expect(rpc).toHaveBeenCalledWith('persist_hardness_result', {
+    expect(rpc).toHaveBeenCalledWith('persist_calculation_for_actor', {
+      _expected_actor:'analyst',_expected_lab:'lab',
       _project_id: 'project', _result_id: draft.id, _expected_updated_at: draft.updated_at,
     });
   });
@@ -50,7 +52,8 @@ describe('hardness calculation entry point (#33)', () => {
     renderPanel([row]);
     fireEvent.change(screen.getByLabelText('Calculation target'), {target: {value: row.id}});
     fireEvent.click(screen.getByRole('button', {name:'Calculate and store draft'}));
-    await waitFor(() => expect(rpc).toHaveBeenCalledWith('persist_hardness_result', {
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('persist_calculation_for_actor', {
+      _expected_actor:'analyst',_expected_lab:'lab',
       _project_id:'project',_result_id:row.id,_expected_updated_at:row.updated_at,
     }));
   });
@@ -74,6 +77,17 @@ describe('hardness calculation entry point (#33)', () => {
     const submit = screen.getByRole('button', { name: 'Calculate and store draft' });
     expect(submit).toBeDisabled();
     fireEvent.click(submit);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+  it('requires a fresh selection on a project, account or laboratory change',()=>{
+    const view=renderPanel([draft]);
+    const choose=()=>fireEvent.change(screen.getByLabelText('Calculation target'),{target:{value:draft.id}});
+    const blocked=()=>expect(screen.getByRole('button',{name:'Calculate and store draft'})).toBeDisabled();
+    choose();view.refresh([draft],'other-project');blocked();
+    choose();identity.actor='other-analyst';view.refresh([draft],'other-project');blocked();
+    choose();identity.lab='other-lab';view.refresh([draft],'other-project');blocked();
+    identity.loading=true;view.refresh([draft],'other-project');
+    expect(screen.queryByLabelText('Calculation target')).not.toBeInTheDocument();
     expect(rpc).not.toHaveBeenCalled();
   });
   it('refuses entry when the surrounding workflow is disabled', () => {

@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {PagedArchiveDialog} from './PagedArchiveDialog';
 const state=vi.hoisted(()=>({
  rpc:vi.fn(),getUser:vi.fn(),from:vi.fn(),download:vi.fn(),
@@ -37,6 +37,19 @@ describe('large collection export entry point',()=>{
   open();fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
   await screen.findByRole('alert');
   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+ });
+ it('discards an in-flight page when the administrative session unmounts, even after re-entry',async()=>{
+  let resolvePage!: (v:{data:string;error:null})=>void;
+  state.rpc.mockReturnValue(new Promise(resolve=>{resolvePage=resolve;}));
+  const view=render(<PagedArchiveDialog/>);
+  fireEvent.click(screen.getByRole('button',{name:'Export large collections (JSON pages)'}));
+  fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledTimes(1));
+  state.auth.isAdmin=false;view.rerender(<PagedArchiveDialog/>);
+  state.auth.isAdmin=true;view.rerender(<PagedArchiveDialog/>);
+  await act(async()=>{resolvePage({data:JSON.stringify(first),error:null});});
+  expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+  expect(screen.getByRole('button',{name:'Export large collections (JSON pages)'})).toBeInTheDocument();
  });
  it('does not expose bulk export to QA-only or other non-admin roles',()=>{
   state.auth.isAdmin=false;
