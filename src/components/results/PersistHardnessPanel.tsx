@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useAuth } from '@/hooks/useAuth';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
@@ -14,9 +16,17 @@ export function isReservedCalculationTarget(result: Result) {
 export function isHardnessTarget(result: Result) {
   return rules.has(result.parameter_config?.method?.code ?? '');
 }
-export function PersistHardnessPanel({ projectId, results, samples, disabled }: {
+type PersistenceProps = {
   projectId: string; results: readonly Result[]; samples: readonly {id:string;sample_id:string}[]; disabled: boolean;
-}) {
+};
+
+export function PersistHardnessPanel(props: PersistenceProps) {
+  const {user,profile,roles,loading}=useAuth();
+  const scope=analyticalReadScope(user?.id,profile,roles,loading);
+  if(!user || !scope.orgId || !props.projectId) return null;
+  return <SessionPersistence key={JSON.stringify([scope.key,props.projectId])} {...props} actor={user.id} lab={scope.orgId}/>;
+}
+function SessionPersistence({projectId,results,samples,disabled,actor,lab}:PersistenceProps & {actor:string;lab:string}) {
   const [selection, setSelection] = useState<{ id:string; updatedAt:string } | null>(null);
   const qc = useQueryClient();
   const candidates = results.filter(r => isHardnessTarget(r) && r.status === 'draft' &&
@@ -26,8 +36,8 @@ export function PersistHardnessPanel({ projectId, results, samples, disabled }: 
   const mutation = useMutation({
     mutationFn: async () => {
       if (!ready || !selection) throw new Error('Refresh and select a calculation draft.');
-      const {data,error}=await supabase.rpc('persist_hardness_result',{
-        _project_id:projectId,_result_id:selection.id,_expected_updated_at:selection.updatedAt,
+      const {data,error}=await supabase.rpc('persist_calculation_for_actor',{
+        _expected_actor:actor,_expected_lab:lab,_project_id:projectId,_result_id:selection.id,_expected_updated_at:selection.updatedAt,
       });
       if(error) throw error;
       return data;

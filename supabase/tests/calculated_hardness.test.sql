@@ -31,6 +31,8 @@ INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_
 INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl) VALUES
  ('f3300000-0000-4000-8000-000000000022','f3300000-0000-4000-8000-000000000009','f3300000-0000-4000-8000-000000000021','f3300000-0000-4000-8000-000000000003','f3300000-0000-4000-8000-000000000001','draft','150',150,'mg/L as CaCO3','mg/L as CaCO3',false);
 SELECT ok(NOT has_function_privilege('anon','public.persist_hardness_result(uuid,uuid,timestamptz)','EXECUTE'),'Anonymous calculation denied');
+SELECT ok(NOT has_function_privilege('anon','public.persist_calculation_for_actor(uuid,uuid,uuid,uuid,timestamptz)','EXECUTE'),'Anonymous session-bound calculation denied');
+SELECT ok(NOT has_function_privilege('anon','public.reopen_approval_for_actor(uuid,uuid,uuid,uuid,timestamptz,timestamptz,text)','EXECUTE'),'Anonymous session-bound correction denied');
 SELECT ok(NOT has_table_privilege('authenticated','public.result_calculation_provenance','INSERT'),'Client cannot forge calculation proof');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000003","role":"authenticated"}';
@@ -43,7 +45,9 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000005"
 SELECT isnt_empty($$UPDATE public.results SET status='approved' WHERE id IN ('f3300000-0000-4000-8000-000000000018','f3300000-0000-4000-8000-000000000019','f3300000-0000-4000-8000-000000000022') RETURNING id$$,'Measured inputs approved');
 SELECT throws_ok($$SELECT public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020'))$$,'42501',NULL,'QA cannot enter calculated result as analyst');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000003","role":"authenticated"}';
-SELECT is(public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020')),149.3::numeric,'Server persists fixed-factor total hardness');
+SELECT throws_ok($q$SELECT public.persist_calculation_for_actor('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000001','f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020'))$q$,'42501',NULL,'Stale calculation actor denied before write');
+SELECT throws_ok($q$SELECT public.persist_calculation_for_actor('f3300000-0000-4000-8000-000000000003','f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020'))$q$,'42501',NULL,'Stale calculation laboratory denied before write');
+SELECT is(public.persist_calculation_for_actor('f3300000-0000-4000-8000-000000000003','f3300000-0000-4000-8000-000000000001','f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020')),149.3::numeric,'Session-bound server persists fixed-factor total hardness');
 SELECT is((SELECT canonical_value FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020'),149.3::numeric,'Authoritative value in ordinary results row');
 SELECT ok((SELECT is_calculated AND calculation_provenance_id IS NOT NULL FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020'),'Calculation identity and proof stored');
 SELECT is((SELECT jsonb_array_length(input_snapshots) FROM public.result_calculation_provenance WHERE result_id='f3300000-0000-4000-8000-000000000020'),2,'Both measured approval events preserved');
@@ -55,7 +59,9 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000005"
 SELECT isnt_empty($$UPDATE public.results SET status='approved' WHERE id='f3300000-0000-4000-8000-000000000020' RETURNING id$$,'Calculated result independently approved');
 SELECT is((SELECT status FROM public.samples WHERE id='f3300000-0000-4000-8000-000000000009'),'completed'::public.sample_status,'Calculated and measured independent approvals complete sample');
 SELECT ok((SELECT (analytical_value->>'is_calculated')::boolean AND analytical_value->>'calculation_provenance_id' IS NOT NULL FROM public.result_approval_snapshots WHERE result_id='f3300000-0000-4000-8000-000000000020'),'Approval snapshot identifies derived result and proof');
-SELECT lives_ok($$SELECT public.reopen_approved_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000018',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000018'),(SELECT approved_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000018'),'Synthetic correction')$$,'QA reopens measured input');
+SELECT throws_ok($q$SELECT public.reopen_approval_for_actor('f3300000-0000-4000-8000-000000000003','f3300000-0000-4000-8000-000000000001','f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000018',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000018'),(SELECT approved_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000018'),'Synthetic correction')$q$,'42501',NULL,'Stale correction actor denied before write');
+SELECT throws_ok($q$SELECT public.reopen_approval_for_actor('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000003','f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000018',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000018'),(SELECT approved_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000018'),'Synthetic correction')$q$,'42501',NULL,'Stale correction laboratory denied before write');
+SELECT lives_ok($q$SELECT public.reopen_approval_for_actor('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000001','f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000018',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000018'),(SELECT approved_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000018'),'Synthetic correction')$q$,'Session-bound QA reopens measured input');
 SELECT is((SELECT status FROM public.samples WHERE id='f3300000-0000-4000-8000-000000000009'),'in_progress'::public.sample_status,'Correction atomically removes completed sample status');
 SELECT ok((SELECT status='draft' AND entered_value IS NULL AND canonical_value IS NULL AND calculation_provenance_id IS NULL FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020'),'Dependent output invalidated atomically');
 SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE result_id='f3300000-0000-4000-8000-000000000020'),1::bigint,'Original calculation approval retained');
@@ -71,7 +77,7 @@ SELECT isnt_empty($$UPDATE public.results SET status='reviewed' WHERE id='f33000
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000005","role":"authenticated"}';
 SELECT isnt_empty($$UPDATE public.results SET status='approved' WHERE id='f3300000-0000-4000-8000-000000000018' RETURNING id$$,'Approve corrected calcium');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000003","role":"authenticated"}';
-SELECT is(public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020')),174.3::numeric,'New calculation uses corrected independently approved input');
+SELECT is(public.persist_calculation_for_actor('f3300000-0000-4000-8000-000000000003','f3300000-0000-4000-8000-000000000001','f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020')),174.3::numeric,'Session-bound calculation uses corrected independently approved input');
 SELECT is((SELECT count(*) FROM public.result_calculation_provenance WHERE result_id='f3300000-0000-4000-8000-000000000020'),2::bigint,'Original and recomputed proofs retained');
 SELECT isnt_empty($$UPDATE public.results SET status='pending_review' WHERE id='f3300000-0000-4000-8000-000000000020' RETURNING id$$,'Submit recomputed hardness');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000004","role":"authenticated"}';
@@ -217,6 +223,15 @@ SELECT is(public.export_laboratory_records()::jsonb->'certificate_amendments'->0
 SELECT is(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'certificate_amendments',NULL,100)::jsonb->'records'->0->'record'->>'pdf_base64',public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',2)::jsonb->>'pdf_base64','Paged archive exact amendment PDF');
 SELECT is(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'issued_certificates',NULL,100)::jsonb->'records'->0->'record'->>'pdf_base64',public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',1)::jsonb->>'pdf_base64','Paged archive exact original PDF');
 SELECT is(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'certificate_amendments',NULL,100)::jsonb->>'page_size','1','One certificate per page');
+-- Verify the authorized fingerprint against the exact stored bytes for both versions.
+SELECT is(v->>'pdf_sha256',encode(sha256(decode(v->>'pdf_base64','base64')),'hex'),'Original retrieval fingerprint covers exact bytes')
+FROM (SELECT public.get_issued_certificate_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',1)::jsonb v) q;
+SELECT is(v->>'pdf_sha256',encode(sha256(decode(v->>'pdf_base64','base64')),'hex'),'Amended retrieval fingerprint covers exact bytes')
+FROM (SELECT public.get_issued_certificate_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',2)::jsonb v) q;
+SELECT is(v->>'pdf_sha256',encode(sha256(decode(v->>'pdf_base64','base64')),'hex'),'Original paged archive fingerprint covers exact bytes')
+FROM (SELECT public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'issued_certificates',NULL,100)::jsonb->'records'->0->'record' v) q;
+SELECT is(v->>'pdf_sha256',encode(sha256(decode(v->>'pdf_base64','base64')),'hex'),'Amended paged archive fingerprint covers exact bytes')
+FROM (SELECT public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'certificate_amendments',NULL,100)::jsonb->'records'->0->'record' v) q;
 RESET ROLE;
 SELECT set_config('request.jwt.claims','{}',true);
 -- Both retrieval entry points use the same departmental guard.

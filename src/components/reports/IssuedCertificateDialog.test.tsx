@@ -1,6 +1,7 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {IssuedCertificateDialog} from './IssuedCertificateDialog';
+import {webcrypto} from 'node:crypto';
 const state=vi.hoisted(()=>({rpc:vi.fn(),invoke:vi.fn(),getUser:vi.fn(),from:vi.fn(),auth:{user:{id:'qa'},profile:{id:'qa',organization_id:'lab'},isQaOfficer:true,isLabSupervisor:false,isAdmin:false}}));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>state.auth}));
 vi.mock('@/integrations/supabase/client',()=>({supabase:{rpc:state.rpc,functions:{invoke:state.invoke},auth:{getUser:state.getUser},from:state.from}}));
@@ -8,7 +9,7 @@ vi.mock('sonner',()=>({toast:{error:vi.fn()}}));
 const project='f3300000-0000-4000-8000-000000000008';
 const original=JSON.stringify({number:'COA-F3300000000040008000000000000008',version:1,include_calculated:true,
   retrieved_by:'qa',organization_id:'lab',project_id:project,issuer_name:'Synthetic QA',
-  issued_at:'2026-12-12T13:00:00Z',release_date:'2026-12-12',pdf_base64:btoa('%PDF-1.4\nsynthetic')});
+  issued_at:'2026-12-12T13:00:00Z',release_date:'2026-12-12',pdf_base64:btoa('%PDF-1.4\nsynthetic'),pdf_sha256:'56eff5be559c9c48e89e6f7763f8b9f6f08183a7b80c8b87e72b98b0f9dd3629'});
 describe('certificate issuance entry point',()=>{
  beforeEach(()=>{
    state.auth={user:{id:'qa'},profile:{id:'qa',organization_id:'lab'},isQaOfficer:true,isLabSupervisor:false,isAdmin:false};
@@ -16,6 +17,7 @@ describe('certificate issuance entry point',()=>{
    state.getUser.mockResolvedValue({data:{user:{id:'qa'}},error:null});
    state.from.mockReturnValue({select:()=>({eq:()=>({single:async()=>({data:{organization_id:'lab'},error:null})})})});
    state.invoke.mockResolvedValue({data:{number:'COA-F3300000000040008000000000000008'},error:null});
+   vi.stubGlobal('crypto',webcrypto);
    vi.stubGlobal('URL',Object.assign(class extends URL {},{createObjectURL:vi.fn(()=> 'blob:synthetic'),revokeObjectURL:vi.fn()}));
    vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
  });
@@ -81,7 +83,8 @@ describe('certificate issuance entry point',()=>{
  });
  it('refuses artifacts from a different identity, project or requested version',async()=>{
    for(const patch of [{retrieved_by:'other'},{organization_id:'other'},{project_id:'other'},
-      {number:'COA-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'},{version:2},{issuer_name:''}]){
+      {number:'COA-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'},{version:2},{issuer_name:''},
+      {pdf_sha256:null},{pdf_sha256:'0'.repeat(64)},{pdf_base64:btoa('%PDF-1.4\naltered')}]){
      state.rpc.mockResolvedValue({data:JSON.stringify({...JSON.parse(original),...patch}),error:null});
      open();
      fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
@@ -89,6 +92,35 @@ describe('certificate issuance entry point',()=>{
      expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
      cleanup();
    }
+ });
+
+ it('does not deliver an abandoned retrieval after switching project and returning',async()=>{
+   let resolve!: (value:{data:string;error:null})=>void;
+   state.rpc.mockReturnValueOnce(new Promise(r=>{resolve=r;}));
+   const view=render(<IssuedCertificateDialog projectId={project}/>);
+   fireEvent.click(screen.getByRole('button',{name:'Issued certificate'}));
+   fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
+   await waitFor(()=>expect(state.rpc).toHaveBeenCalledTimes(1));
+   view.rerender(<IssuedCertificateDialog projectId="f3300000-0000-4000-8000-000000000009"/>);
+   view.rerender(<IssuedCertificateDialog projectId={project}/>);
+   await act(async()=>{resolve({data:original,error:null});});
+   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+ });
+ it('does not issue after the initial lookup returns to a superseded QA authorization',async()=>{
+   let resolve!: (value:{data:null;error:null})=>void;
+   state.rpc.mockReturnValueOnce(new Promise(r=>{resolve=r;}));
+   const view=render(<IssuedCertificateDialog projectId={project}/>);
+   fireEvent.click(screen.getByRole('button',{name:'Issued certificate'}));
+   fireEvent.click(screen.getByRole('radio',{name:'Include and label calculated results'}));
+   fireEvent.click(screen.getByRole('checkbox'));
+   fireEvent.click(screen.getByRole('button',{name:'Authorize and store original'}));
+   await waitFor(()=>expect(state.rpc).toHaveBeenCalledTimes(1));
+   state.auth.isQaOfficer=false;
+   state.auth.isLabSupervisor=true;
+   view.rerender(<IssuedCertificateDialog projectId={project}/>);
+   await act(async()=>{resolve({data:null,error:null});});
+   expect(state.invoke).not.toHaveBeenCalled();
+   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
  });
  it('does not expose first issuance to a non-QA actor',()=>{
    state.auth.isQaOfficer=false;

@@ -216,8 +216,9 @@ function SessionReviewQueue() {
     !refreshing && !transition.isPending;
   const correction = useMutation({
     mutationFn: async () => {
-      if (!correctionReady || !correctionTarget?.approved_at) throw new Error('Refresh and select an eligible approval.');
-      const { error } = await supabase.rpc('reopen_approved_result', {
+      if (!correctionReady || !correctionTarget?.approved_at || !user || !scope.orgId) throw new Error('Refresh and select an eligible approval.');
+      const { error } = await supabase.rpc('reopen_approval_for_actor', {
+        _expected_actor:user.id,_expected_lab:scope.orgId,
         _project_id: selectedProjectId, _result_id: correctionTarget.id,
         _expected_updated_at: correctionTarget.updated_at, _expected_approved_at: correctionTarget.approved_at,
         _reason: correctionReason.trim(),

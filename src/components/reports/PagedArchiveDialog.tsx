@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useLayoutEffect,useRef,useState} from 'react';
 import {useAuth} from '@/hooks/useAuth';
 import {supabase} from '@/integrations/supabase/client';
 import {archiveCollections,validateArchivePage,type ArchiveCollection} from '@/lib/pagedArchive';
@@ -7,6 +7,7 @@ import {organizationLogoReference,packOrganizationLogoPage} from '@/lib/logoArch
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle,DialogTrigger} from '@/components/ui/dialog';
 import {toast} from 'sonner';
+import {verifiedCertificateBytes} from '@/lib/certificateArtifact';
 
 export function PagedArchiveDialog(){
  const {user,profile,isAdmin}=useAuth();
@@ -18,15 +19,20 @@ function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
  const [limit,setLimit]=useState(100),[cursor,setCursor]=useState<string|null>(null);
  const [total,setTotal]=useState<number|null>(null),[downloaded,setDownloaded]=useState(0),[page,setPage]=useState(1);
  const [done,setDone]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ // A pending response from an unmounted session must never deliver bytes,
+ // even if the same user signs in again before the request resolves.
+ const active=useRef(false);
+ useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
  const compliance=collection==='compliance_documents';
  const logo=collection==='organizations';
  const binary=collection==='issued_certificates'||collection==='certificate_amendments'||compliance||logo;
  function reset(){setCursor(null);setTotal(null);setDownloaded(0);setPage(1);setDone(false);setError('');}
  async function verify(){
+ if(!active.current)throw new Error('Archive session ended');
  const u=await supabase.auth.getUser();
  if(u.error||u.data.user?.id!==actor)throw new Error('Session changed');
  const p=await supabase.from('profiles').select('organization_id').eq('id',actor).single();
- if(p.error||p.data?.organization_id!==lab)throw new Error('Laboratory changed');
+ if(p.error||p.data?.organization_id!==lab||!active.current)throw new Error('Laboratory or archive session changed');
  }
  async function next(){
  if(busy||done)return;
@@ -39,6 +45,12 @@ function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
  const checked=validateArchivePage(data,{actor,lab,collection,after:cursor,total,downloaded,limit:size});
  await verify();
  let content=data;
+ if(collection==='issued_certificates'||collection==='certificate_amendments'){
+  // Identity/row count was checked above. Verify each stored artifact before delivery.
+  const page=JSON.parse(data) as {records:{record:{pdf_base64?:unknown;pdf_sha256?:unknown}}[]};
+  for(const row of page.records)await verifiedCertificateBytes(row.record.pdf_base64,row.record.pdf_sha256);
+  await verify();
+ }
  let externalReference=false;
  if(compliance||logo){
  const bucket=compliance?'compliance-documents':'org-logos';
@@ -60,6 +72,7 @@ function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
  assertCompliancePageUnchanged(data,current.data);
  await verify();
  }
+ if(!active.current)throw new Error('Archive session ended');
  const url=URL.createObjectURL(new Blob([content],{type:'application/json;charset=utf-8'}));
  try{const a=document.createElement('a');a.href=url;a.download='LAB_RECORDS_'+lab+'_'+collection+'_page_'+String(page).padStart(5,'0')+'.json';a.click();}
  finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}

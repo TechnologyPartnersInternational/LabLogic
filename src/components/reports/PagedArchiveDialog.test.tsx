@@ -1,6 +1,7 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {PagedArchiveDialog} from './PagedArchiveDialog';
+import {webcrypto} from 'node:crypto';
 const state=vi.hoisted(()=>({
  rpc:vi.fn(),getUser:vi.fn(),from:vi.fn(),download:vi.fn(),
  auth:{user:{id:'admin'},profile:{id:'admin',organization_id:'lab'},isAdmin:true},
@@ -17,6 +18,7 @@ describe('large collection export entry point',()=>{
   state.rpc.mockReset();state.getUser.mockReset();state.from.mockReset();state.download.mockReset();
   state.getUser.mockResolvedValue({data:{user:{id:'admin'}},error:null});
   state.from.mockReturnValue({select:()=>({eq:()=>({single:async()=>({data:{organization_id:'lab'},error:null})})})});
+  vi.stubGlobal('crypto',webcrypto);
   vi.stubGlobal('URL',Object.assign(class extends URL {},{createObjectURL:vi.fn(()=> 'blob:synthetic'),revokeObjectURL:vi.fn()}));
   vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
  });
@@ -38,19 +40,40 @@ describe('large collection export entry point',()=>{
   await screen.findByRole('alert');
   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
  });
+ it('discards an in-flight page when the administrative session unmounts, even after re-entry',async()=>{
+  let resolvePage!: (v:{data:string;error:null})=>void;
+  state.rpc.mockReturnValue(new Promise(resolve=>{resolvePage=resolve;}));
+  const view=render(<PagedArchiveDialog/>);
+  fireEvent.click(screen.getByRole('button',{name:'Export large collections (JSON pages)'}));
+  fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledTimes(1));
+  state.auth.isAdmin=false;view.rerender(<PagedArchiveDialog/>);
+  state.auth.isAdmin=true;view.rerender(<PagedArchiveDialog/>);
+  await act(async()=>{resolvePage({data:JSON.stringify(first),error:null});});
+  expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+  expect(screen.getByRole('button',{name:'Export large collections (JSON pages)'})).toBeInTheDocument();
+ });
  it('does not expose bulk export to QA-only or other non-admin roles',()=>{
   state.auth.isAdmin=false;
   render(<PagedArchiveDialog/>);
   expect(screen.queryByRole('button',{name:'Export large collections (JSON pages)'})).not.toBeInTheDocument();
  });
  it('bounds certificate collections to one PDF per request',async()=>{
-  state.rpc.mockResolvedValue({data:JSON.stringify({...first,collection:'issued_certificates',total_count:1,has_more:false,next_cursor:null,records:[{key:'p',record:{project_id:'p',organization_id:'lab'}}]}),error:null});
+  state.rpc.mockResolvedValue({data:JSON.stringify({...first,collection:'issued_certificates',total_count:1,has_more:false,next_cursor:null,records:[{key:'p',record:{project_id:'p',organization_id:'lab',pdf_base64:btoa('%PDF-1.4\nsynthetic'),pdf_sha256:'56eff5be559c9c48e89e6f7763f8b9f6f08183a7b80c8b87e72b98b0f9dd3629'}}]}),error:null});
   open();fireEvent.change(screen.getByLabelText('Collection'),{target:{value:'issued_certificates'}});
   fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
   await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('export_laboratory_archive_page',{_expected_actor:'admin',_expected_lab:'lab',_collection:'issued_certificates',_after:null,_limit:1}));
   await screen.findByText('1 of 1 records downloaded — collection complete');
  });
 
+ it('rejects a corrupt certificate before downloading or advancing the page',async()=>{
+  state.rpc.mockResolvedValue({data:JSON.stringify({...first,collection:'issued_certificates',page_size:1,total_count:1,has_more:false,next_cursor:null,records:[{key:'p',record:{project_id:'p',organization_id:'lab',pdf_base64:btoa('%PDF-1.4\nsynthetic'),pdf_sha256:'0'.repeat(64)}}]}),error:null});
+  open();fireEvent.change(screen.getByLabelText('Collection'),{target:{value:'issued_certificates'}});
+  fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
+  await screen.findByRole('alert');
+  expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+  expect(screen.getByRole('button',{name:'Download page 1'})).not.toBeDisabled();
+ });
  it('archives compliance metadata and exact bytes only after a second authorized page read',async()=>{
   const record={key:'doc',record:{id:'doc',organization_id:'lab',file_url:'lab/record.pdf',updated_at:'v1'}};
   const payload=JSON.stringify({...first,collection:'compliance_documents',total_count:1,has_more:false,next_cursor:null,records:[record]});

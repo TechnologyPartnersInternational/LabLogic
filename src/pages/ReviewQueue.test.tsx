@@ -70,8 +70,8 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   expect(screen.getByRole('button',{name:'Return approval for correction'})).toBeDisabled();
   fireEvent.change(reason,{target:{value:'Recalculate against independently approved source'}});
   fireEvent.click(screen.getByRole('button',{name:'Return approval for correction'}));
-  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('reopen_approved_result',{
-   _project_id:'project',_result_id:'calculated',_expected_updated_at:updated,_expected_approved_at:approved,
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('reopen_approval_for_actor',{
+   _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_result_id:'calculated',_expected_updated_at:updated,_expected_approved_at:approved,
    _reason:'Recalculate against independently approved source',
   }));
   expect(state.rpc).toHaveBeenCalledTimes(1);

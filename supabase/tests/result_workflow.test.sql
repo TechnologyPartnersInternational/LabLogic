@@ -54,6 +54,11 @@ SELECT throws_ok($$SELECT public.save_draft_results('f6000000-0000-4000-8000-000
   'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),
   'patch',jsonb_build_object('status','approved'))))$$,'22023',NULL,'Batch cannot bypass approval workflow');
 SELECT ok(NOT has_function_privilege('anon','public.save_draft_results(uuid,jsonb)','EXECUTE'),'Anonymous batch save forbidden');
+SELECT throws_ok($bind$SELECT public.save_draft_results_for_actor('f6000000-0000-4000-8000-000000000002','f6000000-0000-4000-8000-000000000001','f6000000-0000-4000-8000-000000000010','[]'::jsonb)$bind$,'42501',NULL,'Stale draft confirmation actor refused');
+SELECT throws_ok($bind$SELECT public.save_draft_results_for_actor('f6000000-0000-4000-8000-000000000003','f6000000-0000-4000-8000-000000000021','f6000000-0000-4000-8000-000000000010','[]'::jsonb)$bind$,'42501',NULL,'Stale draft confirmation laboratory refused');
+SELECT is(public.save_draft_results_for_actor('f6000000-0000-4000-8000-000000000003','f6000000-0000-4000-8000-000000000001','f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
+ 'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'patch',jsonb_build_object('analyst_notes','batch note')))),1,'Bound draft confirmation saves for intended identity');
+SELECT ok(NOT has_function_privilege('anon','public.save_draft_results_for_actor(uuid,uuid,uuid,jsonb)','EXECUTE'),'Anonymous bound draft save forbidden');
 SELECT isnt_empty($$UPDATE public.results SET status='pending_review' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Analyst submits saved value');
 SELECT throws_ok($$UPDATE public.results SET status='reviewed' WHERE id='f6000000-0000-4000-8000-000000000015'$$,'42501',NULL,'Dual-role analyst cannot review own entry');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';

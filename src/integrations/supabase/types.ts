@@ -1502,6 +1502,14 @@ export type Database = {
         Args: { _project_id: string; _result_id: string; _expected_updated_at: string }
         Returns: number
       }
+      persist_calculation_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _result_id: string; _expected_updated_at: string }
+        Returns: number
+      }
+      reopen_approval_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _result_id: string; _expected_updated_at: string; _expected_approved_at: string; _reason: string }
+        Returns: undefined
+      }
       hardness_provenance_current: {
         Args: { _result_id: string; _provenance_id: string; _check_config: boolean }
         Returns: boolean
@@ -1518,6 +1526,10 @@ export type Database = {
         Args: { _project_id: string; _department_id: string; _items: Json }
         Returns: number
       }
+      save_draft_results_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _updates: Json }
+        Returns: number
+      }
       save_draft_results: {
         Args: { _project_id: string; _updates: Json }
         Returns: number
@@ -1531,6 +1543,10 @@ export type Database = {
       read_audit_page: {
         Args: { _expected_actor: string; _expected_lab: string; _entity_type?: string | null; _entity_id?: string | null; _before_created_at?: string | null; _before_id?: string | null }
         Returns: { id: string; organization_id: string; created_at: string; entity_type: string; entity_id: string; action: string; user_id: string | null; actor_source: string; actor_name: string | null; reason: string | null; previous_text: string | null; new_text: string | null }[]
+      }
+      release_project_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _release_notes?: string }
+        Returns: undefined
       }
       release_project: {
         Args: { _project_id: string; _release_notes?: string }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -30,23 +30,36 @@ interface ReleaseProjectDialogProps {
   isReadyForRelease: boolean;
 }
 
-export function ReleaseProjectDialog({ 
+export function ReleaseProjectDialog(props: ReleaseProjectDialogProps) {
+  const {user,profile,isAdmin,isLabSupervisor}=useAuth();
+  if(!user || profile?.id!==user.id || !profile.organization_id || (!isAdmin&&!isLabSupervisor))return null;
+  return <ReleaseProjectDialogContent key={JSON.stringify([user.id,profile.organization_id,props.projectId,isAdmin,isLabSupervisor])}
+    {...props} actor={user.id} lab={profile.organization_id}/>;
+}
+
+function ReleaseProjectDialogContent({ 
   projectId, 
   projectCode, 
-  isReadyForRelease 
-}: ReleaseProjectDialogProps) {
+  isReadyForRelease, actor, lab
+}: ReleaseProjectDialogProps & {actor:string;lab:string}) {
   const [open, setOpen] = useState(false);
   const [releaseNotes, setReleaseNotes] = useState('');
-  const { user } = useAuth();
+  const active=useRef(false);
+  const running=useRef(false);
+  useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
   const queryClient = useQueryClient();
 
   const { data: reportData, isLoading, isFetching, error } = useProjectReportData(projectId);
 
   const releaseMutation = useMutation({
     mutationFn: async () => {
-      const { error: releaseError } = await supabase.rpc('release_project', {
-        _project_id: projectId,
-        _release_notes: releaseNotes,
+      if(!active.current)throw new Error('Release session ended');
+      const {data,error:authError}=await supabase.auth.getUser();
+      if(authError||data.user?.id!==actor||!active.current)throw new Error('Release identity changed');
+      const profile=await supabase.from('profiles').select('organization_id').eq('id',actor).single();
+      if(profile.error||profile.data?.organization_id!==lab||!active.current)throw new Error('Release laboratory changed');
+      const { error: releaseError } = await supabase.rpc('release_project_for_actor', {
+        _expected_actor:actor,_expected_lab:lab,_project_id:projectId,_release_notes:releaseNotes,
       });
       if (releaseError) throw releaseError;
 
@@ -59,23 +72,23 @@ export function ReleaseProjectDialog({
       queryClient.invalidateQueries({ queryKey: ['releasable-projects'] });
       queryClient.invalidateQueries({ queryKey: ['completed-projects'] });
       queryClient.invalidateQueries({ queryKey: ['project-report', projectId] });
-      toast.success(`Project ${projectCode} has been released to client`);
-      setOpen(false);
-      setReleaseNotes('');
+      if(active.current){toast.success(`Project ${projectCode} has been released to client`);
+        setOpen(false);setReleaseNotes('');}
     },
-    onError: (error) => {
-      console.error('Release error:', error);
-      toast.error('Project was not released. Verify all analytical approvals and retry.');
+    onError: () => {
+      if(active.current)toast.error('Project release was not confirmed. Verify the current session and analytical approvals before retrying.');
     },
+    onSettled:()=>{running.current=false;},
   });
 
   const handleRelease = () => {
-    if (!isReadyForRelease || !reportData?.summary.allApproved || isFetching || error || !user) return;
+    if (!isReadyForRelease || !reportData?.summary.allApproved || isFetching || error || !active.current || running.current || releaseMutation.isPending) return;
+    running.current=true;
     releaseMutation.mutate();
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={v=>{if(!running.current){setOpen(v);if(!v)setReleaseNotes('');}}}>
       <DialogTrigger asChild>
         <Button 
           variant="default" 
@@ -150,6 +163,7 @@ export function ReleaseProjectDialog({
                 value={releaseNotes}
                 onChange={(e) => setReleaseNotes(e.target.value)}
                 placeholder="Any notes about this release..."
+                disabled={releaseMutation.isPending}
                 rows={3}
                 className="mt-1"
               />
@@ -168,12 +182,12 @@ export function ReleaseProjectDialog({
 
             {/* Actions */}
             <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setOpen(false)}>
+              <Button variant="outline" disabled={releaseMutation.isPending} onClick={() => {setOpen(false);setReleaseNotes('');}}>
                 Cancel
               </Button>
               <Button
                 onClick={handleRelease}
-                disabled={!isReadyForRelease || !reportData.summary.allApproved || isFetching || !!error || !user || releaseMutation.isPending}
+                disabled={!isReadyForRelease || !reportData.summary.allApproved || isFetching || !!error || releaseMutation.isPending}
                 className="gap-2"
               >
                 {releaseMutation.isPending ? (
