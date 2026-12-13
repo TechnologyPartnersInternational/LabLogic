@@ -34,7 +34,7 @@ export function PersistHardnessPanel({ projectId, results, samples, disabled }: 
     },
     onSuccess: () => { setSelection(null); toast.success('Calculated result stored. Submit it for independent review and QA approval.'); },
     onError: () => toast.error('Calculation withheld. Verify approved inputs, method, limits, authorization and current draft version; refresh before retrying.'),
-    onSettled: () => { for(const key of ['results','review-queue','sample-progress','project-samples-progress','project-report','releasable-projects']) qc.invalidateQueries({queryKey:[key]}); },
+    onSettled: () => { for(const key of ['results','review-queue','samples','sample','dashboard-exact-counts','sample-progress','project-samples-progress','project-report','releasable-projects']) qc.invalidateQueries({queryKey:[key]}); },
   });
   if (!candidates.length) return null;
   return <section className="rounded-lg border p-4 space-y-3">

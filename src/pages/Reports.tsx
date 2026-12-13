@@ -5,7 +5,6 @@ import { canReleaseFromReports } from '@/lib/accessPolicy';
 import { useReleasableProjects } from '@/hooks/useReportData';
 import { COAExportDialog } from '@/components/reports/COAExportDialog';
 import { ReleaseProjectDialog } from '@/components/reports/ReleaseProjectDialog';
-import { SampleStatusSyncManager } from '@/components/reports/SampleStatusSyncManager';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -71,9 +70,6 @@ export default function Reports() {
 
   return (
     <>
-      {/* Auto-sync sample statuses when results are approved */}
-      {canRelease && <SampleStatusSyncManager />}
-      
       <div className="space-y-6">
         {!canRelease && <p className="text-sm text-muted-foreground">QA reporting view. Release and draft certificate export are restricted to existing release roles.</p>}
         {/* Summary Cards */}

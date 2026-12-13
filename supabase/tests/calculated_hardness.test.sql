@@ -53,8 +53,10 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000004"
 SELECT isnt_empty($$UPDATE public.results SET status='reviewed' WHERE id='f3300000-0000-4000-8000-000000000020' RETURNING id$$,'Calculated result reviewed');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000005","role":"authenticated"}';
 SELECT isnt_empty($$UPDATE public.results SET status='approved' WHERE id='f3300000-0000-4000-8000-000000000020' RETURNING id$$,'Calculated result independently approved');
+SELECT is((SELECT status FROM public.samples WHERE id='f3300000-0000-4000-8000-000000000009'),'completed'::public.sample_status,'Calculated and measured independent approvals complete sample');
 SELECT ok((SELECT (analytical_value->>'is_calculated')::boolean AND analytical_value->>'calculation_provenance_id' IS NOT NULL FROM public.result_approval_snapshots WHERE result_id='f3300000-0000-4000-8000-000000000020'),'Approval snapshot identifies derived result and proof');
 SELECT lives_ok($$SELECT public.reopen_approved_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000018',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000018'),(SELECT approved_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000018'),'Synthetic correction')$$,'QA reopens measured input');
+SELECT is((SELECT status FROM public.samples WHERE id='f3300000-0000-4000-8000-000000000009'),'in_progress'::public.sample_status,'Correction atomically removes completed sample status');
 SELECT ok((SELECT status='draft' AND entered_value IS NULL AND canonical_value IS NULL AND calculation_provenance_id IS NULL FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020'),'Dependent output invalidated atomically');
 SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE result_id='f3300000-0000-4000-8000-000000000020'),1::bigint,'Original calculation approval retained');
 SELECT ok((SELECT status='approved' AND canonical_value=150 AND is_calculated IS FALSE AND calculation_provenance_id IS NULL FROM public.results WHERE id='f3300000-0000-4000-8000-000000000022'),'Measured hardness remains independently approved during calculation invalidation');
@@ -76,6 +78,7 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000004"
 SELECT isnt_empty($$UPDATE public.results SET status='reviewed' WHERE id='f3300000-0000-4000-8000-000000000020' RETURNING id$$,'Review recomputed hardness');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000005","role":"authenticated"}';
 SELECT isnt_empty($$UPDATE public.results SET status='approved' WHERE id='f3300000-0000-4000-8000-000000000020' RETURNING id$$,'Approve recomputed hardness');
+SELECT is((SELECT status FROM public.samples WHERE id='f3300000-0000-4000-8000-000000000009'),'completed'::public.sample_status,'Independent reapproval restores completed status');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT lives_ok($$SELECT public.release_project('f3300000-0000-4000-8000-000000000008')$$,'Release only after all results approved');
 SELECT ok((SELECT canonical_value=150 AND status='approved' AND is_calculated IS FALSE FROM public.results WHERE id='f3300000-0000-4000-8000-000000000022'),'Measured hardness remains distinct after corrected calculation and release');

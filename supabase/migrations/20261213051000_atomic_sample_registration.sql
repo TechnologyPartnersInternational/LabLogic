@@ -7,7 +7,7 @@ AS $$
 DECLARE
  actor uuid:=auth.uid(); lab uuid:=public.get_my_org_id();
  item jsonb; sample_row public.samples%ROWTYPE; new_id uuid; created_ids uuid[]:=ARRAY[]::uuid[];
- result_count integer; total_results integer:=0; status_now text;
+ result_count integer; total_results integer:=0; status_now text; selected_matrix_ids jsonb; assigned_ids uuid[]; expected_ids uuid[];
 BEGIN
  IF current_setting('transaction_isolation')<>'read committed' THEN
    RAISE EXCEPTION 'Registration requires read committed isolation' USING ERRCODE='25001';
@@ -31,6 +31,11 @@ BEGIN
       AND EXISTS (SELECT 1 FROM jsonb_array_elements(_samples) AS a(v) WHERE a.v->>'matrix'=c.matrix::text))<>cardinality(_config_ids) THEN
    RAISE EXCEPTION 'Unavailable or unrelated test configuration' USING ERRCODE='23514';
  END IF;
+ SELECT jsonb_object_agg(matrix_name,ids) INTO selected_matrix_ids FROM (
+   SELECT c.matrix::text AS matrix_name,to_jsonb(array_agg(c.id ORDER BY c.id)) AS ids
+   FROM public.parameter_configs c WHERE c.organization_id=lab AND c.id=ANY(_config_ids)
+   GROUP BY c.matrix
+ ) AS chosen;
  FOR item IN SELECT value FROM jsonb_array_elements(_samples) LOOP
    IF jsonb_typeof(item) IS DISTINCT FROM 'object' THEN
      RAISE EXCEPTION 'Invalid sample record' USING ERRCODE='22023';
@@ -62,13 +67,24 @@ BEGIN
        AND s.sample_id=btrim(sample_row.sample_id) AND s.id<>new_id AND NOT(s.id=ANY(created_ids))) THEN
      RAISE EXCEPTION 'Sample ID already registered; refresh and retry' USING ERRCODE='40001';
    END IF;
-   INSERT INTO public.results(sample_id,parameter_config_id,organization_id,entered_by,status)
-   SELECT new_id,c.id,lab,actor,'draft' FROM public.parameter_configs c
-    WHERE c.organization_id=lab AND c.id=ANY(_config_ids) AND c.matrix=sample_row.matrix;
-   GET DIAGNOSTICS result_count=ROW_COUNT;
+   SELECT array_agg(value::uuid ORDER BY value::uuid) INTO expected_ids
+     FROM jsonb_array_elements_text(selected_matrix_ids->(sample_row.matrix::text));
+   IF coalesce(cardinality(expected_ids),0)=0 THEN
+     RAISE EXCEPTION 'Every sample needs configured tests' USING ERRCODE='23514';
+   END IF;
+   WITH inserted AS (
+     INSERT INTO public.results(sample_id,parameter_config_id,organization_id,entered_by,status)
+     SELECT new_id,c.id,lab,actor,'draft' FROM public.parameter_configs c
+      WHERE c.organization_id=lab AND c.id=ANY(expected_ids) AND c.matrix=sample_row.matrix
+     RETURNING parameter_config_id
+   ) SELECT array_agg(parameter_config_id ORDER BY parameter_config_id) INTO assigned_ids FROM inserted;
+   IF assigned_ids IS DISTINCT FROM expected_ids THEN
+     RAISE EXCEPTION 'Test configuration changed; refresh and retry' USING ERRCODE='40001';
+   END IF;
+   result_count:=cardinality(assigned_ids);
    total_results:=total_results+result_count;
-   IF result_count=0 OR total_results>10000 THEN
-     RAISE EXCEPTION 'Every sample needs configured tests; split oversized batches' USING ERRCODE='23514';
+   IF total_results>10000 THEN
+     RAISE EXCEPTION 'Split oversized registration batches' USING ERRCODE='23514';
    END IF;
    created_ids:=array_append(created_ids,new_id);
  END LOOP;

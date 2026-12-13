@@ -1,12 +1,12 @@
 /** Pure sample registration planning; the database repeats these checks. */
 export function maxSampleSequence(rows: readonly { sample_id: string }[]): number {
-  let highest = rows.length;
+  let highest = 0;
   for (const row of rows) {
     const suffix = row.sample_id.match(/-(\d+)$/)?.[1];
     const parsed = suffix === undefined ? 0 : Number(suffix);
     if (Number.isSafeInteger(parsed)) highest = Math.max(highest, parsed);
   }
-  return highest;
+  return highest || new Set(rows.map(row => row.sample_id)).size;
 }
 export function validateRegistrationSelection(
   samples: readonly { matrix: string }[],

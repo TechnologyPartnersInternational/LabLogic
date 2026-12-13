@@ -192,7 +192,7 @@ export default function ReviewQueue() {
     },
     onSuccess:(count,action)=>{toast.success(`${count} results ${action==='reject'?'returned for revision':targetStatus==='pending_review'?'reviewed':'approved'}`);resetSelection();setRejectReason('');},
     onError:()=>toast.error('Review batch failed or acknowledgement was lost. Refresh and verify before retrying.'),
-    onSettled:()=>{for(const key of ['review-queue','results','sample-progress','project-samples-progress','releasable-projects','project-report'])queryClient.invalidateQueries({queryKey:[key]});},
+    onSettled:()=>{for(const key of ['review-queue','results','samples','sample','dashboard-exact-counts','sample-progress','project-samples-progress','releasable-projects','project-report'])queryClient.invalidateQueries({queryKey:[key]});},
   });
   const project = projects?.find(p => p.id === selectedProjectId);
   const canCorrect = isQaOfficer && project?.status === 'active' && !project.results_issued_date && !unavailable;
@@ -221,7 +221,7 @@ export default function ReviewQueue() {
     },
     onError: () => toast.error('Correction was blocked or acknowledgement was lost. Refresh and verify before retrying.'),
     onSettled: () => {
-      for (const key of ['review-queue','results','samples','sample-progress','project-samples-progress','releasable-projects','project-report','notifications'])
+      for (const key of ['review-queue','results','samples','sample','dashboard-exact-counts','sample-progress','project-samples-progress','releasable-projects','project-report','notifications'])
         queryClient.invalidateQueries({queryKey:[key]});
     },
   });

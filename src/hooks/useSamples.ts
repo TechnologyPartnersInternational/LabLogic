@@ -99,7 +99,7 @@ export function useSampleCountByProject(projectId: string) {
     queryFn: async () => {
       if (!scope.orgId || !projectId) throw new Error('Laboratory and project required');
       const rows = await readReportPages((from, to) => supabase.from('samples')
-        .select('sample_id', { count: 'exact' }).eq('organization_id', scope.orgId!)
+        .select('id, sample_id', { count: 'exact' }).eq('organization_id', scope.orgId!)
         .eq('project_id', projectId).order('id').range(from, to));
       return maxSampleSequence(rows);
     },
@@ -126,7 +126,7 @@ export function useRegisterSamples() {
       return data;
     },
     onSettled: () => {
-      for (const key of ['samples','results','sample-progress','project-samples-progress','lab-work-order','projects','dashboard-counts']) {
+      for (const key of ['samples','results','sample-progress','project-samples-progress','lab-work-order','projects','dashboard-exact-counts','releasable-projects','project-report']) {
         void queryClient.invalidateQueries({ queryKey: [key] });
       }
     },

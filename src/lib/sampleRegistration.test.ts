@@ -21,5 +21,6 @@ describe('sample registration planning', () => {
     expect(maxSampleSequence([{sample_id:'SYN-999'},{sample_id:'SYN-1000'}])).toBe(1000);
     expect(maxSampleSequence([{sample_id:'legacy'},{sample_id:'other'}])).toBe(2);
     expect(maxSampleSequence([])).toBe(0);
+    expect(maxSampleSequence([{sample_id:'SYN-001'},{sample_id:'SYN-001'}])).toBe(1);
   });
 });

@@ -116,6 +116,9 @@ export function useCreateResult() {
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['results'] });
+      queryClient.invalidateQueries({ queryKey: ['samples'] });
+      queryClient.invalidateQueries({ queryKey: ['sample'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-exact-counts'] });
       queryClient.invalidateQueries({ queryKey: ['results', 'sample', data.sample_id] });
     },
   });
@@ -146,6 +149,9 @@ export function useCreateResultsBatch() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['results'] });
+      queryClient.invalidateQueries({ queryKey: ['samples'] });
+      queryClient.invalidateQueries({ queryKey: ['sample'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-exact-counts'] });
     },
   });
 }
@@ -167,6 +173,9 @@ export function useUpdateResult() {
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['results'] });
+      queryClient.invalidateQueries({ queryKey: ['samples'] });
+      queryClient.invalidateQueries({ queryKey: ['sample'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-exact-counts'] });
       queryClient.invalidateQueries({ queryKey: ['results', 'sample', data.sample_id] });
     },
   });
@@ -193,6 +202,9 @@ export function useUpdateResultsBatch() {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['results'] });
+      queryClient.invalidateQueries({ queryKey: ['samples'] });
+      queryClient.invalidateQueries({ queryKey: ['sample'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-exact-counts'] });
       queryClient.invalidateQueries({ queryKey: ['lab-work-order'] });
       // Invalidate even after a partially failed legacy transition batch
       queryClient.invalidateQueries({ queryKey: ['sample-progress'] });
@@ -233,6 +245,9 @@ export function useSaveDraftResults(projectId: string) {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['results'] });
+      queryClient.invalidateQueries({ queryKey: ['samples'] });
+      queryClient.invalidateQueries({ queryKey: ['sample'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-exact-counts'] });
       queryClient.invalidateQueries({ queryKey: ['sample-progress'] });
       queryClient.invalidateQueries({ queryKey: ['project-samples-progress'] });
       queryClient.invalidateQueries({ queryKey: ['releasable-projects'] });
@@ -259,7 +274,7 @@ export function useSubmitDraftResults(projectId:string,departmentId:string) {
       return data;
     },
     onSettled:()=>{
-      for(const key of ['results','sample-progress','project-samples-progress','lab-work-order','review-queue','releasable-projects','project-report'])
+      for(const key of ['results','samples','sample','dashboard-exact-counts','sample-progress','project-samples-progress','lab-work-order','review-queue','releasable-projects','project-report'])
         void queryClient.invalidateQueries({queryKey:[key]});
     },
   });
