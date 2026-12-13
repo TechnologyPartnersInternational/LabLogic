@@ -35,7 +35,7 @@ export function planSampleIds(projectCode: string, start: number, rows: readonly
 export function generateFieldIds(prefix: string, startText: string, countText: string, minimumWidth: number): string[] {
   if (!/^\d+$/.test(startText) || !/^\d+$/.test(countText)) return [];
   const start = Number(startText), count = Number(countText);
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || count < 1 || count > 100 || !Number.isSafeInteger(start + count - 1)) return [];
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || count < 1 || count > 100 || start > Number.MAX_SAFE_INTEGER - (count - 1)) return [];
   const width = Math.max(minimumWidth,startText.length);
   const head = prefix.trim() ? `${prefix.trim()}-` : '';
   return Array.from({length:count},(_,i)=>head+String(start+i).padStart(width,'0'));
