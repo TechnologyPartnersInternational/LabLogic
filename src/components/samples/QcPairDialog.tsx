@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
 import type { Sample } from '@/hooks/useSamples';
@@ -17,6 +17,14 @@ export function QcPairDialog({ sample, allSamples }: { sample: Sample; allSample
   const scope = analyticalReadScope(user?.id, profile, roles, loading);
   const canEdit = scope.enabled && (isAdmin || isLabSupervisor) && sample.status !== 'released';
   const canCompare = scope.enabled && (isAdmin || isLabSupervisor || isQaOfficer);
+  if (!user || !scope.orgId || (!canEdit && !canCompare)) return null;
+  return <QcPairContent key={JSON.stringify([...scope.key,sample.id,sample.project_id,sample.matrix,sample.status,sample.qc_parent_sample_id,sample.qc_paired_at,canEdit,canCompare])}
+    sample={sample} allSamples={allSamples} actor={user.id} lab={scope.orgId} scopeKey={scope.key} canEdit={canEdit} canCompare={canCompare}/>;
+}
+
+function QcPairContent({sample,allSamples,actor,lab,scopeKey,canEdit,canCompare}: {sample:Sample;allSamples:readonly Sample[];actor:string;lab:string;scopeKey:readonly (string|null)[];canEdit:boolean;canCompare:boolean}) {
+  const active=useRef(false), running=useRef(false);
+  useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
   const [open, setOpen] = useState(false);
   const [original, setOriginal] = useState<string | null>(null);
   const [selected, setSelected] = useState(NONE);
@@ -26,14 +34,15 @@ export function QcPairDialog({ sample, allSamples }: { sample: Sample; allSample
   const candidates = allSamples.filter(s => s.id !== sample.id && s.project_id === sample.project_id &&
     s.matrix === sample.matrix && ['grab','composite'].includes(s.sample_type) && s.status !== 'released');
   const compare = useQuery({
-    queryKey: ['duplicate-qc', sample.id, sample.qc_parent_sample_id, ...scope.key],
+    queryKey: ['duplicate-qc', sample.id, sample.qc_parent_sample_id, sample.qc_paired_at, ...scopeKey],
     enabled: open && canCompare && sample.sample_type === 'DUP' && !!sample.qc_parent_sample_id,
     staleTime: 0,
     refetchOnMount: 'always',
     queryFn: async () => {
-      if (!user || !scope.orgId || !canCompare) throw new Error('Laboratory QC reviewer required');
-      const { data, error } = await supabase.rpc('get_duplicate_qc_comparison', {
-        _expected_actor: user.id, _expected_lab: scope.orgId, _sample_id: sample.id,
+      if (!canCompare || !active.current) throw new Error('Laboratory QC reviewer required');
+      const { data, error } = await supabase.rpc('get_duplicate_qc_comparison_at_pair', {
+        _expected_actor: actor, _expected_lab: lab, _sample_id: sample.id,
+        _expected_parent: sample.qc_parent_sample_id ?? null, _expected_paired_at: sample.qc_paired_at ?? null,
       });
       if (error) throw error;
       return data;
@@ -41,24 +50,29 @@ export function QcPairDialog({ sample, allSamples }: { sample: Sample; allSample
   });
   const change = useMutation({
     mutationFn: async () => {
-      if (!user || !scope.orgId || !canEdit) throw new Error('Laboratory registration role required');
-      const { error } = await supabase.rpc('set_qc_parent_sample', {
-        _expected_actor: user.id, _expected_lab: scope.orgId, _sample_id: sample.id,
-        _expected_parent: original, _parent_id: selected === NONE ? null : selected, _reason: reason,
+      if (!canEdit || !active.current) throw new Error('Laboratory registration role required');
+      const identity=await supabase.auth.getUser();
+      if(identity.error||identity.data.user?.id!==actor||!active.current)throw new Error('QC session changed');
+      const profile=await supabase.from('profiles').select('organization_id').eq('id',actor).single();
+      if(profile.error||profile.data?.organization_id!==lab||!active.current)throw new Error('QC laboratory changed');
+      const { error } = await supabase.rpc('set_qc_parent_sample_at_revision', {
+        _expected_actor: actor, _expected_lab: lab, _sample_id: sample.id,
+        _expected_parent: original, _expected_paired_at: sample.qc_paired_at ?? null,
+        _parent_id: selected === NONE ? null : selected, _reason: reason,
       });
       if (error) throw error;
     },
-    onSuccess: () => { setOpen(false); toast.success('QC relationship recorded'); },
-    onError: () => toast.error('QC relationship could not be recorded. Refresh and check project, matrix and permissions.'),
+    onSuccess: () => { if(active.current){setOpen(false);toast.success('QC relationship recorded');} },
+    onError: () => {if(active.current)toast.error('QC relationship could not be recorded. Refresh and check project, matrix and permissions.');},
     onSettled: () => {
+      running.current=false;
       for (const key of ['samples','sample','duplicate-qc','audit-history','project-report']) {
         void queryClient.invalidateQueries({ queryKey: [key] });
       }
     },
   });
-  if (!scope.enabled || (!canEdit && !canCompare)) return null;
   return <Dialog open={open} onOpenChange={value => {
-    if (change.isPending) return;
+    if (running.current || change.isPending) return;
     if (value) { setOriginal(sample.qc_parent_sample_id ?? null); setSelected(sample.qc_parent_sample_id ?? NONE); setReason(''); }
     setOpen(value);
   }}>
@@ -80,7 +94,7 @@ export function QcPairDialog({ sample, allSamples }: { sample: Sample; allSample
         </Select>
         <Label htmlFor={`qc-reason-${sample.id}`}>Reason / pairing evidence</Label>
         <Textarea id={`qc-reason-${sample.id}`} value={reason} maxLength={1000} onChange={e => setReason(e.target.value)} disabled={change.isPending} />
-        <Button type="button" onClick={() => change.mutate()} disabled={change.isPending || !reason.trim() || selected === (original ?? NONE) || (selected !== NONE && !candidates.some(s => s.id === selected))}>Record relationship</Button>
+        <Button type="button" onClick={() => {if(active.current&&!running.current){running.current=true;change.mutate();}}} disabled={change.isPending || !reason.trim() || selected === (original ?? NONE) || (selected !== NONE && !candidates.some(s => s.id === selected))}>Record relationship</Button>
       </div>}
       {sample.sample_type === 'MS' ? <p className="text-sm text-muted-foreground">Spike recovery is not assessed until the added analyte concentration, reporting basis and approved SOP are recorded.</p> :
         sample.qc_parent_sample_id && canCompare ? <div className="space-y-2">

@@ -39,6 +39,18 @@ describe('large collection export entry point',()=>{
    await waitFor(()=>expect(revoke).toHaveBeenCalledTimes(2),{timeout:2000});
    expect(revoke).toHaveBeenCalledWith('blob:synthetic');
  });
+ it('accepts only one in-flight page request even during rapid repeated confirmation',async()=>{
+  let resolvePage!: (v:{data:string;error:null})=>void;
+  state.rpc.mockReturnValue(new Promise(resolve=>{resolvePage=resolve;}));
+  open();
+  const button=screen.getByRole('button',{name:'Download page 1'});
+  act(()=>{button.click();button.click();});
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledTimes(1));
+  await act(async()=>{resolvePage({data:JSON.stringify(first),error:null});});
+  await screen.findByText('1 of 2 records downloaded');
+  expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('button',{name:'Download page 2'})).toBeEnabled();
+ });
  it('does not download a mismatched laboratory response',async()=>{
   state.rpc.mockResolvedValue({data:JSON.stringify({...first,organization_id:'other'}),error:null});
   open();fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
