@@ -5,8 +5,14 @@ const qa = { ...analyst, isQaOfficer: true };
 const supervisor = { ...analyst, isLabSupervisor: true };
 const admin = { ...analyst, isAdmin: true };
 describe('shared route and analytical access policy', () => {
-  it.each(['/review','/reports','/completed','/validations','/config/parameters','/admin/users','/setup'])('denies analyst %s', path => expect(canAccessRoute(path, analyst)).toBe(false));
+  it.each(['/review','/reports','/completed','/validations','/audit','/config/parameters','/admin/users','/setup'])('denies analyst %s', path => expect(canAccessRoute(path, analyst)).toBe(false));
   it.each(['/review','/reports','/completed','/validations'])('admits QA %s', path => expect(canAccessRoute(path, qa)).toBe(true));
+  it('restricts audit history to QA and administrator', () => {
+    expect(canAccessRoute('/audit', admin)).toBe(true);
+    expect(canAccessRoute('/audit/', qa)).toBe(true);
+    expect(canAccessRoute('/audit', supervisor)).toBe(false);
+    expect(canAccessRoute('/audit', analyst)).toBe(false);
+  });
   it('does not grant QA setup or release permissions', () => {
     expect(canAccessRoute('/setup', qa)).toBe(false);
     expect(canReleaseFromReports(qa)).toBe(false);

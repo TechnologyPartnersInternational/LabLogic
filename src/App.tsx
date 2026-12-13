@@ -24,6 +24,7 @@ const ValidationConfig = lazy(() => import("./pages/ValidationConfig"));
 const CalculationsConfig = lazy(() => import("./pages/CalculationsConfig"));
 const MatrixConfig = lazy(() => import("./pages/MatrixConfig"));
 const ValidationDashboard = lazy(() => import("./pages/ValidationDashboard"));
+const AuditHistoryPage = lazy(() => import("./pages/AuditHistory"));
 const ReviewQueue = lazy(() => import("./pages/ReviewQueue"));
 const Reports = lazy(() => import("./pages/Reports"));
 const CompletedProjects = lazy(() => import("./pages/CompletedProjects"));
@@ -91,6 +92,7 @@ const App = () => (
                 {/* QA Officer routes */}
                 <Route element={<ProtectedRoute><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
                   <Route path="/validations" element={<ValidationDashboard />} />
+                  <Route path="/audit" element={<AuditHistoryPage />} />
                 </Route>
 
                 {/* Admin routes */}
