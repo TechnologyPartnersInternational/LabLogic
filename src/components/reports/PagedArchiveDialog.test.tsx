@@ -1,0 +1,53 @@
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {PagedArchiveDialog} from './PagedArchiveDialog';
+const state=vi.hoisted(()=>({
+ rpc:vi.fn(),getUser:vi.fn(),from:vi.fn(),
+ auth:{user:{id:'admin'},profile:{id:'admin',organization_id:'lab'},isAdmin:true},
+}));
+vi.mock('@/hooks/useAuth',()=>({useAuth:()=>state.auth}));
+vi.mock('@/integrations/supabase/client',()=>({supabase:{rpc:state.rpc,auth:{getUser:state.getUser},from:state.from}}));
+vi.mock('sonner',()=>({toast:{success:vi.fn()}}));
+const first={schema_version:1,archive_type:'laboratory_operational_page',exported_by:'admin',organization_id:'lab',
+ collection:'projects',after:null,page_size:1,total_count:2,has_more:true,next_cursor:'a',
+ records:[{key:'a',record:{id:'a',organization_id:'lab'}}],coverage:{full_database_backup:false,cross_page_snapshot:false}};
+describe('large collection export entry point',()=>{
+ beforeEach(()=>{
+  state.auth={user:{id:'admin'},profile:{id:'admin',organization_id:'lab'},isAdmin:true};
+  state.rpc.mockReset();state.getUser.mockReset();state.from.mockReset();
+  state.getUser.mockResolvedValue({data:{user:{id:'admin'}},error:null});
+  state.from.mockReturnValue({select:()=>({eq:()=>({single:async()=>({data:{organization_id:'lab'},error:null})})})});
+  vi.stubGlobal('URL',Object.assign(class extends URL {},{createObjectURL:vi.fn(()=> 'blob:synthetic'),revokeObjectURL:vi.fn()}));
+  vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
+ });
+ afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();});
+ function open(){render(<PagedArchiveDialog/>);fireEvent.click(screen.getByRole('button',{name:'Export large collections (JSON pages)'}));}
+ it('downloads numbered pages and accounts for the complete collection',async()=>{
+  state.rpc.mockResolvedValueOnce({data:JSON.stringify(first),error:null})
+   .mockResolvedValueOnce({data:JSON.stringify({...first,after:'a',has_more:false,next_cursor:null,records:[{key:'b',record:{id:'b',organization_id:'lab'}}]}),error:null});
+  open();fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
+  await screen.findByText('1 of 2 records downloaded');
+  fireEvent.click(screen.getByRole('button',{name:'Download page 2'}));
+  await screen.findByText('2 of 2 records downloaded — collection complete');
+  expect(state.rpc).toHaveBeenLastCalledWith('export_laboratory_archive_page',{_expected_actor:'admin',_expected_lab:'lab',_collection:'projects',_after:'a',_limit:100});
+  expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(2);
+ });
+ it('does not download a mismatched laboratory response',async()=>{
+  state.rpc.mockResolvedValue({data:JSON.stringify({...first,organization_id:'other'}),error:null});
+  open();fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
+  await screen.findByRole('alert');
+  expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+ });
+ it('does not expose bulk export to QA-only or other non-admin roles',()=>{
+  state.auth.isAdmin=false;
+  render(<PagedArchiveDialog/>);
+  expect(screen.queryByRole('button',{name:'Export large collections (JSON pages)'})).not.toBeInTheDocument();
+ });
+ it('bounds certificate collections to one PDF per request',async()=>{
+  state.rpc.mockResolvedValue({data:JSON.stringify({...first,collection:'issued_certificates',total_count:1,has_more:false,next_cursor:null}),error:null});
+  open();fireEvent.change(screen.getByLabelText('Collection'),{target:{value:'issued_certificates'}});
+  fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('export_laboratory_archive_page',{_expected_actor:'admin',_expected_lab:'lab',_collection:'issued_certificates',_after:null,_limit:1}));
+  await screen.findByText('1 of 1 records downloaded — collection complete');
+ });
+});

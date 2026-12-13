@@ -163,5 +163,29 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000003"
 SELECT throws_ok($q$SELECT public.export_released_project_records('f3800000-0000-4000-8000-000000000010')$q$,'42501',NULL,'Non-admin cannot export raw archive');
 SELECT throws_ok($q$SELECT public.export_laboratory_records()$q$,'42501',NULL,'Analyst cannot export laboratory archive');
 RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+-- Populate only this rollback-only fixture. A collection larger than the
+-- REST row limit must traverse every key without duplicates or omissions.
+INSERT INTO public.clients(name,organization_id)
+SELECT 'Synthetic archive client '||g,'f3800000-0000-4000-8000-000000000001'::uuid
+FROM generate_series(1,1001) g;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000002","role":"authenticated"}';
+WITH RECURSIVE pages(step,p) AS (
+ SELECT 1,public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'clients',NULL,200)::jsonb
+ UNION ALL
+ SELECT step+1,public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'clients',p->>'next_cursor',200)::jsonb
+ FROM pages WHERE p->>'has_more'='true' AND step<7
+), records AS (
+ SELECT r.v FROM pages CROSS JOIN LATERAL jsonb_array_elements(p->'records') r(v)
+)
+SELECT is(
+ jsonb_build_object('rows',(SELECT count(*) FROM records),
+ 'distinct',(SELECT count(DISTINCT v->>'key') FROM records),
+ 'tenant',(SELECT bool_and(v->'record'->>'organization_id'='f3800000-0000-4000-8000-000000000001') FROM records),
+ 'pages',(SELECT count(*) FROM pages),'last_has_more',(SELECT p->'has_more' FROM pages ORDER BY step DESC LIMIT 1)),
+ '{"rows":1002,"distinct":1002,"tenant":true,"pages":6,"last_has_more":false}'::jsonb,
+ 'Large collection traverses 1002 tenant rows over six bounded pages');
+RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;
