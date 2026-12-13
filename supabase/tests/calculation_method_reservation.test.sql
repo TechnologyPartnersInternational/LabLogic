@@ -46,12 +46,12 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000003"
 -- Dedicated transaction: the original hardness restore fixture is unchanged.
 RESET ROLE;
 SET LOCAL "request.jwt.claims" TO '{}';
-INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES ('f3300000-0000-4000-8000-000000000030','CALC_LSI','Preview only','Laboratory','f3300000-0000-4000-8000-000000000001');
+INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES ('f3300000-0000-4000-8000-000000000030','CALC_OH','Hydroxide preview only','Laboratory','f3300000-0000-4000-8000-000000000001');
 INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id) VALUES
- ('f3300000-0000-4000-8000-000000000031','Langelier Saturation Index','LSI','wet_chemistry','Physico-Chemical','f3300000-0000-4000-8000-000000000006','f3300000-0000-4000-8000-000000000001'),
+ ('f3300000-0000-4000-8000-000000000031','Hydroxide Alkalinity','OH Alk','wet_chemistry','Physico-Chemical','f3300000-0000-4000-8000-000000000006','f3300000-0000-4000-8000-000000000001'),
  ('f3300000-0000-4000-8000-000000000032','Magnesium Hardness','Hardness','wet_chemistry','Physico-Chemical','f3300000-0000-4000-8000-000000000006','f3300000-0000-4000-8000-000000000001');
 INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id) VALUES
- ('f3300000-0000-4000-8000-000000000033','f3300000-0000-4000-8000-000000000031','surface_water','f3300000-0000-4000-8000-000000000030','dimensionless',0,0,2,'f3300000-0000-4000-8000-000000000001'),
+ ('f3300000-0000-4000-8000-000000000033','f3300000-0000-4000-8000-000000000031','surface_water','f3300000-0000-4000-8000-000000000030','mg/L as CaCO3',0,0,1,'f3300000-0000-4000-8000-000000000001'),
  ('f3300000-0000-4000-8000-000000000034','f3300000-0000-4000-8000-000000000032','surface_water','f3300000-0000-4000-8000-000000000011','mg/L as CaCO3',0,0,1,'f3300000-0000-4000-8000-000000000001');
 INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl) VALUES
  ('f3300000-0000-4000-8000-000000000035','f3300000-0000-4000-8000-000000000009','f3300000-0000-4000-8000-000000000033','f3300000-0000-4000-8000-000000000003','f3300000-0000-4000-8000-000000000001','draft',NULL,NULL,NULL,NULL,false),

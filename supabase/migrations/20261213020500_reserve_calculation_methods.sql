@@ -201,7 +201,7 @@ BEGIN
      OR NEW.previous_value IS NOT NULL OR NEW.revision_reason IS NOT NULL OR coalesce(NEW.revision_number,0)<>0
      OR NEW.is_calculated IS TRUE OR NEW.calculation_provenance_id IS NOT NULL
      OR ((has_value OR NEW.canonical_value IS NOT NULL) AND EXISTS (SELECT 1 FROM public.parameter_configs c JOIN public.methods m ON m.id=c.method_id AND m.organization_id=lab
-          WHERE c.id=row_config AND c.organization_id=lab AND upper(btrim(m.code)) IN ('CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN','CALC_TDS_EC','CALC_SAR','CALC_LSI','CALC_ION_BAL','CALC_BICARB','CALC_CARB','CALC_FREE_CO2'))) THEN
+          WHERE c.id=row_config AND c.organization_id=lab AND upper(btrim(m.code)) IN ('CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN','CALC_TDS_EC','CALC_SAR','CALC_LSI','CALC_ION_BAL','CALC_BICARB','CALC_CARB','CALC_OH','CALC_FREE_CO2'))) THEN
      RAISE EXCEPTION 'New results must be unreviewed measured drafts' USING ERRCODE='42501';
    END IF;
    IF NOT public.result_department_role(row_config,false) AND NOT (
@@ -274,7 +274,7 @@ BEGIN
  IF OLD.status='draft' AND NEW.status='draft' THEN
    IF OLD.is_calculated OR NEW.is_calculated OR NEW.calculation_provenance_id IS NOT NULL
       OR ((has_value OR NEW.canonical_value IS NOT NULL) AND EXISTS (SELECT 1 FROM public.parameter_configs c JOIN public.methods m ON m.id=c.method_id AND m.organization_id=lab
-          WHERE c.id=row_config AND c.organization_id=lab AND upper(btrim(m.code)) IN ('CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN','CALC_TDS_EC','CALC_SAR','CALC_LSI','CALC_ION_BAL','CALC_BICARB','CALC_CARB','CALC_FREE_CO2'))) THEN
+          WHERE c.id=row_config AND c.organization_id=lab AND upper(btrim(m.code)) IN ('CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN','CALC_TDS_EC','CALC_SAR','CALC_LSI','CALC_ION_BAL','CALC_BICARB','CALC_CARB','CALC_OH','CALC_FREE_CO2'))) THEN
       RAISE EXCEPTION 'Calculated values must be produced by the authorized calculation workflow' USING ERRCODE='42501';
    END IF;
    IF NOT public.result_department_role(OLD.parameter_config_id,false)
@@ -298,7 +298,7 @@ BEGIN
  END IF;
  IF NEW.status IN ('pending_review','reviewed','approved') AND OLD.is_calculated IS NOT TRUE AND EXISTS (
    SELECT 1 FROM public.parameter_configs c JOIN public.methods m ON m.id=c.method_id AND m.organization_id=lab
-   WHERE c.id=row_config AND c.organization_id=lab AND upper(btrim(m.code)) IN ('CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN','CALC_TDS_EC','CALC_SAR','CALC_LSI','CALC_ION_BAL','CALC_BICARB','CALC_CARB','CALC_FREE_CO2')
+   WHERE c.id=row_config AND c.organization_id=lab AND upper(btrim(m.code)) IN ('CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN','CALC_TDS_EC','CALC_SAR','CALC_LSI','CALC_ION_BAL','CALC_BICARB','CALC_CARB','CALC_OH','CALC_FREE_CO2')
  ) THEN RAISE EXCEPTION 'Reserved calculation method requires authoritative calculated evidence' USING ERRCODE='23514'; END IF;
  IF NEW.status IN ('pending_review','reviewed','approved') AND OLD.is_calculated
    AND (NOT public.hardness_provenance_current(OLD.id,OLD.calculation_provenance_id,true)
@@ -379,7 +379,7 @@ BEGIN
              OR nullif(btrim(r.entered_value),'') IS NULL
              OR (r.is_calculated IS NOT TRUE AND EXISTS (
                 SELECT 1 FROM public.parameter_configs rc JOIN public.methods rm ON rm.id=rc.method_id AND rm.organization_id=lab
-                WHERE rc.id=r.parameter_config_id AND rc.organization_id=lab AND upper(btrim(rm.code)) IN ('CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN','CALC_TDS_EC','CALC_SAR','CALC_LSI','CALC_ION_BAL','CALC_BICARB','CALC_CARB','CALC_FREE_CO2')))
+                WHERE rc.id=r.parameter_config_id AND rc.organization_id=lab AND upper(btrim(rm.code)) IN ('CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN','CALC_TDS_EC','CALC_SAR','CALC_LSI','CALC_ION_BAL','CALC_BICARB','CALC_CARB','CALC_OH','CALC_FREE_CO2')))
              OR (r.is_calculated AND (NOT public.hardness_provenance_current(r.id,r.calculation_provenance_id,false)
                OR NOT EXISTS (SELECT 1 FROM public.result_calculation_provenance cp WHERE cp.id=r.calculation_provenance_id
                  AND cp.result_id=r.id AND cp.organization_id=lab AND cp.sample_id=r.sample_id
@@ -459,7 +459,7 @@ BEGIN
       OR a.analytical_value->'canonical_value' IS DISTINCT FROM coalesce(to_jsonb(r.canonical_value),'null'::jsonb)
       OR a.analytical_value->>'qualifier' IS DISTINCT FROM r.qualifier
       OR a.analytical_value->>'is_below_mdl' IS DISTINCT FROM r.is_below_mdl::text
-      OR (r.is_calculated IS NOT TRUE AND upper(btrim(a.metadata->>'method_code')) IN ('CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN','CALC_TDS_EC','CALC_SAR','CALC_LSI','CALC_ION_BAL','CALC_BICARB','CALC_CARB','CALC_FREE_CO2'))
+      OR (r.is_calculated IS NOT TRUE AND upper(btrim(a.metadata->>'method_code')) IN ('CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN','CALC_TDS_EC','CALC_SAR','CALC_LSI','CALC_ION_BAL','CALC_BICARB','CALC_CARB','CALC_OH','CALC_FREE_CO2'))
       OR r.is_calculated IS NULL
       OR a.analytical_value->>'is_calculated' IS DISTINCT FROM r.is_calculated::text
       OR (r.is_calculated IS TRUE AND (

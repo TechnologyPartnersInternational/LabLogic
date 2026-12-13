@@ -96,6 +96,11 @@ describe('Calculations sheet C-01 to C-14', () => {
     expect(valueOf(CALCULATIONS_SHEET, 'CALC_CARB')).toBe(0);
   });
 
+  it('hydroxide fraction is separate and below-boundary results are withheld', () => {
+    expect(valueOf([row('pH','pH',9),row('Alk','Total Alkalinity',100)],'CALC_OH')).toBe(0.5);
+    expect(valueOf(CALCULATIONS_SHEET,'CALC_OH')).toBeUndefined();
+  });
+
   it('C-14 free carbon dioxide', () => {
     expect(valueOf(CALCULATIONS_SHEET, 'CALC_FREE_CO2')).toBe(6.2);
   });

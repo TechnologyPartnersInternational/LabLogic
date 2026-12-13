@@ -309,6 +309,18 @@ export const CALCULATION_RULES: CalculationRule[] = [
     calculate: (inputs) => speciateAlkalinity(inputs.pH, inputs.Alkalinity).carbonate,
   },
   {
+    id: 'CALC_OH',
+    name: 'Hydroxide Alkalinity',
+    category: 'alkalinity',
+    formulaDescription: 'Estimated OH alkalinity at 25 °C: 5.0 × 10^(pH−10); only above or at pH 8.3',
+    inputParams: ['pH', 'Alkalinity'],
+    outputParam: 'OH Alk',
+    outputUnit: 'mg/L as CaCO₃',
+    decimalPlaces: 1,
+    calculate: (inputs) => inputs.pH < 8.3 || 5.0 * Math.pow(10, inputs.pH - 10) > inputs.Alkalinity
+      ? null : speciateAlkalinity(inputs.pH, inputs.Alkalinity).hydroxide,
+  },
+  {
     id: 'CALC_FREE_CO2',
     name: 'Free CO₂',
     category: 'alkalinity',

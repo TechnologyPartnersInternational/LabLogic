@@ -158,3 +158,26 @@ describe('LL-01/05: missing comparable quantitation basis (#25, #32, #34)', () =
     expect(get([calcium,row('Mg',12)],'CALC_TH')).toBeUndefined();
   });
 });
+
+describe('bounded hydroxide and high-pH carbonate estimates (#57)',()=>{
+  const rows=(pH:number,temp=25,alk=100,salinity=0.2)=>[row('pH',pH,'pH'),row('Temp',temp,'°C'),row('Alkalinity',alk,'mg/L as CaCO3'),row('Salinity',salinity,'g/kg')];
+  const approved=(id:string,max=10):RuleConfigs=>({[id]:{enabled:true,overrides:{freshwater_method_approved:1,carbonate_max_ph:max}}});
+  it('does not widen any existing method by default',()=>{
+    expect(get(rows(9),'CALC_FREE_CO2',{CALC_FREE_CO2:{enabled:true,overrides:{freshwater_method_approved:1}}})).toBeUndefined();
+    expect(get(rows(9),'CALC_OH')).toBeUndefined();
+  });
+  it('shows a separately labelled estimate and records the temperature used',()=>{
+    const oh=get(rows(9),'CALC_OH',approved('CALC_OH'));
+    expect(oh).toMatchObject({value:0.5,source:'estimated',inputValues:{pH:9,Alkalinity:100,Temperature:25}});
+    expect(get(rows(8.29),'CALC_OH',approved('CALC_OH'))).toBeUndefined();
+    expect(get(rows(10,25,5000),'CALC_FREE_CO2',approved('CALC_FREE_CO2'))?.value).toBe(0.5);
+  });
+  it('withholds estimates outside approval, matrix, temperature or mass balance',()=>{
+    for(const r of [rows(9,30),rows(9,25,100,10),rows(10,25,1),rows(10.1)]){
+      expect(get(r,'CALC_OH',approved('CALC_OH'))).toBeUndefined();
+    }
+    expect(get(rows(9),'CALC_OH',approved('CALC_OH',14))).toBeUndefined();
+    expect(get([...rows(9),row('Temp',25,'°C')],'CALC_OH',approved('CALC_OH'))).toBeUndefined();
+    expect(get(rows(9),'CALC_OH',approved('CALC_OH'),'soil')).toBeUndefined();
+  });
+});
