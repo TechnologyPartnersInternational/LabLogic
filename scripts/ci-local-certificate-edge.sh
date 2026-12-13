@@ -148,6 +148,44 @@ SQL
 grep -Fxq 'true' "$work/archive-check.txt"
 echo 'Local version chain: corrected hardness restored in version 3, earlier versions immutable, project and laboratory archives retain actual amended PDFs.'
 
+# Capacity test: store two synthetic padded artifacts through the same authorized
+# server RPC, solely in a transaction that is rolled back before the restore.
+# The padded bytes exercise size handling, not PDF rendering or client delivery.
+"${db[@]}" psql "${psql_args[@]}" -v qa_id="$qa_id" <<'SQL' > "$work/oversize-check.txt"
+BEGIN;
+SET LOCAL ROLE service_role;
+SELECT public.store_certificate_amendment(:'qa_id'::uuid,
+ 'f3300000-0000-4000-8000-000000000008',false,3,'Synthetic archive capacity test',
+ public.certificate_amendment_source(:'qa_id'::uuid,'f3300000-0000-4000-8000-000000000008',false,3,'Synthetic archive capacity test'),
+ encode(convert_to('%PDF-'||repeat('0',8000000),'UTF8'),'base64'));
+SELECT public.store_certificate_amendment(:'qa_id'::uuid,
+ 'f3300000-0000-4000-8000-000000000008',true,4,'Synthetic archive capacity test',
+ public.certificate_amendment_source(:'qa_id'::uuid,'f3300000-0000-4000-8000-000000000008',true,4,'Synthetic archive capacity test'),
+ encode(convert_to('%PDF-'||repeat('0',8000000),'UTF8'),'base64'));
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002","role":"authenticated"}';
+DO $test$
+BEGIN
+ BEGIN
+  PERFORM public.export_released_project_records('f3300000-0000-4000-8000-000000000008');
+  RAISE EXCEPTION 'Oversized project archive unexpectedly succeeded';
+ EXCEPTION WHEN SQLSTATE '54000' THEN NULL;
+ END;
+ BEGIN
+  PERFORM public.export_laboratory_records();
+  RAISE EXCEPTION 'Oversized laboratory archive unexpectedly succeeded';
+ EXCEPTION WHEN SQLSTATE '54000' THEN NULL;
+ END;
+END;
+$test$;
+ROLLBACK;
+SELECT count(*)=2 FROM public.issued_certificate_amendments WHERE project_id='f3300000-0000-4000-8000-000000000008';
+SQL
+grep -Fxq 't' "$work/oversize-check.txt"
+echo 'Local archive capacity: both oversized exports rejected; synthetic padding rolled back, original three-version chain retained.'
+
+
 # Verify the existing approved non-QA retrieval route using a distinct
 # authenticated supervisor-only identity. This is not a new report-writer role.
 reader_email=ci-certificate-reader@lablogic.test
