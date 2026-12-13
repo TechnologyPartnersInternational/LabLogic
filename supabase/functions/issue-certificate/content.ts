@@ -12,6 +12,20 @@ function required(value: unknown): string {
 function optional(value: unknown): string {
   return value == null || value === "" ? "Not recorded" : required(value);
 }
+function recordedText(value: unknown): string {
+  if (value == null || (typeof value === "string" && !value.trim())) return "Not recorded";
+  return required(value);
+}
+function countText(value: unknown, allowZero: boolean): string {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < (allowZero ? 0 : 1))
+    throw new Error("Invalid recorded count");
+  return String(value);
+}
+function recordedContainers(value: unknown): string {
+  if (value == null) return "Not recorded";
+  if (!Array.isArray(value)) throw new Error("Invalid recorded containers");
+  return value.length ? value.map(required).join(", ") : "Not recorded";
+}
 function numberText(value: unknown): string {
   if (typeof value !== "number" || !Number.isFinite(value)) throw new Error("Invalid analytical limit");
   return String(value);
@@ -68,6 +82,13 @@ export function certificateLines(source: unknown): string[] {
   const m = obj(source);
   if (m.schema_version !== 1 || typeof m.version !== "number" || !Number.isInteger(m.version) || m.version<1 || m.version>1000 || typeof m.include_calculated !== "boolean" ||
       !Array.isArray(m.results) || !m.results.length) throw new Error("Invalid certificate manifest");
+  const extended=m.report_metadata_version===1;
+  if (m.report_metadata_version !== undefined && !extended) throw new Error("Invalid reporting metadata version");
+  if (extended) {
+    countText(m.sample_count,false);
+    const samples = new Set(m.results.map(item => required(obj(item).sample_id)));
+    if (samples.size !== m.sample_count) throw new Error("Certificate sample count mismatch");
+  }
   const amended=m.version>1;
   if (amended && (m.amends_version!==m.version-1 || m.original_certificate_number!==m.certificate_number ||
       typeof m.amendment_reason!=="string" || !m.amendment_reason.trim() || m.amendment_reason.length>500 ||
@@ -84,6 +105,10 @@ export function certificateLines(source: unknown): string[] {
     "Project: " + required(m.project_code) + " / " + required(m.project_title),
     "Location: " + optional(m.location), "Collection: " + optional(m.collection_date) + " | Receipt: " + optional(m.receipt_date),
     "Analysis: " + optional(m.analysis_start) + " to " + optional(m.analysis_end),
+    ...(extended ? [
+      "Number of samples: " + countText(m.sample_count,false),
+      "Sampled by: " + recordedText(m.sampler_name) + " | Company: " + recordedText(m.sampler_company)
+    ] : []),
     "Recorded release by: " + required(m.released_by),
     "Authenticated QA issuance authorization: " + required(m.issuer_name),
     "Authorization is an authenticated application record, not a cryptographic signature.",
@@ -105,6 +130,10 @@ export function certificateLines(source: unknown): string[] {
       "Sample: " + required(r.sample_id) + " | Field ID: " + optional(r.field_id),
       "Matrix: " + required(r.matrix) + " | Depth: " + optional(r.depth),
       "Collection: " + optional(r.collection_date) + " | Location: " + optional(r.location),
+      ...(extended ? [
+        "Sampling type: " + recordedText(r.sampling_type) + " | Time: " + recordedText(r.collection_time),
+        "Containers: " + recordedContainers(r.container_types) + " | Count: " + (r.container_count == null ? "Not recorded" : countText(r.container_count,true))
+      ] : []),
       required(md.parameter_name) + " (" + required(md.parameter_abbr) + ") - " + (v.is_calculated ? "calculated" : "measured"),
       "Result: " + reportValue(v,md) + " " + required(v.canonical_unit),
       "MDL: " + mdl + " | LOQ: " + loq + " | Method: " + required(md.method_code),

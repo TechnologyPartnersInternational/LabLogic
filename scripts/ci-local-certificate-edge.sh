@@ -67,6 +67,10 @@ retrieve() {
 retrieve "$work/first.pdf"
 pdftotext "$work/first.pdf" "$work/text.txt"
 grep -Fq 'Authenticated QA issuance authorization: CI Certificate QA' "$work/text.txt"
+grep -Fq 'Number of samples: 1' "$work/text.txt"
+grep -Fq 'Sampled by: Synthetic Sampler | Company: Synthetic Sampling Co' "$work/text.txt"
+grep -Fq 'Sampling type: grab | Time: 09:15:00' "$work/text.txt"
+grep -Fq 'Containers: Glass, Plastic | Count: 2' "$work/text.txt"
 grep -Fq 'Result: 174.3 mg/L as CaCO3' "$work/text.txt"
 grep -Fq 'Result: 150 mg/L as CaCO3' "$work/text.txt"
 grep -Fiq 'Total Hardness (TH) - calculated' "$work/text.txt"
@@ -91,6 +95,8 @@ jq -er 'fromjson | select(.version==2 and .include_calculated==false) | .pdf_bas
 pdftotext "$work/amended.pdf" "$work/amended.txt"
 grep -Fq 'AMENDED CERTIFICATE - supersedes version 1' "$work/amended.txt"
 grep -Fq 'Correct reporting scope' "$work/amended.txt"
+grep -Fq 'Sampled by: Synthetic Sampler | Company: Synthetic Sampling Co' "$work/amended.txt"
+grep -Fq 'Containers: Glass, Plastic | Count: 2' "$work/amended.txt"
 grep -Fq 'Result: 150 mg/L as CaCO3' "$work/amended.txt"
 if grep -Fq '174.3 mg/L as CaCO3' "$work/amended.txt" || grep -Fq '149.3 mg/L as CaCO3' "$work/amended.txt"; then exit 1; fi
 request "$qa_token" functions/v1/issue-certificate "$amend_body" 409

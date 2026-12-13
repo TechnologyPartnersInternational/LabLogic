@@ -51,6 +51,23 @@ describe('permanent certificate content',()=>{
    expect(()=>certificateLines({...amended,results:source.results})).toThrow();
    expect(()=>certificateLines({...amended,original_certificate_number:'OTHER'})).toThrow();
  });
+ it('renders recorded sampling metadata, counts distinct samples, and leaves legacy manifests readable',()=>{
+   const extended={...source,report_metadata_version:1,sample_count:1,sampler_name:'Synthetic Sampler',sampler_company:'Synthetic Sampling Co',
+     results:source.results.map(r=>({...r,sampling_type:'grab',collection_time:'09:15:00',container_types:['Glass','Plastic'],container_count:2}))};
+   const text=certificateLines(extended).join('\n');
+   expect(text).toContain('Number of samples: 1');
+   expect(text).toContain('Sampled by: Synthetic Sampler | Company: Synthetic Sampling Co');
+   expect(text).toContain('Sampling type: grab | Time: 09:15:00');
+   expect(text).toContain('Containers: Glass, Plastic | Count: 2');
+   const doc=new jsPDF({unit:'mm',format:'a4',compress:false});
+   expect(atob(renderCertificateWith(extended,doc))).toContain('Sampling type: grab');
+   expect(certificateLines(source).join('\n')).not.toContain('Sampled by:');
+   expect(()=>certificateLines({...extended,sample_count:2})).toThrow();
+   expect(()=>certificateLines({...extended,report_metadata_version:2})).toThrow();
+   const missing={...extended,sampler_name:null,sampler_company:' ',results:extended.results.map(r=>({...r,container_types:null,container_count:null,collection_time:null}))};
+   expect(certificateLines(missing).join('\n')).toContain('Sampled by: Not recorded | Company: Not recorded');
+   expect(certificateLines(missing).join('\n')).toContain('Containers: Not recorded | Count: Not recorded');
+ });
  it('rejects duplicate or unsupported evidence rather than silently corrupting it',()=>{
    expect(()=>certificateLines({...source,results:[sample,sample]})).toThrow();
    expect(()=>certificateLines({...source,issuer_name:''})).toThrow();
