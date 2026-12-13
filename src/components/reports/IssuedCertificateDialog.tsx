@@ -93,9 +93,10 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
         throw new Error('Invalid stored certificate identity or authorization evidence');
       const bytes=await verifiedCertificateBytes(base64,sha256);
       await verifySession();
+      const revoke=URL.revokeObjectURL.bind(URL);
       const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
       try {const a=document.createElement('a');a.href=url;a.download=number+'_v'+storedVersion+'.pdf';a.click();}
-      finally {setTimeout(()=>URL.revokeObjectURL(url),1000);}
+      finally {setTimeout(()=>revoke(url),1000);}
       setStatus((storedVersion===1?'Stored original retrieved: ':'Stored amended certificate retrieved: ')+number+' / version '+storedVersion+
         ' | Release date: '+release_date+' | Issued at: '+issued_at+' | Authorized by: '+issuer_name+
         ' | Calculated results: '+(storedScope?'included':'excluded'));
