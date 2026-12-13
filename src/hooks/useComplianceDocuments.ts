@@ -2,8 +2,10 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { differenceInDays, parseISO } from 'date-fns';
-import { useOrganization } from '@/hooks/useOrganization';
-import { fileExtension } from '@/lib/uploadLimits';
+import { useCommercialScope, requireCommercialIdentity } from '@/hooks/useCommercialScope';
+import { useAuth } from '@/hooks/useAuth';
+import { readReportPages } from '@/lib/reportIntegrity';
+import { checkUpload, fileExtension } from '@/lib/uploadLimits';
 
 export const COMPLIANCE_BUCKET = 'compliance-documents';
 
@@ -50,18 +52,21 @@ export function calculateStatus(expiryDate: string, reminderDays: number): 'acti
 }
 
 export function useComplianceDocuments() {
+  const scope = useCommercialScope();
+  const { isAdmin, isLabSupervisor } = useAuth();
+  const canRead = scope.enabled && (isAdmin || isLabSupervisor);
   return useQuery({
-    queryKey: ['compliance-documents'],
+    queryKey: ['compliance-documents', ...scope.key, canRead],
+    enabled: canRead,
     queryFn: async (): Promise<ComplianceDocument[]> => {
-      const { data, error } = await supabase
+      if (!canRead) throw new Error('Laboratory compliance access required.');
+      const { orgId } = await requireCommercialIdentity(scope);
+      const data = await readReportPages((from, to) => supabase
         .from('compliance_documents')
-        .select('*')
-        .order('expiry_date', { ascending: true });
-
-      if (error) {
-        console.error('Error fetching compliance documents:', error);
-        throw error;
-      }
+        .select('*', { count: 'exact' })
+        .eq('organization_id', orgId)
+        .order('expiry_date', { ascending: true }).order('id').range(from, to));
+      await requireCommercialIdentity(scope);
 
       // Calculate computed status for each document
       return (data || []).map(doc => ({
@@ -99,13 +104,18 @@ export async function openComplianceFile(fileUrl: string): Promise<void> {
 
 export function useAddComplianceDocument() {
   const queryClient = useQueryClient();
-  const { organization } = useOrganization();
+  const scope = useCommercialScope();
+  const { isAdmin } = useAuth();
 
   return useMutation({
     mutationFn: async ({ document, file }: { document: ComplianceDocumentInsert; file?: File | null }) => {
-      const orgId = organization?.id;
-      if (!orgId) throw new Error('Your account is not linked to a laboratory.');
-      const { data: userData } = await supabase.auth.getUser();
+      if (!isAdmin) throw new Error('Laboratory administrator required.');
+      const { orgId, userId } = await requireCommercialIdentity(scope);
+      if (document.issue_date > document.expiry_date) throw new Error('Expiry date cannot precede issue date.');
+      if (file) {
+        const problem = checkUpload(file, 'complianceDocument');
+        if (problem) throw new Error(problem);
+      }
 
       let filePath: string | null = null;
       if (file) {
@@ -116,19 +126,20 @@ export function useAddComplianceDocument() {
         if (uploadError) throw new Error(`The file could not be uploaded: ${uploadError.message}`);
       }
 
+      // Recheck after the upload: never attach a document under a switched session.
+      await requireCommercialIdentity(scope);
       const { error } = await supabase
         .from('compliance_documents')
         .insert({
           ...document,
           file_url: filePath,
           organization_id: orgId,
-          created_by: userData.user?.id,
+          created_by: userId,
         });
 
-      if (error) {
-        if (filePath) await supabase.storage.from(COMPLIANCE_BUCKET).remove([filePath]);
-        throw error;
-      }
+      // Do not delete on an ambiguous insertion failure: the server may have
+      // committed the record before the response was lost. Preserve the object.
+      if (error) throw error;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['compliance-documents'] });
@@ -143,13 +154,17 @@ export function useAddComplianceDocument() {
 
 export function useUpdateComplianceDocument() {
   const queryClient = useQueryClient();
+  const scope = useCommercialScope();
+  const { isAdmin } = useAuth();
 
   return useMutation({
-    mutationFn: async ({ id, updates }: { id: string; updates: Partial<ComplianceDocument> }) => {
+    mutationFn: async ({ id, updates }: { id: string; updates: Partial<ComplianceDocumentInsert> }) => {
+      if (!isAdmin) throw new Error('Laboratory administrator required.');
+      const { orgId } = await requireCommercialIdentity(scope);
       const { error } = await supabase
         .from('compliance_documents')
         .update(updates)
-        .eq('id', id);
+        .eq('organization_id', orgId).eq('id', id).select('id').single();
 
       if (error) throw error;
     },
@@ -166,23 +181,26 @@ export function useUpdateComplianceDocument() {
 
 export function useDeleteComplianceDocument() {
   const queryClient = useQueryClient();
+  const scope = useCommercialScope();
+  const { isAdmin } = useAuth();
 
   return useMutation({
-    mutationFn: async (document: Pick<ComplianceDocument, 'id' | 'file_url'>) => {
+    mutationFn: async (document: Pick<ComplianceDocument, 'id' | 'updated_at'>) => {
+      if (!isAdmin) throw new Error('Laboratory administrator required.');
+      const { orgId } = await requireCommercialIdentity(scope);
       const { error } = await supabase
         .from('compliance_documents')
         .delete()
-        .eq('id', document.id);
+        .eq('organization_id', orgId).eq('id', document.id)
+        .eq('updated_at', document.updated_at).select('id').single();
 
       if (error) throw error;
-
-      if (document.file_url && !isFullUrl(document.file_url)) {
-        await supabase.storage.from(COMPLIANCE_BUCKET).remove([document.file_url]);
-      }
+      // Retain uploaded objects until an approved retention/disposal process
+      // exists; a stale caller path or a shared object must not destroy evidence.
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['compliance-documents'] });
-      toast.success('Document deleted');
+      toast.success('Document tracking record removed. Any uploaded file was retained.');
     },
     onError: (error) => {
       console.error('Error deleting compliance document:', error);
