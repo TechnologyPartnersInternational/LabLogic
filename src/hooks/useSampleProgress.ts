@@ -1,5 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/hooks/useAuth';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
+import { departmentProgressKey, matchesDepartment } from '@/lib/accessPolicy';
 
 export interface LabProgress {
   labSection: string;
@@ -24,15 +27,17 @@ export interface SampleProgress {
 }
 
 // Dynamically fetch department names for lab labels
-async function getDepartmentLabels(): Promise<Record<string, string>> {
-  const { data } = await supabase
+async function getDepartmentLabels(orgId: string): Promise<Record<string, string>> {
+  const { data, error } = await supabase
     .from('departments')
-    .select('slug, name')
-    .eq('is_active', true);
+    .select('id, slug, name')
+    .eq('organization_id', orgId);
+  if (error) throw error;
   
   const labels: Record<string, string> = {};
   data?.forEach(d => {
     // Map both slug and underscore form
+    labels[`department:${d.id}`] = d.name;
     labels[d.slug] = d.name;
     labels[d.slug.replace(/-/g, '_')] = d.name;
   });
@@ -40,14 +45,18 @@ async function getDepartmentLabels(): Promise<Record<string, string>> {
 }
 
 export function useSampleProgress(sampleId: string) {
+  const {user,profile,roles,loading}=useAuth();
+  const scope=analyticalReadScope(user?.id,profile,roles,loading);
   return useQuery({
-    queryKey: ['sample-progress', sampleId],
+    queryKey: ['sample-progress', sampleId, ...scope.key],
     queryFn: async () => {
-      const labLabels = await getDepartmentLabels();
+      if (!scope.orgId) throw new Error('Laboratory login required');
+      const labLabels = await getDepartmentLabels(scope.orgId);
 
       const { data: sample, error: sampleError } = await supabase
         .from('samples')
         .select('id, sample_id')
+        .eq('organization_id', scope.orgId)
         .eq('id', sampleId)
         .single();
 
@@ -60,9 +69,10 @@ export function useSampleProgress(sampleId: string) {
           status,
           entered_value,
           parameter_config:parameter_configs(
-            parameter:parameters(lab_section)
+            parameter:parameters(lab_section, department_id)
           )
         `)
+        .eq('organization_id', scope.orgId)
         .eq('sample_id', sampleId);
 
       if (resultsError) throw resultsError;
@@ -70,7 +80,7 @@ export function useSampleProgress(sampleId: string) {
       const byLab: Record<string, { total: number; entered: number; reviewed: number; approved: number }> = {};
 
       results?.forEach((result) => {
-        const labSection = result.parameter_config?.parameter?.lab_section || 'unknown';
+        const labSection = departmentProgressKey(result.parameter_config?.parameter);
         
         if (!byLab[labSection]) {
           byLab[labSection] = { total: 0, entered: 0, reviewed: 0, approved: 0 };
@@ -91,7 +101,7 @@ export function useSampleProgress(sampleId: string) {
 
       const labProgress: LabProgress[] = Object.entries(byLab).map(([labSection, counts]) => ({
         labSection,
-        labLabel: labLabels[labSection] || labSection.replace(/_/g, ' '),
+        labLabel: labLabels[labSection] || (labSection.startsWith('department:') ? 'Unavailable department' : labSection.replace(/_/g, ' ')),
         totalResults: counts.total,
         enteredResults: counts.entered,
         reviewedResults: counts.reviewed,
@@ -118,19 +128,23 @@ export function useSampleProgress(sampleId: string) {
 
       return progress;
     },
-    enabled: !!sampleId,
+    enabled: !!sampleId && scope.enabled,
   });
 }
 
 export function useProjectSamplesProgress(projectId: string) {
+  const {user,profile,roles,loading}=useAuth();
+  const scope=analyticalReadScope(user?.id,profile,roles,loading);
   return useQuery({
-    queryKey: ['project-samples-progress', projectId],
+    queryKey: ['project-samples-progress', projectId, ...scope.key],
     queryFn: async () => {
-      const labLabels = await getDepartmentLabels();
+      if (!scope.orgId) throw new Error('Laboratory login required');
+      const labLabels = await getDepartmentLabels(scope.orgId);
 
       const { data: samples, error: samplesError } = await supabase
         .from('samples')
         .select('id, sample_id, status')
+        .eq('organization_id', scope.orgId)
         .eq('project_id', projectId)
         .order('sample_id');
 
@@ -147,9 +161,10 @@ export function useProjectSamplesProgress(projectId: string) {
           status,
           entered_value,
           parameter_config:parameter_configs(
-            parameter:parameters(lab_section)
+            parameter:parameters(lab_section, department_id)
           )
         `)
+        .eq('organization_id', scope.orgId)
         .in('sample_id', sampleIds);
 
       if (resultsError) throw resultsError;
@@ -160,7 +175,7 @@ export function useProjectSamplesProgress(projectId: string) {
         const byLab: Record<string, { total: number; entered: number; reviewed: number; approved: number }> = {};
 
         sampleResults.forEach((result) => {
-          const labSection = result.parameter_config?.parameter?.lab_section || 'unknown';
+          const labSection = departmentProgressKey(result.parameter_config?.parameter);
           
           if (!byLab[labSection]) {
             byLab[labSection] = { total: 0, entered: 0, reviewed: 0, approved: 0 };
@@ -181,7 +196,7 @@ export function useProjectSamplesProgress(projectId: string) {
 
         const labProgress: LabProgress[] = Object.entries(byLab).map(([labSection, counts]) => ({
           labSection,
-          labLabel: labLabels[labSection] || labSection.replace(/_/g, ' '),
+          labLabel: labLabels[labSection] || (labSection.startsWith('department:') ? 'Unavailable department' : labSection.replace(/_/g, ' ')),
           totalResults: counts.total,
           enteredResults: counts.entered,
           reviewedResults: counts.reviewed,
@@ -209,20 +224,24 @@ export function useProjectSamplesProgress(projectId: string) {
 
       return progressMap;
     },
-    enabled: !!projectId,
+    enabled: !!projectId && scope.enabled,
   });
 }
 
 // Hook to get lab-specific work order data
-export function useLabWorkOrder(projectId: string, labSection: string) {
+export function useLabWorkOrder(projectId: string, labSection: string, departmentId: string) {
+  const {user,profile,roles,loading}=useAuth();
+  const scope=analyticalReadScope(user?.id,profile,roles,loading);
   return useQuery({
-    queryKey: ['lab-work-order', projectId, labSection],
+    queryKey: ['lab-work-order', projectId, departmentId, labSection, ...scope.key],
     queryFn: async () => {
-      const labLabels = await getDepartmentLabels();
+      if (!scope.orgId || !departmentId) throw new Error('Laboratory and department required');
+      const labLabels = await getDepartmentLabels(scope.orgId);
 
       const { data: project, error: projectError } = await supabase
         .from('projects')
         .select('id, code, title, client:clients(name)')
+        .eq('organization_id', scope.orgId)
         .eq('id', projectId)
         .single();
 
@@ -231,6 +250,7 @@ export function useLabWorkOrder(projectId: string, labSection: string) {
       const { data: samples, error: samplesError } = await supabase
         .from('samples')
         .select('id, sample_id, field_id, matrix, collection_date, location, status')
+        .eq('organization_id', scope.orgId)
         .eq('project_id', projectId)
         .order('sample_id');
 
@@ -251,16 +271,18 @@ export function useLabWorkOrder(projectId: string, labSection: string) {
             mdl,
             loq,
             canonical_unit,
-            parameter:parameters(id, name, abbreviation, lab_section, analyte_group)
+            parameter:parameters(id, name, abbreviation, lab_section, department_id, analyte_group)
           )
         `)
+        .eq('organization_id', scope.orgId)
         .in('sample_id', sampleIds);
 
       if (resultsError) throw resultsError;
 
-      const labResults = results?.filter(
-        r => r.parameter_config?.parameter?.lab_section === labSection
-      ) || [];
+      const labResults = results?.filter(r => {
+        const parameter=r.parameter_config?.parameter;
+        return !!parameter && matchesDepartment(parameter,departmentId,labSection);
+      }) || [];
 
       const uniqueParams = new Map<string, { name: string; abbreviation: string; unit: string; mdl: number; analyteGroup: string }>();
       labResults.forEach(r => {
@@ -308,7 +330,7 @@ export function useLabWorkOrder(projectId: string, labSection: string) {
           clientName: (project.client as { name: string } | null)?.name || 'Unknown',
         },
         labSection,
-        labLabel: labLabels[labSection] || labSection.replace(/_/g, ' '),
+        labLabel: labLabels[`department:${departmentId}`] || 'Unavailable department',
         generatedAt: new Date().toISOString(),
         parameters: Array.from(uniqueParams.values()),
         samples: sampleRows,
@@ -316,6 +338,6 @@ export function useLabWorkOrder(projectId: string, labSection: string) {
         totalTests: sampleRows.reduce((sum, s) => sum + s.totalTests, 0),
       };
     },
-    enabled: !!projectId && !!labSection,
+    enabled: !!projectId && !!departmentId && scope.enabled,
   });
 }

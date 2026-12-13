@@ -32,3 +32,18 @@ export function matchesDepartment(parameter: {department_id?: string | null; lab
   return parameter.department_id ? parameter.department_id === departmentId
     : ['wet_chemistry','instrumentation','microbiology'].includes(legacySection) && parameter.lab_section === legacySection;
 }
+
+/** A departmental action must use the same explicit assignment as its entry grid. */
+export function departmentDraftResults<T extends {status:string; entered_value:string|null; parameter_config?:{parameter?:{department_id?:string|null;lab_section?:string|null}|null}|null}>(results: readonly T[], departmentId:string, legacySection:string):T[] {
+  if (!departmentId) return [];
+  return results.filter(result => {
+    const parameter = result.parameter_config?.parameter;
+    return result.status === 'draft' && !!result.entered_value?.trim() &&
+      !!parameter && matchesDepartment(parameter,departmentId,legacySection);
+  });
+}
+
+/** Explicit IDs stay separate even when two departments share a legacy enum. */
+export function departmentProgressKey(parameter?: {department_id?:string|null;lab_section?:string|null}|null):string {
+  return parameter?.department_id ? `department:${parameter.department_id}` : parameter?.lab_section || 'unknown';
+}

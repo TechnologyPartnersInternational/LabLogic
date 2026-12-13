@@ -191,9 +191,10 @@ export function useUpdateResultsBatch() {
       );
       return results;
     },
-    onSuccess: () => {
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['results'] });
-      // Also invalidate progress queries so UI updates immediately
+      queryClient.invalidateQueries({ queryKey: ['lab-work-order'] });
+      // Invalidate even after a partially failed legacy transition batch
       queryClient.invalidateQueries({ queryKey: ['sample-progress'] });
       queryClient.invalidateQueries({ queryKey: ['project-samples-progress'] });
     },

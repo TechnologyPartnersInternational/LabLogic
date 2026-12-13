@@ -1,14 +1,14 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {IssuedCertificateDialog} from './IssuedCertificateDialog';
-const state=vi.hoisted(()=>({rpc:vi.fn(),invoke:vi.fn(),getUser:vi.fn(),from:vi.fn(),auth:{user:{id:'qa'},profile:{id:'qa',organization_id:'lab'},isQaOfficer:true}}));
+const state=vi.hoisted(()=>({rpc:vi.fn(),invoke:vi.fn(),getUser:vi.fn(),from:vi.fn(),auth:{user:{id:'qa'},profile:{id:'qa',organization_id:'lab'},isQaOfficer:true,isLabSupervisor:false,isAdmin:false}}));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>state.auth}));
 vi.mock('@/integrations/supabase/client',()=>({supabase:{rpc:state.rpc,functions:{invoke:state.invoke},auth:{getUser:state.getUser},from:state.from}}));
 vi.mock('sonner',()=>({toast:{error:vi.fn()}}));
 const original=JSON.stringify({number:'COA-F3300000000040008000000000000008',version:1,pdf_base64:btoa('%PDF-1.4\nsynthetic')});
 describe('certificate issuance entry point',()=>{
  beforeEach(()=>{
-   state.auth={user:{id:'qa'},profile:{id:'qa',organization_id:'lab'},isQaOfficer:true};
+   state.auth={user:{id:'qa'},profile:{id:'qa',organization_id:'lab'},isQaOfficer:true,isLabSupervisor:false,isAdmin:false};
    state.rpc.mockReset();state.invoke.mockReset();state.getUser.mockReset();state.from.mockReset();
    state.getUser.mockResolvedValue({data:{user:{id:'qa'}},error:null});
    state.from.mockReturnValue({select:()=>({eq:()=>({single:async()=>({data:{organization_id:'lab'},error:null})})})});
@@ -62,6 +62,17 @@ describe('certificate issuance entry point',()=>{
    expect(state.invoke).toHaveBeenCalledWith('issue-certificate',{body:{projectId:'project',includeCalculated:false,confirmAuthorization:true,expectedVersion:1,amendmentReason:'Correct reporting scope'}});
    expect(state.rpc).toHaveBeenLastCalledWith('get_issued_certificate_version',{_project_id:'project',_version:2});
    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(2);
+ });
+ it('allows an assigned non-QA supervisor to retrieve the original without becoming an issuer',async()=>{
+   state.auth.isQaOfficer=false;
+   state.auth.isLabSupervisor=true;
+   state.rpc.mockResolvedValue({data:original,error:null});
+   open();
+   expect(screen.queryByRole('button',{name:'Authorize and store original'})).not.toBeInTheDocument();
+   fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
+   await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Stored original retrieved'));
+   expect(state.invoke).not.toHaveBeenCalled();
+   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
  });
  it('does not expose first issuance to a non-QA actor',()=>{
    state.auth.isQaOfficer=false;

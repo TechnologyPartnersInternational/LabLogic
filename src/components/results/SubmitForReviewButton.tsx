@@ -13,29 +13,24 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { useResultsByProject, useUpdateResultsBatch } from '@/hooks/useResults';
-import { useAuth } from '@/hooks/useAuth';
+import { departmentDraftResults } from '@/lib/accessPolicy';
 import { toast } from 'sonner';
 
 interface SubmitForReviewButtonProps {
   projectId: string;
   labSection: string;
+  departmentId: string;
   labLabel: string;
 }
 
-export function SubmitForReviewButton({ projectId, labSection, labLabel }: SubmitForReviewButtonProps) {
+export function SubmitForReviewButton({ projectId, labSection, departmentId, labLabel }: SubmitForReviewButtonProps) {
   const [open, setOpen] = useState(false);
-  const { user } = useAuth();
   const { data: results } = useResultsByProject(projectId);
   const updateResults = useUpdateResultsBatch();
 
-  // Filter draft results for this lab section
-  const draftResults = results?.filter((result) => {
-    const resultLabSection = result.parameter_config?.parameter?.lab_section;
-    return result.status === 'draft' && 
-           result.entered_value !== null && 
-           result.entered_value !== '' &&
-           resultLabSection === labSection;
-  }) || [];
+  // Use the same identity as the selected results grid; legacy fallback only
+  // applies to unmapped standard departments.
+  const draftResults = departmentDraftResults(results ?? [], departmentId, labSection);
 
   const handleSubmit = async () => {
     if (draftResults.length === 0) {
@@ -47,6 +42,7 @@ export function SubmitForReviewButton({ projectId, labSection, labLabel }: Submi
     const updates = draftResults.map((result) => ({
       id: result.id,
       status: 'pending_review' as const,
+      requireDraft: true,
     }));
 
     try {
@@ -55,7 +51,7 @@ export function SubmitForReviewButton({ projectId, labSection, labLabel }: Submi
       setOpen(false);
     } catch (error) {
       console.error('Error submitting results:', error);
-      toast.error('Failed to submit results for review');
+      toast.error('Submission incomplete or changed. Reload the results and verify which rows remain drafts before retrying.');
     }
   };
 
@@ -66,7 +62,7 @@ export function SubmitForReviewButton({ projectId, labSection, labLabel }: Submi
       <AlertDialogTrigger asChild>
         <Button 
           variant="default" 
-          disabled={draftResults.length === 0}
+          disabled={draftResults.length === 0 || updateResults.isPending}
           className="gap-2"
         >
           <SendHorizonal className="w-4 h-4" />
