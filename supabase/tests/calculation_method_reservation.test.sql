@@ -46,12 +46,12 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000003"
 -- Dedicated transaction: the original hardness restore fixture is unchanged.
 RESET ROLE;
 SET LOCAL "request.jwt.claims" TO '{}';
-INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES ('f3300000-0000-4000-8000-000000000030','CALC_OH','Hydroxide preview only','Laboratory','f3300000-0000-4000-8000-000000000001');
+INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES ('f3300000-0000-4000-8000-000000000030','CALC_LSI','Preview only','Laboratory','f3300000-0000-4000-8000-000000000001');
 INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id) VALUES
- ('f3300000-0000-4000-8000-000000000031','Hydroxide Alkalinity','OH Alk','wet_chemistry','Physico-Chemical','f3300000-0000-4000-8000-000000000006','f3300000-0000-4000-8000-000000000001'),
+ ('f3300000-0000-4000-8000-000000000031','Langelier Saturation Index','LSI','wet_chemistry','Physico-Chemical','f3300000-0000-4000-8000-000000000006','f3300000-0000-4000-8000-000000000001'),
  ('f3300000-0000-4000-8000-000000000032','Magnesium Hardness','Hardness','wet_chemistry','Physico-Chemical','f3300000-0000-4000-8000-000000000006','f3300000-0000-4000-8000-000000000001');
 INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id) VALUES
- ('f3300000-0000-4000-8000-000000000033','f3300000-0000-4000-8000-000000000031','surface_water','f3300000-0000-4000-8000-000000000030','mg/L as CaCO3',0,0,1,'f3300000-0000-4000-8000-000000000001'),
+ ('f3300000-0000-4000-8000-000000000033','f3300000-0000-4000-8000-000000000031','surface_water','f3300000-0000-4000-8000-000000000030','dimensionless',0,0,2,'f3300000-0000-4000-8000-000000000001'),
  ('f3300000-0000-4000-8000-000000000034','f3300000-0000-4000-8000-000000000032','surface_water','f3300000-0000-4000-8000-000000000011','mg/L as CaCO3',0,0,1,'f3300000-0000-4000-8000-000000000001');
 INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl) VALUES
  ('f3300000-0000-4000-8000-000000000035','f3300000-0000-4000-8000-000000000009','f3300000-0000-4000-8000-000000000033','f3300000-0000-4000-8000-000000000003','f3300000-0000-4000-8000-000000000001','draft',NULL,NULL,NULL,NULL,false),
@@ -63,6 +63,19 @@ SELECT throws_ok($q$UPDATE public.results SET canonical_value=1 WHERE id='f33000
 SELECT throws_ok($q$SELECT public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000035',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000035'))$q$,'23514',NULL,'Preview-only calculation cannot be persisted by RPC');
 SELECT throws_ok($q$SELECT public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000036',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000036'))$q$,'23514',NULL,'Conflicting hardness target name and abbreviation refused');
 SELECT is(public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020')),149.3::numeric,'Matching measured inputs and hardness target remain supported');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES ('f3300000-0000-4000-8000-000000000037','CALC_OH','Hydroxide preview only','Laboratory','f3300000-0000-4000-8000-000000000001');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id) VALUES
+ ('f3300000-0000-4000-8000-000000000038','Hydroxide Alkalinity','OH Alk','wet_chemistry','Physico-Chemical','f3300000-0000-4000-8000-000000000006','f3300000-0000-4000-8000-000000000001');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id) VALUES
+ ('f3300000-0000-4000-8000-000000000039','f3300000-0000-4000-8000-000000000038','surface_water','f3300000-0000-4000-8000-000000000037','mg/L as CaCO3',0,0,1,'f3300000-0000-4000-8000-000000000001');
+INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl) VALUES
+ ('f3300000-0000-4000-8000-000000000040','f3300000-0000-4000-8000-000000000009','f3300000-0000-4000-8000-000000000039','f3300000-0000-4000-8000-000000000003','f3300000-0000-4000-8000-000000000001','draft',NULL,NULL,NULL,NULL,false);
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT throws_ok($q$UPDATE public.results SET entered_value='0.5',canonical_value=0.5 WHERE id='f3300000-0000-4000-8000-000000000040'$q$,'42501',NULL,'Hydroxide estimate cannot be manually entered as a measured result');
+SELECT throws_ok($q$SELECT public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000040',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000040'))$q$,'23514',NULL,'Hydroxide estimate cannot be persisted as a fixed calculation');
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

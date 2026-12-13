@@ -213,5 +213,22 @@ SELECT throws_ok($q$SELECT public.get_issued_certificate_version('f3300000-0000-
 SELECT throws_ok($q$SELECT public.get_issued_certificate_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',1)$q$,'42501',NULL,'Bound retrieval preserves department guard');
 RESET ROLE;
 SELECT set_config('request.jwt.claims','{}',true);
+-- Model a historical invalid approval snapshot using only this disposable fixture.
+CREATE TEMP TABLE legacy_method_fixture ON COMMIT DROP AS
+ SELECT result_id,approved_at,metadata FROM public.result_approval_snapshots
+ WHERE result_id='f3300000-0000-4000-8000-000000000022';
+UPDATE public.result_approval_snapshots SET metadata=jsonb_set(metadata,'{method_code}','"CALC_OH"'::jsonb)
+ WHERE result_id='f3300000-0000-4000-8000-000000000022';
+SET LOCAL ROLE service_role;
+SELECT throws_ok($q$SELECT public.certificate_source('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',true)$q$,'23514',NULL,'Historical manually entered hydroxide estimate blocks new certificate source');
+SELECT throws_ok($q$SELECT public.certificate_source('f3300000-0000-4000-8000-000000000005','f3300000-0000-4000-8000-000000000008',false)$q$,'23514',NULL,'Excluding calculations cannot conceal a manually fabricated estimate');
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT ok(public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',1)::jsonb->>'pdf_base64'=public.get_issued_certificate('f3300000-0000-4000-8000-000000000008')::jsonb->>'pdf_base64','Historical issued artifact remains independently retrievable');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.result_approval_snapshots a SET metadata=t.metadata FROM legacy_method_fixture t
+ WHERE a.result_id=t.result_id AND a.approved_at=t.approved_at;
 SELECT * FROM finish();
 ROLLBACK;

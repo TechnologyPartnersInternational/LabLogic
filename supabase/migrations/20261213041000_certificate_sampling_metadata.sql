@@ -49,6 +49,8 @@ BEGIN
       OR a.analytical_value->'canonical_value' IS DISTINCT FROM coalesce(to_jsonb(r.canonical_value),'null'::jsonb)
       OR a.analytical_value->>'qualifier' IS DISTINCT FROM r.qualifier
       OR a.analytical_value->>'is_below_mdl' IS DISTINCT FROM r.is_below_mdl::text
+      -- Approval-time method identity must survive later catalogue edits.
+      OR (r.is_calculated IS NOT TRUE AND upper(btrim(a.metadata->>'method_code')) IN ('CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN','CALC_TDS_EC','CALC_SAR','CALC_LSI','CALC_ION_BAL','CALC_BICARB','CALC_CARB','CALC_OH','CALC_FREE_CO2'))
       OR r.is_calculated IS NULL
       OR a.analytical_value->>'is_calculated' IS DISTINCT FROM r.is_calculated::text
       OR (r.is_calculated IS TRUE AND (
