@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readReportPages, summarizeReport, escapeReportCSVCell } from '../reportIntegrity';
+import { readReportPages, readReportIdBatches, summarizeReport, escapeReportCSVCell } from '../reportIntegrity';
 
 describe('report completeness (#38, #54)', () => {
   it('reads every visible record beyond the server row cap', async () => {
@@ -10,6 +10,20 @@ describe('report completeness (#38, #54)', () => {
     await expect(readReportPages(async () => ({ data: [], count: 3, error: null }))).rejects.toThrow();
     await expect(readReportPages(async (from) => ({ data: [{ id: '1' }], count: from ? 3 : 2, error: null }))).rejects.toThrow();
     await expect(readReportPages(async () => ({ data: [{ id: '1' }], count: 2, error: null }))).rejects.toThrow();
+  });
+  it('reads large work orders and rejects overlapping or failed batches', async () => {
+    const ids = Array.from({ length: 101 }, (_, i) => String(i));
+    const rows = ids.flatMap(id => Array.from({ length: 23 }, (_, j) => ({ id: id + ':' + j, sampleId: id })));
+    const loaded = await readReportIdBatches(ids, async (batch, from, to) => {
+      expect(batch.length).toBeLessThanOrEqual(50);
+      const matching = rows.filter(row => batch.includes(row.sampleId));
+      return { data: matching.slice(from, to + 1), count: matching.length, error: null };
+    });
+    expect(loaded).toEqual(rows);
+    await expect(readReportIdBatches(['1', '1'], async () => ({ data: [], count: 0, error: null }))).rejects.toThrow();
+    await expect(readReportIdBatches(ids, async () => ({ data: [{ id: 'same' }], count: 1, error: null }))).rejects.toThrow();
+    await expect(readReportIdBatches(ids, async batch => ({ data: [], count: 0, error: batch.includes('50') ? new Error('denied') : null }))).rejects.toThrow('denied');
+    expect(await readReportIdBatches([], async () => { throw new Error('unexpected request'); })).toEqual([]);
   });
   it('requires nonblank approved results for each sample and accepts zero', () => {
     const samples = [{ id: 'a' }, { id: 'b' }];

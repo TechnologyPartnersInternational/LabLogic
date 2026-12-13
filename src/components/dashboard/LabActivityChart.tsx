@@ -10,6 +10,8 @@ import {
 } from 'recharts';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { useDashboardScope } from '@/hooks/useDashboardScope';
+import { readReportPages } from '@/lib/reportIntegrity';
 import { Skeleton } from '@/components/ui/skeleton';
 import { format } from 'date-fns';
 import { bucketActivityByDay, lastSevenDaysStart } from '@/lib/dashboardMetrics';
@@ -35,12 +37,16 @@ function DayTick({ x, y, width = 0, visibleTicksCount = 7, payload }: DayTickPro
 
 export function LabActivityChart() {
   const today = format(new Date(), 'yyyy-MM-dd');
+  const scope = useDashboardScope();
 
-  const { data: chartData = bucketActivityByDay([], new Date()), isLoading } = useQuery({
-    queryKey: ['lab-activity-results', today],
+  const { data: chartData = bucketActivityByDay([], new Date()), isLoading, isError } = useQuery({
+    queryKey: ['lab-activity-results', today, ...scope.key],
+    enabled: scope.enabled,
     queryFn: async () => {
       const now = new Date();
-      const { data, error } = await supabase
+      if (!scope.orgId) throw new Error('Laboratory access required');
+      const orgId = scope.orgId;
+      const data = await readReportPages((from, to) => supabase
         .from('results')
         .select(`
           id,
@@ -50,11 +56,10 @@ export function LabActivityChart() {
               lab_section
             )
           )
-        `)
+        `, { count: 'exact' })
+        .eq('organization_id', orgId)
         .gte('entered_at', lastSevenDaysStart(now).toISOString())
-        .not('entered_at', 'is', null);
-
-      if (error) throw error;
+        .not('entered_at', 'is', null).order('id').range(from, to));
       return bucketActivityByDay(
         (data || []).map((result) => ({
           enteredAt: result.entered_at,
@@ -79,8 +84,10 @@ export function LabActivityChart() {
       </div>
       
       <div className="p-2 sm:p-4 h-[300px]">
-        {isLoading ? (
+        {!scope.enabled || isLoading ? (
           <Skeleton className="w-full h-full" />
+        ) : isError ? (
+          <p role="alert" className="text-sm text-destructive">Activity data could not be loaded. Please retry.</p>
         ) : !hasData ? (
           <div className="flex items-center justify-center h-full text-muted-foreground">
             <div className="text-center">

@@ -33,40 +33,43 @@ export interface Sample {
 }
 
 export function useSamples() {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
-    queryKey: ['samples'],
+    queryKey: ['samples', ...scope.key],
+    enabled: scope.enabled,
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('samples')
-        .select(`
-          *,
-          project:projects(id, code, title, client_id)
-        `)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
+      if (!scope.orgId) throw new Error('Laboratory access required');
+      const orgId = scope.orgId;
+      const data = await readReportPages((from, to) => supabase.from('samples')
+        .select('*, project:projects(id, code, title, client_id)', { count: 'exact' })
+        .eq('organization_id', orgId).order('created_at', { ascending: false })
+        .order('id').range(from, to));
       return data as Sample[];
     },
   });
 }
 
 export function useSample(id: string) {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
-    queryKey: ['sample', id],
+    queryKey: ['sample', id, ...scope.key],
     queryFn: async () => {
+      if (!scope.orgId) throw new Error('Laboratory access required');
       const { data, error } = await supabase
         .from('samples')
         .select(`
           *,
           project:projects(id, code, title, client_id, location)
         `)
-        .eq('id', id)
+        .eq('organization_id', scope.orgId).eq('id', id)
         .single();
 
       if (error) throw error;
       return data as Sample;
     },
-    enabled: !!id,
+    enabled: !!id && scope.enabled,
   });
 }
 

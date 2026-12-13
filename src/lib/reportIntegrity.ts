@@ -23,6 +23,26 @@ export async function readReportPages<T extends { id: string }>(
   return rows;
 }
 
+/** Read disjoint ID batches without oversized query URLs or per-query row truncation. */
+export async function readReportIdBatches<T extends { id: string }>(
+  ids: readonly string[],
+  load: (ids: string[], from: number, to: number) => PromiseLike<{ data: T[] | null; count: number | null; error: unknown }>,
+): Promise<T[]> {
+  if (new Set(ids).size !== ids.length || ids.some(id => !id)) throw new Error('Duplicate or missing batch identifier');
+  const output: T[] = [];
+  const seen = new Set<string>();
+  for (let offset = 0; offset < ids.length; offset += 50) {
+    const batch = ids.slice(offset, offset + 50);
+    const rows = await readReportPages((from, to) => load(batch, from, to));
+    for (const row of rows) {
+      if (seen.has(row.id)) throw new Error('Duplicate record across batches; retry');
+      seen.add(row.id);
+      output.push(row);
+    }
+  }
+  return output;
+}
+
 export function summarizeReport(samples: readonly { id: string }[], results: readonly { sample_id: string; status: string; entered_value: string | null }[]) {
   const covered = new Set(results.map(r => r.sample_id));
   const approvedResults = results.filter(r => r.status === 'approved').length;

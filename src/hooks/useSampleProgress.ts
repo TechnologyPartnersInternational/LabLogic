@@ -3,6 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
 import { departmentProgressKey, matchesDepartment } from '@/lib/accessPolicy';
+import { readReportPages, readReportIdBatches } from '@/lib/reportIntegrity';
 
 export interface LabProgress {
   labSection: string;
@@ -28,11 +29,9 @@ export interface SampleProgress {
 
 // Dynamically fetch department names for lab labels
 async function getDepartmentLabels(orgId: string): Promise<Record<string, string>> {
-  const { data, error } = await supabase
-    .from('departments')
-    .select('id, slug, name')
-    .eq('organization_id', orgId);
-  if (error) throw error;
+  const data = await readReportPages((from, to) => supabase
+    .from('departments').select('id, slug, name', { count: 'exact' })
+    .eq('organization_id', orgId).order('id').range(from, to));
   
   const labels: Record<string, string> = {};
   data?.forEach(d => {
@@ -62,7 +61,7 @@ export function useSampleProgress(sampleId: string) {
 
       if (sampleError) throw sampleError;
 
-      const { data: results, error: resultsError } = await supabase
+      const results = await readReportPages((from, to) => supabase
         .from('results')
         .select(`
           id,
@@ -71,11 +70,9 @@ export function useSampleProgress(sampleId: string) {
           parameter_config:parameter_configs(
             parameter:parameters(lab_section, department_id)
           )
-        `)
-        .eq('organization_id', scope.orgId)
-        .eq('sample_id', sampleId);
-
-      if (resultsError) throw resultsError;
+        `, { count: 'exact' })
+        .eq('organization_id', scope.orgId!)
+        .eq('sample_id', sampleId).order('id').range(from, to));
 
       const byLab: Record<string, { total: number; entered: number; reviewed: number; approved: number }> = {};
 
@@ -141,19 +138,15 @@ export function useProjectSamplesProgress(projectId: string) {
       if (!scope.orgId) throw new Error('Laboratory login required');
       const labLabels = await getDepartmentLabels(scope.orgId);
 
-      const { data: samples, error: samplesError } = await supabase
-        .from('samples')
-        .select('id, sample_id, status')
-        .eq('organization_id', scope.orgId)
-        .eq('project_id', projectId)
-        .order('sample_id');
-
-      if (samplesError) throw samplesError;
-      if (!samples || samples.length === 0) return [];
+      const samples = await readReportPages((from, to) => supabase
+        .from('samples').select('id, sample_id, status', { count: 'exact' })
+        .eq('organization_id', scope.orgId!).eq('project_id', projectId)
+        .order('sample_id').order('id').range(from, to));
+      if (!samples.length) return [];
 
       const sampleIds = samples.map(s => s.id);
 
-      const { data: results, error: resultsError } = await supabase
+      const results = await readReportIdBatches(sampleIds, (ids, from, to) => supabase
         .from('results')
         .select(`
           id,
@@ -163,11 +156,9 @@ export function useProjectSamplesProgress(projectId: string) {
           parameter_config:parameter_configs(
             parameter:parameters(lab_section, department_id)
           )
-        `)
-        .eq('organization_id', scope.orgId)
-        .in('sample_id', sampleIds);
-
-      if (resultsError) throw resultsError;
+        `, { count: 'exact' })
+        .eq('organization_id', scope.orgId!).in('sample_id', ids)
+        .order('id').range(from, to));
 
       const progressMap: SampleProgress[] = samples.map(sample => {
         const sampleResults = results?.filter(r => r.sample_id === sample.id) || [];
@@ -247,19 +238,15 @@ export function useLabWorkOrder(projectId: string, labSection: string, departmen
 
       if (projectError) throw projectError;
 
-      const { data: samples, error: samplesError } = await supabase
-        .from('samples')
-        .select('id, sample_id, field_id, matrix, collection_date, location, status')
-        .eq('organization_id', scope.orgId)
-        .eq('project_id', projectId)
-        .order('sample_id');
-
-      if (samplesError) throw samplesError;
-      if (!samples || samples.length === 0) return null;
+      const samples = await readReportPages((from, to) => supabase
+        .from('samples').select('id, sample_id, field_id, matrix, collection_date, location, status', { count: 'exact' })
+        .eq('organization_id', scope.orgId!).eq('project_id', projectId)
+        .order('sample_id').order('id').range(from, to));
+      if (!samples.length) return null;
 
       const sampleIds = samples.map(s => s.id);
 
-      const { data: results, error: resultsError } = await supabase
+      const results = await readReportIdBatches(sampleIds, (ids, from, to) => supabase
         .from('results')
         .select(`
           id,
@@ -273,11 +260,9 @@ export function useLabWorkOrder(projectId: string, labSection: string, departmen
             canonical_unit,
             parameter:parameters(id, name, abbreviation, lab_section, department_id, analyte_group)
           )
-        `)
-        .eq('organization_id', scope.orgId)
-        .in('sample_id', sampleIds);
-
-      if (resultsError) throw resultsError;
+        `, { count: 'exact' })
+        .eq('organization_id', scope.orgId!).in('sample_id', ids)
+        .order('id').range(from, to));
 
       const labResults = results?.filter(r => {
         const parameter=r.parameter_config?.parameter;
