@@ -43,8 +43,7 @@ describe('three-department and custom-department workflow identity',()=>{
     make('legacy',null,'wet_chemistry'),make('approved','wet','wet_chemistry','approved'),
     make('blank','wet','wet_chemistry','draft',' '),make('unentered','wet','wet_chemistry','draft',null)];
   it.each([['wet','wet_chemistry',['ca','legacy']],['instrument','instrumentation',['iron']],
-    ['micro','microbiology',['coliform']],['custom','custom_department',['custom']]] as const)
-    ('selects only filled draft rows for %s',(department,section,ids)=>{
+    ['micro','microbiology',['coliform']],['custom','custom_department',['custom']]] as const)('selects only filled draft rows for %s',(department,section,ids)=>{
       expect(departmentDraftResults(rows,department,section).map(r=>r.id)).toEqual(ids);
     });
   it('fails closed for missing assignment and missing catalogue',()=>{
