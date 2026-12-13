@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(15);
+SELECT plan(29);
 
 INSERT INTO auth.users(id,email) VALUES ('f2300000-0000-4000-8000-000000000002','admin@qc-samples.test');
 INSERT INTO public.organizations(id,name,slug) VALUES ('f2300000-0000-4000-8000-000000000001','QC Laboratory','qc-samples-lab');
@@ -37,6 +37,46 @@ SELECT throws_ok($test$ SELECT public.set_qc_parent_sample('f2300000-0000-4000-8
 SELECT throws_ok($test$ SELECT public.set_qc_parent_sample('f2300000-0000-4000-8000-000000000002','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),NULL,(SELECT id FROM public.samples WHERE sample_id='QC-DUP'),'Invalid QC parent') $test$,
  '23514','Select an ordinary sample from the same laboratory, project and matrix','QC specimen cannot be native parent');
 SELECT is((SELECT count(*) FROM public.get_duplicate_qc_comparison('f2300000-0000-4000-8000-000000000002','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-DUP'))),0::bigint,'No results cannot imply QC pass');
+
+-- Independent identities and real approval snapshots for an explicit pair.
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+INSERT INTO auth.users(id,email) VALUES ('f2300000-0000-4000-8000-000000000010','qc-analyst@synthetic.test'),('f2300000-0000-4000-8000-000000000011','qc-supervisor@synthetic.test'),('f2300000-0000-4000-8000-000000000012','qc-qa@synthetic.test');
+UPDATE public.profiles SET organization_id='f2300000-0000-4000-8000-000000000001',full_name='Synthetic QC staff' WHERE id IN ('f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000011','f2300000-0000-4000-8000-000000000012');
+INSERT INTO public.departments(id,name,slug,organization_id) VALUES ('f2300000-0000-4000-8000-000000000013','QC Wet Chemistry','qc-wet-chemistry','f2300000-0000-4000-8000-000000000001');
+INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES
+ ('f2300000-0000-4000-8000-000000000010','wet_chemistry_analyst','f2300000-0000-4000-8000-000000000013','f2300000-0000-4000-8000-000000000001'),
+ ('f2300000-0000-4000-8000-000000000011','lab_supervisor','f2300000-0000-4000-8000-000000000013','f2300000-0000-4000-8000-000000000001'),
+ ('f2300000-0000-4000-8000-000000000012','qa_officer',NULL,'f2300000-0000-4000-8000-000000000001');
+INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES ('f2300000-0000-4000-8000-000000000014','SYN-QC','Synthetic QC method','Laboratory','f2300000-0000-4000-8000-000000000001');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id) VALUES
+ ('f2300000-0000-4000-8000-000000000015','Calcium','Ca','wet_chemistry','Synthetic QC','f2300000-0000-4000-8000-000000000013','f2300000-0000-4000-8000-000000000001');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id) VALUES
+ ('f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000015','water','f2300000-0000-4000-8000-000000000014','mg/L',0.1,0.5,1,'f2300000-0000-4000-8000-000000000001');
+INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl,batch_id)
+ VALUES ('f2300000-0000-4000-8000-000000000017',(SELECT id FROM public.samples WHERE sample_id='QC-grab'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','40',40,'mg/L','mg/L',false,'SYN-QC-BATCH'),
+ ('f2300000-0000-4000-8000-000000000018',(SELECT id FROM public.samples WHERE sample_id='QC-DUP'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','44',44,'mg/L','mg/L',false,'SYN-QC-BATCH');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f2300000-0000-4000-8000-000000000010","role":"authenticated"}';
+SELECT throws_ok($test$ SELECT * FROM public.get_duplicate_qc_comparison('f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-DUP')) $test$,'42501','Authorized laboratory QC reviewer required','Analyst-only caller cannot retrieve QA comparison');
+SELECT throws_ok($test$ SELECT public.set_qc_parent_sample('f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),NULL,(SELECT id FROM public.samples WHERE sample_id='QC-grab'),'Unauthorized link') $test$,'42501','Authorized laboratory registration role required','Analyst-only pairing refused');
+SELECT isnt_empty($test$ UPDATE public.results SET status='pending_review' WHERE id IN ('f2300000-0000-4000-8000-000000000017','f2300000-0000-4000-8000-000000000018') RETURNING id $test$,'Actual measured pair submitted');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f2300000-0000-4000-8000-000000000011","role":"authenticated"}';
+SELECT isnt_empty($test$ UPDATE public.results SET status='reviewed' WHERE id IN ('f2300000-0000-4000-8000-000000000017','f2300000-0000-4000-8000-000000000018') RETURNING id $test$,'Independent supervisor review');
+SELECT is((SELECT rpd_percent FROM public.get_duplicate_qc_comparison('f2300000-0000-4000-8000-000000000011','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-DUP'))),NULL::numeric,'Reviewed but unapproved pair is withheld');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f2300000-0000-4000-8000-000000000012","role":"authenticated"}';
+SELECT isnt_empty($test$ UPDATE public.results SET status='approved' WHERE id IN ('f2300000-0000-4000-8000-000000000017','f2300000-0000-4000-8000-000000000018') RETURNING id $test$,'Actual independent QA approval');
+SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE result_id IN ('f2300000-0000-4000-8000-000000000017','f2300000-0000-4000-8000-000000000018')),2::bigint,'Both approval snapshots exist');
+SELECT is((SELECT rpd_percent FROM public.get_duplicate_qc_comparison('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-DUP'))),9.5238::numeric,'Approved 40 and 44 mg/L pair gives 9.5238 percent RPD');
+SELECT is((SELECT assessment FROM public.get_duplicate_qc_comparison('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-DUP'))),'Not assessed: approved acceptance limit not configured','No invented QC acceptance limit');
+SELECT throws_ok($test$ SELECT public.set_qc_parent_sample('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-DUP'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),NULL,'Unauthorized removal') $test$,'42501','Authorized laboratory registration role required','QA-only reviewer cannot alter sample pairing');
+SELECT lives_ok($test$ SELECT public.reopen_approved_result('f2300000-0000-4000-8000-000000000004','f2300000-0000-4000-8000-000000000017',(SELECT updated_at FROM public.results WHERE id='f2300000-0000-4000-8000-000000000017'),(SELECT approved_at FROM public.results WHERE id='f2300000-0000-4000-8000-000000000017'),'Synthetic QC correction') $test$,'Controlled source correction');
+SELECT is((SELECT rpd_percent FROM public.get_duplicate_qc_comparison('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-DUP'))),NULL::numeric,'Superseded approval is not used for RPD');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f2300000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT is((SELECT jsonb_array_length((public.export_laboratory_records()::jsonb)->'samples')),9,'Archive still retains all synthetic sample records');
+SELECT ok(EXISTS(SELECT 1 FROM jsonb_array_elements((public.export_laboratory_records()::jsonb)->'samples') AS j(v)
+ WHERE j.v->>'sample_id'='QC-DUP' AND j.v->>'qc_parent_sample_id' IS NOT NULL),'Operational archive retains explicit QC linkage');
+
 SELECT lives_ok($test$ SELECT public.set_qc_parent_sample('f2300000-0000-4000-8000-000000000002','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-DUP'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),NULL,'Synthetic documented removal') $test$,'Pair removal records reason');
 SELECT is((SELECT qc_pair_reason FROM public.samples WHERE sample_id='QC-DUP'),'Synthetic documented removal','Removal evidence retained');
 RESET ROLE;

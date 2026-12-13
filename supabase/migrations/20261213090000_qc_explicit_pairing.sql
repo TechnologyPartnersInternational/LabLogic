@@ -140,13 +140,13 @@ BEGIN
      n.measured AS nv,d.measured AS dv,
      CASE WHEN n.measured IS NULL OR d.measured IS NULL THEN 'Missing, ambiguous, censored or unapproved analytical evidence'
        WHEN n.batch_id IS NULL OR d.batch_id IS NULL OR n.batch_id<>d.batch_id THEN 'Matching analytical batch not recorded'
-       WHEN n.meta IS DISTINCT FROM d.meta THEN 'Approval-time analytical configuration differs'
+       WHEN n.meta IS DISTINCT FROM d.meta OR n.val->>'canonical_unit' IS DISTINCT FROM d.val->>'canonical_unit' THEN 'Approval-time analytical configuration differs'
        WHEN n.measured+d.measured=0 THEN 'RPD undefined when both results are zero'
        ELSE 'Not assessed: approved acceptance limit not configured' END AS note
    FROM cfgs k LEFT JOIN unique_readings n ON n.sample_id=native.id AND n.parameter_config_id=k.cfg
    LEFT JOIN unique_readings d ON d.sample_id=child.id AND d.parameter_config_id=k.cfg
  )
- SELECT p.cfg,p.label,p.basis,p.nv,p.dv,
+ SELECT p.cfg,p.label,p.basis,CASE WHEN p.basis IS NOT NULL THEN p.nv END,CASE WHEN p.basis IS NOT NULL THEN p.dv END,
    CASE WHEN p.note='Not assessed: approved acceptance limit not configured'
      THEN round(200*abs(p.nv-p.dv)/(p.nv+p.dv),4) END,p.note
  FROM pairs p ORDER BY p.label,p.cfg;

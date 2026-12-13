@@ -84,8 +84,9 @@ export function QcPairDialog({ sample, allSamples }: { sample: Sample; allSample
       </div>}
       {sample.sample_type === 'MS' ? <p className="text-sm text-muted-foreground">Spike recovery is not assessed until the added analyte concentration, reporting basis and approved SOP are recorded.</p> :
         sample.qc_parent_sample_id && canCompare ? <div className="space-y-2">
-          <p className="text-sm font-medium">Duplicate RPD — current independently approved results only</p>
+          <p className="text-sm font-medium">Duplicate RPD — independently approved results at the last check</p>
           <p className="text-xs text-muted-foreground">Advisory calculation. No QC acceptance limit is assumed. It does not authorize release.</p>
+          {compare.isSuccess && !compare.isFetching && <p className="text-xs text-muted-foreground">Checked: {new Date(compare.dataUpdatedAt).toLocaleString()}. Refresh after any corrections.</p>}
           <Button size="sm" variant="outline" disabled={compare.isFetching} onClick={() => void compare.refetch()}>Refresh comparison</Button>
           {compare.isFetching ? <p>Checking evidence…</p> : compare.isError ? <p role="alert">Comparison unavailable. Confirm the saved relationship and permissions.</p> :
             !compare.data?.length ? <p>No comparable recorded analytical results.</p> :
