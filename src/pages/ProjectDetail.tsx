@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { SampleMap } from '@/components/samples/SampleMap';
 import { useParams, Link } from 'react-router-dom';
 import { matrixLabels } from '@/constants/matrices';
 import { useProject, useProjectSamples } from '@/hooks/useProjects';
@@ -55,6 +57,7 @@ const sampleStatusIcons: Record<string, React.ElementType> = {
 
 
 export default function ProjectDetail() {
+  const [mapOpen, setMapOpen] = useState(false);
   const { id } = useParams<{ id: string }>();
   const { data: project, isLoading: projectLoading, error } = useProject(id || '');
   const { data: samples, isLoading: samplesLoading } = useProjectSamples(id || '');
@@ -177,12 +180,16 @@ export default function ProjectDetail() {
               Project Samples ({samples?.length || 0})
             </h2>
             {samples && samples.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" aria-pressed={mapOpen} onClick={() => setMapOpen(!mapOpen)}>
+                {mapOpen ? 'Sample table' : 'Sample map'}
+              </Button>
               <AddParametersDialog projectId={id!} samples={samples}>
                 <Button size="sm" variant="outline">
                   <Plus className="w-4 h-4 mr-1" />
                   Add Parameters
                 </Button>
-              </AddParametersDialog>
+              </AddParametersDialog></div>
             )}
           </div>
           
@@ -193,7 +200,7 @@ export default function ProjectDetail() {
               <Skeleton className="h-10 w-full" />
             </div>
           ) : samples && samples.length > 0 ? (
-            <Table>
+            mapOpen ? <SampleMap projectId={id!} /> : <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Sample ID</TableHead>

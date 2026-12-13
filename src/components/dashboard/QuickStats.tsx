@@ -101,7 +101,7 @@ export function QuickStats() {
 
   if (isPending) {
     return (
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+      <div className="overview-stats grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
         {[1, 2, 3, 4, 5, 6].map((i) => (
           <Skeleton key={i} className="h-28" />
         ))}
@@ -110,7 +110,7 @@ export function QuickStats() {
   }
 
   return (
-    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+    <div className="overview-stats grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
       {statItems.filter(stat => !stat.link || scope.canVisit(stat.link)).map((stat) => {
         const content = (
           <div className={cn(
