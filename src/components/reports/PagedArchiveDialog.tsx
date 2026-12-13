@@ -73,9 +73,10 @@ function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
  await verify();
  }
  if(!active.current)throw new Error('Archive session ended');
+ const revoke=URL.revokeObjectURL.bind(URL);
  const url=URL.createObjectURL(new Blob([content],{type:'application/json;charset=utf-8'}));
  try{const a=document.createElement('a');a.href=url;a.download='LAB_RECORDS_'+lab+'_'+collection+'_page_'+String(page).padStart(5,'0')+'.json';a.click();}
- finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ finally{setTimeout(()=>revoke(url),1000);}
  setTotal(checked.total);setDownloaded(downloaded+checked.count);setCursor(checked.next);setPage(page+1);setDone(checked.next===null);
  toast.success(externalReference?'Metadata downloaded; external attachment not archived.':'Archive page downloaded. Store securely.');
  }catch(e){setError(e instanceof Error?e.message:'Archive page unavailable');}finally{setBusy(false);}

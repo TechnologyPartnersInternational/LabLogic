@@ -38,6 +38,11 @@ describe('certificate issuance entry point',()=>{
    expect(state.rpc).toHaveBeenLastCalledWith('get_issued_certificate_for_actor',{_expected_actor:'qa',_expected_lab:'lab',_project_id:project,_version:1});
    expect(screen.getByRole('status')).toHaveTextContent('Authorized by: Synthetic QA');
    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
+   // The delayed cleanup must not consult a replacement global URL after download.
+   const revoke=URL.revokeObjectURL;
+   vi.unstubAllGlobals();
+   await waitFor(()=>expect(revoke).toHaveBeenCalledTimes(1),{timeout:2000});
+   expect(revoke).toHaveBeenCalledWith('blob:synthetic');
  });
  it('retrieves an existing original without rendering or issuing again',async()=>{
    state.rpc.mockResolvedValue({data:original,error:null});

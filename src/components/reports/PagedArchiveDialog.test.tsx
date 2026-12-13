@@ -33,6 +33,11 @@ describe('large collection export entry point',()=>{
   await screen.findByText('2 of 2 records downloaded — collection complete');
   expect(state.rpc).toHaveBeenLastCalledWith('export_laboratory_archive_page',{_expected_actor:'admin',_expected_lab:'lab',_collection:'projects',_after:'a',_limit:100});
   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(2);
+   // The delayed cleanup must not consult a replacement global URL after download.
+   const revoke=URL.revokeObjectURL;
+   vi.unstubAllGlobals();
+   await waitFor(()=>expect(revoke).toHaveBeenCalledTimes(2),{timeout:2000});
+   expect(revoke).toHaveBeenCalledWith('blob:synthetic');
  });
  it('does not download a mismatched laboratory response',async()=>{
   state.rpc.mockResolvedValue({data:JSON.stringify({...first,organization_id:'other'}),error:null});
