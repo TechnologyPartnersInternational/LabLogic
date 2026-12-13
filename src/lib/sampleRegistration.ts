@@ -23,3 +23,20 @@ export function validateRegistrationSelection(
   }
   return null;
 }
+
+/** Unique laboratory IDs per physical specimen; shared field IDs identify the sampling location. */
+export function planSampleIds(projectCode: string, start: number, rows: readonly {depths?: string[]; custom_depth?: string}[]): {sample_id: string; depth: string | null}[][] {
+  let next = start;
+  return rows.map(row => {
+    const depths = [...new Set([...(row.depths ?? []), row.custom_depth ?? ''].map(d => d.trim()).filter(Boolean))];
+    return (depths.length ? depths : [null]).map(depth => ({sample_id: `${projectCode}-${String(next++).padStart(3,'0')}`, depth}));
+  });
+}
+export function generateFieldIds(prefix: string, startText: string, countText: string, minimumWidth: number): string[] {
+  if (!/^\d+$/.test(startText) || !/^\d+$/.test(countText)) return [];
+  const start = Number(startText), count = Number(countText);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || count < 1 || count > 100 || !Number.isSafeInteger(start + count - 1)) return [];
+  const width = Math.max(minimumWidth,startText.length);
+  const head = prefix.trim() ? `${prefix.trim()}-` : '';
+  return Array.from({length:count},(_,i)=>head+String(start+i).padStart(width,'0'));
+}

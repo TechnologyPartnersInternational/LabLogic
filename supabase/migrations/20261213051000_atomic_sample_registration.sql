@@ -46,11 +46,11 @@ BEGIN
       OR sample_row.collection_date IS NULL OR coalesce(sample_row.container_count,1)<1 THEN
      RAISE EXCEPTION 'Required sample metadata is missing or inconsistent' USING ERRCODE='23514';
    END IF;
-   -- Only intentional depth variants can share one ID within a registration.
-   IF EXISTS (SELECT 1 FROM public.samples s WHERE s.id=ANY(created_ids) AND s.sample_id=btrim(sample_row.sample_id)
-     AND (s.field_id IS DISTINCT FROM btrim(sample_row.field_id) OR s.matrix IS DISTINCT FROM sample_row.matrix
-          OR s.depth IS NULL OR sample_row.depth IS NULL OR s.depth=sample_row.depth)) THEN
-      RAISE EXCEPTION 'Duplicate sample ID or depth in registration' USING ERRCODE='23514';
+   -- Preserve the established project/sample_id unique constraint. Field IDs
+   -- can repeat across physical depth specimens, laboratory IDs cannot.
+   IF EXISTS (SELECT 1 FROM public.samples s WHERE s.project_id=_project_id
+      AND s.organization_id=lab AND s.sample_id=btrim(sample_row.sample_id)) THEN
+     RAISE EXCEPTION 'Sample ID already registered; refresh and retry' USING ERRCODE='40001';
    END IF;
    -- Existing child trigger locks the project before INSERT. All following
    -- checks see committed previous registrants and the transaction rolls back

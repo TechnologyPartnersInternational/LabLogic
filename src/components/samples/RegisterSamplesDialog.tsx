@@ -34,7 +34,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { useProjects } from '@/hooks/useProjects';
 import { useRegisterSamples, useSampleCountByProject } from '@/hooks/useSamples';
 import { useAuth } from '@/hooks/useAuth';
-import { validateRegistrationSelection } from '@/lib/sampleRegistration';
+import { validateRegistrationSelection, planSampleIds } from '@/lib/sampleRegistration';
 import { useParameterConfigs } from '@/hooks/useParameterConfigs';
 import { useMatrixDepths } from '@/hooks/useMatrixDepths';
 import { toast } from 'sonner';
@@ -147,18 +147,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
   // Calculate the starting counter based on existing samples
   const labIdCounter = existingSampleCount + 1;
 
-  // Generate a specific Lab ID string
-  const formatLabId = (index: number) => {
-    return `${projectCode}-${index.toString().padStart(3, '0')}`;
-  };
-
-  // Helper to compute what Lab ID index this row starts at
-  // Helper to compute what Lab ID index this row starts at
-  // Since each row represents *one* Field ID, and we now want *all* depths
-  // in a single row to share the EXACT same Lab ID, each row simply consumes exactly ONE Lab ID index.
-  const getStartingSampleIndexForRow = (rowIndex: number) => {
-    return labIdCounter + rowIndex;
-  };
+  const plannedIds = planSampleIds(projectCode, labIdCounter, form.watch('samples'));
 
   const selectedMatrix = form.watch('samples.0.matrix');
   const selectedMatrices = new Set(form.watch('samples').map(sample => sample.matrix));
@@ -189,51 +178,24 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
     try {
       // Create samples - split rows with multiple depths into multiple records
       const samplesData: Database['public']['Tables']['samples']['Insert'][] = [];
-      let currentLabIdIndex = labIdCounter;
-      
-      values.samples.forEach((sample) => {
-        // Collect all distinct depths for this row
-        const distinctDepths = [...new Set([...(sample.depths || []), sample.custom_depth?.trim() || ''].filter(Boolean))];
-        
-        // This row gets exactly ONE Lab ID, shared across all depths
-        const rowLabId = formatLabId(currentLabIdIndex++);
-
-        // If no depth selected, array is empty -> still create 1 sample with null depth
-        if (distinctDepths.length === 0) {
-           samplesData.push({
-             sample_id: rowLabId, // Lab ID stored as sample_id
-             field_id: sample.field_id || null,
-             project_id: values.project_id,
-             matrix: sample.matrix as MatrixType,
-             location: sample.location || null,
-             depth: null,
-             collection_date: sample.collection_date,
-             collection_time: sample.collection_time || null,
-             sample_type: registrationSampleType(sample.sample_type, sample.qc_type),
-             preservation_type: sample.preservation_types?.length ? sample.preservation_types.join(',') : null,
-             container_type: sample.container_types?.length ? sample.container_types : null,
-              sample_condition: (sample.container_conditions || {}),
-             container_count: sample.container_count || 1,
-           });
-        } else {
-           // For each distinct depth, create a separate sample with the exact SAME lab id for this row
-           distinctDepths.forEach((d) => {
-             samplesData.push({
-               sample_id: rowLabId, // Lab ID stored as sample_id
-               field_id: sample.field_id || null,
-               project_id: values.project_id,
-               matrix: sample.matrix as MatrixType,
-               location: sample.location || null,
-               depth: d,
-               collection_date: sample.collection_date,
-               collection_time: sample.collection_time || null,
-               sample_type: registrationSampleType(sample.sample_type, sample.qc_type),
-               preservation_type: sample.preservation_types?.length ? sample.preservation_types.join(',') : null,
-               container_type: sample.container_types?.length ? sample.container_types : null,
-               sample_condition: (sample.container_conditions || {}),
-               container_count: sample.container_count || 1,
-             });
-           });
+      const ids = planSampleIds(projectCode, labIdCounter, values.samples);
+      values.samples.forEach((sample, index) => {
+        for (const specimen of ids[index]) {
+          samplesData.push({
+            sample_id: specimen.sample_id,
+            field_id: sample.field_id || null,
+            project_id: values.project_id,
+            matrix: sample.matrix as MatrixType,
+            location: sample.location || null,
+            depth: specimen.depth,
+            collection_date: sample.collection_date,
+            collection_time: sample.collection_time || null,
+            sample_type: registrationSampleType(sample.sample_type, sample.qc_type),
+            preservation_type: sample.preservation_types?.length ? sample.preservation_types.join(',') : null,
+            container_type: sample.container_types?.length ? sample.container_types : null,
+            sample_condition: (sample.container_conditions || {}),
+            container_count: sample.container_count || 1,
+          });
         }
       });
 
@@ -438,15 +400,15 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                         <FormField
                           control={form.control}
                           name={`samples.${index}.lab_id`}
-                          render={({ field }) => {
-                            const startIdx = getStartingSampleIndexForRow(index);
-                            const labIdDisplay = formatLabId(startIdx);
+                          render={() => {
+                            const labIdDisplay = (plannedIds[index] ?? []).map(id => id.sample_id).join(', ');
                             return (
                               <FormItem className="col-span-1">
                                 <FormLabel className="text-xs">Lab ID</FormLabel>
                                 <FormControl>
                                   <Input 
                                     value={labIdDisplay}
+                                    title={labIdDisplay}
                                     readOnly 
                                     className="bg-muted text-muted-foreground"
                                   />

@@ -27,8 +27,10 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f2400000-0000-4000-8000-000000000003"
 
 SELECT is(public.register_samples_with_tests(
  'f2400000-0000-4000-8000-000000000003','f2400000-0000-4000-8000-000000000001','f2400000-0000-4000-8000-000000000006',
- '[{"project_id":"f2400000-0000-4000-8000-000000000006","sample_id":"SYN-REG-001","field_id":"W1","matrix":"surface_water","collection_date":"2026-01-01"},{"project_id":"f2400000-0000-4000-8000-000000000006","sample_id":"SYN-REG-002","field_id":"S1","matrix":"sediment","depth":"0-10","collection_date":"2026-01-01"},{"project_id":"f2400000-0000-4000-8000-000000000006","sample_id":"SYN-REG-002","field_id":"S1","matrix":"sediment","depth":"10-20","collection_date":"2026-01-01"}]'::jsonb,
+ '[{"project_id":"f2400000-0000-4000-8000-000000000006","sample_id":"SYN-REG-001","field_id":"W1","matrix":"surface_water","collection_date":"2026-01-01"},{"project_id":"f2400000-0000-4000-8000-000000000006","sample_id":"SYN-REG-002","field_id":"S1","matrix":"sediment","depth":"0-10","collection_date":"2026-01-01"},{"project_id":"f2400000-0000-4000-8000-000000000006","sample_id":"SYN-REG-006","field_id":"S1","matrix":"sediment","depth":"10-20","collection_date":"2026-01-01"}]'::jsonb,
  ARRAY['f2400000-0000-4000-8000-000000000009','f2400000-0000-4000-8000-000000000010']::uuid[]),3,'Mixed matrix batch with depth variants succeeds');
+SELECT is((SELECT count(DISTINCT sample_id) FROM public.samples WHERE project_id='f2400000-0000-4000-8000-000000000006'),3::bigint,'Unique laboratory ID per physical specimen');
+SELECT is((SELECT count(*) FROM public.samples WHERE project_id='f2400000-0000-4000-8000-000000000006' AND field_id='S1'),2::bigint,'Depth specimens preserve shared field ID');
 SELECT is((SELECT count(*) FROM public.results r JOIN public.samples s ON s.id=r.sample_id JOIN public.parameter_configs c ON c.id=r.parameter_config_id
  WHERE s.project_id='f2400000-0000-4000-8000-000000000006' AND c.matrix=s.matrix AND r.status='draft'),3::bigint,'Exactly one correct-matrix test per sample');
 SELECT is((SELECT count(*) FROM public.results r JOIN public.samples s ON s.id=r.sample_id
