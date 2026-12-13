@@ -139,3 +139,33 @@ ROLLBACK;
 SQL
 grep -Fxq 'true' "$work/archive-check.txt"
 echo 'Local version chain: corrected hardness restored in version 3, earlier versions immutable, project and laboratory archives retain actual amended PDFs.'
+
+# Verify the existing approved non-QA retrieval route using a distinct
+# authenticated supervisor-only identity. This is not a new report-writer role.
+reader_email=ci-certificate-reader@lablogic.test
+reader_signup=$(curl "${H[@]}" --fail "$api/auth/v1/signup" --data "$(jq -nc --arg e "$reader_email" --arg p "$password" '{email:$e,password:$p,data:{full_name:"CI Certificate Reader"}}')")
+reader_id=$(jq -er '.user.id // .id' <<<"$reader_signup")
+[[ "$reader_id" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]
+"${db[@]}" psql "${psql_args[@]}" -v reader_id="$reader_id" -v lab="$lab" <<'SQL' >/dev/null
+BEGIN;
+UPDATE public.profiles SET organization_id=:'lab'::uuid,full_name='CI Certificate Reader'
+ WHERE id=:'reader_id'::uuid AND organization_id IS NULL
+ AND EXISTS (SELECT 1 FROM auth.users WHERE id=:'reader_id'::uuid AND email='ci-certificate-reader@lablogic.test');
+INSERT INTO public.user_roles(user_id,role,organization_id,department_id)
+ SELECT p.id,'lab_supervisor',p.organization_id,'f3300000-0000-4000-8000-000000000006'::uuid
+ FROM public.profiles p JOIN auth.users a ON a.id=p.id
+ WHERE p.id=:'reader_id'::uuid AND p.organization_id=:'lab'::uuid AND a.email='ci-certificate-reader@lablogic.test';
+COMMIT;
+SQL
+test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.user_roles WHERE user_id='$reader_id'")" = 1
+test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.user_roles WHERE user_id='$reader_id' AND organization_id='$lab' AND role='lab_supervisor' AND department_id='f3300000-0000-4000-8000-000000000006'")" = 1
+reader_token=$(login "$reader_email" "$password")
+request "$reader_token" rest/v1/rpc/get_issued_certificate "$get_body" 200
+jq -er 'fromjson | select(.version==1) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/reader-original.pdf"
+cmp "$work/first.pdf" "$work/reader-original.pdf"
+request "$reader_token" rest/v1/rpc/get_issued_certificate_version "$version_body" 200
+jq -er 'fromjson | select(.version==3) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/reader-latest.pdf"
+cmp "$work/third.pdf" "$work/reader-latest.pdf"
+request "$reader_token" functions/v1/issue-certificate "$issue_body" 409
+request "$reader_token" functions/v1/issue-certificate "$(jq '.expectedVersion=3 | .includeCalculated=false | .amendmentReason="Unauthorized scope change"' <<<"$issue_body")" 409
+echo 'Local assigned supervisor-only retrieval: original and latest PDF byte-identical; issuance and amendment denied.'
