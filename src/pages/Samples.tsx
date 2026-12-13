@@ -29,6 +29,9 @@ import { cn } from '@/lib/utils';
 import { Skeleton } from '@/components/ui/skeleton';
 import { RegisterSamplesDialog } from '@/components/samples/RegisterSamplesDialog';
 import { useResultsBySample } from '@/hooks/useResults';
+import { QcPairDialog } from '@/components/samples/QcPairDialog';
+import { isQcSampleType } from '@/lib/qcSampleTypes';
+import type { Sample } from '@/hooks/useSamples';
 
 export default function Samples() {
   const [searchParams] = useSearchParams();
@@ -229,6 +232,7 @@ export default function Samples() {
                     <SampleTableRow 
                       key={sample.id} 
                       sample={sample} 
+                      allSamples={samples ?? []}
                       statusStyles={statusStyles}
                       statusIcons={statusIcons}
                       matrixLabels={matrixLabels}
@@ -257,12 +261,13 @@ export default function Samples() {
 // Extracted row component to handle per-sample progress loading
 interface SampleTableRowProps {
   sample: ReturnType<typeof useSamples>['data'] extends (infer T)[] | undefined ? T : never;
+  allSamples: readonly Sample[];
   statusStyles: Record<string, string>;
   statusIcons: Record<string, React.ElementType>;
   matrixLabels: Record<string, string>;
 }
 
-function SampleTableRow({ sample, statusStyles, statusIcons, matrixLabels }: SampleTableRowProps) {
+function SampleTableRow({ sample, allSamples, statusStyles, statusIcons, matrixLabels }: SampleTableRowProps) {
   const { data: results, isLoading: resultsLoading, isError: resultsError } = useResultsBySample(sample.id);
   const StatusIcon = statusIcons[sample.status] || FileEdit;
   
@@ -279,6 +284,8 @@ function SampleTableRow({ sample, statusStyles, statusIcons, matrixLabels }: Sam
           <Beaker className="w-4 h-4 text-muted-foreground" />
           {sample.sample_id}
         </span>
+        {isQcSampleType(sample.sample_type) && <Badge variant="outline" className="mt-1">QC: {sample.sample_type}</Badge>}
+        {(sample.sample_type === 'DUP' || sample.sample_type === 'MS') && <QcPairDialog sample={sample} allSamples={allSamples} />}
         {sample.field_id && (
           <span className="text-xs text-muted-foreground block">
             Field: {sample.field_id}

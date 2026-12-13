@@ -21,6 +21,10 @@ export interface Sample {
   collection_time: string | null;
   status: string;
   sample_type: string;
+  qc_parent_sample_id?: string | null;
+  qc_pair_reason?: string | null;
+  qc_paired_by?: string | null;
+  qc_paired_at?: string | null;
   preservation_type: string | null;
   container_type: string[] | null;
   created_at: string;

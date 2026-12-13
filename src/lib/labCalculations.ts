@@ -322,7 +322,8 @@ export const CALCULATION_RULES: CalculationRule[] = [
       const alk = inputs.Alkalinity;
       const convFactor = overrides?.hco3_conversion ?? 1.22;
       const pka = overrides?.pka1 ?? 6.35;
-      const hco3MgL = alk * convFactor;
+      // Contextual SOP/range restrictions still apply outside this pure helper.
+      const hco3MgL = speciateAlkalinity(pH, alk).bicarbonate * convFactor;
       const co2 = hco3MgL * Math.pow(10, pka - pH) * (44 / 61);
       return co2 > 0 ? co2 : 0;
     },

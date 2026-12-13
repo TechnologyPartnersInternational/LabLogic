@@ -1057,6 +1057,10 @@ export type Database = {
           organization_id: string | null
           preservation_type: string | null
           project_id: string
+          qc_parent_sample_id: string | null
+          qc_pair_reason: string | null
+          qc_paired_by: string | null
+          qc_paired_at: string | null
           sample_condition: Json | null
           sample_id: string
           sample_type: string
@@ -1079,6 +1083,10 @@ export type Database = {
           organization_id?: string | null
           preservation_type?: string | null
           project_id: string
+          qc_parent_sample_id?: string | null
+          qc_pair_reason?: string | null
+          qc_paired_by?: string | null
+          qc_paired_at?: string | null
           sample_condition?: Json | null
           sample_id: string
           sample_type?: string
@@ -1100,6 +1108,10 @@ export type Database = {
           organization_id?: string | null
           preservation_type?: string | null
           project_id?: string
+          qc_parent_sample_id?: string | null
+          qc_pair_reason?: string | null
+          qc_paired_by?: string | null
+          qc_paired_at?: string | null
           sample_condition?: Json | null
           sample_id?: string
           sample_type?: string
@@ -1107,6 +1119,7 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          { foreignKeyName: "samples_qc_parent_sample_id_fkey"; columns: ["qc_parent_sample_id"]; isOneToOne: false; referencedRelation: "samples"; referencedColumns: ["id"] },
           {
             foreignKeyName: "samples_created_by_fkey"
             columns: ["created_by"]
@@ -1407,6 +1420,14 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      set_qc_parent_sample: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_parent: string | null; _parent_id: string | null; _reason: string }
+        Returns: undefined
+      }
+      get_duplicate_qc_comparison: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string }
+        Returns: { parameter_config_id: string; parameter_name: string; unit: string | null; native_value: number | null; duplicate_value: number | null; rpd_percent: number | null; assessment: string }[]
+      }
       register_samples_with_tests: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _samples: Json; _config_ids: string[] }
         Returns: number

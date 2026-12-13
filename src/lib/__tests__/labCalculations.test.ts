@@ -99,6 +99,12 @@ describe('Calculations sheet C-01 to C-14', () => {
   it('C-14 free carbon dioxide', () => {
     expect(valueOf(CALCULATIONS_SHEET, 'CALC_FREE_CO2')).toBe(6.2);
   });
+  it('C-14 uses the bicarbonate fraction above the split boundary', () => {
+    const rows = [row('pH', 'pH', 10), row('Alk', 'Total Alkalinity', 5000)];
+    const expected = speciateAlkalinity(10, 5000).bicarbonate * 1.22 * Math.pow(10, 6.35 - 10) * 44 / 61;
+    expect(valueOf(rows, 'CALC_FREE_CO2')).toBe(Number(expected.toFixed(1)));
+    expect(expected).toBeLessThan(5000 * 1.22 * Math.pow(10, 6.35 - 10) * 44 / 61);
+  });
 });
 
 describe('CALC-08 missing inputs', () => {
