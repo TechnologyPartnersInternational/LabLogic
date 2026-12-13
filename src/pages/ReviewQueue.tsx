@@ -74,6 +74,15 @@ interface ResultWithDetails {
 }
 
 export default function ReviewQueue() {
+  const {user,profile,roles,loading}=useAuth();
+  const scope=analyticalReadScope(user?.id,profile,roles,loading);
+  // Never carry a selected approval, version or correction reason to another account
+  // or a changed assignment set, even if that account can see the same project.
+  if(!scope.enabled)return <p role="status" className="text-muted-foreground">Waiting for an authenticated laboratory session.</p>;
+  return <SessionReviewQueue key={JSON.stringify(scope.key)}/>;
+}
+
+function SessionReviewQueue() {
   const { user, profile, roles, loading, isLabSupervisor, isQaOfficer, isAdmin } = useAuth();
   const queryClient = useQueryClient();
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
