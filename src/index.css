@@ -332,3 +332,62 @@
   transform: translateY(0);
   filter: blur(0);
 }
+
+@font-face {
+  font-family: "LabLogic Manrope";
+  src: url("/fonts/manrope.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "LabLogic Inter";
+  src: url("/fonts/inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+.contour {
+  font-family: "LabLogic Inter", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  --radius: .5rem;
+}
+:root:not(.dark) .contour {
+  --background: 150 12% 97%;
+  --foreground: 196 40% 15%;
+  --primary: 194 55% 19%;
+  --accent: 172 53% 32%;
+  --muted-foreground: 193 16% 37%;
+  --border: 160 13% 86%;
+  --table-header: 165 17% 95%;
+  --sidebar-background: 0 0% 100%;
+  --sidebar-foreground: 199 32% 21%;
+  --sidebar-accent: 163 33% 92%;
+  --sidebar-primary: 173 66% 24%;
+  --sidebar-border: var(--border);
+}
+.contour :is(h1,h2,h3), .overview-stats .text-2xl {
+  font-family: "LabLogic Manrope", system-ui, sans-serif;
+  letter-spacing: -.035em;
+}
+.contour .lab-section-card {box-shadow: none}
+.contour .lab-section-header {background: transparent; flex-wrap: wrap; gap: .5rem}
+.contour #app-sidebar nav a {font-size: .8125rem}
+.overview-title {padding: 1.5rem 0; background: url('/contour.svg') right center / 48% 100% no-repeat}
+.overview-stats {border-block: 1px solid hsl(var(--muted-foreground) / .6);padding: 1rem 0}
+.overview-stats .lab-section-card {background: transparent;border: 0;border-left: 1px solid hsl(var(--border));border-radius:0;padding:.4rem 1rem}
+.overview-stats .lab-section-card > :first-child {display:none}
+.overview-stats .lab-section-card > :last-child {margin:0}
+.overview-stats .lab-section-card .text-sm {order:-1;font-size:.8rem;color:hsl(var(--muted-foreground))}
+.overview-stats .text-2xl {color:hsl(var(--foreground));font-size:1.85rem;overflow-wrap:anywhere;line-height:1.2}
+.overview-stats a:hover .lab-section-card {background:hsl(var(--accent) / .07)}
+.timeline th, .timeline td {padding:.8rem 0;border-block:1px solid hsl(var(--border))}
+.timeline :is(td,th):not(:first-child) {border-left:1px solid hsl(var(--border))}
+.timeline td:first-child {padding-right:.6rem}
+.review-matrix thead th {position:sticky;top:0;z-index:15}
+.review-matrix thead th:first-child {z-index:20}
+.review-matrix td:has(input:checked) {box-shadow:inset 0 0 0 2px hsl(var(--accent));background:hsl(var(--accent) / .08)}
+.review-matrix input {accent-color:hsl(var(--primary))}
+@media(max-width:900px) {
+  .overview-title {background-size:35% 62%;background-position:right bottom}
+  .overview-stats .text-2xl {font-size:1.3rem}
+}
+@media(max-width:540px) {.overview-title {background-image:none}}

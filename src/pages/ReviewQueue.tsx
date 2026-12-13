@@ -1,3 +1,4 @@
+import { useDepartments } from '@/hooks/useDepartments';
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
@@ -96,6 +97,11 @@ function SessionReviewQueue() {
   const [correctionReason, setCorrectionReason] = useState('');
 
   const { data: projects } = useProjects();
+  const { data: departments } = useDepartments();
+  const [department, setDepartment] = useState('');
+  const departmentKey = (row: ResultWithDetails) =>
+    row.parameter_config.parameter.department_id || row.parameter_config.parameter.lab_section;
+
   const sampleQuery = useSamplesByProject(selectedProjectId);
   const samples = sampleQuery.data;
 
@@ -134,7 +140,16 @@ function SessionReviewQueue() {
   const sampleIds=new Set((samples??[]).map(s=>s.id));
   const unavailable = !scope.enabled || !query.isSuccess || !sampleQuery.isSuccess || query.isError || sampleQuery.isError || allRows.some(r=>!sampleIds.has(r.sample_id));
   const refreshing = query.isFetching || sampleQuery.isFetching;
-  const results=unavailable?[]:allRows.filter(r=>r.status===targetStatus);
+  const stageRows=unavailable?[]:allRows.filter(r=>r.status===targetStatus);
+  const groups = new Map<string,string>();
+  for (const row of stageRows) {
+    const key = departmentKey(row);
+    if (groups.has(key)) continue;
+    const label = departments?.find(d => d.id === key)?.name ??
+      row.parameter_config.parameter.lab_section?.replace(/_/g,' ') ?? key;
+    groups.set(key,label);
+  }
+  const results = department ? stageRows.filter(row => departmentKey(row) === department) : stageRows;
   const eligible=results.filter(r=>canSelectReview(r,targetStatus,user?.id,roles));
   const eligibleIds=new Set(eligible.map(r=>r.id));
   const chosen=selectedVersions(eligible,selected);
@@ -146,9 +161,26 @@ function SessionReviewQueue() {
     setSelected(prev=>{const next=new Map(prev);if(next.has(id))next.delete(id);else next.set(id,row.updated_at);return next;});
   };
 
+  const toggleGroup = (ids: string[]) => {
+    if (refreshing || unavailable) return;
+    const group = new Set(ids);
+    const rows = eligible.filter(row => group.has(row.id));
+    setSelected(previous => {
+      const next = new Map(previous);
+      const clear = rows.every(row => previous.has(row.id));
+      for (const row of rows) {
+        if (clear) next.delete(row.id);
+        else if (!previous.has(row.id)) next.set(row.id, row.updated_at);
+      }
+      return next;
+    });
+  };
+
   // Clear comments when project changes
   const handleProjectChange = (projectId: string) => {
+    setRejectReason('');
     setSelectedProjectId(projectId);
+    setDepartment('');
     setCorrectionTarget(null);
     setCorrectionReason('');
     resetSelection();
@@ -242,14 +274,14 @@ function SessionReviewQueue() {
 
   return (
     <>
-      <div className="space-y-6">
+      <div className="space-y-4">
         {/* Project Filter */}
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div className="flex items-center gap-3">
             <Filter className="w-4 h-4 text-muted-foreground" />
             <label className="text-sm font-medium text-muted-foreground">Project:</label>
             <Select value={selectedProjectId} onValueChange={handleProjectChange} disabled={isPending}>
-              <SelectTrigger className="w-[400px]">
+              <SelectTrigger aria-label="Project" className="w-[min(400px,50vw)]">
                 <SelectValue placeholder="Select a project to review" />
               </SelectTrigger>
               <SelectContent>
@@ -268,6 +300,16 @@ function SessionReviewQueue() {
             </Select>
           </div>
 
+          {selectedProjectId && (groups.size > 1 || department) && (
+            <label className="flex items-center gap-2 text-sm">Department
+              <select className="rounded-md border bg-card p-2 max-w-56" value={department}
+                disabled={isPending || !!selected.size}
+                onChange={e => {setDepartment(e.target.value); setRejectReason('');}}>
+                <option value="">All departments</option>
+                {Array.from(groups, ([key,label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+          )}
           {/* Action Buttons */}
           {canAct && selectedProjectId && results && results.length > 0 && (
             <div className="flex items-center gap-2 flex-wrap">
@@ -307,6 +349,8 @@ function SessionReviewQueue() {
         {(isLabSupervisor || isAdmin) && selectedProjectId && (
           <Tabs value={activeTab} onValueChange={(v) => {
             if(isPending)return;
+            setDepartment('');
+            setRejectReason('');
             setActiveTab(v as typeof activeTab);
             resetSelection();
           }}>
@@ -322,6 +366,35 @@ function SessionReviewQueue() {
         )}
 
         {!canAct && selectedProjectId && <p className="text-sm text-muted-foreground">Read-only review stage. An assigned supervisor or QA officer must authorize results at the appropriate stage.</p>}
+        {/* Review Grid */}
+        {!selectedProjectId ? (
+          <div className="lab-section-card p-12 text-center text-muted-foreground">
+            <FileCheck className="w-12 h-12 mx-auto mb-4 opacity-50" />
+            <p className="text-lg font-medium">Select a project to begin review</p>
+            <p className="text-sm">Choose a project from the dropdown above to view results pending review</p>
+          </div>
+        ) : isLoading ? (
+          <div className="flex items-center justify-center h-64">
+            <Loader2 className="w-8 h-8 animate-spin text-primary" />
+          </div>
+        ) : unavailable ? (
+          <p role="alert" className="text-destructive">Complete review data could not be verified. Reload before acting.</p>
+        ) : (
+          <ReviewGrid
+            key={JSON.stringify([selectedProjectId, targetStatus, department])}
+            samples={samples || []}
+            results={results || []}
+            isLoading={isLoading}
+            comments={comments}
+            onCommentChange={handleCommentChange}
+            selectedIds={new Set(selected.keys())}
+            eligibleIds={eligibleIds}
+            onToggleSelection={toggleSelection}
+            onToggleGroup={toggleGroup}
+            selectionDisabled={isPending||refreshing||!canAct}
+          />
+        )}
+
         {canCorrect && <section className="rounded-lg border p-4 space-y-3">
           <h3 className="font-semibold">Correct an approved result before release</h3>
           <p className="text-sm text-muted-foreground">QA may return an eligible measured or verified calculated result to its original analyst. A reopened calculation is cleared and must be calculated again; manual replacement is prohibited. The prior approval is retained; the result must be reviewed and approved again. Released projects cannot be reopened. Persisted dependent calculations will be invalidated and must be recalculated; unverified legacy dependencies may block correction.</p>
@@ -346,32 +419,6 @@ function SessionReviewQueue() {
           </>}
           {!correctionCandidates.length && <p className="text-sm text-muted-foreground">No eligible approved results.</p>}
         </section>}
-        {/* Review Grid */}
-        {!selectedProjectId ? (
-          <div className="lab-section-card p-12 text-center text-muted-foreground">
-            <FileCheck className="w-12 h-12 mx-auto mb-4 opacity-50" />
-            <p className="text-lg font-medium">Select a project to begin review</p>
-            <p className="text-sm">Choose a project from the dropdown above to view results pending review</p>
-          </div>
-        ) : isLoading ? (
-          <div className="flex items-center justify-center h-64">
-            <Loader2 className="w-8 h-8 animate-spin text-primary" />
-          </div>
-        ) : unavailable ? (
-          <p role="alert" className="text-destructive">Complete review data could not be verified. Reload before acting.</p>
-        ) : (
-          <ReviewGrid
-            samples={samples || []}
-            results={results || []}
-            isLoading={isLoading}
-            comments={comments}
-            onCommentChange={handleCommentChange}
-            selectedIds={new Set(selected.keys())}
-            eligibleIds={eligibleIds}
-            onToggleSelection={toggleSelection}
-            selectionDisabled={isPending||refreshing||!canAct}
-          />
-        )}
 
         <AlertDialog open={showApproveDialog} onOpenChange={setShowApproveDialog}>
           <AlertDialogContent>

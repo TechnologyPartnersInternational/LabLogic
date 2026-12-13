@@ -8,6 +8,7 @@ const state=vi.hoisted(()=>({
   actor:'qa',role:'qa_officer',projectStatus:'active',issued:null as string|null,
   rows:[] as Record<string,unknown>[],rpc:vi.fn(),from:vi.fn(),
 }));
+vi.mock('@/hooks/useDepartments',()=>({useDepartments:()=>({data:[{id:'wet',name:'Wet Chemistry'}]})}));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({
   user:{id:state.actor},profile:{id:state.actor,organization_id:'lab'},
   roles:[{role:state.role,department_id:state.role==='lab_supervisor'?'wet':null,lab_section:null}],
@@ -75,6 +76,31 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
    _reason:'Recalculate against independently approved source',
   }));
   expect(state.rpc).toHaveBeenCalledTimes(1);
+ });
+ it('selects only eligible cells by row and column and keeps decisions explicit',async()=>{
+  state.rows.push(row('second','Second analyte',3,false,'reviewed'),
+    {...row('own','Own analyte',4,false,'reviewed'),entered_by:'qa'});
+  mount();await project();
+  fireEvent.click(await screen.findByLabelText('Select row SYN-1'));
+  expect(screen.getByLabelText('Select SYN-1 / Other analyte')).toBeChecked();
+  expect(screen.getByLabelText('Select SYN-1 / Second analyte')).toBeChecked();
+  expect(screen.getByLabelText('Select SYN-1 / Own analyte')).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText('Select column Second analyte'));
+  expect(screen.getByLabelText('Select SYN-1 / Second analyte')).not.toBeChecked();
+  expect(screen.getByLabelText('Select SYN-1 / Other analyte')).toBeChecked();
+  expect(state.rpc).not.toHaveBeenCalled();
+ });
+ it('limits bulk actions to the displayed department',async()=>{
+  const extra=row('metal','Metal',3,false,'reviewed');
+  extra.parameter_config.parameter.department_id='instrumentation';
+  extra.parameter_config.parameter.lab_section='instrumentation';
+  state.rows.push(extra);
+  mount();await project();
+  fireEvent.change(await screen.findByLabelText('Department'),{target:{value:'wet'}});
+  expect(screen.queryByLabelText('Select SYN-1 / Metal')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Select eligible (1)'}));
+  expect(screen.getByLabelText('Department')).toBeDisabled();
+  expect(screen.getByLabelText('Select SYN-1 / Other analyte')).toBeChecked();
  });
  it('allows an independent QA-only user to authorize reviewed results without supervisor rights',async()=>{
   mount();await project();
