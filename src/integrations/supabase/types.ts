@@ -1407,6 +1407,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      register_samples_with_tests: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _samples: Json; _config_ids: string[] }
+        Returns: number
+      }
       accept_invitation: {
         Args: { _token: string; _user_id: string }
         Returns: boolean

@@ -32,10 +32,11 @@ import {
 import { Trash2, Loader2, Package, Copy } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useProjects } from '@/hooks/useProjects';
-import { useCreateSamplesBatch, useSampleCountByProject } from '@/hooks/useSamples';
+import { useRegisterSamples, useSampleCountByProject } from '@/hooks/useSamples';
+import { useAuth } from '@/hooks/useAuth';
+import { validateRegistrationSelection } from '@/lib/sampleRegistration';
 import { useParameterConfigs } from '@/hooks/useParameterConfigs';
 import { useMatrixDepths } from '@/hooks/useMatrixDepths';
-import { useCreateResultsBatch } from '@/hooks/useResults';
 import { toast } from 'sonner';
 import { Database } from '@/integrations/supabase/types';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -106,8 +107,8 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
   const { data: projects } = useProjects();
   const { data: parameterConfigs } = useParameterConfigs();
   const { data: matrixDepths } = useMatrixDepths();
-  const createSamples = useCreateSamplesBatch();
-  const createResults = useCreateResultsBatch();
+  const registerSamples = useRegisterSamples();
+  const { isAdmin, isLabSupervisor } = useAuth();
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
@@ -140,7 +141,8 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
   const projectCode = selectedProject?.code || 'LAB';
 
   // Fetch existing sample count for this project to avoid duplicate Lab IDs
-  const { data: existingSampleCount = 0 } = useSampleCountByProject(watchedProjectId);
+  const sampleCount = useSampleCountByProject(watchedProjectId);
+  const existingSampleCount = sampleCount.data ?? 0;
 
   // Calculate the starting counter based on existing samples
   const labIdCounter = existingSampleCount + 1;
@@ -159,15 +161,12 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
   };
 
   const selectedMatrix = form.watch('samples.0.matrix');
-  
-  // Get unique parameter configs for the selected matrix
-  const availableConfigs = parameterConfigs?.filter(
-    (config) => config.matrix === selectedMatrix
-  ) || [];
-
-  // Group by analyte_group
+  const selectedMatrices = new Set(form.watch('samples').map(sample => sample.matrix));
+  const availableConfigs = parameterConfigs?.filter(config => selectedMatrices.has(config.matrix)) || [];
+  // Keep each matrix's methods separate. Changes to the batch must not silently
+  // apply a test configuration belonging to a different sample matrix.
   const groupedConfigs = availableConfigs.reduce((acc, config) => {
-    const group = config.parameter?.analyte_group || 'Other';
+    const group = `${config.matrix} — ${config.parameter?.analyte_group || 'Other'}`;
     if (!acc[group]) acc[group] = [];
     acc[group].push(config);
     return acc;
@@ -178,17 +177,23 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
       toast.error('Choose a valid QC sample type before registering.');
       return;
     }
+    if (!sampleCount.isSuccess || sampleCount.isFetching || !parameterConfigs) {
+      toast.error('Verify the current sample IDs and configurations before registering.');
+      return;
+    }
+    const selectionError = validateRegistrationSelection(values.samples, values.selected_parameters, parameterConfigs);
+    if (selectionError) {
+      toast.error(selectionError);
+      return;
+    }
     try {
       // Create samples - split rows with multiple depths into multiple records
-      const samplesData: Parameters<typeof createSamples.mutateAsync>[0] = [];
+      const samplesData: Database['public']['Tables']['samples']['Insert'][] = [];
       let currentLabIdIndex = labIdCounter;
       
       values.samples.forEach((sample) => {
         // Collect all distinct depths for this row
-        const distinctDepths = [...(sample.depths || [])];
-        if (sample.custom_depth?.trim()) {
-          distinctDepths.push(sample.custom_depth.trim());
-        }
+        const distinctDepths = [...new Set([...(sample.depths || []), sample.custom_depth?.trim() || ''].filter(Boolean))];
         
         // This row gets exactly ONE Lab ID, shared across all depths
         const rowLabId = formatLabId(currentLabIdIndex++);
@@ -232,27 +237,12 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
         }
       });
 
-      const createdSamples = await createSamples.mutateAsync(samplesData);
-
-      // Create result placeholders for each sample + selected parameter config
-      const resultsData = createdSamples.flatMap((sample) =>
-        values.selected_parameters.map((configId) => ({
-          sample_id: sample.id,
-          parameter_config_id: configId,
-          status: 'draft' as const,
-        }))
-      );
-
-      if (resultsData.length > 0) {
-        await createResults.mutateAsync(resultsData);
-      }
-
-      toast.success(`${createdSamples.length} sample(s) registered with ${values.selected_parameters.length} parameters each`);
+      const createdCount = await registerSamples.mutateAsync({ samples: samplesData, configIds: values.selected_parameters });
+      toast.success(`${createdCount} sample(s) registered with their matrix-specific tests`);
       setOpen(false);
       form.reset();
-    } catch (error) {
-      console.error('Error registering samples:', error);
-      toast.error('Failed to register samples');
+    } catch {
+      toast.error('Registration failed. No partial samples were saved if the server rejected the transaction. Refresh and check the IDs and test selections before retrying.');
     }
   };
 
@@ -361,6 +351,8 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
   };
 
   const selectedParams = form.watch('selected_parameters');
+  const staleParams = selectedParams.filter(id => !availableConfigs.some(config => config.id === id));
+  if (!isAdmin && !isLabSupervisor) return null;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -394,7 +386,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                           No projects yet. Create a project first.
                         </div>
                       ) : (
-                        projects.map((project) => (
+                        projects.filter(project => project.status === 'active').map((project) => (
                           <SelectItem key={project.id} value={project.id}>
                             {project.code} - {project.title}
                           </SelectItem>
@@ -793,9 +785,9 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
 
               {Object.keys(groupedConfigs).length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  {selectedMatrix 
-                    ? `No parameter configurations found for ${selectedMatrix}. Please add parameters in Configuration first.`
-                    : 'Add a sample first to see available parameters for the selected matrix.'}
+                  {selectedMatrices.size
+                    ? 'No parameter configurations found for the selected matrices. Configure tests before registering.'
+                    : 'Add a sample first to see available parameters for its matrix.'}
                 </p>
               ) : (
                 <div className="grid grid-cols-2 gap-4 max-h-64 overflow-y-auto border rounded-lg p-4">
@@ -846,6 +838,12 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                   })}
                 </div>
               )}
+              {parameterConfigs && staleParams.length > 0 && (
+                <div role="alert" className="space-y-2 text-sm text-destructive">
+                  <p>Some selected tests no longer match the sample matrices.</p>
+                  <Button type="button" variant="outline" onClick={() => form.setValue('selected_parameters', selectedParams.filter(id => !staleParams.includes(id)))}>Remove unavailable selections</Button>
+                </div>
+              )}
               <FormField
                 control={form.control}
                 name="selected_parameters"
@@ -859,9 +857,9 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
               </Button>
               <Button
                 type="submit"
-                disabled={createSamples.isPending || createResults.isPending}
+                disabled={registerSamples.isPending || !sampleCount.isSuccess || sampleCount.isFetching || !parameterConfigs || staleParams.length > 0}
               >
-                {(createSamples.isPending || createResults.isPending) && (
+                {(registerSamples.isPending) && (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                 )}
                 Register {fields.length} Sample(s)
