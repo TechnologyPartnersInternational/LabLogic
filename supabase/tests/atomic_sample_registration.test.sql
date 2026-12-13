@@ -36,7 +36,11 @@ SELECT is((SELECT count(*) FROM public.results r JOIN public.samples s ON s.id=r
 SELECT is((SELECT count(*) FROM public.results r JOIN public.samples s ON s.id=r.sample_id
  WHERE s.project_id='f2400000-0000-4000-8000-000000000006'),3::bigint,'No cross-matrix placeholders');
 SELECT is((SELECT count(*) FROM public.samples WHERE project_id='f2400000-0000-4000-8000-000000000006' AND status='received'),3::bigint,'Blank assigned tests keep new samples received');
-SELECT throws_ok($$UPDATE public.samples SET status='completed' WHERE project_id='f2400000-0000-4000-8000-000000000006'$$,'42501',NULL,'Direct client sample completion rejected');
+SELECT throws_ok($m$INSERT INTO public.results(sample_id,parameter_config_id,organization_id,entered_by,status)
+ SELECT id,'f2400000-0000-4000-8000-000000000010','f2400000-0000-4000-8000-000000000001','f2400000-0000-4000-8000-000000000003','draft'
+ FROM public.samples WHERE project_id='f2400000-0000-4000-8000-000000000006' AND sample_id='SYN-REG-001'$m$,'23514',NULL,'Direct wrong-matrix assignment rejected');
+SELECT throws_ok($m$UPDATE public.samples SET matrix='sediment' WHERE project_id='f2400000-0000-4000-8000-000000000006' AND sample_id='SYN-REG-001'$m$,'23514',NULL,'Assigned sample matrix cannot change silently');
+SELECT throws_ok($UPDATE public.samples SET status='completed' WHERE project_id='f2400000-0000-4000-8000-000000000006'$$,'42501',NULL,'Direct client sample completion rejected');
 SELECT throws_ok($$
  SELECT public.register_samples_with_tests('f2400000-0000-4000-8000-000000000003','f2400000-0000-4000-8000-000000000001','f2400000-0000-4000-8000-000000000006',
  '[{"project_id":"f2400000-0000-4000-8000-000000000006","sample_id":"SYN-REG-003","field_id":"W2","matrix":"surface_water","collection_date":"2026-01-01"},{"project_id":"f2400000-0000-4000-8000-000000000006","sample_id":"SYN-REG-004","field_id":"S2","matrix":"sediment","collection_date":"2026-01-01"}]',
