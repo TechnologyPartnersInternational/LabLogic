@@ -318,7 +318,7 @@ export default function ReviewQueue() {
           <label htmlFor="approved-correction-result" className="text-sm font-medium">Approved result</label>
           <select id="approved-correction-result" className="block w-full rounded border bg-background p-2 text-sm"
             value={correctionTarget?.id ?? ''} disabled={isPending || refreshing}
-            onChange={e => setCorrectionTarget(correctionCandidates.find(r => r.id === e.target.value) ?? null)}>
+            onChange={e => {setCorrectionTarget(correctionCandidates.find(r => r.id === e.target.value) ?? null);setCorrectionReason('');}}>
             <option value="">Select an eligible approval</option>
             {correctionCandidates.map(r => <option key={r.id} value={r.id}>
               {samples?.find(s => s.id === r.sample_id)?.sample_id} — {r.parameter_config.parameter.name} {r.is_calculated ? '(calculated)' : '(measured)'}: {r.entered_value} {r.canonical_unit}

@@ -15,6 +15,18 @@ describe('bounded archive',()=>{
  for(const patch of [{records:[row('a'),row('a')]},{records:[row('b'),row('a')]},{next_cursor:'z'},{records:[row('a')]},{has_more:false,next_cursor:null},{total_count:1}])expect(()=>validateArchivePage(JSON.stringify({...first,...patch}),e)).toThrow();
  expect(()=>validateArchivePage(JSON.stringify({...first,after:'b',records:[row('c')],total_count:4,has_more:false,next_cursor:null}),{...e,after:'b',total:3,downloaded:2})).toThrow();
  });
+ it('binds cursors to actual records and immutable certificate versions',()=>{
+ expect(()=>validateArchivePage(JSON.stringify({...first,records:[{key:'a',record:{id:'wrong',organization_id:'lab'}},row('b')]}),e)).toThrow();
+ const cert={...first,collection:'issued_certificates',page_size:1,total_count:1,has_more:false,next_cursor:null,records:[{key:'p',record:{project_id:'p',organization_id:'lab'}}]};
+ expect(validateArchivePage(JSON.stringify(cert),{...e,collection:'issued_certificates'}).count).toBe(1);
+ expect(()=>validateArchivePage(JSON.stringify({...cert,records:[{key:'p',record:{project_id:'wrong',organization_id:'lab'}}]}),{...e,collection:'issued_certificates'})).toThrow();
+ const amended={...cert,collection:'certificate_amendments',records:[{key:'p/0002',record:{project_id:'p',version:2,organization_id:'lab'}}]};
+ expect(validateArchivePage(JSON.stringify(amended),{...e,collection:'certificate_amendments'}).count).toBe(1);
+ expect(()=>validateArchivePage(JSON.stringify({...amended,records:[{key:'p/0002',record:{project_id:'p',version:3,organization_id:'lab'}}]}),{...e,collection:'certificate_amendments'})).toThrow();
+ const snapshot={...cert,collection:'approval_snapshots',records:[{key:'r/2026-12-13 12:00:00.123456+00',record:{result_id:'r',approved_at:'2026-12-13T12:00:00.123456+00:00',organization_id:'lab'}}]};
+ expect(validateArchivePage(JSON.stringify(snapshot),{...e,collection:'approval_snapshots'}).count).toBe(1);
+ expect(()=>validateArchivePage(JSON.stringify({...snapshot,records:[{key:'r/2026-12-13 12:00:00.123457+00',record:snapshot.records[0].record}]}),{...e,collection:'approval_snapshots'})).toThrow();
+ });
  it('handles empty collections and scoped organization rows',()=>{
  expect(validateArchivePage(JSON.stringify({...first,total_count:0,records:[],has_more:false,next_cursor:null}),e)).toEqual({total:0,count:0,next:null});
  const org={...first,collection:'organizations',total_count:1,has_more:false,next_cursor:null,records:[{key:'lab',record:{id:'lab'}}]};

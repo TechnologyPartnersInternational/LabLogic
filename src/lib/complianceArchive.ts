@@ -47,5 +47,5 @@ export function assertCompliancePageUnchanged(before: string, after: string): vo
   const a: unknown = JSON.parse(before), b: unknown = JSON.parse(after);
   if (!object(a) || !object(b) || JSON.stringify(a.records) !== JSON.stringify(b.records) ||
       a.total_count !== b.total_count || a.next_cursor !== b.next_cursor || a.has_more !== b.has_more)
-    throw new Error('Compliance record changed; restart the collection');
+    throw new Error('Archive record changed; restart the collection');
 }

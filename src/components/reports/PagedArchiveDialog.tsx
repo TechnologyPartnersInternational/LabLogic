@@ -3,6 +3,7 @@ import {useAuth} from '@/hooks/useAuth';
 import {supabase} from '@/integrations/supabase/client';
 import {archiveCollections,validateArchivePage,type ArchiveCollection} from '@/lib/pagedArchive';
 import {complianceReference,packCompliancePage,assertCompliancePageUnchanged} from '@/lib/complianceArchive';
+import {organizationLogoReference,packOrganizationLogoPage} from '@/lib/logoArchive';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle,DialogTrigger} from '@/components/ui/dialog';
 import {toast} from 'sonner';
@@ -18,7 +19,8 @@ function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
  const [total,setTotal]=useState<number|null>(null),[downloaded,setDownloaded]=useState(0),[page,setPage]=useState(1);
  const [done,setDone]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const compliance=collection==='compliance_documents';
- const binary=collection==='issued_certificates'||collection==='certificate_amendments'||compliance;
+ const logo=collection==='organizations';
+ const binary=collection==='issued_certificates'||collection==='certificate_amendments'||compliance||logo;
  function reset(){setCursor(null);setTotal(null);setDownloaded(0);setPage(1);setDone(false);setError('');}
  async function verify(){
  const u=await supabase.auth.getUser();
@@ -38,20 +40,22 @@ function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
  await verify();
  let content=data;
  let externalReference=false;
- if(compliance){
- const ref=complianceReference(data,lab);
+ if(compliance||logo){
+ const bucket=compliance?'compliance-documents':'org-logos';
+ const storage=supabase.storage.from(bucket);
+ const ref=compliance?complianceReference(data,lab):organizationLogoReference(data,lab,path=>storage.getPublicUrl(path).data.publicUrl);
  externalReference=ref.status==='external_reference_not_archived';
  let blob:Blob|undefined;
  if(ref.status==='stored'){
- const object=await supabase.storage.from('compliance-documents').download(ref.path);
- if(object.error||!object.data)throw new Error('Compliance attachment unavailable. No page was downloaded.');
+ const object=await storage.download(ref.path);
+ if(object.error||!object.data)throw new Error('Archive attachment unavailable. No page was downloaded.');
  blob=object.data;
  }
- content=await packCompliancePage(data,ref,blob);
+ content=compliance?await packCompliancePage(data,ref,blob):await packOrganizationLogoPage(data,ref,blob);
  // Recheck server authorization and the same metadata revision before delivery.
  await verify();
  const current=await supabase.rpc('export_laboratory_archive_page',{_expected_actor:actor,_expected_lab:lab,_collection:collection,_after:cursor,_limit:size});
- if(current.error||typeof current.data!=='string')throw new Error('Compliance archive authorization or record changed.');
+ if(current.error||typeof current.data!=='string')throw new Error('Archive authorization or record changed.');
  validateArchivePage(current.data,{actor,lab,collection,after:cursor,total,downloaded,limit:size});
  assertCompliancePageUnchanged(data,current.data);
  await verify();
@@ -66,7 +70,7 @@ function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
  return <Dialog open={open} onOpenChange={v=>{if(!busy){setOpen(v);if(!v)reset();}}}>
  <DialogTrigger asChild><Button variant="outline">Export large collections (JSON pages)</Button></DialogTrigger>
  <DialogContent><DialogHeader><DialogTitle>Laboratory collection export</DialogTitle>
- <DialogDescription>Each numbered page is a consistent read, not a point-in-time backup across pages. Avoid concurrent edits and keep all files together. Compliance pages include one supported stored attachment, its path and SHA-256 digest; external links are metadata only. Authentication, unknown settings, unreferenced files and other binary objects are excluded.</DialogDescription></DialogHeader>
+ <DialogDescription>Each numbered page is a consistent read, not a point-in-time backup across pages. Avoid concurrent edits and keep all files together. Compliance and organization pages include the referenced supported attachment or logo, its path and SHA-256 digest; external links are metadata only. Authentication, unknown settings, unreferenced files and other binary objects are excluded.</DialogDescription></DialogHeader>
  <label className="block text-sm">Collection<select className="block w-full border rounded p-2" value={collection} disabled={busy} onChange={e=>{const v=archiveCollections.find(c=>c===e.target.value);if(v){setCollection(v);reset();}}}>{archiveCollections.map(c=><option key={c} value={c}>{c.replace(/_/g,' ')}</option>)}</select></label>
  <label className="block text-sm">Rows per page<select className="block w-full border rounded p-2" disabled={busy||binary} value={binary?1:limit} onChange={e=>setLimit(Number(e.target.value))}>{[1,10,50,100,200].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
  <p role="status" className="text-sm">{total===null?'Ready to start':downloaded+' of '+total+' records downloaded'+(done?' — collection complete':'')}</p>

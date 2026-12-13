@@ -18,6 +18,19 @@ export function validateArchivePage(text:string,e:{actor:string;lab:string;colle
  (previous!==null&&row.key<=previous)||!object(row.record)||
  (e.collection==='organizations'?row.record.id!==e.lab:row.record.organization_id!==e.lab))
  throw new Error('Archive row identity or order changed');
+ // Bind each cursor to its actual server record identity, not just its order.
+ const record=row.record;
+ if(e.collection==='issued_certificates'){
+   if(record.project_id!==row.key)throw new Error('Certificate archive key changed');
+ }else if(e.collection==='certificate_amendments'){
+   if(typeof record.project_id!=='string'||!count(record.version)||record.version<2||
+      row.key!==record.project_id+'/'+String(record.version).padStart(4,'0'))throw new Error('Certificate amendment archive key changed');
+ }else if(e.collection==='approval_snapshots'){
+   // Server function sets UTC; retain exact fractional-second precision.
+   if(typeof record.result_id!=='string'||typeof record.approved_at!=='string'||
+      row.key!==record.result_id+'/'+record.approved_at.replace('T',' ').replace(/\+00:00$/,'+00'))
+     throw new Error('Approval archive key changed');
+ }else if(record.id!==row.key)throw new Error('Archive record key changed');
  previous=row.key;
  }
  const seen=e.downloaded+x.records.length;
