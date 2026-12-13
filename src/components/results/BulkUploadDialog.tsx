@@ -1,8 +1,9 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { parseResultEntry } from '@/lib/resultEntryParser';
 import { matchesDepartment } from '@/lib/accessPolicy';
 import { analyticalGridIssue } from '@/lib/analyticalReadScope';
 import { bulkColumnHeader, resolveBulkColumn, bulkHeadersValid } from '@/lib/bulkColumns';
+import { BULK_SCOPE_SHEET, BULK_ID_HEADERS, BULK_MAX_RESULTS, bulkSheetWithinLimits, bulkScopeRows, bulkScopeMatches, bulkSampleIdentity, bulkRowMatches } from '@/lib/bulkTemplate';
 import ExcelJS from 'exceljs';
 import {
   Dialog,
@@ -49,14 +50,25 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const { user } = useAuth();
+  const { user, profile, roles, loading } = useAuth();
+  const organizationId = !loading && profile?.id === user?.id ? profile?.organization_id : null;
+  const departmentKey = departmentId ? 'department:' + departmentId : 'legacy:' + labSection;
+  const scopeKey = JSON.stringify([user?.id, organizationId, projectId, departmentKey,
+    [...(analyteGroupsProp ?? [])].sort(), roles.map(r => JSON.stringify([r.role,r.department_id,r.lab_section])).sort()]);
+  const activeScope = useRef(scopeKey);
+  activeScope.current = scopeKey;
+  const operation = useRef(0);
+  const [isParsing, setIsParsing] = useState(false);
+  const previewScope = useRef<string[][] | null>(null);
+  const previewSamples = useRef(new Map<string,string[]>());
+  const saving = useRef(false);
   const samplesQuery = useSamplesByProject(projectId);
   const resultsQuery = useResultsByProject(projectId);
   const configsQuery = useParameterConfigs();
   const { data: samples } = samplesQuery;
   const { data: allResults } = resultsQuery;
   const { data: parameterConfigs } = configsQuery;
-  const dataUnavailable = !samples || !allResults || !parameterConfigs ||
+  const dataUnavailable = !organizationId || !samples || !allResults || !parameterConfigs ||
     samplesQuery.isError || resultsQuery.isError || configsQuery.isError ||
     !!(allResults && parameterConfigs && analyticalGridIssue(allResults, new Set(parameterConfigs.map(c => c.id))));
   const updateResults = useSaveDraftResults(projectId);
@@ -79,6 +91,24 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     
     return parameterConfigs.filter(config => configIds.has(config.id));
   };
+
+  const expectedScopeRows = () => bulkScopeRows(organizationId ?? '', projectId, departmentKey,
+    getRelevantConfigs().map(c => ({ id: c.id, revision: JSON.stringify([
+      c.updated_at,c.parameter_id,c.matrix,c.method_id,c.canonical_unit,c.mdl,c.loq,c.min_value,c.max_value,
+      c.decimal_places,c.report_below_mdl_as,c.parameter?.result_type,c.parameter?.abbreviation,c.parameter?.name,
+      c.parameter?.department_id,c.parameter?.analyte_group,c.parameter?.lab_section,c.method?.code,c.method?.name,
+    ]) })));
+  useEffect(() => {
+    operation.current++;
+    previewVersions.current.clear();
+    previewSamples.current.clear();
+    previewScope.current = null;
+    setUploadedData(null);
+    setParseErrors([]);
+    setIsParsing(false);
+    setOpen(false);
+    return () => { operation.current++; };
+  }, [scopeKey]);
 
   // Get samples with results for this lab section
   const getSamplesWithResults = () => {
@@ -123,13 +153,19 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
       return;
     }
 
+    if (!bulkSheetWithinLimits(samplesWithResults.length + 2, relevantConfigs.length + BULK_ID_HEADERS.length)) {
+      toast.error('This template is too large. Use the result entry grid or a smaller project.');
+      return;
+    }
+    const startedScope = scopeKey;
+    const startedOperation = operation.current;
     // Create workbook using ExcelJS
     const workbook = new ExcelJS.Workbook();
-    const worksheet = workbook.addWorksheet(labLabel);
+    const worksheet = workbook.addWorksheet('Results');
 
     // Build headers: Sample ID, Field ID, Matrix, then each parameter abbreviation with unit
-    const headers = ['Sample ID', 'Field ID', 'Matrix'];
-    const subHeaders = ['', '', '']; // For units
+    const headers: string[] = [...BULK_ID_HEADERS];
+    const subHeaders = BULK_ID_HEADERS.map(() => ''); // For units
     
     // Separate configurations even when the abbreviation or matrix is identical.
     const paramColumns = relevantConfigs;
@@ -156,13 +192,15 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
       { width: 15 }, // Sample ID
       { width: 15 }, // Field ID
       { width: 12 }, // Matrix
+      { width: 12 }, // Depth
+      { width: 40 }, // Sample record ID
       ...paramColumns.map(() => ({ width: 12 })),
     ];
 
     // Build data rows
     const resultMap = buildResultMap();
     samplesWithResults.forEach(sample => {
-      const row = [sample.sample_id, sample.field_id || '', sample.matrix];
+      const row = bulkSampleIdentity(sample);
       paramColumns.forEach(config => {
         const result = resultMap.get(sample.id)?.get(config.id);
         row.push(config.matrix === sample.matrix && result?.status === 'draft' && !result.is_calculated ? '' : 'N/A');
@@ -186,11 +224,15 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
       ]);
     });
 
+    const scopeSheet = workbook.addWorksheet(BULK_SCOPE_SHEET);
+    expectedScopeRows().forEach(row => scopeSheet.addRow(row));
+
     // Download with project code in filename
     const filePrefix = projectCode || 'Project';
     const sanitizedPrefix = filePrefix.replace(/[^a-zA-Z0-9-_]/g, '_');
     
     const buffer = await workbook.xlsx.writeBuffer();
+    if (activeScope.current !== startedScope || operation.current !== startedOperation) return;
     const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -204,7 +246,13 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
 
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (!file) return;
+    if (!file || saving.current) return;
+    const startedScope = scopeKey;
+    const ticket = ++operation.current;
+    const current = () => activeScope.current === startedScope && operation.current === ticket;
+    previewScope.current = null;
+    previewSamples.current.clear();
+    setIsParsing(false);
     if (dataUnavailable) { setUploadedData(null); setParseErrors(['Complete analytical data is required. Retry loading the project.']); event.target.value = ''; return; }
     setUploadedData(null);
     previewVersions.current.clear();
@@ -219,10 +267,14 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
       return;
     }
 
+    setIsParsing(true);
+    event.target.value = '';
     try {
       const arrayBuffer = await file.arrayBuffer();
+      if (!current()) return;
       const workbook = new ExcelJS.Workbook();
       await workbook.xlsx.load(arrayBuffer);
+      if (!current()) return;
       
       // Get first sheet (the data sheet)
       const worksheet = workbook.worksheets[0];
@@ -237,9 +289,21 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
         row.eachCell({ includeEmpty: true }, (cell, col) => { values[col - 1] = cell.value; });
         return Array.from(values);
       };
+      const scopeSheet = workbook.getWorksheet(BULK_SCOPE_SHEET);
+      const expectedScope = expectedScopeRows();
+      if (!scopeSheet || scopeSheet.rowCount !== expectedScope.length || scopeSheet.columnCount > 4 ||
+          !bulkScopeMatches(expectedScope, Array.from({length: scopeSheet.rowCount}, (_,i) => readRow(scopeSheet.getRow(i+1))))) {
+        setParseErrors(['This workbook belongs to another project or department, uses an old template, or its parameter settings changed. Download a fresh template.']);
+        return;
+      }
+      if (!bulkSheetWithinLimits(worksheet.rowCount, worksheet.columnCount)) {
+        setParseErrors(['The worksheet is too large. Maximum 10,000 data rows, 500 analytical columns and 250,000 cells.']);
+        return;
+      }
       const headers = readRow(worksheet.getRow(1));
       const units = readRow(worksheet.getRow(2));
-      if (!bulkHeadersValid(headers, units)) {
+      if (!BULK_ID_HEADERS.every((h,i) => headers[i] === h) ||
+          !bulkHeadersValid([...headers.slice(0,3), ...headers.slice(5)], [...units.slice(0,3), ...units.slice(5)])) {
         setParseErrors(['Invalid or duplicate headers. Download a fresh template with units.']);
         return;
       }
@@ -256,45 +320,30 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
       const parsedData: Record<string, Record<string, string>> = {};
 
       // Get parameter abbreviations from headers (skip Sample ID, Field ID, and Matrix)
-      const paramAbbreviations = headers.slice(3);
+      const paramAbbreviations = headers.slice(5);
 
       const relevantConfigs = getRelevantConfigs();
       const availableSamples = getSamplesWithResults();
+      const samplesById = new Map(availableSamples.map(s => [s.id,s]));
       dataRows.forEach(({ row, rowNumber }) => {
         const rowIndex = rowNumber - 3;
         if (row.slice(headers.length).some(v => v !== undefined && v !== null && v !== '')) {
           errors.push('Row ' + rowNumber + ': data outside the template columns'); return;
         }
-        if (row.slice(0, 3).some(v => v !== undefined && v !== null && typeof v !== 'string' && typeof v !== 'number')) {
-          errors.push('Row ' + rowNumber + ': invalid sample identity cell'); return;
-        }
-        
-        const sampleId = String(row[0] || '').trim();
-        // Field ID at index 1 is informational only, skip it
-        const matrix = String(row[2] || '').trim().toLowerCase();
-        
-        if (!sampleId) { if (row.some(v => v !== undefined && v !== null && v !== '')) errors.push(`Row ${rowIndex + 3}: missing sample ID`); return; }
-
-        // Find the sample
-        const matchingSamples = availableSamples.filter(s => s.sample_id === sampleId);
-        const sample = matchingSamples.length === 1 ? matchingSamples[0] : undefined;
-        if (!sample) {
-          errors.push(`Row ${rowIndex + 3}: Sample ID "${sampleId}" missing or ambiguous`);
+        if (!row.some(v => v !== undefined && v !== null && v !== '')) return;
+        const sample = typeof row[4] === 'string' ? samplesById.get(row[4]) : undefined;
+        if (!sample || !bulkRowMatches(sample,row)) {
+          errors.push('Row ' + rowNumber + ': sample record ID, sample ID, field ID, matrix or depth does not match this project. Download a fresh template.');
           return;
         }
-
-        if (sample.matrix.toLowerCase() !== matrix) {
-          errors.push(`Row ${rowIndex + 3}: Matrix mismatch for ${sampleId} (expected ${sample.matrix}, got ${matrix})`);
-        }
-
-        if (sample.matrix.toLowerCase() !== matrix) return;
-        if (seenSamples.has(sample.id)) { errors.push(`Row ${rowIndex + 3}: duplicate sample ${sampleId}`); return; }
+        if (seenSamples.has(sample.id)) { errors.push(`Row ${rowNumber}: duplicate sample record ${sample.sample_id}`); return; }
         seenSamples.add(sample.id);
+        previewSamples.current.set(sample.id,bulkSampleIdentity(sample));
         parsedData[sample.id] = {};
 
         // Process each parameter column (offset by 3 for Sample ID, Field ID, Matrix)
         paramAbbreviations.forEach((abbr, colIndex) => {
-          const cellValue = row[colIndex + 3];
+          const cellValue = row[colIndex + 5];
           if (cellValue === undefined || cellValue === null || cellValue === '' || cellValue === 'N/A') {
             return;
           }
@@ -305,7 +354,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
           const where = `Row ${rowIndex + 3}, ${abbr}`;
           if (!config?.parameter) { errors.push(where + ': unknown parameter for matrix'); return; }
           if (Object.prototype.hasOwnProperty.call(parsedData[sample.id],config.id)) { errors.push(where + ': duplicate parameter column'); return; }
-          if (String(units[colIndex+3] || '').trim() !== '(' + config.canonical_unit + ')') { errors.push(where + ': unit does not match the configured matrix unit'); return; }
+          if (String(units[colIndex+5] || '').trim() !== '(' + config.canonical_unit + ')') { errors.push(where + ': unit does not match the configured matrix unit'); return; }
           const result = resultMap.get(sample.id)?.get(config.id);
           if (!result || result.status !== 'draft') { errors.push(where + ': result missing or not in draft status'); return; }
           if (typeof cellValue !== 'string' && typeof cellValue !== 'number') { errors.push(where + ': formulas and non-scalar cells are not accepted'); return; }
@@ -317,8 +366,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
         });
       });
 
-      setParseErrors(errors);
-      setUploadedData(errors.length ? null : parsedData);
+      if (!current()) return;
 
       // Count valid entries
       let entryCount = 0;
@@ -326,6 +374,10 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
         entryCount += Object.keys(configs).length;
       });
 
+      if (entryCount > BULK_MAX_RESULTS) errors.push('A single upload may save at most 5000 results. Split the entries into separate files using fresh templates.');
+      setParseErrors(errors);
+      setUploadedData(errors.length ? null : parsedData);
+      previewScope.current = errors.length ? null : expectedScope;
       if (errors.length) { toast.error('Correct the file before uploading; no results have been saved.'); }
       else if (entryCount > 0) {
         toast.success(`Parsed ${entryCount} results from ${Object.keys(parsedData).length} samples`);
@@ -333,13 +385,23 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
         toast.warning('No valid results found in the file');
       }
     } catch (error) {
+      if (!current()) return;
       console.error('Error parsing Excel file:', error);
       setParseErrors(['Failed to parse the Excel file. Please check the format.']);
+    } finally {
+      if (current()) setIsParsing(false);
     }
   };
 
   const handleUploadResults = async () => {
-    if (!uploadedData || !user || parseErrors.length || dataUnavailable || isUploading) return;
+    if (!uploadedData || !user || parseErrors.length || dataUnavailable || isUploading || isParsing || saving.current) return;
+    if (!previewScope.current || !bulkScopeMatches(expectedScopeRows(),previewScope.current)) {
+      setUploadedData(null); setParseErrors(['Parameter settings changed since preview. Download and fill a fresh template.']); return;
+    }
+    const startedScope = scopeKey;
+    const ticket = operation.current;
+    const current = () => activeScope.current === startedScope && operation.current === ticket;
+    const currentSamples = new Map(getSamplesWithResults().map(s => [s.id,s]));
 
     setIsUploading(true);
     const resultMap = buildResultMap();
@@ -347,6 +409,9 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     const errors: string[] = [];
     const configMap = new Map(getRelevantConfigs().map(c => [c.id,c]));
     for (const [sampleId, configs] of Object.entries(uploadedData)) {
+      const sample = currentSamples.get(sampleId);
+      const identity = previewSamples.current.get(sampleId);
+      if (!sample || !identity || !bulkRowMatches(sample,identity)) { errors.push('Sample identity changed; download a fresh template.'); continue; }
       for (const [configId,raw] of Object.entries(configs)) {
         const result = resultMap.get(sampleId)?.get(configId);
         const config = configMap.get(configId);
@@ -366,7 +431,9 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     }
 
     try {
+      saving.current = true;
       await updateResults.mutateAsync(updates);
+      if (!current()) return;
       toast.success(`${updates.length} results uploaded successfully`);
       setOpen(false);
       setUploadedData(null);
@@ -375,14 +442,22 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
         fileInputRef.current.value = '';
       }
     } catch (error) {
+      if (!current()) return;
       console.error('Error uploading results:', error);
       toast.error(error instanceof Error ? error.message : 'Upload not confirmed. Verify stored values before retrying.');
     } finally {
+      saving.current = false;
       setIsUploading(false);
     }
   };
 
   const handleClose = () => {
+    if (saving.current) return;
+    operation.current++;
+    previewScope.current = null;
+    previewSamples.current.clear();
+    previewVersions.current.clear();
+    setIsParsing(false);
     setOpen(false);
     setUploadedData(null);
     setParseErrors([]);
@@ -413,7 +488,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
             Bulk Upload Results - {labLabel}
           </DialogTitle>
           <DialogDescription>
-            Download the template, fill in your results, then upload to populate the grid.
+            Download a fresh template, fill in results, review validation messages, then save the entire valid batch.
           </DialogDescription>
         </DialogHeader>
 
@@ -445,11 +520,11 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
                 type="file"
                 accept={UPLOAD_RULES.bulkUpload.accept}
                 onChange={handleFileUpload}
-                disabled={dataUnavailable || isUploading}
+                disabled={dataUnavailable || isUploading || isParsing}
                 className="cursor-pointer"
               />
               <p className="text-xs text-muted-foreground mt-2">
-                Accepts .xlsx files up to 5 MB
+                Accepts fresh project-specific .xlsx templates up to 5 MB. Do not edit the sample identity columns or scope sheet.
               </p>
             </div>
           </div>
@@ -460,13 +535,10 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
               <AlertTriangle className="h-4 w-4" />
               <AlertDescription>
                 <p className="font-medium mb-1">Some issues were found:</p>
-                <ul className="list-disc list-inside text-sm space-y-1">
-                  {parseErrors.slice(0, 5).map((error, i) => (
+                <ul className="list-disc list-inside text-sm space-y-1 max-h-48 overflow-auto">
+                  {parseErrors.map((error, i) => (
                     <li key={i}>{error}</li>
                   ))}
-                  {parseErrors.length > 5 && (
-                    <li>...and {parseErrors.length - 5} more issues</li>
-                  )}
                 </ul>
               </AlertDescription>
             </Alert>
@@ -492,7 +564,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
           </Button>
           <Button 
             onClick={handleUploadResults} 
-            disabled={!uploadedData || uploadedCount === 0 || isUploading || parseErrors.length > 0}
+            disabled={!uploadedData || uploadedCount === 0 || isUploading || isParsing || dataUnavailable || parseErrors.length > 0}
           >
             {isUploading ? (
               <Loader2 className="w-4 h-4 mr-2 animate-spin" />

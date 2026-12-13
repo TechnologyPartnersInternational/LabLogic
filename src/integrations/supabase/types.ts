@@ -1526,6 +1526,10 @@ export type Database = {
         Args: { _project_id: string; _department_id: string; _items: Json }
         Returns: number
       }
+      save_draft_results_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _updates: Json }
+        Returns: number
+      }
       save_draft_results: {
         Args: { _project_id: string; _updates: Json }
         Returns: number

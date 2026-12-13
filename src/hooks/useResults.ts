@@ -241,7 +241,8 @@ export function useSaveDraftResults(projectId: string) {
         if (!expectedUpdatedAt) throw new Error('Missing edit version. Reload and review the result.');
         return { id, expectedUpdatedAt, patch };
       });
-      const { data, error } = await supabase.rpc('save_draft_results', {
+      const { data, error } = await supabase.rpc('save_draft_results_for_actor', {
+        _expected_actor: user.id, _expected_lab: profile.organization_id,
         _project_id: projectId, _updates: payload,
       });
       if (error) {
