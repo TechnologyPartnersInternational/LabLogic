@@ -4,14 +4,10 @@ import { Button } from '@/components/ui/button';
 import { ArrowRight, Calendar, MapPin } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useProjects } from '@/hooks/useProjects';
-import { useClients } from '@/hooks/useClients';
 import { Skeleton } from '@/components/ui/skeleton';
 
 export function RecentProjects() {
-  const { data: projects = [], isLoading: projectsLoading } = useProjects();
-  const { data: clients = [], isLoading: clientsLoading } = useClients();
-
-  const getClient = (clientId: string) => clients.find(c => c.id === clientId);
+  const { data: projects = [], isLoading, isError } = useProjects();
 
   const statusStyles: Record<string, string> = {
     active: 'status-pending',
@@ -19,7 +15,6 @@ export function RecentProjects() {
     archived: 'status-draft',
   };
 
-  const isLoading = projectsLoading || clientsLoading;
 
   // Filter active projects only, sort by created_at descending and take first 5
   const recentProjects = [...projects]
@@ -45,6 +40,8 @@ export function RecentProjects() {
               <Skeleton key={i} className="h-20" />
             ))}
           </div>
+        ) : isError ? (
+          <p role="alert" className="p-4 text-sm text-destructive">Active projects could not be loaded.</p>
         ) : recentProjects.length === 0 ? (
           <div className="p-8 text-center text-muted-foreground">
             <p>No projects yet</p>
@@ -54,7 +51,7 @@ export function RecentProjects() {
           </div>
         ) : (
           recentProjects.map((project) => {
-            const client = getClient(project.client_id);
+            const client = project.client;
             
             return (
               <Link

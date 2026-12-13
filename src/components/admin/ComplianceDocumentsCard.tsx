@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useAuth } from '@/hooks/useAuth';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -62,7 +63,8 @@ const documentTypes = [
 ];
 
 export function ComplianceDocumentsCard() {
-  const { data: documents, isLoading } = useComplianceDocuments();
+  const { isAdmin, isLabSupervisor, loading } = useAuth();
+  const { data: documents, isLoading, isError, refetch } = useComplianceDocuments();
   const addDocument = useAddComplianceDocument();
   const deleteDocument = useDeleteComplianceDocument();
   
@@ -81,7 +83,7 @@ export function ComplianceDocumentsCard() {
   });
 
   const handleAddDocument = () => {
-    if (!formData.name || !formData.document_type || !formData.issue_date || !formData.expiry_date) {
+    if (!isAdmin || !formData.name || !formData.document_type || !formData.issue_date || !formData.expiry_date || formData.issue_date > formData.expiry_date || fileError) {
       return;
     }
 
@@ -140,7 +142,8 @@ export function ComplianceDocumentsCard() {
     );
   };
 
-  if (isLoading) {
+  if (!loading && !isAdmin && !isLabSupervisor) return null;
+  if (loading || isLoading) {
     return (
       <Card>
         <CardHeader>
@@ -158,6 +161,8 @@ export function ComplianceDocumentsCard() {
     );
   }
 
+  if (isError || !documents) return <Card><CardContent className="p-4" role="alert">Compliance records unavailable. <Button variant="outline" onClick={() => void refetch()}>Retry</Button></CardContent></Card>;
+
   const expiringSoon = documents?.filter(d => d.status === 'expiring_soon' || d.status === 'expired') || [];
 
   return (
@@ -173,10 +178,10 @@ export function ComplianceDocumentsCard() {
               Track calibration certificates, regulatory permits, and accreditations
             </CardDescription>
           </div>
-          <Button size="sm" onClick={() => setShowAddDialog(true)}>
+          {isAdmin && <Button size="sm" onClick={() => setShowAddDialog(true)}>
             <Plus className="w-4 h-4 mr-1" />
             Add Document
-          </Button>
+          </Button>}
         </CardHeader>
         <CardContent>
           {expiringSoon.length > 0 && (
@@ -228,17 +233,19 @@ export function ComplianceDocumentsCard() {
                           <FileText className="w-4 h-4" />
                         </Button>
                       )}
-                      <Button
+                      {isAdmin && <Button
                         variant="ghost"
                         size="sm"
+                        aria-label={`Remove tracking record for ${doc.name}`}
+                        disabled={deleteDocument.isPending}
                         onClick={() => {
-                          if (confirm('Delete this document?')) {
+                          if (confirm('Remove this tracking record? The uploaded file will be retained.')) {
                             deleteDocument.mutate(doc);
                           }
                         }}
                       >
                         <Trash2 className="w-4 h-4 text-destructive" />
-                      </Button>
+                      </Button>}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -254,7 +261,7 @@ export function ComplianceDocumentsCard() {
 
       {/* Add Document Dialog */}
       <Dialog
-        open={showAddDialog}
+        open={showAddDialog && isAdmin}
         onOpenChange={(open) => {
           setShowAddDialog(open);
           if (!open) {
@@ -374,6 +381,7 @@ export function ComplianceDocumentsCard() {
               </div>
             </div>
 
+            {formData.issue_date && formData.expiry_date && formData.issue_date > formData.expiry_date && <p role="alert" className="text-xs text-destructive">Expiry date cannot precede issue date.</p>}
             <div className="space-y-2">
               <Label>Reminder Days Before Expiry</Label>
               <Input
@@ -423,7 +431,7 @@ export function ComplianceDocumentsCard() {
             </Button>
             <Button
               onClick={handleAddDocument}
-              disabled={!formData.name || !formData.document_type || !formData.issue_date || !formData.expiry_date || addDocument.isPending}
+              disabled={!isAdmin || !formData.name || !formData.document_type || !formData.issue_date || !formData.expiry_date || formData.issue_date > formData.expiry_date || !!fileError || addDocument.isPending}
             >
               {addDocument.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
               Add Document

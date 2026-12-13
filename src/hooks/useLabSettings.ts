@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
+import { useAuth } from '@/hooks/useAuth';
 
 export interface LabSettings {
   lab_name: string;
@@ -14,8 +15,8 @@ export interface LabSettings {
 }
 
 const defaultSettings: LabSettings = {
-  lab_name: 'Technology Partners International',
-  lab_short_name: 'TPI',
+  lab_name: '',
+  lab_short_name: '',
   lab_address: '',
   lab_phone: '',
   lab_email: '',
@@ -25,21 +26,24 @@ const defaultSettings: LabSettings = {
 };
 
 export function useLabSettings() {
+  const { user, profile } = useAuth();
+  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
   return useQuery({
-    queryKey: ['lab-settings'],
+    queryKey: ['lab-settings', orgId, user?.id],
+    enabled: !!orgId && !!user?.id,
     queryFn: async (): Promise<LabSettings> => {
+      if (!orgId || !user?.id) throw new Error('Laboratory session required');
       const { data, error } = await supabase
         .from('lab_settings')
-        .select('setting_key, setting_value');
+        .select('setting_key, setting_value')
+        .eq('organization_id', orgId)
+        .in('setting_key', Object.keys(defaultSettings));
 
-      if (error) {
-        console.error('Error fetching lab settings:', error);
-        return defaultSettings;
-      }
+      if (error) throw error;
 
       const settings = { ...defaultSettings };
       data?.forEach((row) => {
-        if (row.setting_key in settings) {
+        if (Object.prototype.hasOwnProperty.call(settings, row.setting_key)) {
           (settings as Record<string, string>)[row.setting_key] = row.setting_value;
         }
       });
@@ -52,13 +56,19 @@ export function useLabSettings() {
 
 export function useUpdateLabSetting() {
   const queryClient = useQueryClient();
+  const { user, profile } = useAuth();
+  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
 
   return useMutation({
     mutationFn: async ({ key, value }: { key: string; value: string }) => {
+      if (!orgId || !user?.id) throw new Error('Laboratory session required');
       const { error } = await supabase
         .from('lab_settings')
         .update({ setting_value: value })
-        .eq('setting_key', key);
+        .eq('organization_id', orgId)
+        .eq('setting_key', key)
+        .select('id')
+        .single();
 
       if (error) throw error;
     },
@@ -75,13 +85,16 @@ export function useUpdateLabSetting() {
 
 export function useUpsertLabSetting() {
   const queryClient = useQueryClient();
+  const { user, profile } = useAuth();
+  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
 
   return useMutation({
     mutationFn: async ({ key, value }: { key: string; value: string }) => {
+      if (!orgId || !user?.id) throw new Error('Laboratory session required');
       const { error } = await supabase
         .from('lab_settings')
         .upsert(
-          { setting_key: key, setting_value: value },
+          { setting_key: key, setting_value: value, organization_id: orgId },
           { onConflict: 'organization_id,setting_key' }
         );
 

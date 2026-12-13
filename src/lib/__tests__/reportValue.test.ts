@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+import { formatReportValue, assertReportUnit, type ReportValue } from '../reportValue';
+const r: ReportValue = {entered_value:'0.015',entered_unit:'mg/L',canonical_value:0.015,canonical_unit:'mg/L',qualifier:null,is_below_mdl:false};
+describe('report value and unit integrity (#25, #39, #40)', () => {
+  const valid: [Partial<ReportValue>, string][] = [
+    [{},'0.015'],
+    [{entered_value:'15',entered_unit:'ug/L'},'0.015'],
+    [{entered_value:'<0.005',qualifier:'<',is_below_mdl:true},'<0.005'],
+    [{entered_value:'ND',qualifier:'ND',is_below_mdl:true},'ND'],
+    [{qualifier:'below_mdl',is_below_mdl:true},'<MDL'],
+    [{qualifier:'below_loq'},'<LOQ'],
+    [{entered_value:'Present',qualifier:'present'},'Present'],
+    [{entered_value:'TNTC',qualifier:'TNTC'},'TNTC'],
+    [{entered_unit:'µg/L',canonical_unit:'μg/L'},'0.015'],
+    [{entered_value:'>10',qualifier:'>'},'>10'],
+    [{entered_value:'1 × 10^2',qualifier:'below_loq'},'<LOQ'],
+    [{entered_value:'<1 × 10^2',qualifier:'<'},'<1 × 10^2'],
+  ];
+  it('preserves recorded qualifiers and uses the correct numeric basis', () => {
+    for (const [patch, expected] of valid) expect(formatReportValue({...r,...patch})).toBe(expected);
+  });
+  it('rejects missing units and contradictory or unverifiable values', () => {
+    const invalid: Partial<ReportValue>[] = [
+      {entered_unit:null},{entered_value:''},{entered_value:'<0.005',entered_unit:'ug/L',qualifier:'<'},
+      {entered_value:'ND',qualifier:'below_loq'},{qualifier:'<'},{qualifier:'ND'},
+      {entered_unit:'ug/L',canonical_value:null},{entered_unit:'ML',canonical_unit:'mL',canonical_value:null},
+      {entered_value:'Present',entered_unit:'ug/L',qualifier:'present'},
+      {entered_value:'>10',qualifier:'>',is_below_mdl:true},{entered_value:'TNTC',qualifier:'below_loq'},
+      {qualifier:'below_loq',is_below_mdl:true},{entered_unit:'ug/L',qualifier:'below_loq'},
+      {entered_value:'<unknown',qualifier:'<'},
+    ];
+    for (const patch of invalid) expect(() => formatReportValue({...r,...patch})).toThrow();
+  });
+  it('does not relabel historical results with the current configured unit', () => {
+    expect(assertReportUnit('µg/L','μg/L')).toBe('µg/L');
+    expect(() => assertReportUnit('mg/L','ug/L')).toThrow();
+    expect(() => assertReportUnit(null,'mg/L')).toThrow();
+    expect(() => assertReportUnit('mg/L',null)).toThrow();
+  });
+});

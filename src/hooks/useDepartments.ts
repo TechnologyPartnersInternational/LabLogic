@@ -1,6 +1,11 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import type { Database } from '@/integrations/supabase/types';
 import type { DepartmentTemplate } from '@/data/labTemplates';
+import { useAuth } from '@/hooks/useAuth';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
+import { readReportPages } from '@/lib/reportIntegrity';
+import { decodeDepartmentGroups, departmentAdminIdentity } from '@/lib/departmentIntegrity';
 
 export interface Department {
   id: string;
@@ -14,183 +19,132 @@ export interface Department {
   created_by: string | null;
 }
 
-export function useDepartments() {
-  return useQuery({
-    queryKey: ['departments'],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('departments' as any)
-        .select('*')
-        .eq('is_active', true)
-        .order('sort_order');
+type DepartmentRow = Database['public']['Tables']['departments']['Row'];
+type DepartmentFields = Pick<Department, 'name' | 'slug' | 'icon' | 'analyte_groups' | 'sort_order'>;
+type DepartmentChanges = Partial<DepartmentFields & Pick<Department, 'is_active'>>;
 
-      if (error) throw error;
-      return (data || []) as unknown as Department[];
+function fromRow(row: DepartmentRow, orgId: string): Department {
+  if (row.organization_id !== orgId) throw new Error('Department laboratory mismatch');
+  return { ...row, analyte_groups: decodeDepartmentGroups(row.analyte_groups) };
+}
+
+function useDepartmentScope() {
+  const { user, profile, roles, loading, isAdmin } = useAuth();
+  return { ...analyticalReadScope(user?.id, profile, roles, loading), userId: user?.id, isAdmin };
+}
+
+async function requireAdmin(scope: ReturnType<typeof useDepartmentScope>) {
+  const identity = departmentAdminIdentity(scope);
+  const { data, error } = await supabase.auth.getUser();
+  if (error || data.user?.id !== identity.userId) throw new Error('Laboratory session changed');
+  return identity;
+}
+
+function useDepartmentList(includeInactive: boolean) {
+  const scope = useDepartmentScope();
+  return useQuery({
+    queryKey: [includeInactive ? 'departments-all' : 'departments', ...scope.key],
+    enabled: scope.enabled,
+    queryFn: async () => {
+      if (!scope.orgId) throw new Error('Laboratory access required');
+      const orgId = scope.orgId;
+      const rows = await readReportPages((from, to) => {
+        let query = supabase.from('departments').select('*', { count: 'exact' }).eq('organization_id', orgId);
+        if (!includeInactive) query = query.eq('is_active', true);
+        return query.order('sort_order').order('id').range(from, to);
+      });
+      return rows.map(row => fromRow(row, orgId));
     },
   });
 }
 
-export function useAllDepartments() {
-  return useQuery({
-    queryKey: ['departments-all'],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('departments' as any)
-        .select('*')
-        .order('sort_order');
+export function useDepartments() { return useDepartmentList(false); }
+export function useAllDepartments() { return useDepartmentList(true); }
 
-      if (error) throw error;
-      return (data || []) as unknown as Department[];
-    },
-  });
+function useInvalidateDepartments() {
+  const qc = useQueryClient();
+  return () => {
+    void qc.invalidateQueries({ queryKey: ['departments'] });
+    void qc.invalidateQueries({ queryKey: ['departments-all'] });
+  };
 }
 
 export function useCreateDepartment() {
-  const queryClient = useQueryClient();
-
+  const scope = useDepartmentScope();
+  const invalidate = useInvalidateDepartments();
   return useMutation({
-    mutationFn: async (dept: {
-      name: string;
-      slug: string;
-      icon: string;
-      analyte_groups: Array<{ key: string; label: string }>;
-      sort_order: number;
-    }) => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const { data, error } = await supabase
-        .from('departments' as any)
-        .insert({ ...dept, created_by: user?.id } as any)
-        .select()
-        .single();
-
-      if (error) throw error;
-      return data as unknown as Department;
+    mutationFn: async (dept: DepartmentFields) => {
+      const { orgId, userId } = await requireAdmin(scope);
+      const { data, error } = await supabase.from('departments').insert({
+        name: dept.name, slug: dept.slug, icon: dept.icon, sort_order: dept.sort_order,
+        analyte_groups: decodeDepartmentGroups(dept.analyte_groups),
+        organization_id: orgId, created_by: userId,
+      }).select().single();
+      if (error || !data) throw error ?? new Error('Department creation failed');
+      return fromRow(data, orgId);
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['departments'] });
-      queryClient.invalidateQueries({ queryKey: ['departments-all'] });
-    },
+    onSuccess: invalidate,
   });
 }
 
 export function useUpdateDepartment() {
-  const queryClient = useQueryClient();
-
+  const scope = useDepartmentScope();
+  const invalidate = useInvalidateDepartments();
   return useMutation({
-    mutationFn: async ({ id, ...updates }: Partial<Department> & { id: string }) => {
-      const { data, error } = await supabase
-        .from('departments' as any)
-        .update(updates as any)
-        .eq('id', id)
-        .select()
-        .single();
-
-      if (error) throw error;
-      return data as unknown as Department;
+    mutationFn: async ({ id, ...updates }: DepartmentChanges & { id: string }) => {
+      const { orgId } = await requireAdmin(scope);
+      // Only editable configuration fields can be sent; never change identity or laboratory.
+      const { name, slug, icon, sort_order, is_active, analyte_groups } = updates;
+      const { data, error } = await supabase.from('departments').update({
+        name, slug, icon, sort_order, is_active,
+        analyte_groups: analyte_groups === undefined ? undefined : decodeDepartmentGroups(analyte_groups),
+      }).eq('id', id).eq('organization_id', orgId).select().single();
+      if (error || !data) throw error ?? new Error('Department update failed');
+      return fromRow(data, orgId);
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['departments'] });
-      queryClient.invalidateQueries({ queryKey: ['departments-all'] });
-    },
+    onSuccess: invalidate,
   });
 }
 
+// The previous hard-delete path could detach historical analytical and staff
+// assignments through foreign-key actions. Preserve the API shape, fail closed.
 export function useDeleteDepartment() {
-  const queryClient = useQueryClient();
-
   return useMutation({
-    mutationFn: async (id: string) => {
-      const { error } = await supabase
-        .from('departments' as any)
-        .delete()
-        .eq('id', id);
-
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['departments'] });
-      queryClient.invalidateQueries({ queryKey: ['departments-all'] });
+    mutationFn: async (_id: string): Promise<never> => {
+      throw new Error('Hard deletion is disabled; deactivate the department instead');
     },
   });
 }
 
 export function useApplyTemplate() {
-  const queryClient = useQueryClient();
-
+  const scope = useDepartmentScope();
+  const invalidate = useInvalidateDepartments();
   return useMutation({
     mutationFn: async (departments: DepartmentTemplate[]) => {
-      const { data: { user } } = await supabase.auth.getUser();
-      
-      // Get current max sort_order
-      const { data: existing } = await supabase
-        .from('departments' as any)
-        .select('sort_order')
-        .order('sort_order', { ascending: false })
-        .limit(1);
-
-      const startOrder = ((existing as any)?.[0]?.sort_order ?? 0) + 1;
-
+      const { orgId, userId } = await requireAdmin(scope);
+      if (!departments.length) return;
+      const { data: existing, error: orderError } = await supabase.from('departments')
+        .select('sort_order').eq('organization_id', orgId).order('sort_order', { ascending: false }).limit(1);
+      if (orderError || !existing) throw orderError ?? new Error('Department sort order unavailable');
+      const startOrder = (existing[0]?.sort_order ?? 0) + 1;
       const rows = departments.map((dept, i) => ({
-        name: dept.name,
-        slug: dept.slug,
-        icon: dept.icon,
-        analyte_groups: dept.analyteGroups,
-        sort_order: startOrder + i,
-        created_by: user?.id,
+        name: dept.name, slug: dept.slug, icon: dept.icon,
+        analyte_groups: decodeDepartmentGroups(dept.analyteGroups),
+        sort_order: startOrder + i, organization_id: orgId, created_by: userId,
       }));
-
-      const { error } = await supabase
-        .from('departments' as any)
-        .insert(rows as any);
-
+      const { error } = await supabase.from('departments').insert(rows);
       if (error) throw error;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['departments'] });
-      queryClient.invalidateQueries({ queryKey: ['departments-all'] });
-    },
+    onSuccess: invalidate,
   });
 }
 
+// Never clear all department assignments or delete a laboratory's catalogue
+// in sequential browser requests. Additive template application remains available.
 export function useReplaceWithTemplate() {
-  const queryClient = useQueryClient();
-
   return useMutation({
-    mutationFn: async (departments: DepartmentTemplate[]) => {
-      const { data: { user } } = await supabase.auth.getUser();
-
-      // Nullify department_id on referencing tables to avoid FK violations
-      await supabase.from('parameters').update({ department_id: null } as any).neq('id', '00000000-0000-0000-0000-000000000000');
-      await supabase.from('test_packages').update({ department_id: null } as any).neq('id', '00000000-0000-0000-0000-000000000000');
-      await supabase.from('user_roles').update({ department_id: null } as any).neq('id', '00000000-0000-0000-0000-000000000000');
-
-      // Delete all existing departments
-      const { error: deleteError } = await supabase
-        .from('departments' as any)
-        .delete()
-        .neq('id', '00000000-0000-0000-0000-000000000000');
-
-      if (deleteError) throw deleteError;
-
-      // Insert new departments
-      const rows = departments.map((dept, i) => ({
-        name: dept.name,
-        slug: dept.slug,
-        icon: dept.icon,
-        analyte_groups: dept.analyteGroups,
-        sort_order: i + 1,
-        created_by: user?.id,
-      }));
-
-      const { error: insertError } = await supabase
-        .from('departments' as any)
-        .insert(rows as any);
-
-      if (insertError) throw insertError;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['departments'] });
-      queryClient.invalidateQueries({ queryKey: ['departments-all'] });
+    mutationFn: async (_departments: DepartmentTemplate[]): Promise<never> => {
+      throw new Error('Destructive template replacement is disabled; use additive templates or deactivate departments');
     },
   });
 }

@@ -10,9 +10,12 @@ import {
 } from 'recharts';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { useDashboardScope } from '@/hooks/useDashboardScope';
+import { readReportPages } from '@/lib/reportIntegrity';
 import { Skeleton } from '@/components/ui/skeleton';
 import { format } from 'date-fns';
 import { bucketActivityByDay, lastSevenDaysStart } from '@/lib/dashboardMetrics';
+import { bucketDepartmentActivity, groupDepartmentRows } from '@/lib/departmentDashboard';
 
 interface DayTickProps {
   x?: number;
@@ -35,37 +38,44 @@ function DayTick({ x, y, width = 0, visibleTicksCount = 7, payload }: DayTickPro
 
 export function LabActivityChart() {
   const today = format(new Date(), 'yyyy-MM-dd');
+  const scope = useDashboardScope();
 
-  const { data: chartData = bucketActivityByDay([], new Date()), isLoading } = useQuery({
-    queryKey: ['lab-activity-results', today],
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['lab-activity-results', today, ...scope.key],
+    enabled: scope.enabled,
     queryFn: async () => {
       const now = new Date();
-      const { data, error } = await supabase
+      if (!scope.orgId) throw new Error('Laboratory access required');
+      const orgId = scope.orgId;
+      const departments = await readReportPages((from, to) => supabase.from('departments')
+        .select('id, name', {count:'exact'}).eq('organization_id', orgId).order('id').range(from,to));
+      const data = await readReportPages((from, to) => supabase
         .from('results')
         .select(`
           id,
           entered_at,
-          parameter_config:parameter_configs!inner(
-            parameter:parameters!inner(
-              lab_section
+          parameter_config:parameter_configs(
+            parameter:parameters(
+              lab_section, department_id
             )
           )
-        `)
+        `, { count: 'exact' })
+        .eq('organization_id', orgId)
         .gte('entered_at', lastSevenDaysStart(now).toISOString())
-        .not('entered_at', 'is', null);
-
-      if (error) throw error;
-      return bucketActivityByDay(
-        (data || []).map((result) => ({
-          enteredAt: result.entered_at,
-          labSection: result.parameter_config?.parameter?.lab_section,
-        })),
-        now,
-      );
+        .not('entered_at', 'is', null).order('id').range(from, to));
+      const days = bucketActivityByDay([], now);
+      const groups = groupDepartmentRows(data, departments, r => r.parameter_config?.parameter);
+      const counts = bucketDepartmentActivity(groups, days.map(d=>d.date), r=>r.entered_at);
+      const series = groups.map((g,i)=>({id:g.key, label:g.label, key:`series_${i}`}));
+      const chartData = days.map((day,i)=>({
+        ...day, ...Object.fromEntries(series.map((s,j)=>[s.key,counts[j][i]]))
+      }));
+      return {chartData, series, hasData: counts.some(c=>c.some(n=>n>0))};
     }
   });
 
-  const hasData = chartData.some(d => d.wetChem > 0 || d.instrumentation > 0 || d.microbiology > 0);
+  const chartData = data?.chartData ?? bucketActivityByDay([], new Date());
+  const hasData = data?.hasData ?? false;
   const period = `${format(chartData[0].date, 'd MMM')} – ${format(chartData[6].date, 'd MMM yyyy')}`;
 
   return (
@@ -75,12 +85,14 @@ export function LabActivityChart() {
           <h2 className="font-semibold text-foreground">Lab Activity, Last 7 Days</h2>
           <p className="text-xs text-muted-foreground">{period}</p>
         </div>
-        <span className="text-sm text-muted-foreground">Results entered per day by lab section</span>
+        <span className="text-sm text-muted-foreground">Visible results entered per day by department</span>
       </div>
       
       <div className="p-2 sm:p-4 h-[300px]">
-        {isLoading ? (
+        {!scope.enabled || isLoading ? (
           <Skeleton className="w-full h-full" />
+        ) : isError ? (
+          <p role="alert" className="text-sm text-destructive">Activity data could not be loaded. Please retry.</p>
         ) : !hasData ? (
           <div className="flex items-center justify-center h-full text-muted-foreground">
             <div className="text-center">
@@ -116,24 +128,10 @@ export function LabActivityChart() {
                 labelFormatter={(_, payload) => payload?.[0]?.payload?.fullLabel ?? ''}
               />
               <Legend />
-              <Bar 
-                dataKey="wetChem" 
-                name="Wet Chemistry"
-                fill="hsl(var(--primary))" 
-                radius={[4, 4, 0, 0]}
-              />
-              <Bar 
-                dataKey="instrumentation" 
-                name="Instrumentation"
-                fill="hsl(var(--accent))" 
-                radius={[4, 4, 0, 0]}
-              />
-              <Bar 
-                dataKey="microbiology" 
-                name="Microbiology"
-                fill="hsl(var(--warning))" 
-                radius={[4, 4, 0, 0]}
-              />
+              {data?.series.map((series,index)=>(
+                <Bar key={series.id} dataKey={series.key} name={series.label} stackId="departments"
+                  fill={`hsl(${(index * 137.508) % 360} 58% 47%)`} />
+              ))}
             </BarChart>
           </ResponsiveContainer>
         )}

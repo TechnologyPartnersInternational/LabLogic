@@ -39,8 +39,11 @@ export function AddParametersDialog({ projectId, samples, children }: AddParamet
   const [selectedParams, setSelectedParams] = useState<string[]>([]);
   const [step, setStep] = useState<'samples' | 'parameters'>('samples');
 
-  const { data: parameterConfigs } = useParameterConfigs();
-  const { data: existingResults } = useResultsByProject(projectId);
+  const configsQuery = useParameterConfigs();
+  const resultsQuery = useResultsByProject(projectId);
+  const { data: parameterConfigs } = configsQuery;
+  const { data: existingResults } = resultsQuery;
+  const verifiedSelection = configsQuery.isSuccess && !configsQuery.isFetching && resultsQuery.isSuccess && !resultsQuery.isFetching;
   const createResults = useCreateResultsBatch();
 
   // Build a set of existing sample+paramConfig pairs to avoid duplicates
@@ -70,7 +73,7 @@ export function AddParametersDialog({ projectId, samples, children }: AddParamet
   // Group configs by analyte group
   const groupedConfigs = useMemo(() => {
     return availableConfigs.reduce((acc, config) => {
-      const group = config.parameter?.analyte_group || 'Other';
+      const group = `${config.matrix} — ${config.parameter?.analyte_group || 'Other'}`;
       if (!acc[group]) acc[group] = [];
       acc[group].push(config);
       return acc;
@@ -126,6 +129,10 @@ export function AddParametersDialog({ projectId, samples, children }: AddParamet
   };
 
   const handleSubmit = async () => {
+    if (!verifiedSelection) {
+      toast.error('Verify the current test assignments and configurations before adding parameters.');
+      return;
+    }
     try {
       const resultsData: Array<{
         sample_id: string;
@@ -339,7 +346,7 @@ export function AddParametersDialog({ projectId, samples, children }: AddParamet
           ) : (
             <Button
               onClick={handleSubmit}
-              disabled={selectedParams.length === 0 || newResultsCount === 0 || createResults.isPending}
+              disabled={!verifiedSelection || selectedParams.length === 0 || newResultsCount === 0 || createResults.isPending}
             >
               {createResults.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
               Add {newResultsCount} Parameter(s)

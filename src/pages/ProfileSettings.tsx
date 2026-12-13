@@ -292,7 +292,7 @@ export default function ProfileSettings() {
             {roles && roles.length > 0 ? (
               <div className="flex flex-wrap gap-2">
                 {roles.map((role) => {
-                  const deptName = getDepartmentName((role as any).department_id || null);
+                  const deptName = getDepartmentName(role.department_id || null);
                   return (
                     <Badge 
                       key={role.id} 

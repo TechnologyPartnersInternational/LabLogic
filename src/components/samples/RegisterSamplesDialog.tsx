@@ -32,15 +32,17 @@ import {
 import { Trash2, Loader2, Package, Copy } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useProjects } from '@/hooks/useProjects';
-import { useCreateSamplesBatch, useSampleCountByProject } from '@/hooks/useSamples';
+import { useRegisterSamples, useSampleCountByProject } from '@/hooks/useSamples';
+import { useAuth } from '@/hooks/useAuth';
+import { validateRegistrationSelection, planSampleIds } from '@/lib/sampleRegistration';
 import { useParameterConfigs } from '@/hooks/useParameterConfigs';
 import { useMatrixDepths } from '@/hooks/useMatrixDepths';
-import { useCreateResultsBatch } from '@/hooks/useResults';
 import { toast } from 'sonner';
 import { Database } from '@/integrations/supabase/types';
 import { Checkbox } from '@/components/ui/checkbox';
 import { SampleIdGenerator } from './SampleIdGenerator';
 import { ControlSampleButton } from './ControlSampleButton';
+import { isQcSampleType, registrationSampleType } from '@/lib/qcSampleTypes';
 import { matrices, matrixValues, MatrixType } from '@/constants/matrices';
 
 const preservationTypes = [
@@ -105,8 +107,8 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
   const { data: projects } = useProjects();
   const { data: parameterConfigs } = useParameterConfigs();
   const { data: matrixDepths } = useMatrixDepths();
-  const createSamples = useCreateSamplesBatch();
-  const createResults = useCreateResultsBatch();
+  const registerSamples = useRegisterSamples();
+  const { isAdmin, isLabSupervisor } = useAuth();
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
@@ -139,115 +141,70 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
   const projectCode = selectedProject?.code || 'LAB';
 
   // Fetch existing sample count for this project to avoid duplicate Lab IDs
-  const { data: existingSampleCount = 0 } = useSampleCountByProject(watchedProjectId);
+  const sampleCount = useSampleCountByProject(watchedProjectId);
+  const existingSampleCount = sampleCount.data ?? 0;
 
   // Calculate the starting counter based on existing samples
   const labIdCounter = existingSampleCount + 1;
 
-  // Generate a specific Lab ID string
-  const formatLabId = (index: number) => {
-    return `${projectCode}-${index.toString().padStart(3, '0')}`;
-  };
-
-  // Helper to compute what Lab ID index this row starts at
-  // Helper to compute what Lab ID index this row starts at
-  // Since each row represents *one* Field ID, and we now want *all* depths
-  // in a single row to share the EXACT same Lab ID, each row simply consumes exactly ONE Lab ID index.
-  const getStartingSampleIndexForRow = (rowIndex: number) => {
-    return labIdCounter + rowIndex;
-  };
+  const plannedIds = planSampleIds(projectCode, labIdCounter, form.watch('samples'));
 
   const selectedMatrix = form.watch('samples.0.matrix');
-  
-  // Get unique parameter configs for the selected matrix
-  const availableConfigs = parameterConfigs?.filter(
-    (config) => config.matrix === selectedMatrix
-  ) || [];
-
-  // Group by analyte_group
+  const selectedMatrices = new Set(form.watch('samples').map(sample => sample.matrix));
+  const availableConfigs = parameterConfigs?.filter(config => selectedMatrices.has(config.matrix)) || [];
+  // Keep each matrix's methods separate. Changes to the batch must not silently
+  // apply a test configuration belonging to a different sample matrix.
   const groupedConfigs = availableConfigs.reduce((acc, config) => {
-    const group = config.parameter?.analyte_group || 'Other';
+    const group = `${config.matrix} — ${config.parameter?.analyte_group || 'Other'}`;
     if (!acc[group]) acc[group] = [];
     acc[group].push(config);
     return acc;
   }, {} as Record<string, typeof availableConfigs>);
 
   const onSubmit = async (values: FormValues) => {
+    if (values.samples.some(sample => sample.sample_type === 'qc' && !isQcSampleType(sample.qc_type))) {
+      toast.error('Choose a valid QC sample type before registering.');
+      return;
+    }
+    if (!sampleCount.isSuccess || sampleCount.isFetching || !parameterConfigs) {
+      toast.error('Verify the current sample IDs and configurations before registering.');
+      return;
+    }
+    const selectionError = validateRegistrationSelection(values.samples, values.selected_parameters, parameterConfigs);
+    if (selectionError) {
+      toast.error(selectionError);
+      return;
+    }
     try {
       // Create samples - split rows with multiple depths into multiple records
-      const samplesData: Parameters<typeof createSamples.mutateAsync>[0] = [];
-      let currentLabIdIndex = labIdCounter;
-      
-      values.samples.forEach((sample) => {
-        // Collect all distinct depths for this row
-        const distinctDepths = [...(sample.depths || [])];
-        if (sample.custom_depth?.trim()) {
-          distinctDepths.push(sample.custom_depth.trim());
-        }
-        
-        // This row gets exactly ONE Lab ID, shared across all depths
-        const rowLabId = formatLabId(currentLabIdIndex++);
-
-        // If no depth selected, array is empty -> still create 1 sample with null depth
-        if (distinctDepths.length === 0) {
-           samplesData.push({
-             sample_id: rowLabId, // Lab ID stored as sample_id
-             field_id: sample.field_id || null,
-             project_id: values.project_id,
-             matrix: sample.matrix as MatrixType,
-             location: sample.location || null,
-             depth: null,
-             collection_date: sample.collection_date,
-             collection_time: sample.collection_time || null,
-             sample_type: sample.sample_type === 'qc' ? (sample.qc_type || 'qc') : 'grab',
-             preservation_type: sample.preservation_types?.length ? sample.preservation_types.join(',') : null,
-             container_type: sample.container_types?.length ? sample.container_types : null,
-              sample_condition: (sample.container_conditions || {}) as any,
-             container_count: sample.container_count || 1,
-           });
-        } else {
-           // For each distinct depth, create a separate sample with the exact SAME lab id for this row
-           distinctDepths.forEach((d) => {
-             samplesData.push({
-               sample_id: rowLabId, // Lab ID stored as sample_id
-               field_id: sample.field_id || null,
-               project_id: values.project_id,
-               matrix: sample.matrix as MatrixType,
-               location: sample.location || null,
-               depth: d,
-               collection_date: sample.collection_date,
-               collection_time: sample.collection_time || null,
-               sample_type: sample.sample_type === 'qc' ? (sample.qc_type || 'qc') : 'grab',
-               preservation_type: sample.preservation_types?.length ? sample.preservation_types.join(',') : null,
-               container_type: sample.container_types?.length ? sample.container_types : null,
-               sample_condition: (sample.container_conditions || {}) as any,
-               container_count: sample.container_count || 1,
-             });
-           });
+      const samplesData: Database['public']['Tables']['samples']['Insert'][] = [];
+      const ids = planSampleIds(projectCode, labIdCounter, values.samples);
+      values.samples.forEach((sample, index) => {
+        for (const specimen of ids[index]) {
+          samplesData.push({
+            sample_id: specimen.sample_id,
+            field_id: sample.field_id || null,
+            project_id: values.project_id,
+            matrix: sample.matrix as MatrixType,
+            location: sample.location || null,
+            depth: specimen.depth,
+            collection_date: sample.collection_date,
+            collection_time: sample.collection_time || null,
+            sample_type: registrationSampleType(sample.sample_type, sample.qc_type),
+            preservation_type: sample.preservation_types?.length ? sample.preservation_types.join(',') : null,
+            container_type: sample.container_types?.length ? sample.container_types : null,
+            sample_condition: (sample.container_conditions || {}),
+            container_count: sample.container_count || 1,
+          });
         }
       });
 
-      const createdSamples = await createSamples.mutateAsync(samplesData);
-
-      // Create result placeholders for each sample + selected parameter config
-      const resultsData = createdSamples.flatMap((sample) =>
-        values.selected_parameters.map((configId) => ({
-          sample_id: sample.id,
-          parameter_config_id: configId,
-          status: 'draft' as const,
-        }))
-      );
-
-      if (resultsData.length > 0) {
-        await createResults.mutateAsync(resultsData);
-      }
-
-      toast.success(`${createdSamples.length} sample(s) registered with ${values.selected_parameters.length} parameters each`);
+      const createdCount = await registerSamples.mutateAsync({ samples: samplesData, configIds: values.selected_parameters });
+      toast.success(`${createdCount} sample(s) registered with their matrix-specific tests`);
       setOpen(false);
       form.reset();
-    } catch (error) {
-      console.error('Error registering samples:', error);
-      toast.error('Failed to register samples');
+    } catch {
+      toast.error('Registration failed. No partial samples were saved if the server rejected the transaction. Refresh and check the IDs and test selections before retrying.');
     }
   };
 
@@ -303,7 +260,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
     const currentLocation = fields[0]?.location || '';
     const currentPreservations = fields[0]?.preservation_types || [];
     const currentContainers = fields[0]?.container_types || [];
-    const currentConditions = (fields[0] as any)?.container_conditions || {};
+    const currentConditions = fields[0]?.container_conditions || {};
     const currentCount = fields[0]?.container_count || 1;
     
     // Build all samples at once and append them together
@@ -356,6 +313,8 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
   };
 
   const selectedParams = form.watch('selected_parameters');
+  const staleParams = selectedParams.filter(id => !availableConfigs.some(config => config.id === id));
+  if (!isAdmin && !isLabSupervisor) return null;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -389,7 +348,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                           No projects yet. Create a project first.
                         </div>
                       ) : (
-                        projects.map((project) => (
+                        projects.filter(project => project.status === 'active').map((project) => (
                           <SelectItem key={project.id} value={project.id}>
                             {project.code} - {project.title}
                           </SelectItem>
@@ -441,15 +400,15 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                         <FormField
                           control={form.control}
                           name={`samples.${index}.lab_id`}
-                          render={({ field }) => {
-                            const startIdx = getStartingSampleIndexForRow(index);
-                            const labIdDisplay = formatLabId(startIdx);
+                          render={() => {
+                            const labIdDisplay = (plannedIds[index] ?? []).map(id => id.sample_id).join(', ');
                             return (
                               <FormItem className="col-span-1">
                                 <FormLabel className="text-xs">Lab ID</FormLabel>
                                 <FormControl>
                                   <Input 
                                     value={labIdDisplay}
+                                    title={labIdDisplay}
                                     readOnly 
                                     className="bg-muted text-muted-foreground"
                                   />
@@ -543,7 +502,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                               const rowMatrix = form.watch(`samples.${index}.matrix`);
                               const depthOptions = matrixDepths?.[rowMatrix] || [];
                               
-                              if (depthOptions.length === 0) return null;
+                              if (depthOptions.length === 0) return <></>;
 
                               return (
                                 <FormItem>
@@ -788,9 +747,9 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
 
               {Object.keys(groupedConfigs).length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  {selectedMatrix 
-                    ? `No parameter configurations found for ${selectedMatrix}. Please add parameters in Configuration first.`
-                    : 'Add a sample first to see available parameters for the selected matrix.'}
+                  {selectedMatrices.size
+                    ? 'No parameter configurations found for the selected matrices. Configure tests before registering.'
+                    : 'Add a sample first to see available parameters for its matrix.'}
                 </p>
               ) : (
                 <div className="grid grid-cols-2 gap-4 max-h-64 overflow-y-auto border rounded-lg p-4">
@@ -841,6 +800,12 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                   })}
                 </div>
               )}
+              {parameterConfigs && staleParams.length > 0 && (
+                <div role="alert" className="space-y-2 text-sm text-destructive">
+                  <p>Some selected tests no longer match the sample matrices.</p>
+                  <Button type="button" variant="outline" onClick={() => form.setValue('selected_parameters', selectedParams.filter(id => !staleParams.includes(id)))}>Remove unavailable selections</Button>
+                </div>
+              )}
               <FormField
                 control={form.control}
                 name="selected_parameters"
@@ -854,9 +819,9 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
               </Button>
               <Button
                 type="submit"
-                disabled={createSamples.isPending || createResults.isPending}
+                disabled={registerSamples.isPending || !sampleCount.isSuccess || sampleCount.isFetching || !parameterConfigs || staleParams.length > 0}
               >
-                {(createSamples.isPending || createResults.isPending) && (
+                {(registerSamples.isPending) && (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                 )}
                 Register {fields.length} Sample(s)

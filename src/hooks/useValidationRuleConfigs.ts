@@ -1,6 +1,9 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
-import { useOrganization } from '@/hooks/useOrganization';
+import { useAuth } from '@/hooks/useAuth';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
+import { readReportPages } from '@/lib/reportIntegrity';
+import { indexRuleConfigs } from '@/lib/ruleConfigReadiness';
 import { toast } from 'sonner';
 
 export interface ValidationRuleConfig {
@@ -16,29 +19,28 @@ export interface ValidationRuleConfig {
 }
 
 export function useValidationRuleConfigs() {
-  const { organization } = useOrganization();
-  const orgId = organization?.id;
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
+  const orgId = scope.orgId;
   return useQuery({
-    queryKey: ['validation-rule-configs', orgId],
+    queryKey: ['validation-rule-configs', ...scope.key],
     queryFn: async () => {
       if (!orgId) throw new Error('Select a laboratory first.');
-      const { data, error } = await supabase
-        .from('validation_rule_configs')
-        .select('*')
-        .eq('organization_id', orgId)
-        .order('category', { ascending: true });
-
-      if (error) throw error;
+      const data = await readReportPages((from, to) => supabase
+        .from('validation_rule_configs').select('*', { count: 'exact' })
+        .eq('organization_id', orgId).order('category').order('id').range(from, to));
+      indexRuleConfigs(data);
       return data as ValidationRuleConfig[];
     },
-    enabled: !!orgId,
+    enabled: scope.enabled,
   });
 }
 
 export function useUpdateValidationRuleConfig() {
   const queryClient = useQueryClient();
-  const { organization } = useOrganization();
-  const orgId = organization?.id;
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
+  const orgId = scope.orgId;
 
   return useMutation({
     mutationFn: async ({

@@ -2,7 +2,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(19);
+SELECT plan(22);
 
 -- Storage blocks direct SQL deletes by default; lift that for this transaction so delete policies can be tested.
 SET LOCAL storage.allow_delete_query = 'true';
@@ -30,6 +30,9 @@ INSERT INTO storage.objects (bucket_id, name) VALUES
   ('org-logos', 'a1111111-1111-1111-1111-111111111111/logo.png'),
   ('avatars', 'a0000000-0000-0000-0000-00000000000a/avatar.png');
 
+INSERT INTO public.compliance_documents (id,organization_id,document_type,name,issue_date,expiry_date,file_url,created_by) VALUES
+ ('a1111111-1111-4111-8111-111111111112','a1111111-1111-1111-1111-111111111111','accreditation','Synthetic accreditation','2026-01-01','2027-01-01','a1111111-1111-1111-1111-111111111111/accreditation.pdf','a0000000-0000-0000-0000-00000000000a');
+
 SELECT is(
   (SELECT public FROM storage.buckets WHERE id = 'compliance-documents'),
   false,
@@ -52,6 +55,7 @@ SELECT is(
   0::bigint,
   'Lab B admin cannot read Lab A compliance documents'
 );
+SELECT is(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'compliance_documents',NULL,1)::jsonb->>'total_count','0','Lab B archive contains no Lab A compliance rows');
 
 SELECT throws_ok(
   $$INSERT INTO storage.objects (bucket_id, name) VALUES ('compliance-documents', 'a1111111-1111-1111-1111-111111111111/forged.pdf')$$,
@@ -106,6 +110,7 @@ SELECT is(
   1::bigint,
   'a Lab A member can read Lab A compliance documents'
 );
+SELECT throws_ok($q$SELECT public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'compliance_documents',NULL,1)$q$,'42501',NULL,'Non-admin cannot export compliance archive');
 
 SELECT throws_ok(
   $$INSERT INTO storage.objects (bucket_id, name) VALUES ('org-logos', 'a1111111-1111-1111-1111-111111111111/logo-3.png')$$,
@@ -132,6 +137,7 @@ SELECT lives_ok(
   $$INSERT INTO storage.objects (bucket_id, name) VALUES ('compliance-documents', 'a1111111-1111-1111-1111-111111111111/permit.pdf')$$,
   'a Lab A admin can upload Lab A compliance documents'
 );
+SELECT is(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'compliance_documents',NULL,1)::jsonb->'records'->0->'record'->>'file_url','a1111111-1111-1111-1111-111111111111/accreditation.pdf','Lab A archive retains exact compliance object reference');
 
 SELECT isnt_empty(
   $$UPDATE storage.objects SET metadata = '{"replaced":true}' WHERE bucket_id = 'org-logos' AND name = 'a1111111-1111-1111-1111-111111111111/logo.png' RETURNING name$$,

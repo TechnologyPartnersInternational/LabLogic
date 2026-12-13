@@ -1,7 +1,10 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { Database } from '@/integrations/supabase/types';
+import { maxSampleSequence } from '@/lib/sampleRegistration';
 import { useAuth } from '@/hooks/useAuth';
+import { readReportPages } from '@/lib/reportIntegrity';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
 
 type SampleInsert = Database['public']['Tables']['samples']['Insert'];
 type SampleUpdate = Database['public']['Tables']['samples']['Update'];
@@ -18,6 +21,10 @@ export interface Sample {
   collection_time: string | null;
   status: string;
   sample_type: string;
+  qc_parent_sample_id?: string | null;
+  qc_pair_reason?: string | null;
+  qc_paired_by?: string | null;
+  qc_paired_at?: string | null;
   preservation_type: string | null;
   container_type: string[] | null;
   created_at: string;
@@ -31,95 +38,102 @@ export interface Sample {
 }
 
 export function useSamples() {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
-    queryKey: ['samples'],
+    queryKey: ['samples', ...scope.key],
+    enabled: scope.enabled,
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('samples')
-        .select(`
-          *,
-          project:projects(id, code, title, client_id)
-        `)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
+      if (!scope.orgId) throw new Error('Laboratory access required');
+      const orgId = scope.orgId;
+      const data = await readReportPages((from, to) => supabase.from('samples')
+        .select('*, project:projects(id, code, title, client_id)', { count: 'exact' })
+        .eq('organization_id', orgId).order('created_at', { ascending: false })
+        .order('id').range(from, to));
       return data as Sample[];
     },
   });
 }
 
 export function useSample(id: string) {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
-    queryKey: ['sample', id],
+    queryKey: ['sample', id, ...scope.key],
     queryFn: async () => {
+      if (!scope.orgId) throw new Error('Laboratory access required');
       const { data, error } = await supabase
         .from('samples')
         .select(`
           *,
           project:projects(id, code, title, client_id, location)
         `)
-        .eq('id', id)
+        .eq('organization_id', scope.orgId).eq('id', id)
         .single();
 
       if (error) throw error;
       return data as Sample;
     },
-    enabled: !!id,
+    enabled: !!id && scope.enabled,
   });
 }
 
 export function useSamplesByProject(projectId: string) {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
-    queryKey: ['samples', 'project', projectId],
+    queryKey: ['samples', 'project', projectId, ...scope.key],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('samples')
-        .select('*')
-        .eq('project_id', projectId)
-        .order('sample_id', { ascending: true });
-
-      if (error) throw error;
-      return data;
+      if (!scope.orgId || !projectId) throw new Error('Laboratory and project are required.');
+      return readReportPages((from, to) => supabase
+        .from('samples').select('*', { count: 'exact' })
+        .eq('organization_id', scope.orgId!).eq('project_id', projectId)
+        .order('sample_id').order('id').range(from, to));
     },
-    enabled: !!projectId,
+    enabled: !!projectId && scope.enabled,
   });
 }
 
-// Get the highest sample number for a project (for Lab ID generation)
+// This is a preview only. The registration RPC refuses IDs already used in the project.
 export function useSampleCountByProject(projectId: string) {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
-    queryKey: ['samples', 'count', projectId],
+    queryKey: ['samples', 'count', projectId, ...scope.key],
     queryFn: async () => {
-      // Fetch the highest sample_id number to avoid duplicates
-      const { data, error } = await supabase
-        .from('samples')
-        .select('sample_id')
-        .eq('project_id', projectId)
-        .order('sample_id', { ascending: false })
-        .limit(1);
-
-      if (error) throw error;
-      
-      if (!data || data.length === 0) return 0;
-      
-      // Extract the numeric suffix from the last sample_id (e.g., "TPI/2026/Seplat/001-092" -> 92)
-      const lastSampleId = data[0].sample_id;
-      const match = lastSampleId.match(/-(\d+)$/);
-      if (match) {
-        return parseInt(match[1], 10);
-      }
-      
-      // Fallback: count all samples if pattern doesn't match
-      const { count } = await supabase
-        .from('samples')
-        .select('*', { count: 'exact', head: true })
-        .eq('project_id', projectId);
-      
-      return count || 0;
+      if (!scope.orgId || !projectId) throw new Error('Laboratory and project required');
+      const rows = await readReportPages((from, to) => supabase.from('samples')
+        .select('id, sample_id', { count: 'exact' }).eq('organization_id', scope.orgId!)
+        .eq('project_id', projectId).order('id').range(from, to));
+      return maxSampleSequence(rows);
     },
-    enabled: !!projectId,
-    staleTime: 0, // Always refetch to get latest count
+    enabled: !!projectId && scope.enabled,
+    staleTime: 0,
     refetchOnMount: 'always',
+  });
+}
+
+/** Create sample metadata and matching draft tests in a single RLS-bound transaction. */
+export function useRegisterSamples() {
+  const queryClient = useQueryClient();
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
+  return useMutation({
+    mutationFn: async ({ samples, configIds }: { samples: SampleInsert[]; configIds: string[] }) => {
+      if (!user || !scope.enabled || !scope.orgId || !samples.length) throw new Error('Laboratory registration access required');
+      const { data, error } = await supabase.rpc('register_samples_with_tests', {
+        _expected_actor: user.id, _expected_lab: scope.orgId,
+        _project_id: samples[0].project_id, _samples: samples, _config_ids: configIds,
+      });
+      if (error) throw error;
+      if (data !== samples.length) throw new Error('Unexpected sample registration response');
+      return data;
+    },
+    onSettled: () => {
+      for (const key of ['samples','results','sample-progress','project-samples-progress','lab-work-order','projects','dashboard-exact-counts','releasable-projects','project-report']) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    },
   });
 }
 

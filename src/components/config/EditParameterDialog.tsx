@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/errorMessage';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -96,8 +97,8 @@ export function EditParameterDialog({ open, onOpenChange, parameter }: EditParam
       });
       toast.success('Parameter updated successfully');
       onOpenChange(false);
-    } catch (error: any) {
-      toast.error(error.message || 'Failed to update parameter');
+    } catch (error: unknown) {
+      toast.error(errorMessage(error, 'Failed to update parameter'));
     }
   };
 

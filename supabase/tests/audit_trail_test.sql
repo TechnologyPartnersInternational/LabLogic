@@ -65,5 +65,37 @@ SET LOCAL "request.jwt.claims" TO '{"role":"service_role"}';
 UPDATE public.methods SET name='Service revision' WHERE id='a7100000-0000-4000-8000-000000000040';
 SELECT is((SELECT actor_source FROM public.audit_logs WHERE entity_id='a7100000-0000-4000-8000-000000000040' AND new_value->>'name'='Service revision'),'service_role','Service modification recorded');
 
+-- More than one page, including identical timestamps. Numeric snapshots are
+-- intentionally too precise for JavaScript numbers and must arrive as text.
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+INSERT INTO public.audit_logs(organization_id,entity_type,entity_id,action,actor_source,created_at,previous_value,new_value)
+ SELECT 'a7100000-0000-4000-8000-000000000010','results','a7100000-0000-4000-8000-000000000099','update','database','2026-01-02T00:00:00Z',
+ '{"value":1}'::jsonb,'{"value":12345678901234567890.123456789}'::jsonb FROM generate_series(1,55);
+SELECT ok(NOT has_function_privilege('anon','public.read_audit_page(uuid,uuid,text,uuid,timestamptz,uuid)','EXECUTE'),'Anonymous audit RPC denied');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"role":"authenticated","sub":"a7100000-0000-4000-8000-000000000001"}';
+SELECT is((SELECT count(*) FROM public.read_audit_page('a7100000-0000-4000-8000-000000000001','a7100000-0000-4000-8000-000000000010','results','a7100000-0000-4000-8000-000000000099')),51::bigint,'First audit page contains 50 events plus one look-ahead');
+SELECT is((SELECT new_text FROM public.read_audit_page('a7100000-0000-4000-8000-000000000001','a7100000-0000-4000-8000-000000000010','results','a7100000-0000-4000-8000-000000000099') LIMIT 1),'{"value": 12345678901234567890.123456789}','Snapshot precision survives as database text');
+SELECT is((
+ WITH first_page AS (SELECT * FROM public.read_audit_page('a7100000-0000-4000-8000-000000000001','a7100000-0000-4000-8000-000000000010','results','a7100000-0000-4000-8000-000000000099')),
+ cursor_row AS (SELECT created_at,id FROM first_page ORDER BY created_at DESC,id DESC OFFSET 49 LIMIT 1)
+ SELECT count(*) FROM cursor_row c CROSS JOIN LATERAL public.read_audit_page('a7100000-0000-4000-8000-000000000001','a7100000-0000-4000-8000-000000000010','results','a7100000-0000-4000-8000-000000000099',c.created_at,c.id) x
+),5::bigint,'Keyset cursor returns all five remaining tied-timestamp records');
+SELECT is((
+ WITH first_page AS (SELECT * FROM public.read_audit_page('a7100000-0000-4000-8000-000000000001','a7100000-0000-4000-8000-000000000010','results','a7100000-0000-4000-8000-000000000099')),
+ displayed AS (SELECT * FROM first_page ORDER BY created_at DESC,id DESC LIMIT 50),
+ cursor_row AS (SELECT created_at,id FROM displayed ORDER BY created_at,id LIMIT 1),
+ tail AS (SELECT x.id FROM cursor_row c CROSS JOIN LATERAL public.read_audit_page('a7100000-0000-4000-8000-000000000001','a7100000-0000-4000-8000-000000000010','results','a7100000-0000-4000-8000-000000000099',c.created_at,c.id) x)
+ SELECT count(DISTINCT id) FROM (SELECT id FROM displayed UNION ALL SELECT id FROM tail) combined
+),55::bigint,'No duplicate or missing audit IDs across both pages');
+SELECT throws_ok($q$SELECT * FROM public.read_audit_page('a7100000-0000-4000-8000-000000000001','b7100000-0000-4000-8000-000000000010','results','a7100000-0000-4000-8000-000000000099')$q$,'42501',NULL,'Admin cannot choose another tenant');
+SELECT throws_ok($q$SELECT * FROM public.read_audit_page('a7100000-0000-4000-8000-000000000002','a7100000-0000-4000-8000-000000000010','results','a7100000-0000-4000-8000-000000000099')$q$,'42501',NULL,'Stale actor identity cannot fetch into the wrong cache');
+SELECT throws_ok($q$SELECT * FROM public.read_audit_page('a7100000-0000-4000-8000-000000000001','a7100000-0000-4000-8000-000000000010','results','a7100000-0000-4000-8000-000000000099',now(),NULL)$q$,'22023',NULL,'Incomplete pagination cursor refused');
+SET LOCAL "request.jwt.claims" TO '{"role":"authenticated","sub":"a7100000-0000-4000-8000-000000000002"}';
+SELECT is((SELECT count(*) FROM public.read_audit_page('a7100000-0000-4000-8000-000000000002','a7100000-0000-4000-8000-000000000010','results','a7100000-0000-4000-8000-000000000099')),51::bigint,'QA-only identity can read audit history');
+SET LOCAL "request.jwt.claims" TO '{"role":"authenticated","sub":"a7100000-0000-4000-8000-000000000003"}';
+SELECT throws_ok($q$SELECT * FROM public.read_audit_page('a7100000-0000-4000-8000-000000000003','a7100000-0000-4000-8000-000000000010','results','a7100000-0000-4000-8000-000000000099')$q$,'42501',NULL,'Analyst cannot use audit RPC');
+RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

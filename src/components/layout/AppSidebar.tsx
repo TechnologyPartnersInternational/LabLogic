@@ -49,6 +49,7 @@ export function AppSidebar() {
     { name: 'Results Entry', href: resultsChildren.length > 0 ? resultsChildren[0].href : '/results', icon: FlaskConical, children: resultsChildren.length > 0 ? resultsChildren : undefined },
     { name: 'Review & Approval', href: '/review', icon: CheckCircle2 },
     { name: 'Validation Dashboard', href: '/validations', icon: ShieldCheck },
+    { name: 'Audit History', href: '/audit', icon: ClipboardList },
     { name: 'Reports', href: '/reports', icon: FileText, children: [
       { name: 'Reports & Release', href: '/reports', icon: Send },
       { name: 'Completed Projects', href: '/completed', icon: Archive },

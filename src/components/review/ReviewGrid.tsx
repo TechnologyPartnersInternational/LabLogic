@@ -62,6 +62,10 @@ interface ReviewGridProps {
   isLoading: boolean;
   comments: Map<string, string>;
   onCommentChange: (resultId: string, comment: string) => void;
+  selectedIds?: ReadonlySet<string>;
+  eligibleIds?: ReadonlySet<string>;
+  onToggleSelection?: (id:string)=>void;
+  selectionDisabled?: boolean;
 }
 
 export function ReviewGrid({ 
@@ -69,7 +73,7 @@ export function ReviewGrid({
   results, 
   isLoading,
   comments,
-  onCommentChange,
+  onCommentChange, selectedIds, eligibleIds, onToggleSelection, selectionDisabled,
 }: ReviewGridProps) {
   const [activePopover, setActivePopover] = useState<string | null>(null);
   const [tempComment, setTempComment] = useState('');
@@ -246,6 +250,9 @@ export function ReviewGrid({
                       
                       return (
                         <td key={col.configId} className="p-1">
+                          {onToggleSelection && <label className="flex items-center gap-1 text-xs text-muted-foreground">
+                            <input type="checkbox" aria-label={`Select ${sample.sample_id} / ${col.name}`} checked={!!selectedIds?.has(result.id)&&!!eligibleIds?.has(result.id)} disabled={selectionDisabled||!eligibleIds?.has(result.id)} onChange={()=>onToggleSelection(result.id)}/> Select
+                          </label>}
                           <Popover 
                             open={activePopover === result.id} 
                             onOpenChange={(open) => {

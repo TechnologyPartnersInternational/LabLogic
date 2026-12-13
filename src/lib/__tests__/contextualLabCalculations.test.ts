@@ -108,3 +108,76 @@ describe('review follow-up: stored values and qualifiers', () => {
     expect(readAnalyticalValue({...saved,local:'0.001'}).censored).toBe(true);
   });
 });
+
+describe('LL-01/05: quantitative inputs must meet quantitation limits (#25, #32, #34)', () => {
+  const saved={entered:'0.5',enteredUnit:'mg/L',canonical:0.5,canonicalUnit:'mg/L',configUnit:'mg/L',mdl:0.1,loq:1};
+  it('withholds numbers below LOQ but permits the exact boundary',()=>{
+    expect(readAnalyticalValue(saved).censored).toBe(true);
+    expect(readAnalyticalValue({...saved,entered:'1',canonical:1}).censored).toBe(false);
+  });
+  it.each(['below_mdl','below_loq','non_detect','ND','TNTC','<','>'])('respects stored qualifier %s even if a legacy number exists',qualifier=>{
+    expect(readAnalyticalValue({...saved,entered:'2',canonical:2,qualifier}).censored).toBe(true);
+  });
+  it('reassesses local edits and ignores stale qualifiers for the edited value',()=>{
+    expect(readAnalyticalValue({...saved,local:'2',qualifier:'below_loq',belowMdl:true}).censored).toBe(false);
+    expect(readAnalyticalValue({...saved,local:'0.5'}).censored).toBe(true);
+  });
+  it('uses the matching canonical unit for threshold comparison',()=>{
+    expect(readAnalyticalValue({...saved,entered:'0.002',enteredUnit:'g/L',canonical:2}).censored).toBe(false);
+    expect(readAnalyticalValue({...saved,entered:'0.0005',enteredUnit:'g/L'}).censored).toBe(true);
+  });
+  it('does not treat zero limits as a detection threshold',()=>{
+    expect(readAnalyticalValue({...saved,entered:'0',canonical:0,mdl:0,loq:0}).censored).toBe(false);
+    expect(readAnalyticalValue({...saved,entered:'-20',canonical:-20,mdl:0,loq:0}).censored).toBe(false);
+  });
+  it('does not feed a below-LOQ calcium value into hardness arithmetic',()=>{
+    const calcium={...row('Ca',0.5),...readAnalyticalValue(saved)};
+    expect(get([calcium,row('Mg',12)],'CALC_TH')).toBeUndefined();
+    expect(get([{...calcium,censored:false},row('Mg',12)],'CALC_TH')).toBeDefined();
+  });
+});
+
+describe('LL-01/05: missing comparable quantitation basis (#25, #32, #34)', () => {
+  const saved={entered:'0.002',enteredUnit:'g/L',canonical:2,canonicalUnit:'mg/L',configUnit:'mg/L',mdl:0.1,loq:1};
+  it('withholds a value when the positive limit cannot be checked',()=>{
+    for (const input of [
+      {...saved,canonical:null},
+      {...saved,canonical:NaN},
+      {...saved,canonicalUnit:'g/L'},
+      {...saved,configUnit:undefined},
+      {...saved,local:'2',configUnit:undefined},
+    ]) expect(readAnalyticalValue(input).censored).toBe(true);
+  });
+  it('preserves valid alternate-unit, exact-boundary and zero-limit cases',()=>{
+    expect(readAnalyticalValue(saved).censored).toBe(false);
+    expect(readAnalyticalValue({...saved,entered:'1',enteredUnit:'mg/L',canonical:null}).censored).toBe(false);
+    expect(readAnalyticalValue({...saved,canonicalUnit:'g/L',mdl:0,loq:0}).censored).toBe(false);
+  });
+  it('prevents an unverified calcium input from contributing to hardness',()=>{
+    const calcium={...row('Ca',2),...readAnalyticalValue({...saved,canonical:null})};
+    expect(get([calcium,row('Mg',12)],'CALC_TH')).toBeUndefined();
+  });
+});
+
+describe('bounded hydroxide and high-pH carbonate estimates (#57)',()=>{
+  const rows=(pH:number,temp=25,alk=100,salinity=0.2)=>[row('pH',pH,'pH'),row('Temp',temp,'°C'),row('Alkalinity',alk,'mg/L as CaCO3'),row('Salinity',salinity,'g/kg')];
+  const approved=(id:string,max=10):RuleConfigs=>({[id]:{enabled:true,overrides:{freshwater_method_approved:1,carbonate_max_ph:max}}});
+  it('does not widen any existing method by default',()=>{
+    expect(get(rows(9),'CALC_FREE_CO2',{CALC_FREE_CO2:{enabled:true,overrides:{freshwater_method_approved:1}}})).toBeUndefined();
+    expect(get(rows(9),'CALC_OH')).toBeUndefined();
+  });
+  it('shows a separately labelled estimate and records the temperature used',()=>{
+    const oh=get(rows(9),'CALC_OH',approved('CALC_OH'));
+    expect(oh).toMatchObject({value:0.5,source:'estimated',inputValues:{pH:9,Alkalinity:100,Temperature:25}});
+    expect(get(rows(8.29),'CALC_OH',approved('CALC_OH'))).toBeUndefined();
+    expect(get(rows(10,25,5000),'CALC_FREE_CO2',approved('CALC_FREE_CO2'))?.value).toBe(0.5);
+  });
+  it('withholds estimates outside approval, matrix, temperature or mass balance',()=>{
+    for(const r of [rows(9,30),rows(9,25,100,10),rows(10,25,1),rows(10.1)]){
+      expect(get(r,'CALC_OH',approved('CALC_OH'))).toBeUndefined();
+    }
+    expect(get(rows(9),'CALC_OH',approved('CALC_OH',14))).toBeUndefined();
+    expect(get([...rows(9),row('Temp',25,'°C')],'CALC_OH',approved('CALC_OH'))).toBeUndefined();
+    expect(get(rows(9),'CALC_OH',approved('CALC_OH'),'soil')).toBeUndefined();
+  });
+});

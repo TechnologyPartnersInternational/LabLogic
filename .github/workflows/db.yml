@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: database-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   migrations:
     name: Replay migrations on a clean local Supabase
@@ -51,7 +55,7 @@ jobs:
           echo "$dir/bin" >> "$GITHUB_PATH"
 
       - name: Start local Supabase
-        run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
+        run: supabase start -x studio,imgproxy,logflare,vector,supavisor >/dev/null
 
       - name: Reset database from migrations
         run: supabase db reset --local
@@ -100,6 +104,25 @@ jobs:
           test "$ROLE" = "admin"
           test "$DEPTS" = "1"
           test "$SLUG" = "$ORG_ID"
+
+      - name: Check local restore control flow (no database access)
+        run: bash scripts/ci-local-restore-control-test.sh
+
+      - name: Ensure local PDF text verifier
+        run: |
+          if ! command -v pdftotext >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq poppler-utils
+          fi
+
+      - name: Exercise actual certificate issuance and rehearse logical backup and restore (local synthetic data only)
+        env:
+          CI: 'true'
+          CI_CERTIFICATE_EDGE: '1'
+        run: bash scripts/ci-local-restore.sh
+
+      - name: Rehearse synthetic local object-storage backup and replay
+        run: bash scripts/ci-local-storage-restore.sh
 
       - name: Stop local Supabase
         if: always()

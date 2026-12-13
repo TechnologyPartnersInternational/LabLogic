@@ -19,6 +19,13 @@ INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organi
 INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES ('f6000000-0000-4000-8000-000000000012','WF-M','Method','EPA','f6000000-0000-4000-8000-000000000001');
 INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id) VALUES ('f6000000-0000-4000-8000-000000000013','Workflow parameter','WF-P','wet_chemistry','Physico-Chemical','f6000000-0000-4000-8000-000000000007','f6000000-0000-4000-8000-000000000001');
 INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,organization_id) VALUES ('f6000000-0000-4000-8000-000000000014','f6000000-0000-4000-8000-000000000013','water','f6000000-0000-4000-8000-000000000012','mg/L',0.1,0.5,'f6000000-0000-4000-8000-000000000001');
+UPDATE public.profiles SET full_name='Synthetic QA Approver' WHERE id='f6000000-0000-4000-8000-000000000005';
+-- #8: second lab administrator and an unrelated department supervisor.
+INSERT INTO auth.users(id,email) VALUES ('f6000000-0000-4000-8000-000000000022','external@workflow.test');
+INSERT INTO public.organizations(id,name,slug) VALUES ('f6000000-0000-4000-8000-000000000021','External Lab','workflow-external');
+UPDATE public.profiles SET organization_id='f6000000-0000-4000-8000-000000000021' WHERE id='f6000000-0000-4000-8000-000000000022';
+INSERT INTO public.user_roles(user_id,role,organization_id) VALUES ('f6000000-0000-4000-8000-000000000022','admin','f6000000-0000-4000-8000-000000000021');
+INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES ('f6000000-0000-4000-8000-000000000006','lab_supervisor','f6000000-0000-4000-8000-000000000008','f6000000-0000-4000-8000-000000000001');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT throws_ok($$INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status) VALUES ('f6000000-0000-4000-8000-000000000015','f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000014','f6000000-0000-4000-8000-000000000002','f6000000-0000-4000-8000-000000000001','approved')$$,'42501',NULL,'Cannot insert an approved blank result');
@@ -30,12 +37,33 @@ SELECT is((SELECT count(*) FROM public.results WHERE id='f6000000-0000-4000-8000
 SELECT throws_ok($$UPDATE public.results SET status='approved' WHERE id='f6000000-0000-4000-8000-000000000015'$$,'42501',NULL,'Analyst cannot skip workflow');
 SELECT isnt_empty($$UPDATE public.results SET entered_value='1.2',canonical_value=1.2,entered_by='f6000000-0000-4000-8000-000000000003' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Assigned analyst claims placeholder');
 SELECT throws_ok($$UPDATE public.results SET reviewed_by='f6000000-0000-4000-8000-000000000005' WHERE id='f6000000-0000-4000-8000-000000000015'$$,'42501',NULL,'Analyst cannot forge reviewer on draft');
+-- #27: exercise atomic measured draft save with existing synthetic actor and row.
+SELECT is(public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
+  'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),
+  'patch',jsonb_build_object('analyst_notes','batch note')))),1,'Assigned analyst saves draft atomically');
+SELECT throws_ok($$SELECT public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
+  'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt','2000-01-01T00:00:00Z',
+  'patch',jsonb_build_object('analyst_notes','stale'))))$$,'40001',NULL,'Stale editor rejected');
+SELECT throws_ok($$SELECT public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
+  'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),
+  'patch',jsonb_build_object('analyst_notes','must roll back')),jsonb_build_object(
+  'id','ffffffff-ffff-4fff-8fff-ffffffffffff','expectedUpdatedAt','2000-01-01T00:00:00Z',
+  'patch',jsonb_build_object('analyst_notes','missing'))))$$,'40001',NULL,'Missing second result rolls back first update');
+SELECT is((SELECT analyst_notes FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'batch note','Earlier update was rolled back');
+SELECT throws_ok($$SELECT public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
+  'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),
+  'patch',jsonb_build_object('status','approved'))))$$,'22023',NULL,'Batch cannot bypass approval workflow');
+SELECT ok(NOT has_function_privilege('anon','public.save_draft_results(uuid,jsonb)','EXECUTE'),'Anonymous batch save forbidden');
 SELECT isnt_empty($$UPDATE public.results SET status='pending_review' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Analyst submits saved value');
 SELECT throws_ok($$UPDATE public.results SET status='reviewed' WHERE id='f6000000-0000-4000-8000-000000000015'$$,'42501',NULL,'Dual-role analyst cannot review own entry');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT is_empty($$UPDATE public.results SET status='approved' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Admin alone cannot bypass review');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT throws_ok($$UPDATE public.results SET status='reviewed',entered_value='900' WHERE id='f6000000-0000-4000-8000-000000000015'$$,'42501',NULL,'Supervisor cannot change value during review');
+SELECT throws_ok($batch$SELECT public.transition_review_results('f6000000-0000-4000-8000-000000000010','pending_review','reject',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'reason','test rejection'),jsonb_build_object('id','ffffffff-ffff-4fff-8fff-ffffffffffff','expectedUpdatedAt','2000-01-01T00:00:00Z','reason','missing')))$batch$,'40001',NULL,'Review batch rolls back when another row is missing');
+SELECT is((SELECT status::text FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'pending_review','Rejected row unchanged after rollback');
+SELECT throws_ok($batch$SELECT public.transition_review_results('f6000000-0000-4000-8000-000000000010','pending_review','approve',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt','2000-01-01T00:00:00Z')))$batch$,'40001',NULL,'Stale review version refused');
+SELECT ok(NOT has_function_privilege('anon','public.transition_review_results(uuid,public.result_status,text,jsonb)','EXECUTE'),'Anonymous review batch forbidden');
 SELECT isnt_empty($$UPDATE public.results SET status='reviewed',reviewed_by='f6000000-0000-4000-8000-000000000005' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Assigned supervisor reviews');
 SELECT is((SELECT reviewed_by FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'f6000000-0000-4000-8000-000000000004'::uuid,'Database stamps actual reviewer');
 SELECT throws_ok($$UPDATE public.results SET status='approved' WHERE id='f6000000-0000-4000-8000-000000000015'$$,'42501',NULL,'Dual-role reviewer cannot approve same result');
@@ -43,9 +71,83 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005"
 SELECT isnt_empty($$UPDATE public.results SET status='approved',approved_by='f6000000-0000-4000-8000-000000000002' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Independent QA approves');
 SELECT is((SELECT approved_by FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'f6000000-0000-4000-8000-000000000005'::uuid,'Database stamps actual approver');
 SELECT is((SELECT entered_value FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'), '1.2','Approved value preserved');
+-- #40: approval-time metadata and actual actor, captured atomically.
+SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),1::bigint,'One approval snapshot created');
+SELECT is((SELECT approved_by FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),'f6000000-0000-4000-8000-000000000005'::uuid,'Snapshot uses actual QA actor');
+SELECT is((SELECT approver_name FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),'Synthetic QA Approver','Snapshot stores actual approver name');
+SELECT is((SELECT approved_at FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),(SELECT approved_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Snapshot approval timestamp matches result');
+SELECT is((SELECT metadata->>'method_code' FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),'WF-M','Method code retained');
+SELECT is((SELECT (metadata->>'mdl')::numeric FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),0.1::numeric,'Approval MDL retained');
+SELECT is((SELECT analytical_value->>'entered_value' FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),'1.2','Approved analytical value retained');
+SELECT throws_ok($$UPDATE public.result_approval_snapshots SET approver_name='Forged' WHERE result_id='f6000000-0000-4000-8000-000000000015'$$,'42501',NULL,'QA cannot rewrite snapshot');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT is_empty($$UPDATE public.results SET entered_value='999' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Admin cannot edit approved result');
 SELECT throws_ok($$DELETE FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'$$,'42501',NULL,'Admin cannot delete approved result');
+-- Check actual recipient rows under the isolated test database owner.
 RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.methods SET code='WF-M-NEW' WHERE id='f6000000-0000-4000-8000-000000000012';
+UPDATE public.parameters SET name='Renamed workflow parameter' WHERE id='f6000000-0000-4000-8000-000000000013';
+UPDATE public.profiles SET full_name='Renamed QA' WHERE id='f6000000-0000-4000-8000-000000000005';
+SELECT is((SELECT metadata->>'method_code' FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),'WF-M','Later method rename does not change approval snapshot');
+SELECT is((SELECT metadata->>'parameter_name' FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),'Workflow parameter','Later parameter rename does not change approval snapshot');
+SELECT is((SELECT approver_name FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),'Synthetic QA Approver','Later profile rename does not change approval snapshot');
+SELECT ok(NOT has_table_privilege('anon','public.result_approval_snapshots','SELECT'),'Anonymous snapshot read forbidden');
+SELECT ok(NOT has_table_privilege('authenticated','public.result_approval_snapshots','INSERT'),'Clients cannot create approval snapshots');
+SELECT ok(NOT has_table_privilege('authenticated','public.result_approval_snapshots','DELETE'),'Clients cannot delete approval snapshots');
+SELECT ok(NOT has_table_privilege('service_role','public.result_approval_snapshots','UPDATE'),'Service API cannot rewrite snapshot');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000015' AND title='Result awaiting review' AND user_id='f6000000-0000-4000-8000-000000000004' AND link='/review'),1::bigint,'Assigned supervisor notified');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000015' AND title='Result awaiting review' AND user_id IN ('f6000000-0000-4000-8000-000000000003','f6000000-0000-4000-8000-000000000006')),0::bigint,'Own reviewer and unrelated department excluded');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000015' AND title='Result awaiting QA approval' AND user_id='f6000000-0000-4000-8000-000000000005'),1::bigint,'Independent QA notified');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000015' AND title='Result awaiting QA approval' AND user_id='f6000000-0000-4000-8000-000000000004'),0::bigint,'Reviewer cannot approve own review');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000015' AND title='Result Approved' AND user_id='f6000000-0000-4000-8000-000000000003' AND link='/results'),1::bigint,'Analyst receives accessible results link');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000015' AND title='Result Approved' AND user_id='f6000000-0000-4000-8000-000000000002' AND link='/reports'),1::bigint,'Lab administrator receives report link');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000015' AND (organization_id IS DISTINCT FROM 'f6000000-0000-4000-8000-000000000001'::uuid OR user_id='f6000000-0000-4000-8000-000000000022')),0::bigint,'No cross-lab workflow notifications');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000022","role":"authenticated"}';
+SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),0::bigint,'Other laboratory admin cannot read approval snapshot');
+SELECT throws_ok($$INSERT INTO public.validation_errors(result_id,organization_id,error_code,message,severity) VALUES ('f6000000-0000-4000-8000-000000000015','f6000000-0000-4000-8000-000000000021','TEST','Synthetic warning','warning')$$,'42501',NULL,'Cannot attach validation to foreign result');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+INSERT INTO public.validation_errors(id,result_id,organization_id,error_code,message,severity) VALUES ('f6000000-0000-4000-8000-000000000023','f6000000-0000-4000-8000-000000000015','f6000000-0000-4000-8000-000000000001','TEST','Synthetic warning','warning');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000023' AND user_id='f6000000-0000-4000-8000-000000000003' AND link='/results'),1::bigint,'Analyst validation notification has permitted route');
+SELECT is((SELECT count(*) FROM public.notifications WHERE entity_id='f6000000-0000-4000-8000-000000000023' AND user_id='f6000000-0000-4000-8000-000000000005' AND link='/validations'),1::bigint,'QA validation notification has permitted route');
+
+-- #37: corrected result goes through the full review cycle again.
+SELECT ok(NOT has_function_privilege('anon','public.reopen_approved_result(uuid,uuid,timestamptz,timestamptz,text)','EXECUTE'),'Anonymous correction forbidden');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT throws_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),(SELECT approved_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Incorrect transcription')$$,'42501',NULL,'Admin alone cannot reopen approval');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT is_empty($$UPDATE public.results SET status='draft',revision_reason='bypass' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'QA cannot directly reopen approval');
+SELECT throws_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),(SELECT approved_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'   ')$$,'22023',NULL,'Blank reason refused');
+SELECT throws_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015','2000-01-01T00:00:00Z','2000-01-01T00:00:00Z','Stale correction')$$,'40001',NULL,'Stale approval refused');
+SELECT lives_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),(SELECT approved_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Incorrect transcription')$$,'QA returns approved measurement to original analyst');
+SELECT is((SELECT status::text FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'draft','Approval is now a draft');
+SELECT is((SELECT revision_number FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),1,'Revision number incremented');
+SELECT is((SELECT previous_value FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'1.2','Previous value preserved');
+SELECT is((SELECT revision_reason FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Incorrect transcription','Correction reason persisted');
+SELECT ok((SELECT approved_by IS NULL AND approved_at IS NULL AND reviewed_by IS NULL AND reviewed_at IS NULL FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Current authorization cleared');
+SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),1::bigint,'Prior approval snapshot retained');
+SELECT throws_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015',now(),now(),'Repeat')$$,'40001',NULL,'Draft cannot be reopened twice');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT isnt_empty($$UPDATE public.results SET entered_value='1.5',canonical_value=1.5 WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Original analyst corrects measurement');
+SELECT isnt_empty($$UPDATE public.results SET status='pending_review' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Analyst resubmits correction');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT isnt_empty($$UPDATE public.results SET status='reviewed' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Independent supervisor reviews revision');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT isnt_empty($$UPDATE public.results SET status='approved' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Independent QA approves revision');
+SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),2::bigint,'Both approval events preserved');
+SELECT is((SELECT analytical_value->>'entered_value' FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015' ORDER BY approved_at LIMIT 1),'1.2','Original approval value unchanged');
+SELECT is((SELECT analytical_value->>'entered_value' FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015' ORDER BY approved_at DESC LIMIT 1),'1.5','Corrected approval value preserved');
+SELECT ok(EXISTS(SELECT 1 FROM public.audit_logs WHERE entity_id='f6000000-0000-4000-8000-000000000015' AND entity_type='results' AND user_id='f6000000-0000-4000-8000-000000000005' AND new_value->>'revision_reason'='Incorrect transcription' AND previous_value->>'status'='approved' AND new_value->>'status'='draft'),'Correction audit records actual actor and reason');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000022","role":"authenticated"}';
+SELECT throws_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015',now(),now(),'Other lab')$$,'42501',NULL,'External laboratory cannot reopen approval');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT lives_ok($$SELECT public.release_project('f6000000-0000-4000-8000-000000000010','Synthetic release after correction')$$,'Corrected result can be released after re-approval');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT throws_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),(SELECT approved_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Post-release correction')$$,'42501',NULL,'Released project cannot be reopened');
+RESET ROLE;
+
 SELECT * FROM finish();
 ROLLBACK;

@@ -1,3 +1,4 @@
+import { errorMessage } from '@/lib/errorMessage';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
@@ -37,6 +38,7 @@ import { useClients, useCreateClient } from '@/hooks/useClients';
 import { useCreateProject } from '@/hooks/useProjects';
 import { toast } from 'sonner';
 import { isDuplicateKeyError } from '@/lib/supabaseErrors';
+import { projectDateIssue } from '@/lib/projectIntegrity';
 import { Loader2, Plus, Zap, ClipboardList } from 'lucide-react';
 
 const quickProjectSchema = z.object({
@@ -79,6 +81,9 @@ const fullProjectSchema = quickProjectSchema.extend({
   receipt_discrepancies: z.string().max(2000).optional(),
   relinquished_by: z.string().max(100).optional(),
   received_by: z.string().max(100).optional(),
+}).superRefine((dates, context) => {
+  const issue = projectDateIssue(dates);
+  if (issue) context.addIssue({ code: 'custom', path: [issue.field], message: issue.message });
 });
 
 const newClientSchema = z.object({
@@ -155,11 +160,11 @@ export default function CreateProject() {
       });
       toast.success('Project created successfully');
       navigate(`/projects/${project.id}`);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast.error(
         isDuplicateKeyError(error)
           ? `A project with code ${data.code} already exists in your laboratory`
-          : error.message || 'Failed to create project'
+          : errorMessage(error, 'Failed to create project')
       );
     }
   };
@@ -187,11 +192,11 @@ export default function CreateProject() {
       });
       toast.success('Project created successfully');
       navigate(`/projects/${project.id}`);
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast.error(
         isDuplicateKeyError(error)
           ? `A project with code ${data.code} already exists in your laboratory`
-          : error.message || 'Failed to create project'
+          : errorMessage(error, 'Failed to create project')
       );
     }
   };
@@ -213,8 +218,8 @@ export default function CreateProject() {
       
       setShowNewClient(false);
       clientForm.reset();
-    } catch (error: any) {
-      toast.error(error.message || 'Failed to create client');
+    } catch (error: unknown) {
+      toast.error(errorMessage(error, 'Failed to create client'));
     }
   };
 

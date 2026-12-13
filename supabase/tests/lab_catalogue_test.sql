@@ -28,6 +28,9 @@ SELECT lives_ok(
   'Lab B registers'
 );
 RESET ROLE;
+-- RESET ROLE does not clear the transaction-local request JWT. The next
+-- fixture inserts are offline seeds for both laboratories, not Lab B requests.
+SELECT set_config('request.jwt.claims', '{}', true);
 
 SELECT is(
   (SELECT count(*) FROM public.methods

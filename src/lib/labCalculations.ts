@@ -309,6 +309,18 @@ export const CALCULATION_RULES: CalculationRule[] = [
     calculate: (inputs) => speciateAlkalinity(inputs.pH, inputs.Alkalinity).carbonate,
   },
   {
+    id: 'CALC_OH',
+    name: 'Hydroxide Alkalinity',
+    category: 'alkalinity',
+    formulaDescription: 'Estimated OH alkalinity at 25 °C: 5.0 × 10^(pH−10); only above or at pH 8.3',
+    inputParams: ['pH', 'Alkalinity'],
+    outputParam: 'OH Alk',
+    outputUnit: 'mg/L as CaCO₃',
+    decimalPlaces: 1,
+    calculate: (inputs) => inputs.pH < 8.3 || 5.0 * Math.pow(10, inputs.pH - 10) > inputs.Alkalinity
+      ? null : speciateAlkalinity(inputs.pH, inputs.Alkalinity).hydroxide,
+  },
+  {
     id: 'CALC_FREE_CO2',
     name: 'Free CO₂',
     category: 'alkalinity',
@@ -322,7 +334,8 @@ export const CALCULATION_RULES: CalculationRule[] = [
       const alk = inputs.Alkalinity;
       const convFactor = overrides?.hco3_conversion ?? 1.22;
       const pka = overrides?.pka1 ?? 6.35;
-      const hco3MgL = alk * convFactor;
+      // Contextual SOP/range restrictions still apply outside this pure helper.
+      const hco3MgL = speciateAlkalinity(pH, alk).bicarbonate * convFactor;
       const co2 = hco3MgL * Math.pow(10, pka - pH) * (44 / 61);
       return co2 > 0 ? co2 : 0;
     },

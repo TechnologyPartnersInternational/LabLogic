@@ -202,7 +202,7 @@ export default function UserManagement() {
           user_id: userId,
           role: role,
           department_id: departmentId,
-          lab_section: labSection as any,
+          lab_section: labSection === 'wet_chemistry' || labSection === 'instrumentation' || labSection === 'microbiology' ? labSection : null,
           assigned_by: user?.id,
         });
 

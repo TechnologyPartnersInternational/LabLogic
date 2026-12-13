@@ -184,11 +184,13 @@ export default function ResultsEntry() {
           <SubmitForReviewButton
             projectId={selectedProjectId}
             labSection={labSection}
+            departmentId={activeDepartment.id}
             labLabel={activeDepartment.name}
           />
           <WorkOrderDialog 
             projectId={selectedProjectId} 
             labSection={labSection}
+            departmentId={activeDepartment.id}
             labLabel={activeDepartment.name}
           />
         </div>
