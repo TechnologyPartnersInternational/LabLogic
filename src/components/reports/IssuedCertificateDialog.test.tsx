@@ -5,7 +5,10 @@ const state=vi.hoisted(()=>({rpc:vi.fn(),invoke:vi.fn(),getUser:vi.fn(),from:vi.
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>state.auth}));
 vi.mock('@/integrations/supabase/client',()=>({supabase:{rpc:state.rpc,functions:{invoke:state.invoke},auth:{getUser:state.getUser},from:state.from}}));
 vi.mock('sonner',()=>({toast:{error:vi.fn()}}));
-const original=JSON.stringify({number:'COA-F3300000000040008000000000000008',version:1,pdf_base64:btoa('%PDF-1.4\nsynthetic')});
+const project='f3300000-0000-4000-8000-000000000008';
+const original=JSON.stringify({number:'COA-F3300000000040008000000000000008',version:1,include_calculated:true,
+  retrieved_by:'qa',organization_id:'lab',project_id:project,issuer_name:'Synthetic QA',
+  issued_at:'2026-12-12T13:00:00Z',release_date:'2026-12-12',pdf_base64:btoa('%PDF-1.4\nsynthetic')});
 describe('certificate issuance entry point',()=>{
  beforeEach(()=>{
    state.auth={user:{id:'qa'},profile:{id:'qa',organization_id:'lab'},isQaOfficer:true,isLabSupervisor:false,isAdmin:false};
@@ -17,7 +20,7 @@ describe('certificate issuance entry point',()=>{
    vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
  });
  afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();});
- function open(){render(<IssuedCertificateDialog projectId="project"/>);fireEvent.click(screen.getByRole('button',{name:'Issued certificate'}));}
+ function open(){render(<IssuedCertificateDialog projectId={project}/>);fireEvent.click(screen.getByRole('button',{name:'Issued certificate'}));}
  it('requires explicit reporting choice and authorization, then retrieves the original from the database',async()=>{
    state.rpc.mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:original,error:null});
    open();
@@ -28,8 +31,10 @@ describe('certificate issuance entry point',()=>{
    fireEvent.click(screen.getByRole('checkbox'));
    fireEvent.click(issue);
    await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Stored original retrieved'));
-   expect(state.invoke).toHaveBeenCalledWith('issue-certificate',{body:{projectId:'project',includeCalculated:true,confirmAuthorization:true,expectedActor:'qa',expectedLab:'lab'}});
+   expect(state.invoke).toHaveBeenCalledWith('issue-certificate',{body:{projectId:project,includeCalculated:true,confirmAuthorization:true,expectedActor:'qa',expectedLab:'lab'}});
    expect(state.rpc).toHaveBeenCalledTimes(2);
+   expect(state.rpc).toHaveBeenLastCalledWith('get_issued_certificate_for_actor',{_expected_actor:'qa',_expected_lab:'lab',_project_id:project,_version:1});
+   expect(screen.getByRole('status')).toHaveTextContent('Authorized by: Synthetic QA');
    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
  });
  it('retrieves an existing original without rendering or issuing again',async()=>{
@@ -59,8 +64,8 @@ describe('certificate issuance entry point',()=>{
    fireEvent.click(screen.getByRole('checkbox',{name:/I authorize this reporting-scope amendment/}));
    fireEvent.click(issue);
    await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('version 2'));
-   expect(state.invoke).toHaveBeenCalledWith('issue-certificate',{body:{projectId:'project',includeCalculated:false,confirmAuthorization:true,expectedActor:'qa',expectedLab:'lab',expectedVersion:1,amendmentReason:'Correct reporting scope'}});
-   expect(state.rpc).toHaveBeenLastCalledWith('get_issued_certificate_version',{_project_id:'project',_version:2});
+   expect(state.invoke).toHaveBeenCalledWith('issue-certificate',{body:{projectId:project,includeCalculated:false,confirmAuthorization:true,expectedActor:'qa',expectedLab:'lab',expectedVersion:1,amendmentReason:'Correct reporting scope'}});
+   expect(state.rpc).toHaveBeenLastCalledWith('get_issued_certificate_for_actor',{_expected_actor:'qa',_expected_lab:'lab',_project_id:project,_version:2});
    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(2);
  });
  it('allows an assigned non-QA supervisor to retrieve the original without becoming an issuer',async()=>{
@@ -73,6 +78,17 @@ describe('certificate issuance entry point',()=>{
    await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Stored original retrieved'));
    expect(state.invoke).not.toHaveBeenCalled();
    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
+ });
+ it('refuses artifacts from a different identity, project or requested version',async()=>{
+   for(const patch of [{retrieved_by:'other'},{organization_id:'other'},{project_id:'other'},
+      {number:'COA-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'},{version:2},{issuer_name:''}]){
+     state.rpc.mockResolvedValue({data:JSON.stringify({...JSON.parse(original),...patch}),error:null});
+     open();
+     fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
+     await waitFor(()=>expect(screen.getByRole('button',{name:'Retrieve stored original'})).not.toBeDisabled());
+     expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+     cleanup();
+   }
  });
  it('does not expose first issuance to a non-QA actor',()=>{
    state.auth.isQaOfficer=false;

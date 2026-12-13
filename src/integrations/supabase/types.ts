@@ -1524,6 +1524,7 @@ export type Database = {
       }
       get_issued_certificate: { Args: { _project_id: string }; Returns: string | null }
       get_issued_certificate_version: { Args: { _project_id: string; _version?: number | null }; Returns: string | null }
+      get_issued_certificate_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _version?: number | null }; Returns: string | null }
       export_released_project_records: { Args: { _project_id: string }; Returns: string }
       export_laboratory_records: { Args: Record<PropertyKey, never>; Returns: string }
       export_laboratory_archive_page: { Args: { _expected_actor: string; _expected_lab: string; _collection: string; _after?: string | null; _limit?: number }; Returns: string }

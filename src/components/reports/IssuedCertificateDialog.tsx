@@ -28,6 +28,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
   async function execute(mode:'original'|'issue'|'latest'|'version'|'amend') {
     const issue=mode==='issue', amend=mode==='amend', useVersion=mode==='latest'||mode==='version'||amend;
     const version=Number(versionText);
+    const requestedVersion=mode==='latest'?null:mode==='version'?version:amend&&baseVersion!==null?baseVersion+1:1;
     if(!user?.id || !org || busy || (issue && (!isQaOfficer || choice===null || !confirmed)) ||
        (useVersion && !canRetrieveVersions) || (mode==='version' && (!Number.isInteger(version)||version<1||version>1000)) ||
        (amend && (!isQaOfficer || baseVersion===null || baseVersion>=1000 || baseScope===null || choice===null ||
@@ -49,33 +50,44 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
         if(result.error) {setBaseVersion(null);setBaseScope(null);setAmendConfirmed(false);throw new Error('Amendment not confirmed. Retrieve the latest version before retrying.');}
         await verifySession();
       }
-      let stored=useVersion
-        ? await supabase.rpc('get_issued_certificate_version',{_project_id:projectId,_version:mode==='version'?version:amend&&baseVersion!==null?baseVersion+1:null})
-        : await supabase.rpc('get_issued_certificate',{_project_id:projectId});
+      const retrieve=()=>supabase.rpc('get_issued_certificate_for_actor',{
+        _expected_actor:actor,_expected_lab:org,_project_id:projectId,_version:requestedVersion,
+      });
+      let created=false;
+      let stored=await retrieve();
       if(stored.error) throw new Error('Certificate access unavailable');
       if(!stored.data && issue) {
         const result=await supabase.functions.invoke('issue-certificate',{body:{projectId,includeCalculated:choice,confirmAuthorization:true,expectedActor:actor,expectedLab:org}});
         if(result.error) throw new Error('Issuance not confirmed. Check for an existing original before retrying.');
         await verifySession();
-        stored=await supabase.rpc('get_issued_certificate',{_project_id:projectId});
+        created=true;
+        stored=await retrieve();
       }
       if(stored.error) throw new Error('Certificate access unavailable');
       if(!stored.data) {setStatus('No requested certificate version is stored for this project.');if(mode==='latest'){setBaseVersion(null);setBaseScope(null);}return;}
       const value:unknown=JSON.parse(stored.data);
       if(!value || typeof value!=='object' || Array.isArray(value)) throw new Error('Invalid stored certificate');
-      const {number,pdf_base64:base64,version:storedVersion,include_calculated:storedScope}=value as Record<string,unknown>;
-      if(typeof number!=='string' || !/^COA-[A-F0-9]{32}$/.test(number) || typeof base64!=='string' ||
-         typeof storedVersion!=='number' || !Number.isInteger(storedVersion) || storedVersion<1 || storedVersion>1000 ||
-         (!useVersion && storedVersion!==1) || (mode==='version'&&storedVersion!==version) ||
-         (amend&&storedVersion!==(baseVersion??0)+1) ||
-         (useVersion&&typeof storedScope!=='boolean')) throw new Error('Invalid stored certificate');
+      const {number,pdf_base64:base64,version:storedVersion,include_calculated:storedScope,
+        retrieved_by,organization_id,project_id,issuer_name,issued_at,release_date}=value as Record<string,unknown>;
+      const expectedNumber='COA-'+projectId.replace(/-/g,'').toUpperCase();
+      if(typeof number!=='string' || !/^COA-[A-F0-9]{32}$/.test(number) || number!==expectedNumber ||
+         retrieved_by!==actor || organization_id!==org || project_id!==projectId ||
+         typeof base64!=='string' || typeof storedVersion!=='number' || !Number.isInteger(storedVersion) ||
+         storedVersion<1 || storedVersion>1000 || (requestedVersion!==null&&storedVersion!==requestedVersion) ||
+         typeof storedScope!=='boolean' || ((created||amend)&&storedScope!==choice) ||
+         typeof issuer_name!=='string' || !issuer_name.trim() ||
+         typeof issued_at!=='string' || !Number.isFinite(Date.parse(issued_at)) ||
+         typeof release_date!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(release_date))
+        throw new Error('Invalid stored certificate identity or authorization evidence');
       const bytes=Uint8Array.from(atob(base64),ch=>ch.charCodeAt(0));
       if(new TextDecoder().decode(bytes.slice(0,5))!=='%PDF-') throw new Error('Invalid PDF');
       await verifySession();
       const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
       try {const a=document.createElement('a');a.href=url;a.download=number+'_v'+storedVersion+'.pdf';a.click();}
       finally {URL.revokeObjectURL(url);}
-      setStatus((storedVersion===1?'Stored original retrieved: ':'Stored amended certificate retrieved: ')+number+' / version '+storedVersion);
+      setStatus((storedVersion===1?'Stored original retrieved: ':'Stored amended certificate retrieved: ')+number+' / version '+storedVersion+
+        ' | Release date: '+release_date+' | Issued at: '+issued_at+' | Authorized by: '+issuer_name+
+        ' | Calculated results: '+(storedScope?'included':'excluded'));
       if((mode==='latest'||amend) && typeof storedScope==='boolean') {
         setBaseVersion(storedVersion);setBaseScope(storedScope);setChoice(null);setConfirmed(false);setAmendConfirmed(false);setAmendReason('');
       }
