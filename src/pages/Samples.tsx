@@ -34,11 +34,12 @@ export default function Samples() {
   const [searchParams] = useSearchParams();
   const urlQuery = searchParams.get('q') ?? '';
   const [searchQuery, setSearchQuery] = useState(urlQuery);
+  const [page, setPage] = useState(0);
   useEffect(() => setSearchQuery(urlQuery), [urlQuery]);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const { data: samples, isLoading, error } = useSamples();
-  const { data: projects, isLoading: projectsLoading } = useProjects();
+  const { data: projects, isError: projectsError } = useProjects();
 
   const statusStyles: Record<string, string> = {
     received: 'status-draft',
@@ -65,6 +66,12 @@ export default function Samples() {
     const matchesProject = projectFilter === 'all' || sample.project_id === projectFilter;
     return matchesSearch && matchesStatus && matchesProject;
   }) || [];
+
+  const pageSize = 50;
+  const pageCount = Math.max(1, Math.ceil(filteredSamples.length / pageSize));
+  const currentPage = Math.min(page, pageCount - 1);
+  const visibleSamples = filteredSamples.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  useEffect(() => setPage(0), [searchQuery, statusFilter, projectFilter]);
 
   const sampleStats = {
     total: samples?.length || 0,
@@ -104,7 +111,9 @@ export default function Samples() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Projects</SelectItem>
-                {projects && projects.length > 0 ? (
+                {projectsError ? (
+                  <div className="p-2 text-sm text-destructive">Projects could not be loaded</div>
+                ) : projects && projects.length > 0 ? (
                   projects.map((project) => (
                     <SelectItem key={project.id} value={project.id}>
                       {project.code} - {project.title.length > 20 ? project.title.slice(0, 20) + '...' : project.title}
@@ -216,7 +225,7 @@ export default function Samples() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  filteredSamples.map((sample) => (
+                  visibleSamples.map((sample) => (
                     <SampleTableRow 
                       key={sample.id} 
                       sample={sample} 
@@ -228,6 +237,16 @@ export default function Samples() {
                 )}
               </TableBody>
             </Table>
+          )}
+          {!isLoading && filteredSamples.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t p-3 text-sm">
+              <span>Showing {currentPage * pageSize + 1}–{Math.min((currentPage + 1) * pageSize, filteredSamples.length)} of {filteredSamples.length} samples</span>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="sm" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+                <span>Page {currentPage + 1} of {pageCount}</span>
+                <Button variant="outline" size="sm" disabled={currentPage + 1 >= pageCount} onClick={() => setPage(currentPage + 1)}>Next</Button>
+              </div>
+            </div>
           )}
         </div>
       </div>
@@ -244,7 +263,7 @@ interface SampleTableRowProps {
 }
 
 function SampleTableRow({ sample, statusStyles, statusIcons, matrixLabels }: SampleTableRowProps) {
-  const { data: results } = useResultsBySample(sample.id);
+  const { data: results, isLoading: resultsLoading, isError: resultsError } = useResultsBySample(sample.id);
   const StatusIcon = statusIcons[sample.status] || FileEdit;
   
   // Calculate progress
@@ -294,7 +313,11 @@ function SampleTableRow({ sample, statusStyles, statusIcons, matrixLabels }: Sam
         )}
       </TableCell>
       <TableCell>
-        {totalResults > 0 ? (
+        {resultsError ? (
+          <span role="alert" className="text-xs text-destructive">Unavailable</span>
+        ) : resultsLoading ? (
+          <Skeleton className="h-3 w-16" />
+        ) : totalResults > 0 ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <div className="flex items-center gap-2">

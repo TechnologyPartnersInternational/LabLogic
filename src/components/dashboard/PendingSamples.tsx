@@ -7,19 +7,16 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { ArrowRight, Beaker, Clock, Inbox } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useSamples } from '@/hooks/useSamples';
-import { useProjects } from '@/hooks/useProjects';
 import { useResultsBySample } from '@/hooks/useResults';
 import { Skeleton } from '@/components/ui/skeleton';
 
 export function PendingSamples() {
-  const { data: samples = [], isLoading: samplesLoading } = useSamples();
-  const { data: projects = [], isLoading: projectsLoading } = useProjects();
+  const { data: samples = [], isLoading, isError } = useSamples();
 
   const pendingSamples = samples.filter(s => 
     s.status === 'received' || s.status === 'in_progress'
   );
   
-  const getProject = (projectId: string) => projects.find(p => p.id === projectId);
 
   const statusStyles: Record<string, string> = {
     received: 'status-draft',
@@ -30,7 +27,6 @@ export function PendingSamples() {
 
   
 
-  const isLoading = samplesLoading || projectsLoading;
 
   return (
     <div className="lab-section-card">
@@ -50,6 +46,8 @@ export function PendingSamples() {
               <Skeleton key={i} className="h-12" />
             ))}
           </div>
+        ) : isError ? (
+          <p role="alert" className="p-4 text-sm text-destructive">Pending samples could not be loaded.</p>
         ) : pendingSamples.length === 0 ? (
           <div className="p-8 text-center text-muted-foreground">
             <Inbox className="w-12 h-12 mx-auto mb-3" />
@@ -69,7 +67,7 @@ export function PendingSamples() {
             </thead>
             <tbody>
               {pendingSamples.slice(0, 10).map((sample) => {
-                const project = getProject(sample.project_id);
+                const project = sample.project;
                 
                 return (
                   <PendingSampleRow 
@@ -103,7 +101,7 @@ interface PendingSampleRowProps {
 }
 
 function PendingSampleRow({ sample, projectCode, statusStyles, matrixLabels }: PendingSampleRowProps) {
-  const { data: results } = useResultsBySample(sample.id);
+  const { data: results, isLoading: resultsLoading, isError: resultsError } = useResultsBySample(sample.id);
   
   const totalResults = results?.length || 0;
   const approvedResults = results?.filter(r => r.status === 'approved').length || 0;
@@ -133,7 +131,11 @@ function PendingSampleRow({ sample, projectCode, statusStyles, matrixLabels }: P
         <Badge variant="outline">{matrixLabels[sample.matrix] || sample.matrix}</Badge>
       </td>
       <td>
-        {totalResults > 0 ? (
+        {resultsError ? (
+          <span role="alert" className="text-xs text-destructive">Unavailable</span>
+        ) : resultsLoading ? (
+          <Skeleton className="h-3 w-16" />
+        ) : totalResults > 0 ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <div className="flex items-center gap-2">
