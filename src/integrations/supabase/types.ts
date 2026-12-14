@@ -1560,6 +1560,7 @@ export type Database = {
       }
       get_issued_certificate: { Args: { _project_id: string }; Returns: string | null }
       get_issued_certificate_version: { Args: { _project_id: string; _version?: number | null }; Returns: string | null }
+      update_validation_rule_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _id: string; _expected_updated_at: string; _expected_enabled: boolean; _expected_thresholds: Json; _enabled: boolean; _thresholds: Json }; Returns: boolean }
       update_calculation_rule_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _id: string; _expected_updated_at: string; _expected_enabled: boolean; _expected_overrides: Json; _enabled: boolean; _overrides: Json }; Returns: boolean }
       get_issued_certificate_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _version?: number | null }; Returns: string | null }
       export_released_project_records: { Args: { _project_id: string }; Returns: string }

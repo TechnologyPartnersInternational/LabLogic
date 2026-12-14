@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useAuth } from '@/hooks/useAuth';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
@@ -194,7 +196,7 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
   );
 }
 
-export default function CalculationsConfig() {
+function CalculationsConfigContent() {
   const { data: configs, isLoading, error } = useCalculationRuleConfigs();
   const updateMutation = useUpdateCalculationRuleConfig();
 
@@ -283,4 +285,12 @@ export default function CalculationsConfig() {
       )}
     </div>
   );
+}
+
+export default function CalculationsConfig() {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
+  if (loading) return <p role="status">Verifying laboratory access…</p>;
+  if (!scope.orgId || !roles.some(r => r.role === 'admin')) return <p role="alert">Laboratory administrator access is required.</p>;
+  return <CalculationsConfigContent key={JSON.stringify(scope.key)} />;
 }
