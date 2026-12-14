@@ -249,3 +249,24 @@ cmp "$work/third.pdf" "$work/reader-latest.pdf"
 request "$reader_token" functions/v1/issue-certificate "$(jq --arg a "$reader_id" '.expectedActor=$a' <<<"$issue_body")" 409
 request "$reader_token" functions/v1/issue-certificate "$(jq --arg a "$reader_id" '.expectedActor=$a | .expectedVersion=3 | .includeCalculated=false | .amendmentReason="Unauthorized scope change"' <<<"$issue_body")" 409
 echo 'Local assigned supervisor-only retrieval: original and latest PDF byte-identical; issuance and amendment denied.'
+
+# Exercise the exact actor-bound RPC used by the browser, not only legacy
+# retrieval. A supervisor-only account is not a report-writer policy grant.
+reader_body=$(jq -nc --arg a "$reader_id" --arg l "$lab" --arg p "$project" '{_expected_actor:$a,_expected_lab:$l,_project_id:$p,_version:null}')
+for version in 1 2 3 null; do
+  case "$version" in
+    1) expected=1; reference="$work/first.pdf" ;;
+    2) expected=2; reference="$work/amended.pdf" ;;
+    3|null) expected=3; reference="$work/third.pdf" ;;
+  esac
+  request "$reader_token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq --argjson v "$version" '._version=$v' <<<"$reader_body")" 200
+  jq -er --arg a "$reader_id" --arg l "$lab" --arg p "$project" --arg n "$number" --argjson v "$expected" \
+    'fromjson | select(.retrieved_by==$a and .organization_id==$l and .project_id==$p and .number==$n and .version==$v and .issuer_name=="CI Certificate QA") | .pdf_base64' "$work/response.json" | base64 --decode > "$work/reader-bound.pdf"
+  cmp "$reference" "$work/reader-bound.pdf"
+  digest=$(sha256sum "$work/reader-bound.pdf" | cut -d ' ' -f 1)
+  jq -e --arg d "$digest" 'fromjson | .pdf_sha256==$d' "$work/response.json" >/dev/null
+done
+request "$reader_token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq --arg a "$qa_id" '._expected_actor=$a' <<<"$reader_body")" 403
+request "$reader_token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq '._expected_lab="f3300000-0000-4000-8000-000000000099"' <<<"$reader_body")" 403
+request "$admin_token" rest/v1/rpc/get_issued_certificate_for_actor "$reader_body" 403
+echo 'Local browser retrieval RPC: supervisor-only original, amended and latest PDF bytes/digest, actor binding and wrong-lab denial verified.'
