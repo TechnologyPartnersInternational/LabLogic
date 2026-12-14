@@ -29,7 +29,7 @@ export function PublicNavbar() {
         'fixed top-0 inset-x-0 z-50 transition-all duration-500',
         scrolled
           ? 'bg-background/90 backdrop-blur-xl border-b border-border shadow-sm'
-          : 'bg-white shadow-sm'
+          : 'bg-background border-b border-border'
       )}
     >
       <div className="mx-auto max-w-7xl flex items-center justify-between px-6 h-16">
@@ -75,7 +75,7 @@ export function PublicNavbar() {
             <Link to="/auth">Sign In</Link>
           </Button>
           <Button size="sm" asChild>
-            <Link to="/register-lab">Get Started</Link>
+            <Link to="/register-lab">Start free trial</Link>
           </Button>
         </div>
 
@@ -83,7 +83,7 @@ export function PublicNavbar() {
         <button
           className="md:hidden p-2 text-foreground transition-colors"
           onClick={() => setMobileOpen(!mobileOpen)}
-          aria-label="Toggle menu"
+          aria-expanded={mobileOpen} aria-label="Toggle menu"
         >
           {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
         </button>
@@ -112,7 +112,7 @@ export function PublicNavbar() {
               <Link to="/auth">Sign In</Link>
             </Button>
             <Button size="sm" asChild>
-              <Link to="/register-lab">Get Started</Link>
+              <Link to="/register-lab">Start free trial</Link>
             </Button>
           </div>
         </div>

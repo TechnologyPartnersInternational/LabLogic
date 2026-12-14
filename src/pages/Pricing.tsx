@@ -97,7 +97,7 @@ export default function Pricing() {
       <section className="pt-32 pb-10 md:pt-40 md:pb-16 px-6 text-center">
         <Reveal>
           <h1 className="text-4xl sm:text-5xl font-bold tracking-tight text-foreground leading-[1.1]" style={{ textWrap: 'balance' }}>
-            Simple, Transparent Pricing
+            Choose a plan for your lab
           </h1>
         </Reveal>
         <Reveal delay={80}>

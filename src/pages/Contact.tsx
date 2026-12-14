@@ -54,7 +54,7 @@ export default function Contact() {
           {/* Left — info */}
           <div className="space-y-8">
             <Reveal>
-              <h1 className="text-4xl font-bold tracking-tight text-foreground leading-[1.1]">
+              <h1 className="text-4xl sm:text-5xl font-bold tracking-tight text-foreground leading-[1.1]">
                 Let's Talk
               </h1>
             </Reveal>
