@@ -130,7 +130,7 @@ export default function Features() {
       <section className="pt-32 pb-20 md:pt-40 md:pb-28 px-6 text-center">
         <Reveal>
           <h1 className="text-4xl sm:text-5xl font-bold tracking-tight text-foreground leading-[1.1]" style={{ textWrap: 'balance' }}>
-            Features Built for Real Labs
+            From sample receipt to signed report
           </h1>
         </Reveal>
         <Reveal delay={80}>
@@ -188,7 +188,7 @@ export default function Features() {
               <Button size="lg" variant="secondary" className="h-12 px-8 text-base" asChild>
                 <Link to="/contact">Book a Demo <ArrowRight className="ml-1 h-4 w-4" /></Link>
               </Button>
-              <Button size="lg" variant="outline" className="h-12 px-8 text-base border-primary-foreground/20 text-primary-foreground hover:bg-primary-foreground/10" asChild>
+              <Button size="lg" variant="outline" className="h-12 px-8 text-base bg-transparent border-primary-foreground/40 text-primary-foreground hover:bg-primary-foreground/10" asChild>
                 <Link to="/register-lab">Start Free Trial</Link>
               </Button>
             </div>

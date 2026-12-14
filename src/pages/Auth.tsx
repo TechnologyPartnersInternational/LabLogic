@@ -12,7 +12,8 @@ import { Badge } from '@/components/ui/badge';
 import { Shield, AlertCircle, Loader2, Eye, EyeOff, Mail, CheckCircle, ArrowLeft } from 'lucide-react';
 import { z } from 'zod';
 import { toast } from 'sonner';
-import appLogo from '@/assets/lablogic-logo.png';
+import '../components/landing/people.css';
+import appLogo from '@/assets/lablogic-logo-transparent.png';
 
 // Validation schemas
 const emailSchema = z.string().trim().email({ message: "Invalid email address" });
@@ -254,7 +255,7 @@ export default function Auth() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-background to-muted/30 p-4">
+    <div className="ll-public ll-account min-h-screen flex items-center justify-center p-4">
       <div className="w-full max-w-md">
         {/* Back to landing */}
         <div className="mb-6">
@@ -268,7 +269,7 @@ export default function Auth() {
 
         {/* Logo and Title */}
         <div className="text-center mb-8">
-          <img src={appLogo} alt="LabLogic Logo" className="h-36 w-auto mx-auto" />
+          <img src={appLogo} alt="LabLogic Logo" className="h-14 w-auto mx-auto" />
         </div>
 
         {/* Invitation Banner */}
