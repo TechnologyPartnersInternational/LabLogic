@@ -24,7 +24,7 @@ describe('certificate issuance entry point',()=>{
  afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();});
  function open(){render(<IssuedCertificateDialog projectId={project}/>);fireEvent.click(screen.getByRole('button',{name:'Issued certificate'}));}
  it('requires explicit reporting choice and authorization, then retrieves the original from the database',async()=>{
-   state.rpc.mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:original,error:null});
+   state.rpc.mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:original,error:null}).mockResolvedValueOnce({data:original,error:null});
    open();
    const issue=screen.getByRole('button',{name:'Authorize and store original'});
    expect(issue).toBeDisabled();
@@ -34,7 +34,7 @@ describe('certificate issuance entry point',()=>{
    fireEvent.click(issue);
    await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Stored original retrieved'));
    expect(state.invoke).toHaveBeenCalledWith('issue-certificate',{body:{projectId:project,includeCalculated:true,confirmAuthorization:true,expectedActor:'qa',expectedLab:'lab'}});
-   expect(state.rpc).toHaveBeenCalledTimes(2);
+   expect(state.rpc).toHaveBeenCalledTimes(3);
    expect(state.rpc).toHaveBeenLastCalledWith('get_issued_certificate_for_actor',{_expected_actor:'qa',_expected_lab:'lab',_project_id:project,_version:1});
    expect(screen.getByRole('status')).toHaveTextContent('Authorized by: Synthetic QA');
    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
@@ -68,7 +68,7 @@ describe('certificate issuance entry point',()=>{
  it('retrieves latest evidence before a reasoned scope-only amendment and retrieves the new immutable version',async()=>{
    const latest=JSON.stringify({...JSON.parse(original),include_calculated:true});
    const amended=JSON.stringify({...JSON.parse(original),version:2,include_calculated:false});
-   state.rpc.mockResolvedValueOnce({data:latest,error:null}).mockResolvedValueOnce({data:amended,error:null});
+   state.rpc.mockResolvedValueOnce({data:latest,error:null}).mockResolvedValueOnce({data:latest,error:null}).mockResolvedValueOnce({data:amended,error:null}).mockResolvedValueOnce({data:amended,error:null});
    open();
    fireEvent.click(screen.getByRole('button',{name:'Retrieve latest issued version'}));
    await screen.findByText('Reporting-scope amendment to version 1');
@@ -140,6 +140,26 @@ describe('certificate issuance entry point',()=>{
    await act(async()=>{resolve({data:null,error:null});});
    expect(state.invoke).not.toHaveBeenCalled();
    expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+ });
+ it('withholds verified bytes if current department or role access is revoked before delivery',async()=>{
+   state.rpc.mockResolvedValueOnce({data:original,error:null}).mockResolvedValueOnce({data:null,error:{message:'denied'}});
+   open();
+   fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
+   await waitFor(()=>expect(state.rpc).toHaveBeenCalledTimes(2));
+   await waitFor(()=>expect(screen.getByRole('button',{name:'Retrieve stored original'})).toBeEnabled());
+   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+   expect(state.invoke).not.toHaveBeenCalled();
+ });
+ it('rechecks the exact selected version rather than substituting a newer latest version',async()=>{
+   const amended=JSON.stringify({...JSON.parse(original),version:2,include_calculated:false});
+   state.rpc.mockResolvedValueOnce({data:original,error:null}).mockResolvedValueOnce({data:amended,error:null});
+   open();
+   fireEvent.click(screen.getByRole('button',{name:'Retrieve latest issued version'}));
+   await waitFor(()=>expect(state.rpc).toHaveBeenCalledTimes(2));
+   await waitFor(()=>expect(screen.getByRole('button',{name:'Retrieve latest issued version'})).toBeEnabled());
+   expect(state.rpc).toHaveBeenLastCalledWith('get_issued_certificate_for_actor',{_expected_actor:'qa',_expected_lab:'lab',_project_id:project,_version:1});
+   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+   expect(screen.queryByText('Reporting-scope amendment to version 1')).not.toBeInTheDocument();
  });
  it('does not expose first issuance to a non-QA actor',()=>{
    state.auth.isQaOfficer=false;
