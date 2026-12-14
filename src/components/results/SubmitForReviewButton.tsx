@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { SendHorizonal, Loader2, CheckCircle } from 'lucide-react';
 import {
@@ -24,8 +24,15 @@ interface SubmitForReviewButtonProps {
   labLabel: string;
 }
 
-export function SubmitForReviewButton({ projectId, labSection, departmentId, labLabel }: SubmitForReviewButtonProps) {
+export function SubmitForReviewButton(props: SubmitForReviewButtonProps) {
   const {user,profile,isAnalyst}=useAuth();
+  return <SessionSubmit key={JSON.stringify([user?.id,profile?.id,profile?.organization_id,isAnalyst,props.projectId,props.departmentId,props.labSection])} {...props}/>;
+}
+
+function SessionSubmit({ projectId, labSection, departmentId, labLabel }: SubmitForReviewButtonProps) {
+  const {user,profile,isAnalyst}=useAuth();
+  const active=useRef(false), running=useRef(false);
+  useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
   const actor=profile?.id===user?.id && profile?.organization_id && isAnalyst ? user?.id : undefined;
   const {data:results}=useResultsByProject(projectId);
   const updateResults=useSubmitDraftResults(projectId,departmentId);
@@ -34,19 +41,22 @@ export function SubmitForReviewButton({ projectId, labSection, departmentId, lab
   const [selection,setSelection]=useState<{key:string;items:Array<{id:string;expectedUpdatedAt:string}>;blank:number;other:number}|null>(null);
   const current=selection?.key===key ? selection : null;
   function changeOpen(next:boolean) {
+    if (running.current || !active.current) return;
     if (!next) {setSelection(null);return;}
     if (!actor || !summary.eligible.length || summary.eligible.length>5000 || summary.eligible.some(row=>!row.updated_at)) return;
     setSelection({key,items:summary.eligible.map(row=>({id:row.id,expectedUpdatedAt:row.updated_at})),blank:summary.blank,other:summary.other});
   }
   async function handleSubmit() {
-    if (!actor || !current || !current.items.length || updateResults.isPending) return;
+    if (!active.current || running.current || !actor || !current || !current.items.length || updateResults.isPending) return;
+    running.current=true;
     try {
       await updateResults.mutateAsync(current.items);
-      toast.success(`${current.items.length} result(s) submitted for review`);
+      if(active.current)toast.success(`${current.items.length} result(s) submitted for review`);
     } catch {
-      toast.error('Submission not confirmed. The selection may have changed; reload and check the stored statuses before retrying.');
+      if(active.current)toast.error('Submission not confirmed. The selection may have changed; reload and check the stored statuses before retrying.');
     } finally {
-      setSelection(null);
+      running.current=false;
+      if(active.current)setSelection(null);
     }
   }
 

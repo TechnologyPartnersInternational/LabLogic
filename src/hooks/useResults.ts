@@ -277,8 +277,8 @@ export function useSubmitDraftResults(projectId:string,departmentId:string) {
         throw new Error('Assigned analyst login required');
       if (!items.length || items.length>5000 || items.some(item=>!item.expectedUpdatedAt))
         throw new Error('Reload the selected draft results before submitting');
-      const {data,error}=await supabase.rpc('submit_draft_results',{
-        _project_id:projectId,_department_id:departmentId,_items:items,
+      const {data,error}=await supabase.rpc('submit_draft_results_for_actor',{
+        _expected_actor:user.id,_expected_lab:profile.organization_id,_project_id:projectId,_department_id:departmentId,_items:items,
       });
       if (error) throw error;
       if (data!==items.length) throw new Error('Submission acknowledgement is incomplete');

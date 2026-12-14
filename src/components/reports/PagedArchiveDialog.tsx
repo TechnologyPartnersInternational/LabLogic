@@ -21,21 +21,27 @@ function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
  const [done,setDone]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
  // A pending response from an unmounted session must never deliver bytes,
  // even if the same user signs in again before the request resolves.
- const active=useRef(false);
+ const active=useRef(false),running=useRef(false);
  useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
  const compliance=collection==='compliance_documents';
  const logo=collection==='organizations';
  const binary=collection==='issued_certificates'||collection==='certificate_amendments'||compliance||logo;
  function reset(){setCursor(null);setTotal(null);setDownloaded(0);setPage(1);setDone(false);setError('');}
- async function verify(){
+ async function verify(requireCurrentAdmin=false){
  if(!active.current)throw new Error('Archive session ended');
  const u=await supabase.auth.getUser();
  if(u.error||u.data.user?.id!==actor)throw new Error('Session changed');
  const p=await supabase.from('profiles').select('organization_id').eq('id',actor).single();
  if(p.error||p.data?.organization_id!==lab||!active.current)throw new Error('Laboratory or archive session changed');
+ if(requireCurrentAdmin){
+ const grant=await supabase.from('user_roles').select('role').eq('user_id',actor)
+   .eq('organization_id',lab).eq('role','admin').limit(1).maybeSingle();
+ if(grant.error||grant.data?.role!=='admin'||!active.current)throw new Error('Archive authorization changed');
+ }
  }
  async function next(){
- if(busy||done)return;
+ if(running.current||busy||done||!active.current)return;
+ running.current=true;
  setBusy(true);setError('');
  try{
  await verify();
@@ -72,16 +78,18 @@ function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
  assertCompliancePageUnchanged(data,current.data);
  await verify();
  }
- if(!active.current)throw new Error('Archive session ended');
+ // The initial RPC checks the current admin grant. Recheck after any
+ // asynchronous byte validation or attachment processing before disclosure.
+ await verify(true);
  const revoke=URL.revokeObjectURL.bind(URL);
  const url=URL.createObjectURL(new Blob([content],{type:'application/json;charset=utf-8'}));
  try{const a=document.createElement('a');a.href=url;a.download='LAB_RECORDS_'+lab+'_'+collection+'_page_'+String(page).padStart(5,'0')+'.json';a.click();}
  finally{setTimeout(()=>revoke(url),1000);}
  setTotal(checked.total);setDownloaded(downloaded+checked.count);setCursor(checked.next);setPage(page+1);setDone(checked.next===null);
  toast.success(externalReference?'Metadata downloaded; external attachment not archived.':'Archive page downloaded. Store securely.');
- }catch(e){setError(e instanceof Error?e.message:'Archive page unavailable');}finally{setBusy(false);}
+ }catch(e){if(active.current)setError(e instanceof Error?e.message:'Archive page unavailable');}finally{running.current=false;if(active.current)setBusy(false);}
  }
- return <Dialog open={open} onOpenChange={v=>{if(!busy){setOpen(v);if(!v)reset();}}}>
+ return <Dialog open={open} onOpenChange={v=>{if(!busy&&!running.current){setOpen(v);if(!v)reset();}}}>
  <DialogTrigger asChild><Button variant="outline">Export large collections (JSON pages)</Button></DialogTrigger>
  <DialogContent><DialogHeader><DialogTitle>Laboratory collection export</DialogTitle>
  <DialogDescription>Each numbered page is a consistent read, not a point-in-time backup across pages. Avoid concurrent edits and keep all files together. Compliance and organization pages include the referenced supported attachment or logo, its path and SHA-256 digest; external links are metadata only. Authentication, unknown settings, unreferenced files and other binary objects are excluded.</DialogDescription></DialogHeader>

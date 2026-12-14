@@ -45,3 +45,11 @@ export function assessBlank(blank: QcReading, maxConcentration?: number): QcAsse
   if (!valid(blank)) return unavailable('A quantified blank is required; censored results need an approved policy.');
   return assess(blank.value, 0, maxConcentration);
 }
+
+/** Transient advisory spike preview accepts explicit positive decimal concentration. */
+export function parseSpikeAddedConcentration(raw: string): number | null {
+  const text = raw.trim();
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)) return null;
+  const value = Number(text);
+  return Number.isFinite(value) && value > 0 && value <= Number.MAX_SAFE_INTEGER ? value : null;
+}

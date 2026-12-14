@@ -30,7 +30,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { RegisterSamplesDialog } from '@/components/samples/RegisterSamplesDialog';
 import { useResultsBySample } from '@/hooks/useResults';
 import { QcPairDialog } from '@/components/samples/QcPairDialog';
-import { isQcSampleType } from '@/lib/qcSampleTypes';
+import { isQcSampleType, isBlankQcSampleType } from '@/lib/qcSampleTypes';
+import { BlankQcDialog } from '@/components/samples/BlankQcDialog';
 import type { Sample } from '@/hooks/useSamples';
 
 export default function Samples() {
@@ -286,6 +287,7 @@ function SampleTableRow({ sample, allSamples, statusStyles, statusIcons, matrixL
         </span>
         {isQcSampleType(sample.sample_type) && <Badge variant="outline" className="mt-1">QC: {sample.sample_type}</Badge>}
         {(sample.sample_type === 'DUP' || sample.sample_type === 'MS') && <QcPairDialog sample={sample} allSamples={allSamples} />}
+        {isBlankQcSampleType(sample.sample_type) && <BlankQcDialog sample={sample} />}
         {sample.field_id && (
           <span className="text-xs text-muted-foreground block">
             Field: {sample.field_id}
