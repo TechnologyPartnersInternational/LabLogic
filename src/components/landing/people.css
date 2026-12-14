@@ -1,0 +1,157 @@
+.ll-public {
+  --background: 66 42% 95%;
+  --foreground: 160 51% 15%;
+  --primary: 152 46% 23%;
+  --primary-foreground: 0 0% 100%;
+  --accent: 152 46% 26%;
+  --accent-foreground: 0 0% 100%;
+  --secondary: 114 23% 90%;
+  --secondary-foreground: var(--foreground);
+  --card: 0 0% 100%;
+  --card-foreground: var(--foreground);
+  --muted: var(--secondary);
+  --muted-foreground: 153 13% 35%;
+  --border: 115 16% 85%;
+  --input: 115 12% 73%;
+  --ring: var(--primary);
+  font-family: "LabLogic Inter", sans-serif;
+  color: hsl(var(--foreground));
+  background-color: #f7f8ee;
+  color-scheme: light;
+}
+.ll-public :is(h1,h2,h3) {font-family:"LabLogic Manrope", sans-serif;letter-spacing:-.045em}
+.ll-public :is(a,button).bg-primary {border-radius:2rem}
+.ll-public main > .overflow-x-hidden > section:first-child {
+  background:linear-gradient(#e4eee2,transparent);
+}
+.ll-public .bg-card {border-radius:1rem}
+.ll-account {background:linear-gradient(130deg,#e4eee2,#f7f8ee 65%)}
+.ll-account > div {margin-block:auto}
+@media(min-width:1024px){
+  .ll-account {padding-left:46%;position:relative}
+  .ll-account::before {
+    content:"";
+    position:fixed;
+    inset:5vh 56% 5vh 3%;
+    background:url("../../assets/hero-scientist.jpg") center / cover;
+    border-radius:120px 12px 12px;
+  }
+}
+.people-home {
+  --heading:"LabLogic Manrope",sans-serif;
+  --paper:#f7f8ee;
+  --brand:#20563d;
+  --ink:#133b2e;
+  --soft:#e4eee2;
+  --rule:#d3dfd2;
+  --white:#fff;
+  --shade:0 22px 60px #143c5515;
+  --warn:#fff0cc;
+  --amber:#874508;
+  padding-top:64px;
+}
+.people-home section {scroll-margin-top:64px}
+.people-home .split a {font-weight:600;text-decoration:underline;text-underline-offset:4px}
+.people-home .secondary-action {outline:none}
+.people-home :is(button,a):focus-visible {outline:3px solid #0575ae;outline-offset:1px}
+.people-home .demo {min-width:0;align-self:start}
+.people-home .demo td button[aria-pressed=true] {box-shadow:inset 0 0 0 2px var(--brand)}
+.people-home .demo td button:hover {text-decoration:underline}
+.people-home .demo table {min-width:370px}
+
+.people-home a,.people-home button { cursor: pointer; color: inherit; text-decoration: none; font: inherit; letter-spacing: inherit; font-weight: 550 }
+.people-home button { border: 0; background: none }
+.people-home button,.people-home a,.people-home .flex,.people-home .between { display: flex; align-items: center; gap: 12px }
+.people-home .between { justify-content: space-between }
+.people-home .wrap { width: min(89%,1290px); margin: auto }
+.people-home .primary,.people-home .secondary-action { border-radius: 7px; padding: 15px 23px; font-size: 14px; font-weight: 600; justify-content: center; gap: 18px; display: inline-flex }
+.people-home .primary { background: var(--brand); color: var(--white) }
+.people-home .primary:hover { background: var(--ink); color: var(--white); text-decoration: none }
+.people-home .secondary-action { border: 1px solid var(--rule); background: var(--white); color: var(--ink) }
+.people-home .secondary-action:hover { text-decoration: none; border-color: var(--brand) }
+.people-home h1,.people-home h2,.people-home h3,.people-home p { margin: 0 }
+.people-home h1,.people-home h2,.people-home h3 { font-family: var(--heading); font-weight: 650; line-height: 1.06; letter-spacing: -.055em; overflow-wrap: break-word }
+.people-home h1 { font-size: clamp(46px,5.6vw,90px) }
+.people-home h2 { font-size: clamp(34px,3.6vw,60px) }
+.people-home h3 { font-size: 23px; letter-spacing: -.035em }
+.people-home p { font-size: 16px; line-height: 1.65; color: #516972 }
+.people-home .lead { font-size: clamp(16px,1.33vw,21px); margin: 24px 0 30px; max-width: 560px }
+.people-home .eyebrow { font-size: 13px; letter-spacing: .02em; color: var(--brand); font-weight: 630; margin-bottom: 20px }
+.people-home .mock { background: var(--white); color: var(--ink); text-align: left; border: 1px solid var(--rule); box-shadow: var(--shade); border-radius: 15px; font-size: 13px; overflow: hidden }
+.people-home .mockTop { padding: 20px 25px; border-bottom: 1px solid var(--rule) }
+.people-home .mockTop strong { font: 700 18px var(--heading); letter-spacing: -.03em }
+.people-home .mockTop small { color: #516972 }
+.people-home .scroll { overflow: auto }
+.people-home table { width: 100%; text-align: left; border-collapse: collapse; white-space: nowrap; font-size: 13px; font-variant-numeric: tabular-nums }
+.people-home td,.people-home th { padding: 15px 22px; border-top: 1px solid var(--rule) }
+.people-home th { font-weight: 540; color: #516972; background: var(--paper); font-size: 12px }
+.people-home td:first-child { font-weight: 600 }
+.people-home .pill { padding: 5px 9px; border-radius: 5px; background: var(--soft); color: var(--brand); font-size: 12px }
+.people-home .lab { display: grid; grid-template-columns: minmax(0,.93fr) minmax(0,1.07fr); gap: 5%; align-items: center; padding: 84px 0 }
+.people-home .demo .mockTop { padding: 21px }
+.people-home .demo td,.people-home .demo th { padding: 12px 15px }
+.people-home .demo td button { padding: 9px 12px; width: 100%; justify-content: center; border-radius: 5px; font-size: 14px }
+.people-home .demo td:not(:first-child) { padding: 4px }
+.people-home .demo th:not(:first-child) { text-align: center }
+.people-home .warn { background: var(--warn); color: var(--amber) }
+.people-home .inspector { padding: 19px 21px; background: var(--paper); border-top: 1px solid var(--rule) }
+.people-home .inspector p { font-size: 13px; margin-top: 6px }
+.people-home .inspector button { margin-top: 14px; padding: 0; color: var(--brand); font-size: 13px }
+.people-home .demo small { display: block; font-weight: 450; margin-top: 4px }
+.people-home .sectors { display: flex; align-items: center; justify-content: space-between; padding: 30px 0; border-bottom: 1px solid var(--rule); gap: 15px; flex-wrap: wrap; font-size: 16px; font-weight: 580 }
+.people-home .sectors span { font-size: 13px; color: #516972; font-weight: 450 }
+.people-home .lab { padding: 32px 0 56px; grid-template-columns: minmax(0,1fr) minmax(0,.92fr); gap: 7% }
+.people-home .photo { position: relative }
+.people-home .photo img { width: 100%; display: block; border-radius: 120px 10px 10px 10px; aspect-ratio: 1/1.03; object-fit: cover }
+.people-home .caption { background: var(--white); position: absolute; bottom: 23px; left: -28px; padding: 20px 24px; border-radius: 10px; box-shadow: var(--shade); min-width: 265px }
+.people-home .caption small { display: block; color: #516972; margin-bottom: 7px }
+.people-home .caption b { font-size: 15px }
+.people-home .caption .dots { display: flex; gap: 4px; margin-top: 16px }
+.people-home .dots span { height: 5px; flex: 1; border-radius: 5px; background: var(--rule) }
+.people-home .dots .done { background: var(--brand) }
+.people-home h1 { font-size: clamp(49px,5.55vw,92px) }
+.people-home .primary,.people-home .secondary-action { border-radius: 50px }
+.people-home .section { padding: 86px 0; border-bottom: 1px solid var(--rule) }
+.people-home .split { display: grid; grid-template-columns: minmax(0,.85fr) minmax(0,1fr); gap: 9% }
+.people-home .split p { margin-top: 18px }
+.people-home .features { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 40px; margin-top: 52px }
+.people-home .features article { border-top: 1px solid var(--rule); padding-top: 23px }
+.people-home .features p { margin-top: 13px; font-size: 15px }
+.people-home .features svg { display: block; margin-bottom: 20px; color: var(--brand) }
+.people-home .steps { display: grid; gap: 0 }
+.people-home .steps button { padding: 18px 0; border-bottom: 1px solid var(--rule); display: grid; grid-template-columns: 32px 1fr 20px; text-align: left; width: 100%; font-size: 19px }
+.people-home .steps button span { font-size: 12px; color: var(--brand) }
+.people-home .steps p { margin: 12px 0 }
+.people-home .steps button:hover { text-decoration: none }
+.people-home .closing { padding: 70px 0 }
+.people-home .closing h2 { max-width: 740px }
+.people-home .flex,.people-home .between { flex-wrap: wrap }
+.people-home .sectors { border-block: 1px solid var(--rule) }
+@media(max-width:980px){
+.people-home .lab { grid-template-columns: 1fr; padding: 50px 0; gap: 42px }
+.people-home .lab .lead { max-width: 680px }
+.people-home .photo { max-width: 560px; margin: auto }
+.people-home .split { grid-template-columns: 1fr; gap: 25px }
+.people-home .features { grid-template-columns: repeat(2,minmax(0,1fr)) }
+.people-home .section { padding: 62px 0 }
+.people-home .caption { left: 12px }}
+@media(max-width:620px){
+.people-home .features { grid-template-columns: 1fr; gap: 24px }
+.people-home .mockTop { padding: 15px }
+.people-home .primary,.people-home .secondary-action { padding: 13px 15px; font-size: 13px }
+.people-home .demo td button { font-size: 12px; padding: 8px }
+.people-home .demo th { padding: 9px }
+.people-home .demo td:first-child { padding: 10px 8px }
+.people-home .sectors { font-size: 13px }
+.people-home .sectors span { width: 100% }
+.people-home .closing { gap: 22px }
+.people-home .photo img { border-radius: 65px 7px 7px 7px }
+.people-home .caption { bottom: 10px; padding: 14px; min-width: 210px }
+.people-home .steps button { font-size: 17px }
+.people-home .lead { margin-top: 16px }
+.people-home h1 { font-size: 47px }
+.people-home .mockTop strong { font-size: 16px }}
+@media(max-width:620px){
+.people-home .sectors span:not(:first-child) { display: none }
+.people-home .sectors { justify-content: flex-start; gap: 12px }
+.people-home .sectors b { font-weight: 580 }}
