@@ -223,6 +223,15 @@ SELECT is(public.export_laboratory_records()::jsonb->'certificate_amendments'->0
 SELECT is(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'certificate_amendments',NULL,100)::jsonb->'records'->0->'record'->>'pdf_base64',public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',2)::jsonb->>'pdf_base64','Paged archive exact amendment PDF');
 SELECT is(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'issued_certificates',NULL,100)::jsonb->'records'->0->'record'->>'pdf_base64',public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',1)::jsonb->>'pdf_base64','Paged archive exact original PDF');
 SELECT is(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'certificate_amendments',NULL,100)::jsonb->>'page_size','1','One certificate per page');
+SELECT is(v->>'pdf_sha256',encode(sha256(decode(v->>'pdf_base64','base64')),'hex'),'Original complete project archive fingerprint')
+FROM (SELECT public.export_released_project_records('f3300000-0000-4000-8000-000000000008')::jsonb->'issued_certificate' v) q;
+SELECT is(v->>'pdf_sha256',encode(sha256(decode(v->>'pdf_base64','base64')),'hex'),'Amendment complete project archive fingerprint')
+FROM (SELECT public.export_released_project_records('f3300000-0000-4000-8000-000000000008')::jsonb->'certificate_amendments'->0 v) q;
+SELECT is(v->>'pdf_sha256',encode(sha256(decode(v->>'pdf_base64','base64')),'hex'),'Original complete laboratory archive fingerprint')
+FROM (SELECT public.export_laboratory_records()::jsonb->'issued_certificates'->0 v) q;
+SELECT is(v->>'pdf_sha256',encode(sha256(decode(v->>'pdf_base64','base64')),'hex'),'Amendment complete laboratory archive fingerprint')
+FROM (SELECT public.export_laboratory_records()::jsonb->'certificate_amendments'->0 v) q;
+
 -- Verify the authorized fingerprint against the exact stored bytes for both versions.
 SELECT is(v->>'pdf_sha256',encode(sha256(decode(v->>'pdf_base64','base64')),'hex'),'Original retrieval fingerprint covers exact bytes')
 FROM (SELECT public.get_issued_certificate_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',1)::jsonb v) q;

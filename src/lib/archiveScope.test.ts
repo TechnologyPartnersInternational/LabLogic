@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { assertArchiveScope } from './archiveScope';
+import { assertArchiveScope, verifyArchiveContents } from './archiveScope';
+import { webcrypto } from 'node:crypto';
+import { vi } from 'vitest';
 const scope={schema_version:1,exported_by:'actor',organization_id:'lab'};
 const lab={...scope,archive_type:'laboratory_operational_records'};
 const project={...scope,archive_type:'released_project_records',project:{id:'p',organization_id:'lab'}};
@@ -19,5 +21,51 @@ describe('confidential archive download scope',()=>{
   it('rejects malformed and non-object responses',()=>{
     for(const row of ['{','null','[]','"text"'])
       expect(()=>assertArchiveScope(row,'actor','lab')).toThrow();
+  });
+});
+
+describe('complete archive contents and certificate integrity',()=>{
+  const certificate={organization_id:'lab',project_id:'p',version:1,
+    pdf_base64:btoa('%PDF-1.4\nsynthetic'),pdf_sha256:'56eff5be559c9c48e89e6f7763f8b9f6f08183a7b80c8b87e72b98b0f9dd3629'};
+  const full={...project,coverage:{full_laboratory_backup:false,issued_certificate:true},
+    samples:[{id:'s',organization_id:'lab',project_id:'p'}],
+    results:[{id:'r',organization_id:'lab',sample_id:'s'}],
+    approval_snapshots:[{organization_id:'lab',sample_id:'s',result_id:'r'}],
+    calculation_provenance:[],audit_events:[{organization_id:'lab'}],
+    issued_certificate:certificate,certificate_amendments:[{...certificate,version:2}]};
+  it('checks every original and amended PDF, preserves exact input JSON, and rejects corrupt artifacts',async()=>{
+    vi.stubGlobal('crypto',webcrypto);
+    try {
+      const raw=JSON.stringify(full);
+      await expect(verifyArchiveContents(raw,'actor','lab','p')).resolves.toBeUndefined();
+      await expect(verifyArchiveContents(JSON.stringify({...full,certificate_amendments:[{...certificate,version:2,pdf_sha256:'0'.repeat(64)}]}),'actor','lab','p')).rejects.toThrow('integrity');
+      await expect(verifyArchiveContents(JSON.stringify({...full,issued_certificate:{...certificate,pdf_sha256:null}}),'actor','lab','p')).rejects.toThrow('integrity');
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('rejects foreign or incomplete collections and orphan certificate history',async()=>{
+    for(const patch of [
+      {audit_events:[{organization_id:'other'}]}, {samples:[{...full.samples[0],project_id:'other'}]},
+      {results:[{...full.results[0],sample_id:'other'}]}, {approval_snapshots:[{...full.approval_snapshots[0],result_id:'other'}]},
+      {calculation_provenance:null},{issued_certificate:null},
+      {certificate_amendments:[{...certificate,version:2,organization_id:'other'}]},
+    ]) {
+      vi.stubGlobal('crypto',webcrypto);
+      try { await expect(verifyArchiveContents(JSON.stringify({...full,...patch}),'actor','lab','p')).rejects.toThrow(); }
+      finally { vi.unstubAllGlobals(); }
+    }
+  });
+  it('checks the complete laboratory archive independently of project archives',async()=>{
+    const collections=Object.fromEntries(['clients','projects','samples','results','departments','parameters','parameter_configs',
+      'methods','test_packages','test_package_parameters','calculation_rule_configs','validation_rule_configs',
+      'validation_errors','compliance_documents','user_roles','result_calculation_provenance','profiles','lab_settings',
+      'approval_snapshots','audit_events','issued_certificates','certificate_amendments'].map(k=>[k,[]]));
+    const payload={...lab,...collections,organization:{id:'lab'},coverage:{full_database_backup:false},
+      projects:[{id:'p',organization_id:'lab'}],issued_certificates:[certificate]};
+    vi.stubGlobal('crypto',webcrypto);
+    try {
+      await expect(verifyArchiveContents(JSON.stringify(payload),'actor','lab')).resolves.toBeUndefined();
+      await expect(verifyArchiveContents(JSON.stringify({...payload,projects:[]}),'actor','lab')).rejects.toThrow('certificate identity');
+      await expect(verifyArchiveContents(JSON.stringify({...payload,clients:[{organization_id:'other'}]}),'actor','lab')).rejects.toThrow('collection identity');
+    } finally { vi.unstubAllGlobals(); }
   });
 });

@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { readReportPages } from '@/lib/reportIntegrity';
-import { assertArchiveScope } from '@/lib/archiveScope';
+import { verifyArchiveContents } from '@/lib/archiveScope';
 
 import { PagedArchiveDialog } from '@/components/reports/PagedArchiveDialog';
 import { IssuedCertificateDialog } from '@/components/reports/IssuedCertificateDialog';
@@ -33,8 +33,16 @@ import {
 } from 'lucide-react';
 
 export default function CompletedProjects() {
+  const { user, profile, roles } = useAuth();
+  const key = JSON.stringify([user?.id, profile?.id, profile?.organization_id, roles.map(r => [r.role,r.department_id]).sort()]);
+  return <CompletedProjectsContent key={key} />;
+}
+
+function CompletedProjectsContent() {
   const [searchTerm, setSearchTerm] = useState('');
   const [exportingId, setExportingId] = useState<string | null>(null);
+  const active = useRef(false), running = useRef(false);
+  useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
 
   const { user, profile, roles, isAdmin, isLabSupervisor, isQaOfficer } = useAuth();
   const orgId = profile?.id === user?.id ? profile?.organization_id : null;
@@ -65,14 +73,19 @@ export default function CompletedProjects() {
   const projects = isError ? undefined : data;
 
   const verifyArchiveSession = async (actorId: string, expectedLab: string) => {
+    if (!active.current) throw new Error('Archive session ended');
     const { data, error } = await supabase.auth.getUser();
     if (error || data.user?.id !== actorId) throw new Error('Session changed');
     const profile = await supabase.from('profiles').select('organization_id').eq('id', actorId).single();
     if (profile.error || profile.data?.organization_id !== expectedLab) throw new Error('Laboratory changed');
+    const grant = await supabase.from('user_roles').select('role').eq('user_id',actorId)
+      .eq('organization_id',expectedLab).eq('role','admin').limit(1).maybeSingle();
+    if (grant.error || grant.data?.role !== 'admin' || !active.current) throw new Error('Archive authorization changed');
   };
 
   const exportReleasedRecords = async (projectId: string, projectCode: string) => {
-    if (!isAdmin || !orgId || !user?.id || exportingId) return;
+    if (!isAdmin || !orgId || !user?.id || exportingId || running.current || !active.current) return;
+    running.current = true;
     const actorId = user.id;
     setExportingId(projectId);
     try {
@@ -80,9 +93,10 @@ export default function CompletedProjects() {
       const { data: archive, error } = await supabase.rpc('export_released_project_records', { _project_id: projectId });
       if (error || typeof archive !== 'string' || !archive) throw new Error('Archive could not be retrieved');
       // Do not download a response after the authenticated account has changed.
-      assertArchiveScope(archive, actorId, orgId, projectId);
+      await verifyArchiveContents(archive, actorId, orgId, projectId);
       await verifyArchiveSession(actorId, orgId);
       // Save the server's JSON text verbatim, preserving decimal precision.
+      const revoke = URL.revokeObjectURL.bind(URL);
       const url = URL.createObjectURL(new Blob([archive], { type: 'application/json;charset=utf-8' }));
       try {
         const link = document.createElement('a');
@@ -90,26 +104,29 @@ export default function CompletedProjects() {
         link.download = `RELEASED_RECORDS_${projectCode.replace(/[^a-zA-Z0-9_-]/g, '_')}_${projectId}.json`;
         link.click();
       } finally {
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setTimeout(() => revoke(url), 1000);
       }
       toast.success('Released project records exported. Store this file securely.');
     } catch {
-      toast.error('Released records could not be exported. Verify access and release status; contact support for large archives.');
+      if (active.current) toast.error('Released records could not be exported. Verify access and release status; contact support for large archives.');
     } finally {
-      setExportingId(null);
+      running.current = false;
+      if (active.current) setExportingId(null);
     }
   };
 
   const exportLaboratoryRecords = async () => {
-    if (!isAdmin || !orgId || !user?.id || exportingId) return;
+    if (!isAdmin || !orgId || !user?.id || exportingId || running.current || !active.current) return;
+    running.current = true;
     const actorId = user.id;
     setExportingId('laboratory');
     try {
       await verifyArchiveSession(actorId, orgId);
       const { data: archive, error } = await supabase.rpc('export_laboratory_records');
       if (error || typeof archive !== 'string' || !archive) throw new Error('Archive unavailable');
-      assertArchiveScope(archive, actorId, orgId);
+      await verifyArchiveContents(archive, actorId, orgId);
       await verifyArchiveSession(actorId, orgId);
+      const revoke = URL.revokeObjectURL.bind(URL);
       const url = URL.createObjectURL(new Blob([archive], { type: 'application/json;charset=utf-8' }));
       try {
         const link = document.createElement('a');
@@ -117,13 +134,14 @@ export default function CompletedProjects() {
         link.download = `LABORATORY_RECORDS_${orgId}.json`;
         link.click();
       } finally {
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setTimeout(() => revoke(url), 1000);
       }
       toast.success('Laboratory records exported. Store this confidential file securely.');
     } catch {
-      toast.error('Laboratory archive unavailable. Verify administrator access; contact support for oversized archives.');
+      if (active.current) toast.error('Laboratory archive unavailable. Verify administrator access; contact support for oversized archives.');
     } finally {
-      setExportingId(null);
+      running.current = false;
+      if (active.current) setExportingId(null);
     }
   };
 
