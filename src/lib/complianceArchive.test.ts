@@ -38,4 +38,11 @@ describe('compliance attachment archive',()=>{
  expect(()=>assertCompliancePageUnchanged(text,page('lab-a/other.pdf'))).toThrow();
  expect(()=>assertCompliancePageUnchanged(text,JSON.stringify({...JSON.parse(text),exported_at:'new'}))).not.toThrow();
  });
+ it('rejects changes to archive identity even if the retained record bytes are identical',()=>{
+ const original={...JSON.parse(page('lab-a/test.pdf')),exported_by:'actor-a',archive_type:'laboratory_operational_records',schema_version:1};
+ const raw=JSON.stringify(original);
+ for(const patch of [{organization_id:'lab-b'},{collection:'profiles'},{exported_by:'actor-b'},{archive_type:'other'},{schema_version:2}])
+ expect(()=>assertCompliancePageUnchanged(raw,JSON.stringify({...original,...patch}))).toThrow();
+ expect(()=>assertCompliancePageUnchanged(raw,raw)).not.toThrow();
+ });
 });

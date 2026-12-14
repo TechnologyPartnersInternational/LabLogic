@@ -88,6 +88,9 @@ export function assertCompliancePageUnchanged(before: string, after: string): vo
   const oldRecords = rawRecords(before), newRecords = rawRecords(after);
   if (!object(a) || !object(b) || !Array.isArray(a.records) || !Array.isArray(b.records) ||
       oldRecords === null || oldRecords !== newRecords ||
+      a.organization_id !== b.organization_id || a.collection !== b.collection ||
+      a.exported_by !== b.exported_by || a.archive_type !== b.archive_type ||
+      a.schema_version !== b.schema_version ||
       a.total_count !== b.total_count || a.next_cursor !== b.next_cursor || a.has_more !== b.has_more)
     throw new Error('Archive record changed; restart the collection');
 }
