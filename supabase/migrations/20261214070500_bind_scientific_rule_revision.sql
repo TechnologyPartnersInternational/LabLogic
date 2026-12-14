@@ -17,6 +17,42 @@ BEGIN
  OR EXISTS (SELECT 1 FROM jsonb_each(_overrides) AS v WHERE jsonb_typeof(v.value) <> 'number') THEN
   RAISE EXCEPTION 'Invalid calculation settings' USING ERRCODE='22023';
  END IF;
+ -- Keep calculation settings within the explicit engineering bounds used by
+ -- the configuration UI; no new laboratory SOP or threshold is inferred.
+ IF _overrides IS DISTINCT FROM _expected_overrides THEN
+  IF EXISTS (SELECT 1 FROM jsonb_each_text(_overrides) AS v
+   WHERE (v.key IN ('persist_authorized','freshwater_method_approved',
+       'ec25_confirmed_freshwater','ec25_confirmed_brackish','ec25_confirmed_seawater')
+      AND v.value::numeric NOT IN (0,1))
+    OR (v.key='carbonate_max_ph' AND v.value::numeric NOT BETWEEN 8.3 AND 10)
+    OR (v.key ~ '^ec_(factor|min|max)_(freshwater|brackish|seawater) WHERE id=_id AND organization_id=lab AND updated_at=_expected_updated_at
+ AND enabled=_expected_enabled AND overrides=_expected_overrides;
+ GET DIAGNOSTICS changed=ROW_COUNT;
+ IF changed<>1 THEN RAISE EXCEPTION 'Calculation rule changed or unavailable' USING ERRCODE='40001'; END IF;
+ RETURN true;
+END;
+$rule$;
+REVOKE ALL ON FUNCTION public.update_calculation_rule_for_actor(uuid,uuid,uuid,timestamptz,boolean,jsonb,boolean,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.update_calculation_rule_for_actor(uuid,uuid,uuid,timestamptz,boolean,jsonb,boolean,jsonb) TO authenticated;
+ AND v.value::numeric<0)
+    OR (v.key ~ '^ec_tolerance_(freshwater|brackish|seawater) WHERE id=_id AND organization_id=lab AND updated_at=_expected_updated_at
+ AND enabled=_expected_enabled AND overrides=_expected_overrides;
+ GET DIAGNOSTICS changed=ROW_COUNT;
+ IF changed<>1 THEN RAISE EXCEPTION 'Calculation rule changed or unavailable' USING ERRCODE='40001'; END IF;
+ RETURN true;
+END;
+$rule$;
+REVOKE ALL ON FUNCTION public.update_calculation_rule_for_actor(uuid,uuid,uuid,timestamptz,boolean,jsonb,boolean,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.update_calculation_rule_for_actor(uuid,uuid,uuid,timestamptz,boolean,jsonb,boolean,jsonb) TO authenticated;
+ AND
+       (v.value::numeric<0 OR v.value::numeric>=1)))
+   OR EXISTS (SELECT 1 FROM unnest(ARRAY['freshwater','brackish','seawater']) AS water(kind)
+     WHERE COALESCE((_overrides->>('ec_factor_'||water.kind))::numeric,0)>0
+       AND COALESCE((_overrides->>('ec_max_'||water.kind))::numeric,0)
+           <=COALESCE((_overrides->>('ec_min_'||water.kind))::numeric,0)) THEN
+   RAISE EXCEPTION 'Invalid calculation setting range' USING ERRCODE='22023';
+  END IF;
+ END IF;
  UPDATE public.calculation_rule_configs SET enabled=_enabled,overrides=_overrides
  WHERE id=_id AND organization_id=lab AND updated_at=_expected_updated_at
  AND enabled=_expected_enabled AND overrides=_expected_overrides;

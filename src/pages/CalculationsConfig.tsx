@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
+import { parseCalculationDraft } from '@/lib/calculationSettings';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
@@ -61,7 +62,7 @@ interface RuleCardProps {
 }
 
 function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
-  const [localOverrides, setLocalOverrides] = useState<Record<string, number>>(config.overrides || {});
+  const [draft, setDraft] = useState<Record<string, string>>(() => Object.fromEntries(Object.entries(config.overrides ?? {}).map(([key, value]) => [key, String(value)])));
   const [hasChanges, setHasChanges] = useState(false);
   const [waterClass, setWaterClass] = useState('freshwater');
   const [configurationError, setConfigurationError] = useState('');
@@ -76,14 +77,14 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
   const Icon = categoryIcons[config.category] || Calculator;
 
   const handleOverrideChange = (key: string, value: string) => {
-    const numValue = parseFloat(value);
-    if (!isNaN(numValue)) {
-      setLocalOverrides(prev => ({ ...prev, [key]: numValue }));
-      setHasChanges(true);
-    }
+    setDraft(prev => ({ ...prev, [key]: value }));
+    setHasChanges(true);
+    setConfigurationError('');
   };
 
   const handleSave = async () => {
+    const localOverrides = parseCalculationDraft(draft);
+    if (!localOverrides) { setConfigurationError('Enter a finite number for every edited parameter. Use 0 only where specified.'); return; }
     if (config.rule_id === 'CALC_TDS_EC') {
       for (const kind of ['freshwater','brackish','seawater']) {
         const factor = localOverrides[`ec_factor_${kind}`] ?? 0;
@@ -128,7 +129,7 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
             <Switch
               checked={config.enabled}
               onCheckedChange={(enabled) => { void onUpdate(config, enabled, undefined); }}
-              disabled={isUpdating}
+              disabled={isUpdating || hasChanges}
             />
           </div>
         </div>
@@ -175,7 +176,7 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
                     id={`${config.id}-${field.key}`}
                     type="number"
                     step={field.step}
-                    value={localOverrides[field.key] ?? field.defaultValue}
+                    value={draft[field.key] ?? String(field.defaultValue)}
                     onChange={(e) => handleOverrideChange(field.key, e.target.value)}
                     disabled={!config.enabled || isUpdating}
                     className="h-9"
@@ -183,6 +184,7 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
                 </div>
               ))}
             </div>
+            {hasChanges && <Button size="sm" variant="outline" disabled={isUpdating} onClick={() => { setDraft(Object.fromEntries(Object.entries(config.overrides ?? {}).map(([key, value]) => [key, String(value)]))); setHasChanges(false); setConfigurationError(''); }}>Discard draft</Button>}
             {hasChanges && (
               <Button size="sm" onClick={handleSave} disabled={isUpdating} className="mt-2">
                 {isUpdating ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
