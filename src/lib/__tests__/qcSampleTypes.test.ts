@@ -1,5 +1,5 @@
-import { isBlankQcSampleType, describe, expect, it } from 'vitest';
-import { QC_SAMPLE_TYPES, isQcSampleType, registrationSampleType } from '../qcSampleTypes';
+import { describe, expect, it } from 'vitest';
+import { isBlankQcSampleType, QC_SAMPLE_TYPES, isQcSampleType, registrationSampleType } from '../qcSampleTypes';
 
 describe('QC sample registration (#23)', () => {
   it('preserves every supported control sample code', () => {
