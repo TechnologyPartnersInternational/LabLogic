@@ -66,18 +66,24 @@ describe('complete archive contents and certificate integrity',()=>{
     for(const patch of patches) await expect(verifyArchiveContents(JSON.stringify({...full,...patch}),'actor','lab','p')).rejects.toThrow();
   });
   it('requires each current calculated result to retain its exact proof alongside historical corrections',async()=>{
-    const s=full.samples[0],r={...full.results[0],calculation_provenance_id:'latest'};
+    const s=full.samples[0],r={...full.results[0],calculation_provenance_id:'latest',is_calculated:true,canonical_value:174.3,entered_value:'174.3',canonical_unit:'mg/L',entered_unit:'mg/L'};
     const source={id:'source',organization_id:'lab',sample_id:s.id};
     const originalApproval={...full.approval_snapshots[0],result_id:source.id};
     const correctedApproval={...originalApproval,approved_at:'2026-12-14T12:00:00.123457+00:00'};
-    const old={id:'old',organization_id:'lab',result_id:r.id,sample_id:s.id,input_snapshots:[originalApproval]};
-    const latest={...old,id:'latest',input_snapshots:[correctedApproval]};
+    const old={id:'old',organization_id:'lab',result_id:r.id,sample_id:s.id,input_snapshots:[originalApproval],output_value:149.3,output_unit:'mg/L'};
+    const latest={...old,id:'latest',input_snapshots:[correctedApproval],output_value:174.3};
     const s2={...s,id:'s2'},r2={...full.results[0],id:'r2',sample_id:s2.id};
     const payload={...full,samples:[s,s2],results:[r,r2,source],
       approval_snapshots:[...full.approval_snapshots,originalApproval,correctedApproval],calculation_provenance:[old,latest]};
+    const historical={...full.approval_snapshots[0],approved_at:'2026-12-14T12:00:01.123456+00:00',analytical_value:{is_calculated:true,calculation_provenance_id:'old',canonical_value:149.3,entered_value:'149.3',canonical_unit:'mg/L',entered_unit:'mg/L'}};
     vi.stubGlobal('crypto',webcrypto);
     try {
       await expect(verifyArchiveContents(JSON.stringify(payload),'actor','lab','p')).resolves.toBeUndefined();
+      const withHistorical={...payload,approval_snapshots:[...payload.approval_snapshots,historical]};
+      await expect(verifyArchiveContents(JSON.stringify(withHistorical),'actor','lab','p')).resolves.toBeUndefined();
+      for(const value of [{...historical.analytical_value,canonical_value:174.3},{...historical.analytical_value,calculation_provenance_id:'latest'},{...historical.analytical_value,entered_unit:'g/L'}]){
+        await expect(verifyArchiveContents(JSON.stringify({...withHistorical,approval_snapshots:[...payload.approval_snapshots,{...historical,analytical_value:value}]}),'actor','lab','p')).rejects.toThrow('calculated output evidence changed');
+      }
       await expect(verifyArchiveContents(JSON.stringify({...payload,approval_snapshots:[...full.approval_snapshots,correctedApproval]}),'actor','lab','p')).rejects.toThrow('input approval unavailable');
       for(const proofs of [[old],[old,latest,latest],[old,{...latest,result_id:r2.id,sample_id:s2.id}],
         [old,{...latest,sample_id:s2.id}],[old,{...latest,id:''}]]) {
@@ -130,11 +136,11 @@ describe('laboratory-wide archive analytical links',()=>{
     'validation_errors','compliance_documents','user_roles','result_calculation_provenance','profiles','lab_settings',
     'approval_snapshots','audit_events','issued_certificates','certificate_amendments'].map(k=>[k,[]]));
   const p={id:'p',organization_id:'lab'},s={id:'s',organization_id:'lab',project_id:'p'},
-    s2={...s,id:'s2'},r={id:'r',organization_id:'lab',sample_id:'s',calculation_provenance_id:'proof'},
+    s2={...s,id:'s2'},r={id:'r',organization_id:'lab',sample_id:'s',calculation_provenance_id:'proof',is_calculated:true,canonical_value:149.3,entered_value:'149.3',canonical_unit:'mg/L',entered_unit:'mg/L'},
     source={id:'source',organization_id:'lab',sample_id:'s'},
     approval={organization_id:'lab',result_id:'r',sample_id:'s',approved_at:'2026-12-14T12:00:00.123456+00:00',approved_by:'qa',metadata:{},analytical_value:{}},
     sourceApproval={...approval,result_id:source.id},
-    proof={id:'proof',organization_id:'lab',result_id:'r',sample_id:'s',input_snapshots:[sourceApproval]},
+    proof={id:'proof',organization_id:'lab',result_id:'r',sample_id:'s',input_snapshots:[sourceApproval],output_value:149.3,output_unit:'mg/L'},
     validation={id:'v',organization_id:'lab',result_id:'r'};
   const complete={...lab,...collections,organization:{id:'lab'},coverage:{full_database_backup:false},
     projects:[p],samples:[s,s2],results:[r,source],result_calculation_provenance:[proof],
@@ -159,6 +165,19 @@ describe('laboratory-wide archive analytical links',()=>{
       {result_calculation_provenance:[{...proof,input_snapshots:[{...sourceApproval,approved_at:'2026-12-14T12:00:00.123457+00:00'}]}]},
       {validation_errors:[{...validation,result_id:'other'}]},
     ]) await expect(verifyArchiveContents(JSON.stringify({...complete,...patch}),'actor','lab')).rejects.toThrow();
+  });
+  it('requires exact current calculated output, unit, and measured/derived distinction',async()=>{
+    for(const patch of [{canonical_value:150},{entered_value:'150'},{canonical_unit:'g/L'},{entered_unit:'g/L'},{is_calculated:false}]){
+      await expect(verifyArchiveContents(JSON.stringify({...complete,results:[{...r,...patch},source]}),'actor','lab')).rejects.toThrow('calculated output evidence changed');
+    }
+    const raw=JSON.stringify({...complete,results:[{...r,canonical_value:'EXACT',entered_value:'9007199254740990.1'},source],result_calculation_provenance:[{...proof,output_value:'EXACT'}]});
+    const good=raw.split('"EXACT"').join('9007199254740990.1');
+    const bad=raw.replace('"EXACT"','9007199254740990.1').replace('"EXACT"','9007199254740990.2');
+    expect(JSON.stringify(JSON.parse(good))).toBe(JSON.stringify(JSON.parse(bad)));
+    await expect(verifyArchiveContents(good,'actor','lab')).resolves.toBeUndefined();
+    await expect(verifyArchiveContents(bad,'actor','lab')).rejects.toThrow('calculated output evidence changed');
+    const equivalent=JSON.stringify(complete).replace('"output_value":149.3','"output_value":149.300');
+    await expect(verifyArchiveContents(equivalent,'actor','lab')).resolves.toBeUndefined();
   });
   it('rejects a changed historical input value or metadata even when identity and microsecond revision match',async()=>{
     const historical={...sourceApproval,metadata:{method:'Synthetic Method'},analytical_value:{canonical_value:40,is_calculated:false}};

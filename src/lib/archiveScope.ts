@@ -24,9 +24,12 @@ type ArchiveRow = Record<string, unknown>;
 /** Map the exact JSONB token text for retained evidence objects. PostgreSQL
  * emits canonical JSONB; lexical mismatch requires retry rather than silently
  * accepting a rounded JavaScript number or changed source metadata. */
-function evidenceTokens(text: string, value: unknown): WeakMap<object, string> {
+type EvidenceTokens = { objects: WeakMap<object, string>; canonical: WeakMap<object, string>; outputs: WeakMap<object, string> };
+function evidenceTokens(text: string, value: unknown): EvidenceTokens {
   let pos=0;
   const tokens=new WeakMap<object, string>();
+  const canonical=new WeakMap<object, string>();
+  const outputs=new WeakMap<object, string>();
   const ws=()=>{while(pos<text.length&&/\s/.test(text[pos]))pos++;};
   const stringEnd=()=>{
     if(text[pos++]!=='"')throw new Error('Invalid archive evidence JSON');
@@ -48,6 +51,10 @@ function evidenceTokens(text: string, value: unknown): WeakMap<object, string> {
         if((key==='metadata'||key==='analytical_value')&&member&&typeof member==='object'&&!Array.isArray(member)){
           tokens.set(member,text.slice(memberStart,pos));
         }
+        if(typeof member==='number'){
+          if(key==='canonical_value')canonical.set(v,text.slice(memberStart,pos));
+          if(key==='output_value')outputs.set(v,text.slice(memberStart,pos));
+        }
         ws();if(text[pos]===','){pos++;ws();}else if(text[pos]!=='}')throw new Error('Invalid archive evidence JSON');
       }
       pos++;
@@ -66,7 +73,26 @@ function evidenceTokens(text: string, value: unknown): WeakMap<object, string> {
     if(pos===start)throw new Error('Invalid archive evidence JSON');
   };
   scan(value,0);ws();if(pos!==text.length)throw new Error('Invalid archive evidence JSON');
-  return tokens;
+  return {objects:tokens,canonical,outputs};
+}
+
+/** PostgreSQL JSONB emits plain decimals. Compare their exact value without
+ * IEEE-754 rounding; scale differences alone are not analytical changes. */
+function normalizedDecimal(value: unknown): string | null {
+  if(typeof value!=='string'||value.length>1000||! /^-?\d+(?:\.\d+)?$/.test(value))return null;
+  const negative=value.startsWith('-'),[whole,fraction='']=value.replace(/^-/,'').split('.');
+  const integer=whole.replace(/^0+(?=\d)/,'');
+  const decimals=fraction.replace(/0+$/,'');
+  return (negative&&(integer!=='0'||decimals)?'-':'')+integer+(decimals?'.'+decimals:'');
+}
+
+function checkProofOutput(row: ArchiveRow, proof: ArchiveRow, tokens: EvidenceTokens): void {
+  const canonical=normalizedDecimal(tokens.canonical.get(row));
+  const output=normalizedDecimal(tokens.outputs.get(proof));
+  if(row.is_calculated!==true||canonical===null||output===null||canonical!==output||
+      normalizedDecimal(row.entered_value)!==output||typeof proof.output_unit!=='string'||!proof.output_unit||
+      row.canonical_unit!==proof.output_unit||row.entered_unit!==proof.output_unit)
+    throw new Error('Archive calculated output evidence changed');
 }
 
 
@@ -82,7 +108,7 @@ function approvalInstant(value: unknown): string | null {
 
 /** Verify the referential integrity of the tenant-wide single-read export.
  * Retained audit events may describe deleted records, so do not require a live audit target. */
-function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],results: ArchiveRow[],approvals: ArchiveRow[],proofs: ArchiveRow[],validations: ArchiveRow[],tokens: WeakMap<object,string>){
+function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],results: ArchiveRow[],approvals: ArchiveRow[],proofs: ArchiveRow[],validations: ArchiveRow[],tokens: EvidenceTokens){
   function index(items: ArchiveRow[],label: string){
     const indexed=new Map<unknown,ArchiveRow>();
     for(const item of items){
@@ -105,6 +131,7 @@ function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],resul
       const proof=proofMap.get(result.calculation_provenance_id);
       if(!proof||proof.result_id!==result.id||proof.sample_id!==result.sample_id)
         throw new Error('Archive current calculation proof changed');
+      checkProofOutput(result,proof,tokens);
     }
   }
   // Approval records use (result_id, approved_at) as their actual primary
@@ -120,6 +147,15 @@ function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],resul
     const key=JSON.stringify([approval.result_id,instant]);
     if(approvalKeys.has(key))throw new Error('Duplicate archive approval evidence');
     approvalKeys.set(key,approval);
+    // A superseded calculated approval still binds to its own immutable proof,
+    // not to the latest result revision after a controlled correction.
+    const value=approval.analytical_value;
+    if(value.calculation_provenance_id!=null){
+      const proof=proofMap.get(value.calculation_provenance_id);
+      if(!proof||proof.result_id!==approval.result_id||proof.sample_id!==approval.sample_id)
+        throw new Error('Archive historical calculation proof changed');
+      checkProofOutput(value,proof,tokens);
+    }
   }
   for(const evidence of [...approvals,...proofs]){
     const result=resultMap.get(evidence.result_id);
@@ -147,8 +183,8 @@ function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],resul
       // matching actor/time alone does not prove that the source values match.
       for(const field of ['metadata','analytical_value'] as const){
         const stored=approved[field], captured=input[field];
-        if(!record(stored)||!record(captured)||tokens.get(stored)===undefined||
-            tokens.get(stored)!==tokens.get(captured))
+        if(!record(stored)||!record(captured)||tokens.objects.get(stored)===undefined||
+            tokens.objects.get(stored)!==tokens.objects.get(captured))
           throw new Error('Archive calculation input evidence changed');
       }
       sources.add(input.result_id);
