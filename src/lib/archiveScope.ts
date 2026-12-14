@@ -45,14 +45,21 @@ export async function verifyArchiveContents(text: string, actor: string, lab: st
     if (samples.some(s => s.project_id !== project || typeof s.id !== 'string'))
       throw new Error('Archive sample project changed');
     const sampleIds = new Set(samples.map(s => s.id));
+    if (sampleIds.size !== samples.length) throw new Error('Duplicate archive sample');
     const results = rows('results');
     if (results.some(r => !sampleIds.has(r.sample_id) || typeof r.id !== 'string'))
       throw new Error('Archive result scope changed');
-    const resultIds = new Set(results.map(r => r.id));
+    const resultSamples = new Map(results.map(r => [r.id, r.sample_id]));
+    if (resultSamples.size !== results.length) throw new Error('Duplicate archive result');
     for (const key of ['approval_snapshots','calculation_provenance']) {
-      if (rows(key).some(r => !sampleIds.has(r.sample_id) || !resultIds.has(r.result_id)))
+      if (rows(key).some(r => !sampleIds.has(r.sample_id) || resultSamples.get(r.result_id) !== r.sample_id))
         throw new Error('Archive analytical evidence scope changed');
     }
+    if (rows('audit_events').some(a => !(
+      (a.entity_type === 'projects' && a.entity_id === project) ||
+      (a.entity_type === 'samples' && sampleIds.has(a.entity_id)) ||
+      (a.entity_type === 'results' && resultSamples.has(a.entity_id))
+    ))) throw new Error('Archive audit evidence scope changed');
   } else if (!record(value.organization) || value.organization.id !== lab) {
     throw new Error('Archive laboratory record changed');
   }
@@ -65,11 +72,13 @@ export async function verifyArchiveContents(text: string, actor: string, lab: st
   } else originals = rows('issued_certificates');
   const versions = new Set<string>();
   const issuedProjects = new Set<string>();
+  const latestByProject = new Map<string, number>();
   async function verifyArtifact(artifact: unknown, original: boolean) {
     if (!record(artifact) || artifact.organization_id !== lab ||
         typeof artifact.project_id !== 'string' || !projectIds.has(artifact.project_id) ||
         typeof artifact.version !== 'number' || !Number.isInteger(artifact.version) ||
-        (original ? artifact.version !== 1 : artifact.version < 2 || artifact.version > 1000))
+        (original ? artifact.version !== 1 : artifact.version < 2 || artifact.version > 1000 ||
+          artifact.amends_version !== artifact.version - 1))
       throw new Error('Archive certificate identity changed');
     const key = artifact.project_id + '/' + artifact.version;
     if (versions.has(key) || (!original && !issuedProjects.has(artifact.project_id)))
@@ -77,7 +86,15 @@ export async function verifyArchiveContents(text: string, actor: string, lab: st
     await verifiedCertificateBytes(artifact.pdf_base64, artifact.pdf_sha256);
     versions.add(key);
     if (original) issuedProjects.add(artifact.project_id);
+    latestByProject.set(artifact.project_id, Math.max(latestByProject.get(artifact.project_id) ?? 0, artifact.version));
   }
   for (const artifact of originals) await verifyArtifact(artifact,true);
   for (const artifact of rows('certificate_amendments')) await verifyArtifact(artifact,false);
+  // An apparently complete archive must preserve every retained predecessor,
+  // regardless of the order in which the server serializes the versions.
+  for (const [id, latest] of latestByProject) {
+    for (let version = 1; version <= latest; version++) {
+      if (!versions.has(id + '/' + version)) throw new Error('Archive certificate history incomplete');
+    }
+  }
 }
