@@ -174,6 +174,49 @@ WITH project_archive AS (
 SELECT (jsonb_array_length(p.a->'certificate_amendments')=2
  AND jsonb_array_length(l.a->'certificate_amendments')=2
  AND p.a->'certificate_amendments'=l.a->'certificate_amendments'
+ -- Both export routes must preserve the synthetic corrected analytical history,
+ -- not merely the PDF bytes. Compare complete JSONB rows (no floating-point conversion).
+ AND (l.a->'samples') @> (p.a->'samples')
+ AND (l.a->'results') @> (p.a->'results')
+ AND (l.a->'approval_snapshots') @> (p.a->'approval_snapshots')
+ AND (l.a->'result_calculation_provenance') @> (p.a->'calculation_provenance')
+ AND jsonb_array_length(p.a->'samples')=1
+ AND jsonb_array_length(p.a->'results')=4
+ AND jsonb_array_length(p.a->'approval_snapshots')=6
+ AND jsonb_array_length(p.a->'calculation_provenance')=2
+ AND EXISTS (
+   SELECT 1 FROM jsonb_array_elements(p.a->'results') r
+   WHERE r->>'id'='f3300000-0000-4000-8000-000000000020'
+     AND r->'canonical_value'='174.3'::jsonb AND r->'is_calculated'='true'::jsonb
+     AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.a->'calculation_provenance') q
+       WHERE q->>'id'=r->>'calculation_provenance_id' AND q->>'result_id'=r->>'id'
+         AND q->'output_value'='174.3'::jsonb)
+ )
+ AND EXISTS (
+   SELECT 1 FROM jsonb_array_elements(p.a->'approval_snapshots') a
+   WHERE a->>'result_id'='f3300000-0000-4000-8000-000000000020'
+     AND a->'analytical_value'->'canonical_value'='149.3'::jsonb
+ )
+ AND EXISTS (
+   SELECT 1 FROM jsonb_array_elements(p.a->'calculation_provenance') q
+   WHERE q->'output_value'='149.3'::jsonb
+ )
+ AND NOT EXISTS (
+   SELECT 1 FROM jsonb_array_elements(p.a->'calculation_provenance') q
+   CROSS JOIN LATERAL jsonb_array_elements(q->'input_snapshots') i
+   WHERE NOT EXISTS (
+     SELECT 1 FROM jsonb_array_elements(p.a->'approval_snapshots') a
+     WHERE a->>'result_id'=i->>'result_id'
+       AND (a->>'approved_at')::timestamptz=(i->>'approved_at')::timestamptz
+       AND a->>'approved_by'=i->>'approved_by'
+       AND a->>'sample_id'=q->>'sample_id'
+       AND a->'metadata'=i->'metadata'
+       AND a->'analytical_value'=i->'analytical_value'
+       AND a->'analytical_value'->'is_calculated'='false'::jsonb
+   )
+ )
+ AND (l.a->'issued_certificates') @> jsonb_build_array(p.a->'issued_certificate')
+ AND p.a->'issued_certificate'->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',1)::jsonb->>'pdf_base64'
  AND p.a->'certificate_amendments'->0->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',2)::jsonb->>'pdf_base64'
  AND p.a->'certificate_amendments'->1->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',3)::jsonb->>'pdf_base64')::text
 FROM project_archive p CROSS JOIN lab_archive l;
