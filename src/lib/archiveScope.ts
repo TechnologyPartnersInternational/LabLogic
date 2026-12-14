@@ -21,6 +21,55 @@ const record = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 type ArchiveRow = Record<string, unknown>;
 
+/** Map the exact JSONB token text for retained evidence objects. PostgreSQL
+ * emits canonical JSONB; lexical mismatch requires retry rather than silently
+ * accepting a rounded JavaScript number or changed source metadata. */
+function evidenceTokens(text: string, value: unknown): WeakMap<object, string> {
+  let pos=0;
+  const tokens=new WeakMap<object, string>();
+  const ws=()=>{while(pos<text.length&&/\s/.test(text[pos]))pos++;};
+  const stringEnd=()=>{
+    if(text[pos++]!=='"')throw new Error('Invalid archive evidence JSON');
+    while(pos<text.length){const ch=text[pos++];if(ch==='\\')pos++;else if(ch==='"')return;}
+    throw new Error('Invalid archive evidence JSON');
+  };
+  const scan=(v: unknown,depth: number): void=>{
+    if(depth>100)throw new Error('Archive evidence nesting too deep');
+    ws();
+    const start=pos;
+    if(text[pos]==='{'){
+      if(!v||typeof v!=='object'||Array.isArray(v))throw new Error('Invalid archive evidence object');
+      pos++;ws();const keys=new Set();
+      while(text[pos]!=='}'){
+        const keyStart=pos;stringEnd();const key=JSON.parse(text.slice(keyStart,pos)) as string;
+        if(keys.has(key)||!Object.prototype.hasOwnProperty.call(v,key))throw new Error('Duplicate archive evidence key');
+        keys.add(key);ws();if(text[pos++]!==':')throw new Error('Invalid archive evidence JSON');
+        ws();const member=(v as Record<string, unknown>)[key];const memberStart=pos;scan(member,depth+1);
+        if((key==='metadata'||key==='analytical_value')&&member&&typeof member==='object'&&!Array.isArray(member)){
+          tokens.set(member,text.slice(memberStart,pos));
+        }
+        ws();if(text[pos]===','){pos++;ws();}else if(text[pos]!=='}')throw new Error('Invalid archive evidence JSON');
+      }
+      pos++;
+    }else if(text[pos]==='['){
+      if(!Array.isArray(v))throw new Error('Invalid archive evidence array');
+      pos++;ws();let i=0;
+      while(text[pos]!==']'){
+        if(i>=v.length)throw new Error('Invalid archive evidence array');
+        scan(v[i++],depth+1);ws();
+        if(text[pos]===','){pos++;ws();}else if(text[pos]!==']')throw new Error('Invalid archive evidence JSON');
+      }
+      if(i!==v.length)throw new Error('Invalid archive evidence array');
+      pos++;
+    }else if(text[pos]==='"'){stringEnd();}
+    else{while(pos<text.length&&!/[\s,\]}]/.test(text[pos]))pos++;}
+    if(pos===start)throw new Error('Invalid archive evidence JSON');
+  };
+  scan(value,0);ws();if(pos!==text.length)throw new Error('Invalid archive evidence JSON');
+  return tokens;
+}
+
+
 /** Normalize the PostgreSQL JSON timestamp without losing microseconds. */
 function approvalInstant(value: unknown): string | null {
   if(typeof value!=='string')return null;
@@ -33,7 +82,7 @@ function approvalInstant(value: unknown): string | null {
 
 /** Verify the referential integrity of the tenant-wide single-read export.
  * Retained audit events may describe deleted records, so do not require a live audit target. */
-function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],results: ArchiveRow[],approvals: ArchiveRow[],proofs: ArchiveRow[],validations: ArchiveRow[]){
+function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],results: ArchiveRow[],approvals: ArchiveRow[],proofs: ArchiveRow[],validations: ArchiveRow[],tokens: WeakMap<object,string>){
   function index(items: ArchiveRow[],label: string){
     const indexed=new Map<unknown,ArchiveRow>();
     for(const item of items){
@@ -94,6 +143,14 @@ function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],resul
       const approved=instant===null?undefined:approvalKeys.get(JSON.stringify([input.result_id,instant]));
       if(!approved||approved.approved_by!==input.approved_by||approved.sample_id!==proof.sample_id)
         throw new Error('Archive calculation input approval unavailable');
+      // Both objects must exist in the original canonical archive text. A
+      // matching actor/time alone does not prove that the source values match.
+      for(const field of ['metadata','analytical_value'] as const){
+        const stored=approved[field], captured=input[field];
+        if(!record(stored)||!record(captured)||tokens.get(stored)===undefined||
+            tokens.get(stored)!==tokens.get(captured))
+          throw new Error('Archive calculation input evidence changed');
+      }
       sources.add(input.result_id);
     }
   }
@@ -113,6 +170,7 @@ const labCollections = ['clients','projects','samples','results','departments','
 export async function verifyArchiveContents(text: string, actor: string, lab: string, project?: string): Promise<void> {
   assertArchiveScope(text, actor, lab, project);
   const value = JSON.parse(text) as Record<string, unknown>;
+  const tokens = evidenceTokens(text,value);
   const coverage = value.coverage;
   if (!record(coverage) || (project ? coverage.full_laboratory_backup : coverage.full_database_backup) !== false)
     throw new Error('Archive coverage unavailable');
@@ -129,7 +187,7 @@ export async function verifyArchiveContents(text: string, actor: string, lab: st
     // The same current-proof and historical-evidence checks apply to both
     // archive kinds. Keep the project-specific audit scope below.
     checkLaboratoryLinks([{id: project}], samples, results,
-      rows('approval_snapshots'), rows('calculation_provenance'), []);
+      rows('approval_snapshots'), rows('calculation_provenance'), [],tokens);
     const sampleIds = new Set(samples.map(s => s.id));
     const resultSamples = new Map(results.map(r => [r.id, r.sample_id]));
     if (rows('audit_events').some(a => !(
@@ -141,7 +199,7 @@ export async function verifyArchiveContents(text: string, actor: string, lab: st
     if (!record(value.organization) || value.organization.id !== lab)
       throw new Error('Archive laboratory record changed');
     checkLaboratoryLinks(rows('projects'), rows('samples'), rows('results'),
-      rows('approval_snapshots'), rows('result_calculation_provenance'), rows('validation_errors'));
+      rows('approval_snapshots'), rows('result_calculation_provenance'), rows('validation_errors'),tokens);
   }
   const projectIds = new Set(project ? [project] : rows('projects').map(p => p.id));
   let originals: unknown[];
