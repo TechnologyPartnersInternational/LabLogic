@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from 'sonner';
+import { SpikeQcEvidence } from './SpikeQcEvidence';
 
 const NONE = 'unpaired';
 export function QcPairDialog({ sample, allSamples }: { sample: Sample; allSamples: readonly Sample[] }) {
@@ -96,7 +97,7 @@ function QcPairContent({sample,allSamples,actor,lab,scopeKey,canEdit,canCompare}
         <Textarea id={`qc-reason-${sample.id}`} value={reason} maxLength={1000} onChange={e => setReason(e.target.value)} disabled={change.isPending} />
         <Button type="button" onClick={() => {if(active.current&&!running.current){running.current=true;change.mutate();}}} disabled={change.isPending || !reason.trim() || selected === (original ?? NONE) || (selected !== NONE && !candidates.some(s => s.id === selected))}>Record relationship</Button>
       </div>}
-      {sample.sample_type === 'MS' ? <p className="text-sm text-muted-foreground">Spike recovery is not assessed until the added analyte concentration, reporting basis and approved SOP are recorded.</p> :
+      {sample.sample_type === 'MS' ? (canCompare && open ? <SpikeQcEvidence sample={sample} actor={actor} lab={lab} scopeKey={scopeKey} open={open}/> : null) :
         sample.qc_parent_sample_id && canCompare ? <div className="space-y-2">
           <p className="text-sm font-medium">Duplicate RPD — independently approved results at the last check</p>
           <p className="text-xs text-muted-foreground">Advisory calculation. No QC acceptance limit is assumed. It does not authorize release.</p>

@@ -33,7 +33,7 @@ BEGIN
        AND nullif(btrim(r.val->>'canonical_unit'),'') IS NOT NULL
        AND r.val->>'canonical_unit'=r.meta->>'canonical_unit'
        AND jsonb_typeof(r.meta->'mdl')='number' AND jsonb_typeof(r.meta->'loq')='number'
-     THEN CASE WHEN (r.meta->>'mdl')::numeric>=0 AND (r.meta->>'loq')::numeric>=0 THEN true ELSE false END
+     THEN CASE WHEN (r.meta->>'mdl')::numeric>=0 AND (r.meta->>'loq')::numeric>=(r.meta->>'mdl')::numeric THEN true ELSE false END
      ELSE false END AS valid_context
    FROM readings r WHERE r.n=1
  ), evidence AS (
@@ -49,7 +49,7 @@ BEGIN
    CASE WHEN e.valid_context THEN (e.meta->>'loq')::numeric END,
    CASE WHEN e.valid_context THEN nullif(btrim(e.batch::text),'') END,
    CASE WHEN e.cfg IS NULL THEN 'Ambiguous analytical records; not assessed'
-        WHEN NOT e.valid_context THEN 'Missing or unapproved measured evidence; not assessed'
+        WHEN e.valid_context IS DISTINCT FROM true THEN 'Missing or unapproved measured evidence; not assessed'
         WHEN e.measured IS NULL THEN 'Censored or unquantified evidence; not assessed'
         WHEN nullif(btrim(e.batch::text),'') IS NULL THEN 'Analytical batch not recorded; not assessed'
         ELSE 'Not assessed: approved blank limit not configured' END

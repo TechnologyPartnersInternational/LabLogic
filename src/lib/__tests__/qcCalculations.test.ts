@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assessBlank, assessDuplicate, assessMatrixSpike, QcReading } from '../qcCalculations';
+import { assessBlank, assessDuplicate, assessMatrixSpike, parseSpikeAddedConcentration, QcReading } from '../qcCalculations';
 const r = (sampleId: string, value: number | null, extra: Partial<QcReading> = {}): QcReading => ({ sampleId, parameterConfigId: 'synthetic-config', unit: 'mg/L', value, quantified: true, ...extra });
 describe('QC arithmetic (#23)', () => {
   it('computes symmetric duplicate RPD and inclusive limits', () => {
@@ -31,4 +31,12 @@ describe('QC arithmetic (#23)', () => {
     expect(assessBlank(r('a', 1), -1).status).toBe('not_assessed');
     expect(assessMatrixSpike(r('a', 5), r('b', 15), { value: 10, unit: 'mg/L' }, { min: 120, max: 80 }).status).toBe('not_assessed');
   });
+});
+
+it('accepts only explicit positive bounded decimal spike additions', () => {
+  expect(parseSpikeAddedConcentration(' 10.25 ')).toBe(10.25);
+  expect(parseSpikeAddedConcentration('1e-3')).toBe(0.001);
+  for (const raw of ['', '0', '-1', 'Infinity', 'NaN', '0x10', '1,000', '2 mg/L', '1e-999', '1e999', '9007199254740992']) {
+    expect(parseSpikeAddedConcentration(raw)).toBeNull();
+  }
 });
