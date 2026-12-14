@@ -61,7 +61,7 @@ function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],resul
   // Approval records use (result_id, approved_at) as their actual primary
   // key. Preserve distinct historical revisions even within one millisecond,
   // but refuse duplicated or malformed evidence before delivering the archive.
-  const approvalKeys=new Set<string>();
+  const approvalKeys=new Map<string,ArchiveRow>();
   for(const approval of approvals){
     const instant=approvalInstant(approval.approved_at);
     if(typeof approval.result_id!=='string'||instant===null||
@@ -70,12 +70,32 @@ function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],resul
       throw new Error('Invalid archive approval evidence');
     const key=JSON.stringify([approval.result_id,instant]);
     if(approvalKeys.has(key))throw new Error('Duplicate archive approval evidence');
-    approvalKeys.add(key);
+    approvalKeys.set(key,approval);
   }
   for(const evidence of [...approvals,...proofs]){
     const result=resultMap.get(evidence.result_id);
     if(!result||!sampleMap.has(evidence.sample_id)||result.sample_id!==evidence.sample_id)
       throw new Error('Archive analytical evidence scope changed');
+  }
+  // Every retained calculation (including invalidated historical revisions)
+  // must reference the exact source approval captured at calculation time.
+  // Compare identity rather than today's result value/status, which may have
+  // changed through a controlled correction. Do not round approval timestamps.
+  for(const proof of proofs){
+    if(!Array.isArray(proof.input_snapshots)||proof.input_snapshots.length<1||proof.input_snapshots.length>3)
+      throw new Error('Archive calculation inputs unavailable');
+    const sources=new Set<string>();
+    for(const input of proof.input_snapshots){
+      if(!record(input)||typeof input.result_id!=='string'||input.result_id===proof.result_id||
+          sources.has(input.result_id)||typeof input.approved_by!=='string'||
+          !record(input.metadata)||!record(input.analytical_value))
+        throw new Error('Archive calculation input identity changed');
+      const instant=approvalInstant(input.approved_at);
+      const approved=instant===null?undefined:approvalKeys.get(JSON.stringify([input.result_id,instant]));
+      if(!approved||approved.approved_by!==input.approved_by||approved.sample_id!==proof.sample_id)
+        throw new Error('Archive calculation input approval unavailable');
+      sources.add(input.result_id);
+    }
   }
   for(const validation of validations){
     if(!resultMap.has(validation.result_id))throw new Error('Archive validation result changed');
