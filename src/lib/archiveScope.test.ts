@@ -169,7 +169,7 @@ describe('laboratory-wide archive analytical links',()=>{
     }
     const precise={...historical,analytical_value:{canonical_value:'EXACT',is_calculated:false}};
     const raw=JSON.stringify({...archived,approval_snapshots:[approval,precise],result_calculation_provenance:[{...proof,input_snapshots:[precise]}]});
-    const good=raw.replaceAll('"EXACT"','9007199254740992');
+    const good=raw.split('"EXACT"').join('9007199254740992');
     const bad=raw.replace('"EXACT"','9007199254740992').replace('"EXACT"','9007199254740993');
     expect(JSON.stringify(JSON.parse(good))).toBe(JSON.stringify(JSON.parse(bad)));
     await expect(verifyArchiveContents(good,'actor','lab')).resolves.toBeUndefined();
