@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { assertArchiveScope } from './archiveScope';
+import { assertArchiveScope, verifyArchiveContents } from './archiveScope';
+import { webcrypto } from 'node:crypto';
+import { vi } from 'vitest';
 const scope={schema_version:1,exported_by:'actor',organization_id:'lab'};
 const lab={...scope,archive_type:'laboratory_operational_records'};
 const project={...scope,archive_type:'released_project_records',project:{id:'p',organization_id:'lab'}};
@@ -19,5 +21,71 @@ describe('confidential archive download scope',()=>{
   it('rejects malformed and non-object responses',()=>{
     for(const row of ['{','null','[]','"text"'])
       expect(()=>assertArchiveScope(row,'actor','lab')).toThrow();
+  });
+});
+
+describe('complete archive contents and certificate integrity',()=>{
+  const certificate={organization_id:'lab',project_id:'p',version:1,
+    pdf_base64:btoa('%PDF-1.4\nsynthetic'),pdf_sha256:'56eff5be559c9c48e89e6f7763f8b9f6f08183a7b80c8b87e72b98b0f9dd3629'};
+  const full={...project,coverage:{full_laboratory_backup:false,issued_certificate:true},
+    samples:[{id:'s',organization_id:'lab',project_id:'p'}],
+    results:[{id:'r',organization_id:'lab',sample_id:'s'}],
+    approval_snapshots:[{organization_id:'lab',sample_id:'s',result_id:'r'}],
+    calculation_provenance:[],audit_events:[{organization_id:'lab',entity_type:'projects',entity_id:'p'}],
+    issued_certificate:certificate,certificate_amendments:[{...certificate,version:2,amends_version:1}]};
+  it('checks every original and amended PDF, preserves exact input JSON, and rejects corrupt artifacts',async()=>{
+    vi.stubGlobal('crypto',webcrypto);
+    try {
+      const raw=JSON.stringify(full);
+      await expect(verifyArchiveContents(raw,'actor','lab','p')).resolves.toBeUndefined();
+      await expect(verifyArchiveContents(JSON.stringify({...full,certificate_amendments:[{...certificate,version:2,amends_version:1,pdf_sha256:'0'.repeat(64)}]}),'actor','lab','p')).rejects.toThrow('integrity');
+      await expect(verifyArchiveContents(JSON.stringify({...full,issued_certificate:{...certificate,pdf_sha256:null}}),'actor','lab','p')).rejects.toThrow('integrity');
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('rejects foreign or incomplete collections and orphan certificate history',async()=>{
+    for(const patch of [
+      {audit_events:[{organization_id:'other'}]}, {samples:[{...full.samples[0],project_id:'other'}]},
+      {results:[{...full.results[0],sample_id:'other'}]}, {approval_snapshots:[{...full.approval_snapshots[0],result_id:'other'}]},
+      {calculation_provenance:null},{issued_certificate:null},
+      {certificate_amendments:[{...certificate,version:2,amends_version:1,organization_id:'other'}]},
+    ]) {
+      vi.stubGlobal('crypto',webcrypto);
+      try { await expect(verifyArchiveContents(JSON.stringify({...full,...patch}),'actor','lab','p')).rejects.toThrow(); }
+      finally { vi.unstubAllGlobals(); }
+    }
+  });
+  it('rejects mislinked analytical evidence and audit rows from another project',async()=>{
+    const twoSamples=[...full.samples,{id:'s2',organization_id:'lab',project_id:'p'}];
+    const patches=[
+      {samples:twoSamples,approval_snapshots:[{organization_id:'lab',sample_id:'s2',result_id:'r'}]},
+      {samples:twoSamples,calculation_provenance:[{organization_id:'lab',sample_id:'s2',result_id:'r'}]},
+      {audit_events:[{organization_id:'lab',entity_type:'projects',entity_id:'foreign'}]},
+      {samples:[...full.samples,...full.samples]},
+      {results:[...full.results,...full.results]},
+    ];
+    for(const patch of patches) await expect(verifyArchiveContents(JSON.stringify({...full,...patch}),'actor','lab','p')).rejects.toThrow();
+  });
+  it('requires a complete amendment chain and the recorded predecessor',async()=>{
+    vi.stubGlobal('crypto',webcrypto);
+    try {
+      const v2={...certificate,version:2,amends_version:1},v3={...certificate,version:3,amends_version:2};
+      await expect(verifyArchiveContents(JSON.stringify({...full,certificate_amendments:[v3,v2]}),'actor','lab','p')).resolves.toBeUndefined();
+      for(const chain of [[v3],[v2,v2],[{...v2,amends_version:0}]])
+        await expect(verifyArchiveContents(JSON.stringify({...full,certificate_amendments:chain}),'actor','lab','p')).rejects.toThrow();
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('checks the complete laboratory archive independently of project archives',async()=>{
+    const collections=Object.fromEntries(['clients','projects','samples','results','departments','parameters','parameter_configs',
+      'methods','test_packages','test_package_parameters','calculation_rule_configs','validation_rule_configs',
+      'validation_errors','compliance_documents','user_roles','result_calculation_provenance','profiles','lab_settings',
+      'approval_snapshots','audit_events','issued_certificates','certificate_amendments'].map(k=>[k,[]]));
+    const payload={...lab,...collections,organization:{id:'lab'},coverage:{full_database_backup:false},
+      projects:[{id:'p',organization_id:'lab'}],issued_certificates:[certificate]};
+    vi.stubGlobal('crypto',webcrypto);
+    try {
+      await expect(verifyArchiveContents(JSON.stringify(payload),'actor','lab')).resolves.toBeUndefined();
+      await expect(verifyArchiveContents(JSON.stringify({...payload,projects:[]}),'actor','lab')).rejects.toThrow('certificate identity');
+      await expect(verifyArchiveContents(JSON.stringify({...payload,clients:[{organization_id:'other'}]}),'actor','lab')).rejects.toThrow('collection identity');
+    } finally { vi.unstubAllGlobals(); }
   });
 });

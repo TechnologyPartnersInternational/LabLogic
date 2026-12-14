@@ -27,12 +27,17 @@ function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
  const logo=collection==='organizations';
  const binary=collection==='issued_certificates'||collection==='certificate_amendments'||compliance||logo;
  function reset(){setCursor(null);setTotal(null);setDownloaded(0);setPage(1);setDone(false);setError('');}
- async function verify(){
+ async function verify(requireCurrentAdmin=false){
  if(!active.current)throw new Error('Archive session ended');
  const u=await supabase.auth.getUser();
  if(u.error||u.data.user?.id!==actor)throw new Error('Session changed');
  const p=await supabase.from('profiles').select('organization_id').eq('id',actor).single();
  if(p.error||p.data?.organization_id!==lab||!active.current)throw new Error('Laboratory or archive session changed');
+ if(requireCurrentAdmin){
+ const grant=await supabase.from('user_roles').select('role').eq('user_id',actor)
+   .eq('organization_id',lab).eq('role','admin').limit(1).maybeSingle();
+ if(grant.error||grant.data?.role!=='admin'||!active.current)throw new Error('Archive authorization changed');
+ }
  }
  async function next(){
  if(running.current||busy||done||!active.current)return;
@@ -73,7 +78,9 @@ function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
  assertCompliancePageUnchanged(data,current.data);
  await verify();
  }
- if(!active.current)throw new Error('Archive session ended');
+ // The initial RPC checks the current admin grant. Recheck after any
+ // asynchronous byte validation or attachment processing before disclosure.
+ await verify(true);
  const revoke=URL.revokeObjectURL.bind(URL);
  const url=URL.createObjectURL(new Blob([content],{type:'application/json;charset=utf-8'}));
  try{const a=document.createElement('a');a.href=url;a.download='LAB_RECORDS_'+lab+'_'+collection+'_page_'+String(page).padStart(5,'0')+'.json';a.click();}

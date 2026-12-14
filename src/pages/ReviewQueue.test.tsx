@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import type {ReactNode} from 'react';
 import ReviewQueue from './ReviewQueue';
@@ -51,7 +51,7 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
  beforeEach(()=>{
   state.actor='qa';state.role='qa_officer';state.projectStatus='active';state.issued=null;
   state.rows=[row('measured','Measured hardness',150),row('calculated','Calculated hardness',174.3,true),row('pending','Other analyte',2,false,'reviewed')];
-  state.rpc.mockReset();state.rpc.mockImplementation(async(name:string)=>({data:name==='transition_review_results'?1:null,error:null}));
+  state.rpc.mockReset();state.rpc.mockImplementation(async(name:string)=>({data:name==='transition_review_results_for_actor'?1:null,error:null}));
   state.from.mockReset();state.from.mockImplementation((table:string)=>{
     const chain={select:()=>chain,eq:()=>chain,in:()=>chain,order:()=>chain,
       range:async()=>{const data=table==='samples'?[{id:'sample'}]:state.rows;return {data,count:data.length,error:null};}};
@@ -107,9 +107,21 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
   fireEvent.click(screen.getByRole('button',{name:'Final Approve Selected'}));
   fireEvent.click(await screen.findByRole('button',{name:'Confirm approval'}));
-  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('transition_review_results',{
-   _project_id:'project',_stage:'reviewed',_action:'approve',_items:[{id:'pending',expectedUpdatedAt:updated}],
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('transition_review_results_for_actor',{
+   _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_stage:'reviewed',_action:'approve',_items:[{id:'pending',expectedUpdatedAt:updated}],
   }));
+ });
+ it('serializes rapid correction confirmations before the mutation state renders',async()=>{
+  let resolve!: (v:{data:null;error:null})=>void;
+  state.rpc.mockReturnValue(new Promise(r=>{resolve=r;}));
+  mount();await project();
+  fireEvent.change(await screen.findByLabelText('Approved result'),{target:{value:'measured'}});
+  fireEvent.change(screen.getByLabelText('Reason for correction (required)'),{target:{value:'Synthetic correction'}});
+  const button=screen.getByRole('button',{name:'Return approval for correction'});
+  act(()=>{button.click();button.click();});
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledTimes(1));
+  await act(async()=>{resolve({data:null,error:null});});
+  await waitFor(()=>expect(screen.queryByLabelText('Reason for correction (required)')).not.toBeInTheDocument());
  });
  it('discards the previous account selection and reason on identity change',async()=>{
   const view=mount();await project();

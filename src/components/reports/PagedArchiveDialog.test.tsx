@@ -3,7 +3,7 @@ import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/reac
 import {PagedArchiveDialog} from './PagedArchiveDialog';
 import {webcrypto} from 'node:crypto';
 const state=vi.hoisted(()=>({
- rpc:vi.fn(),getUser:vi.fn(),from:vi.fn(),download:vi.fn(),
+ rpc:vi.fn(),getUser:vi.fn(),from:vi.fn(),download:vi.fn(),adminGrant:vi.fn(),
  auth:{user:{id:'admin'},profile:{id:'admin',organization_id:'lab'},isAdmin:true},
 }));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>state.auth}));
@@ -17,7 +17,15 @@ describe('large collection export entry point',()=>{
   state.auth={user:{id:'admin'},profile:{id:'admin',organization_id:'lab'},isAdmin:true};
   state.rpc.mockReset();state.getUser.mockReset();state.from.mockReset();state.download.mockReset();
   state.getUser.mockResolvedValue({data:{user:{id:'admin'}},error:null});
-  state.from.mockReturnValue({select:()=>({eq:()=>({single:async()=>({data:{organization_id:'lab'},error:null})})})});
+  state.adminGrant.mockReset();
+  state.adminGrant.mockResolvedValue({data:{role:'admin'},error:null});
+  state.from.mockImplementation((table:string)=> {
+    if(table==='user_roles'){
+      const query={eq:()=>query,limit:()=>query,maybeSingle:state.adminGrant};
+      return {select:()=>query};
+    }
+    return {select:()=>({eq:()=>({single:async()=>({data:{organization_id:'lab'},error:null})})})};
+  });
   vi.stubGlobal('crypto',webcrypto);
   vi.stubGlobal('URL',Object.assign(class extends URL {},{createObjectURL:vi.fn(()=> 'blob:synthetic'),revokeObjectURL:vi.fn()}));
   vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
@@ -69,6 +77,18 @@ describe('large collection export entry point',()=>{
   await act(async()=>{resolvePage({data:JSON.stringify(first),error:null});});
   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
   expect(screen.getByRole('button',{name:'Export large collections (JSON pages)'})).toBeInTheDocument();
+ });
+ it('withholds a page if the live admin grant is revoked while the UI still shows admin',async()=>{
+  state.rpc.mockResolvedValue({data:JSON.stringify(first),error:null});
+  state.adminGrant.mockResolvedValue({data:null,error:null});
+  open();fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
+  await screen.findByRole('alert');
+  expect(screen.getByRole('alert')).toHaveTextContent('Archive authorization changed');
+  expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+  expect(screen.getByRole('status')).toHaveTextContent('Ready to start');
+  state.adminGrant.mockResolvedValue({data:{role:'admin'},error:null});
+  fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
+  await screen.findByText('1 of 2 records downloaded');
  });
  it('does not expose bulk export to QA-only or other non-admin roles',()=>{
   state.auth.isAdmin=false;
