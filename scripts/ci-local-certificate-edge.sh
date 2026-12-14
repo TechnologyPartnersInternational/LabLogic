@@ -81,6 +81,36 @@ if grep -Fq '149.3 mg/L as CaCO3' "$work/text.txt"; then exit 1; fi
 request "$qa_token" functions/v1/issue-certificate "$issue_body" 409
 retrieve "$work/second.pdf"
 cmp "$work/first.pdf" "$work/second.pdf"
+# CFG-14: exercise a legitimate future method/limit revision after actual issuance.
+# The fixture's assigned configuration is protected; create a distinct revision
+# without bypassing its integrity triggers. This entire database is disposable CI.
+"${db[@]}" psql "${psql_args[@]}" <<'SQL' > "$work/metadata-revision.txt"
+BEGIN;
+DO $test$
+BEGIN
+ BEGIN
+  UPDATE public.parameter_configs SET mdl=0.2 WHERE id='f3300000-0000-4000-8000-000000000015';
+  RAISE EXCEPTION 'Historical configuration unexpectedly changed';
+ EXCEPTION WHEN SQLSTATE '23514' THEN NULL;
+ END;
+END;
+$test$;
+INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES
+ ('f3300000-0000-4000-8000-000000000098','HARD-M-CI-V2','Synthetic future method','EPA','f3300000-0000-4000-8000-000000000001');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id) VALUES
+ ('f3300000-0000-4000-8000-000000000099','f3300000-0000-4000-8000-000000000012','surface_water','f3300000-0000-4000-8000-000000000098','mg/L',0.2,0.8,1,'f3300000-0000-4000-8000-000000000001');
+COMMIT;
+SELECT count(*)=1 FROM public.parameter_configs
+ WHERE id='f3300000-0000-4000-8000-000000000015' AND mdl=0.1 AND loq=0.5
+ AND method_id='f3300000-0000-4000-8000-000000000010';
+SELECT count(*)=1 FROM public.parameter_configs
+ WHERE id='f3300000-0000-4000-8000-000000000099' AND mdl=0.2 AND loq=0.8
+ AND method_id='f3300000-0000-4000-8000-000000000098';
+SQL
+test "$(grep -Fxc 't' "$work/metadata-revision.txt")" = 2
+retrieve "$work/after-revision.pdf"
+cmp "$work/first.pdf" "$work/after-revision.pdf"
+grep -Fq 'MDL: 0.1 | LOQ: 0.5 | Method: HARD-M' "$work/text.txt"
 request "$admin_token" rest/v1/rpc/get_issued_certificate "$get_body" 403
 echo 'Local edge issuance: actual QA authentication, corrected and measured hardness, duplicate refusal, exact original retrieval and cross-laboratory denial verified.'
 
@@ -100,6 +130,8 @@ grep -Fq 'Correct reporting scope' "$work/amended.txt"
 grep -Fq 'Sampled by: Synthetic Sampler | Company: Synthetic Sampling Co' "$work/amended.txt"
 grep -Fq 'Containers: Glass, Plastic | Count: 2' "$work/amended.txt"
 grep -Fq 'Result: 150 mg/L as CaCO3' "$work/amended.txt"
+grep -Fq 'MDL: 0.1 | LOQ: 0.5 | Method: HARD-M' "$work/amended.txt"
+if grep -Fq 'HARD-M-CI-V2' "$work/amended.txt"; then exit 1; fi
 if grep -Fq '174.3 mg/L as CaCO3' "$work/amended.txt" || grep -Fq '149.3 mg/L as CaCO3' "$work/amended.txt"; then exit 1; fi
 request "$qa_token" functions/v1/issue-certificate "$amend_body" 409
 request "$admin_token" rest/v1/rpc/get_issued_certificate_version "$version_body" 403
@@ -122,6 +154,8 @@ pdftotext "$work/third.pdf" "$work/third.txt"
 grep -Fq 'AMENDED CERTIFICATE - supersedes version 2' "$work/third.txt"
 grep -Fq 'Result: 174.3 mg/L as CaCO3' "$work/third.txt"
 grep -Fq 'Result: 150 mg/L as CaCO3' "$work/third.txt"
+grep -Fq 'MDL: 0.1 | LOQ: 0.5 | Method: HARD-M' "$work/third.txt"
+if grep -Fq 'HARD-M-CI-V2' "$work/third.txt"; then exit 1; fi
 if grep -Fq '149.3 mg/L as CaCO3' "$work/third.txt"; then exit 1; fi
 request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$(jq '._version=2' <<<"$version_body")" 200
 jq -er 'fromjson | select(.version==2) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/second-after-third.pdf"

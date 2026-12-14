@@ -19,6 +19,45 @@ export function assertArchiveScope(text: string, actor: string, lab: string, pro
 
 const record = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
+type ArchiveRow = Record<string, unknown>;
+
+/** Verify the referential integrity of the tenant-wide single-read export.
+ * Retained audit events may describe deleted records, so do not require a live audit target. */
+function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],results: ArchiveRow[],approvals: ArchiveRow[],proofs: ArchiveRow[],validations: ArchiveRow[]){
+  function index(items: ArchiveRow[],label: string){
+    const indexed=new Map<unknown,ArchiveRow>();
+    for(const item of items){
+      if(typeof item.id!=='string'||!item.id||indexed.has(item.id))throw new Error('Duplicate or missing archive '+label);
+      indexed.set(item.id,item);
+    }
+    return indexed;
+  }
+  const projectMap=index(projects,'project');
+  const sampleMap=index(samples,'sample');
+  const resultMap=index(results,'result');
+  const proofMap=index(proofs,'calculation proof');
+  index(validations,'validation record');
+  for(const sample of samples){
+    if(!projectMap.has(sample.project_id))throw new Error('Archive sample project changed');
+  }
+  for(const result of results){
+    if(!sampleMap.has(result.sample_id))throw new Error('Archive result scope changed');
+    if(result.calculation_provenance_id!=null){
+      const proof=proofMap.get(result.calculation_provenance_id);
+      if(!proof||proof.result_id!==result.id||proof.sample_id!==result.sample_id)
+        throw new Error('Archive current calculation proof changed');
+    }
+  }
+  for(const evidence of [...approvals,...proofs]){
+    const result=resultMap.get(evidence.result_id);
+    if(!result||!sampleMap.has(evidence.sample_id)||result.sample_id!==evidence.sample_id)
+      throw new Error('Archive analytical evidence scope changed');
+  }
+  for(const validation of validations){
+    if(!resultMap.has(validation.result_id))throw new Error('Archive validation result changed');
+  }
+}
+
 const projectCollections = ['samples','results','approval_snapshots','calculation_provenance','audit_events'] as const;
 const labCollections = ['clients','projects','samples','results','departments','parameters','parameter_configs',
   'methods','test_packages','test_package_parameters','calculation_rule_configs','validation_rule_configs',
@@ -60,8 +99,11 @@ export async function verifyArchiveContents(text: string, actor: string, lab: st
       (a.entity_type === 'samples' && sampleIds.has(a.entity_id)) ||
       (a.entity_type === 'results' && resultSamples.has(a.entity_id))
     ))) throw new Error('Archive audit evidence scope changed');
-  } else if (!record(value.organization) || value.organization.id !== lab) {
-    throw new Error('Archive laboratory record changed');
+  } else {
+    if (!record(value.organization) || value.organization.id !== lab)
+      throw new Error('Archive laboratory record changed');
+    checkLaboratoryLinks(rows('projects'), rows('samples'), rows('results'),
+      rows('approval_snapshots'), rows('result_calculation_provenance'), rows('validation_errors'));
   }
   const projectIds = new Set(project ? [project] : rows('projects').map(p => p.id));
   let originals: unknown[];

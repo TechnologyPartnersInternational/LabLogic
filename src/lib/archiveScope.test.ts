@@ -89,3 +89,32 @@ describe('complete archive contents and certificate integrity',()=>{
     } finally { vi.unstubAllGlobals(); }
   });
 });
+
+
+describe('laboratory-wide archive analytical links',()=>{
+  const collections=Object.fromEntries(['clients','projects','samples','results','departments','parameters','parameter_configs',
+    'methods','test_packages','test_package_parameters','calculation_rule_configs','validation_rule_configs',
+    'validation_errors','compliance_documents','user_roles','result_calculation_provenance','profiles','lab_settings',
+    'approval_snapshots','audit_events','issued_certificates','certificate_amendments'].map(k=>[k,[]]));
+  const p={id:'p',organization_id:'lab'},s={id:'s',organization_id:'lab',project_id:'p'},
+    s2={...s,id:'s2'},r={id:'r',organization_id:'lab',sample_id:'s',calculation_provenance_id:'proof'},
+    proof={id:'proof',organization_id:'lab',result_id:'r',sample_id:'s'},
+    approval={organization_id:'lab',result_id:'r',sample_id:'s'},validation={id:'v',organization_id:'lab',result_id:'r'};
+  const complete={...lab,...collections,organization:{id:'lab'},coverage:{full_database_backup:false},
+    projects:[p],samples:[s,s2],results:[r],result_calculation_provenance:[proof],
+    approval_snapshots:[approval],validation_errors:[validation],
+    audit_events:[{organization_id:'lab',entity_type:'samples',entity_id:'previously-deleted'}]};
+  it('accepts internally consistent analytical records and retained historical audit targets',async()=>{
+    await expect(verifyArchiveContents(JSON.stringify(complete),'actor','lab')).resolves.toBeUndefined();
+  });
+  it('rejects same-tenant orphaned, duplicated and mismatched records rather than exporting a broken archive',async()=>{
+    for(const patch of [
+      {projects:[]},{projects:[p,p]},{samples:[{...s,project_id:'other'}]},
+      {samples:[s,s,s2]},{results:[{...r,sample_id:'other'}]},{results:[r,r]},
+      {results:[{...r,calculation_provenance_id:'other'}]},{result_calculation_provenance:[]},
+      {approval_snapshots:[{...approval,sample_id:'s2'}]},
+      {result_calculation_provenance:[{...proof,sample_id:'s2'}]},
+      {validation_errors:[{...validation,result_id:'other'}]},
+    ]) await expect(verifyArchiveContents(JSON.stringify({...complete,...patch}),'actor','lab')).rejects.toThrow();
+  });
+});
