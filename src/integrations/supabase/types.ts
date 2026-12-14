@@ -1432,6 +1432,10 @@ export type Database = {
         Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_parent: string | null; _expected_paired_at: string | null }
         Returns: { parameter_config_id: string; parameter_name: string; unit: string | null; native_value: number | null; duplicate_value: number | null; rpd_percent: number | null; assessment: string }[]
       }
+      get_blank_qc_evidence: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_type: string }
+        Returns: { parameter_config_id: string; parameter_name: string; unit: string | null; quantified_value: number | null; mdl: number | null; loq: number | null; batch_id: string | null; assessment: string }[]
+      }
       get_duplicate_qc_comparison: {
         Args: { _expected_actor: string; _expected_lab: string; _sample_id: string }
         Returns: { parameter_config_id: string; parameter_name: string; unit: string | null; native_value: number | null; duplicate_value: number | null; rpd_percent: number | null; assessment: string }[]

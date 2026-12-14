@@ -11,3 +11,7 @@ export function registrationSampleType(kind: 'normal' | 'qc', qcType?: string): 
   if (!isQcSampleType(qcType)) throw new Error('Choose a valid QC sample type before registering.');
   return qcType;
 }
+
+export function isBlankQcSampleType(value: unknown): value is 'FB' | 'TB' | 'EB' {
+  return value === 'FB' || value === 'TB' || value === 'EB';
+}

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { isBlankQcSampleType, describe, expect, it } from 'vitest';
 import { QC_SAMPLE_TYPES, isQcSampleType, registrationSampleType } from '../qcSampleTypes';
 
 describe('QC sample registration (#23)', () => {
@@ -19,4 +19,9 @@ describe('QC sample registration (#23)', () => {
       expect(() => registrationSampleType('qc', code)).toThrow('Choose a valid QC sample type');
     }
   });
+});
+
+it('identifies only field, trip and equipment blanks for advisory evidence', () => {
+  for (const type of ['FB','TB','EB']) expect(isBlankQcSampleType(type)).toBe(true);
+  for (const type of ['CS','DUP','MS','MSD','grab','composite',null,undefined]) expect(isBlankQcSampleType(type)).toBe(false);
 });
