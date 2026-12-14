@@ -65,6 +65,21 @@ describe('complete archive contents and certificate integrity',()=>{
     ];
     for(const patch of patches) await expect(verifyArchiveContents(JSON.stringify({...full,...patch}),'actor','lab','p')).rejects.toThrow();
   });
+  it('requires each current calculated result to retain its exact proof alongside historical corrections',async()=>{
+    const s=full.samples[0],r={...full.results[0],calculation_provenance_id:'latest'};
+    const old={id:'old',organization_id:'lab',result_id:r.id,sample_id:s.id};
+    const latest={...old,id:'latest'};
+    const s2={...s,id:'s2'},r2={...full.results[0],id:'r2',sample_id:s2.id};
+    const payload={...full,samples:[s,s2],results:[r,r2],calculation_provenance:[old,latest]};
+    vi.stubGlobal('crypto',webcrypto);
+    try {
+      await expect(verifyArchiveContents(JSON.stringify(payload),'actor','lab','p')).resolves.toBeUndefined();
+      for(const proofs of [[old],[old,latest,latest],[old,{...latest,result_id:r2.id,sample_id:s2.id}],
+        [old,{...latest,sample_id:s2.id}],[old,{...latest,id:''}]]) {
+        await expect(verifyArchiveContents(JSON.stringify({...payload,calculation_provenance:proofs}),'actor','lab','p')).rejects.toThrow();
+      }
+    } finally { vi.unstubAllGlobals(); }
+  });
   it('requires a complete amendment chain and the recorded predecessor',async()=>{
     vi.stubGlobal('crypto',webcrypto);
     try {

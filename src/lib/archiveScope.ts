@@ -81,19 +81,13 @@ export async function verifyArchiveContents(text: string, actor: string, lab: st
   for (const key of project ? projectCollections : labCollections) rows(key);
   if (project) {
     const samples = rows('samples');
-    if (samples.some(s => s.project_id !== project || typeof s.id !== 'string'))
-      throw new Error('Archive sample project changed');
-    const sampleIds = new Set(samples.map(s => s.id));
-    if (sampleIds.size !== samples.length) throw new Error('Duplicate archive sample');
     const results = rows('results');
-    if (results.some(r => !sampleIds.has(r.sample_id) || typeof r.id !== 'string'))
-      throw new Error('Archive result scope changed');
+    // The same current-proof and historical-evidence checks apply to both
+    // archive kinds. Keep the project-specific audit scope below.
+    checkLaboratoryLinks([{id: project}], samples, results,
+      rows('approval_snapshots'), rows('calculation_provenance'), []);
+    const sampleIds = new Set(samples.map(s => s.id));
     const resultSamples = new Map(results.map(r => [r.id, r.sample_id]));
-    if (resultSamples.size !== results.length) throw new Error('Duplicate archive result');
-    for (const key of ['approval_snapshots','calculation_provenance']) {
-      if (rows(key).some(r => !sampleIds.has(r.sample_id) || resultSamples.get(r.result_id) !== r.sample_id))
-        throw new Error('Archive analytical evidence scope changed');
-    }
     if (rows('audit_events').some(a => !(
       (a.entity_type === 'projects' && a.entity_id === project) ||
       (a.entity_type === 'samples' && sampleIds.has(a.entity_id)) ||
