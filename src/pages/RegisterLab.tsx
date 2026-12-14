@@ -31,7 +31,8 @@ import { z } from "zod";
 import { toast } from "sonner";
 import { labTemplates } from "@/data/labTemplates";
 import { decodeDepartmentGroups } from "@/lib/departmentIntegrity";
-import appLogo from "@/assets/lablogic-logo.png";
+import '../components/landing/people.css';
+import appLogo from "@/assets/lablogic-logo-transparent.png";
 import { checkUpload, fileExtension, UPLOAD_RULES } from "@/lib/uploadLimits";
 
 const emailSchema = z.string().trim().email("Invalid email address");
@@ -234,13 +235,13 @@ export default function RegisterLab() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-background to-muted/30 p-4">
+    <div className="ll-public ll-account min-h-screen flex items-center justify-center p-4">
       <div className="w-full max-w-lg">
         <div className="text-center mb-6">
           <img
             src={appLogo}
             alt="LabLogic"
-            className="h-20 w-auto mx-auto mb-2"
+            className="h-14 w-auto mx-auto mb-2"
           />
           <p className="text-sm text-muted-foreground">
             Register your laboratory
