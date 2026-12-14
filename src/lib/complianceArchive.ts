@@ -42,10 +42,52 @@ export async function packCompliancePage(text: string, ref: ComplianceReference,
     attachment: { status: 'stored', bucket: 'compliance-documents', path: ref.path, mime: ref.mime, size: bytes.length, sha256, base64: btoa(binary) } });
 }
 
+/** Preserve the raw top-level records array. Parsing and reserializing JSON would
+ * silently collapse distinct high-precision database numbers to the same JS number.
+ * The RPC returns canonical JSONB text; lexical differences safely require a retry. */
+function rawRecords(text: string): string | null {
+  let depth = 0, start = -1, result: string | null = null, wantArray = false;
+  // JSON.parse has already validated the structure. Scan quoted strings without
+  // recursion or treating escaped punctuation as structural characters.
+  for (let i = 0; i < text.length; i++) {
+    const value = text[i];
+    if (value === '"') {
+      const first = i++;
+      for (; i < text.length && text[i] !== '"'; i++) {
+        if (text[i] === '\\') i++;
+      }
+      if (depth === 1 && JSON.parse(text.slice(first, i + 1)) === 'records') {
+        let colon = i + 1;
+        while (colon < text.length && /\s/.test(text[colon])) colon++;
+        if (text[colon] === ':') {
+          if (wantArray || result !== null) return null;
+          wantArray = true;
+        }
+      }
+    } else if (value === '[' || value === '{') {
+      if (wantArray && depth === 1) {
+        if (value !== '[') return null;
+        start = i;
+        wantArray = false;
+      }
+      depth++;
+    } else if (value === ']' || value === '}') {
+      depth--;
+      if (start >= 0 && depth === 1) {
+        result = text.slice(start, i + 1);
+        start = -1;
+      }
+    }
+  }
+  return result;
+}
+
 /** Metadata read again after downloading: no advance if the current row or page boundary changed. */
 export function assertCompliancePageUnchanged(before: string, after: string): void {
   const a: unknown = JSON.parse(before), b: unknown = JSON.parse(after);
-  if (!object(a) || !object(b) || JSON.stringify(a.records) !== JSON.stringify(b.records) ||
+  const oldRecords = rawRecords(before), newRecords = rawRecords(after);
+  if (!object(a) || !object(b) || !Array.isArray(a.records) || !Array.isArray(b.records) ||
+      oldRecords === null || oldRecords !== newRecords ||
       a.total_count !== b.total_count || a.next_cursor !== b.next_cursor || a.has_more !== b.has_more)
     throw new Error('Archive record changed; restart the collection');
 }
