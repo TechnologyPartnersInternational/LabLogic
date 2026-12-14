@@ -66,6 +66,11 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
       let stored=await retrieve();
       ensureActive();
       if(stored.error) throw new Error('Certificate access unavailable');
+      if(stored.data && issue) {
+        setStatus('An original already exists. No certificate was issued or changed. Use Retrieve stored original, or retrieve the latest version for an authorized scope amendment.');
+        setConfirmed(false);
+        return;
+      }
       if(!stored.data && issue) {
         await verifySession();
         const result=await supabase.functions.invoke('issue-certificate',{body:{projectId,includeCalculated:choice,confirmAuthorization:true,expectedActor:actor,expectedLab:org}});

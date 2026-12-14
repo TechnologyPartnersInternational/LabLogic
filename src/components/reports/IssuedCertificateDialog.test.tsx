@@ -51,6 +51,20 @@ describe('certificate issuance entry point',()=>{
    await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Stored original retrieved'));
    expect(state.invoke).not.toHaveBeenCalled();
  });
+ it('does not treat a pre-existing original as a new issuance or download the opposite scope',async()=>{
+   state.rpc.mockResolvedValue({data:original,error:null});
+   open();
+   fireEvent.click(screen.getByRole('radio',{name:'Exclude calculated results under the applicable laboratory policy'}));
+   fireEvent.click(screen.getByRole('checkbox'));
+   fireEvent.click(screen.getByRole('button',{name:'Authorize and store original'}));
+   await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('No certificate was issued or changed'));
+   expect(state.invoke).not.toHaveBeenCalled();
+   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+   expect(screen.getByRole('button',{name:'Authorize and store original'})).toBeDisabled();
+   fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
+   await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Stored original retrieved'));
+   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
+ });
  it('retrieves latest evidence before a reasoned scope-only amendment and retrieves the new immutable version',async()=>{
    const latest=JSON.stringify({...JSON.parse(original),include_calculated:true});
    const amended=JSON.stringify({...JSON.parse(original),version:2,include_calculated:false});

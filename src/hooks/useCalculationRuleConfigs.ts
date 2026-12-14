@@ -70,28 +70,22 @@ export function useUpdateCalculationRuleConfig() {
 
   return useMutation({
     mutationFn: async ({
-      id,
+      config,
       enabled,
       overrides,
     }: {
-      id: string;
+      config: CalculationRuleConfig;
       enabled?: boolean;
       overrides?: Record<string, number>;
     }) => {
-      if (!orgId) throw new Error('Select a laboratory first.');
-      const updates: Record<string, unknown> = {};
-      if (enabled !== undefined) updates.enabled = enabled;
-      if (overrides !== undefined) updates.overrides = overrides;
-
-      const { data, error } = await supabase
-        .from('calculation_rule_configs')
-        .update(updates)
-        .eq('id', id)
-        .eq('organization_id', orgId)
-        .select()
-        .single();
-
-      if (error) throw error;
+      if (!orgId || !user?.id || config.organization_id !== orgId || !roles.some(r => r.role === 'admin')) throw new Error('Laboratory administrator access required.');
+      const { data, error } = await supabase.rpc('update_calculation_rule_for_actor', {
+        _expected_actor: user.id, _expected_lab: orgId, _id: config.id,
+        _expected_updated_at: config.updated_at, _expected_enabled: config.enabled,
+        _expected_overrides: config.overrides ?? {},
+        _enabled: enabled ?? config.enabled, _overrides: overrides ?? config.overrides ?? {},
+      });
+      if (error || data !== true) throw new Error('Calculation settings were not saved. Refresh and verify the current rule before retrying.');
       return data;
     },
     onSuccess: () => {
@@ -100,7 +94,8 @@ export function useUpdateCalculationRuleConfig() {
       toast.success('Calculation rule updated');
     },
     onError: (error) => {
-      toast.error('Failed to update: ' + error.message);
+      queryClient.invalidateQueries({ queryKey: ['calculation-rule-configs'] });
+      toast.error(error.message);
     },
   });
 }
