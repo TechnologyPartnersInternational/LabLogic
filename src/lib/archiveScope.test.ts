@@ -68,8 +68,8 @@ describe('complete archive contents and certificate integrity',()=>{
   it('requires each current calculated result to retain its exact proof alongside historical corrections',async()=>{
     const s=full.samples[0],r={...full.results[0],calculation_provenance_id:'latest',is_calculated:true,canonical_value:174.3,entered_value:'174.3',canonical_unit:'mg/L',entered_unit:'mg/L'};
     const source={id:'source',organization_id:'lab',sample_id:s.id};
-    const originalApproval={...full.approval_snapshots[0],result_id:source.id};
-    const correctedApproval={...originalApproval,approved_at:'2026-12-14T12:00:00.123457+00:00'};
+    const originalApproval={...full.approval_snapshots[0],result_id:source.id,analytical_value:{canonical_value:40,is_calculated:false,calculation_provenance_id:null}};
+    const correctedApproval={...originalApproval,approved_at:'2026-12-14T12:00:00.123457+00:00',analytical_value:{...originalApproval.analytical_value,canonical_value:50}};
     const old={id:'old',organization_id:'lab',result_id:r.id,sample_id:s.id,input_snapshots:[originalApproval],output_value:149.3,output_unit:'mg/L'};
     const latest={...old,id:'latest',input_snapshots:[correctedApproval],output_value:174.3};
     const s2={...s,id:'s2'},r2={...full.results[0],id:'r2',sample_id:s2.id};
@@ -139,7 +139,7 @@ describe('laboratory-wide archive analytical links',()=>{
     s2={...s,id:'s2'},r={id:'r',organization_id:'lab',sample_id:'s',calculation_provenance_id:'proof',is_calculated:true,canonical_value:149.3,entered_value:'149.3',canonical_unit:'mg/L',entered_unit:'mg/L'},
     source={id:'source',organization_id:'lab',sample_id:'s'},
     approval={organization_id:'lab',result_id:'r',sample_id:'s',approved_at:'2026-12-14T12:00:00.123456+00:00',approved_by:'qa',metadata:{},analytical_value:{}},
-    sourceApproval={...approval,result_id:source.id},
+    sourceApproval={...approval,result_id:source.id,analytical_value:{canonical_value:40,is_calculated:false,calculation_provenance_id:null}},
     proof={id:'proof',organization_id:'lab',result_id:'r',sample_id:'s',input_snapshots:[sourceApproval],output_value:149.3,output_unit:'mg/L'},
     validation={id:'v',organization_id:'lab',result_id:'r'};
   const complete={...lab,...collections,organization:{id:'lab'},coverage:{full_database_backup:false},
@@ -178,6 +178,15 @@ describe('laboratory-wide archive analytical links',()=>{
     await expect(verifyArchiveContents(bad,'actor','lab')).rejects.toThrow('calculated output evidence changed');
     const equivalent=JSON.stringify(complete).replace('"output_value":149.3','"output_value":149.300');
     await expect(verifyArchiveContents(equivalent,'actor','lab')).resolves.toBeUndefined();
+  });
+  it('refuses matched source approvals that are derived, unclassified, or carry a calculation reference in either archive',async()=>{
+    for(const analytical_value of [{canonical_value:40,is_calculated:true},{canonical_value:40},{canonical_value:40,is_calculated:false,calculation_provenance_id:'other-proof'}]){
+      const input={...sourceApproval,analytical_value};
+      const payload={...complete,approval_snapshots:[approval,input],result_calculation_provenance:[{...proof,input_snapshots:[input]}]};
+      await expect(verifyArchiveContents(JSON.stringify(payload),'actor','lab')).rejects.toThrow(/not measured evidence|historical calculation proof changed/);
+      const projectPayload={...project,coverage:{full_laboratory_backup:false,issued_certificate:false},samples:[s],results:[r,source],approval_snapshots:[approval,input],calculation_provenance:[{...proof,input_snapshots:[input]}],audit_events:[],issued_certificate:null,certificate_amendments:[]};
+      await expect(verifyArchiveContents(JSON.stringify(projectPayload),'actor','lab','p')).rejects.toThrow(/not measured evidence|historical calculation proof changed/);
+    }
   });
   it('rejects a changed historical input value or metadata even when identity and microsecond revision match',async()=>{
     const historical={...sourceApproval,metadata:{method:'Synthetic Method'},analytical_value:{canonical_value:40,is_calculated:false}};

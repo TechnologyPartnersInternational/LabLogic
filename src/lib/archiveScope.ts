@@ -175,6 +175,11 @@ function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],resul
           sources.has(input.result_id)||typeof input.approved_by!=='string'||
           !record(input.metadata)||!record(input.analytical_value))
         throw new Error('Archive calculation input identity changed');
+      // Fixed-rule provenance is computed exclusively from measured approvals.
+      // Even matching captured/stored objects must not turn a derived result
+      // into an accepted source or hide a calculation chain in an export.
+      if(input.analytical_value.is_calculated!==false || input.analytical_value.calculation_provenance_id!=null)
+        throw new Error('Archive calculation input is not measured evidence');
       const instant=approvalInstant(input.approved_at);
       const approved=instant===null?undefined:approvalKeys.get(JSON.stringify([input.result_id,instant]));
       if(!approved||approved.approved_by!==input.approved_by||approved.sample_id!==proof.sample_id)
