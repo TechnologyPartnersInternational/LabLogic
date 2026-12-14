@@ -30,7 +30,7 @@ describe('complete archive contents and certificate integrity',()=>{
   const full={...project,coverage:{full_laboratory_backup:false,issued_certificate:true},
     samples:[{id:'s',organization_id:'lab',project_id:'p'}],
     results:[{id:'r',organization_id:'lab',sample_id:'s'}],
-    approval_snapshots:[{organization_id:'lab',sample_id:'s',result_id:'r'}],
+    approval_snapshots:[{organization_id:'lab',sample_id:'s',result_id:'r',approved_at:'2026-12-14T12:00:00.123456+00:00',approved_by:'qa',metadata:{},analytical_value:{}}],
     calculation_provenance:[],audit_events:[{organization_id:'lab',entity_type:'projects',entity_id:'p'}],
     issued_certificate:certificate,certificate_amendments:[{...certificate,version:2,amends_version:1}]};
   it('checks every original and amended PDF, preserves exact input JSON, and rejects corrupt artifacts',async()=>{
@@ -80,6 +80,19 @@ describe('complete archive contents and certificate integrity',()=>{
       }
     } finally { vi.unstubAllGlobals(); }
   });
+  it('retains independent approval revisions at microsecond precision but rejects duplicated or malformed approval records',async()=>{
+    const a=full.approval_snapshots[0];
+    vi.stubGlobal('crypto',webcrypto);
+    try {
+      const next={...a,approved_at:'2026-12-14T12:00:00.123457+00:00'};
+      await expect(verifyArchiveContents(JSON.stringify({...full,approval_snapshots:[a,next]}),'actor','lab','p')).resolves.toBeUndefined();
+      for(const records of [[a,a],[a,{...a,approved_at:'2026-12-14T07:00:00.123456-05:00'}],
+        [{...a,approved_at:'invalid'}],[{...a,approved_by:''}],[{...a,metadata:null}],
+        [{...a,analytical_value:[]}]]) {
+        await expect(verifyArchiveContents(JSON.stringify({...full,approval_snapshots:records}),'actor','lab','p')).rejects.toThrow('archive approval evidence');
+      }
+    } finally { vi.unstubAllGlobals(); }
+  });
   it('requires a complete amendment chain and the recorded predecessor',async()=>{
     vi.stubGlobal('crypto',webcrypto);
     try {
@@ -114,7 +127,7 @@ describe('laboratory-wide archive analytical links',()=>{
   const p={id:'p',organization_id:'lab'},s={id:'s',organization_id:'lab',project_id:'p'},
     s2={...s,id:'s2'},r={id:'r',organization_id:'lab',sample_id:'s',calculation_provenance_id:'proof'},
     proof={id:'proof',organization_id:'lab',result_id:'r',sample_id:'s'},
-    approval={organization_id:'lab',result_id:'r',sample_id:'s'},validation={id:'v',organization_id:'lab',result_id:'r'};
+    approval={organization_id:'lab',result_id:'r',sample_id:'s',approved_at:'2026-12-14T12:00:00.123456+00:00',approved_by:'qa',metadata:{},analytical_value:{}},validation={id:'v',organization_id:'lab',result_id:'r'};
   const complete={...lab,...collections,organization:{id:'lab'},coverage:{full_database_backup:false},
     projects:[p],samples:[s,s2],results:[r],result_calculation_provenance:[proof],
     approval_snapshots:[approval],validation_errors:[validation],
@@ -128,6 +141,7 @@ describe('laboratory-wide archive analytical links',()=>{
       {samples:[s,s,s2]},{results:[{...r,sample_id:'other'}]},{results:[r,r]},
       {results:[{...r,calculation_provenance_id:'other'}]},{result_calculation_provenance:[]},
       {approval_snapshots:[{...approval,sample_id:'s2'}]},
+      {approval_snapshots:[approval,approval]}, {approval_snapshots:[{...approval,approved_at:null}]},
       {result_calculation_provenance:[{...proof,sample_id:'s2'}]},
       {validation_errors:[{...validation,result_id:'other'}]},
     ]) await expect(verifyArchiveContents(JSON.stringify({...complete,...patch}),'actor','lab')).rejects.toThrow();

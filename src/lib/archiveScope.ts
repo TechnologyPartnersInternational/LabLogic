@@ -21,6 +21,16 @@ const record = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 type ArchiveRow = Record<string, unknown>;
 
+/** Normalize the PostgreSQL JSON timestamp without losing microseconds. */
+function approvalInstant(value: unknown): string | null {
+  if(typeof value!=='string')return null;
+  const m=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if(!m)return null;
+  const seconds=Date.parse(m[1]+m[3]);
+  if(!Number.isFinite(seconds))return null;
+  return String(seconds)+'/'+(m[2]??'').padEnd(6,'0');
+}
+
 /** Verify the referential integrity of the tenant-wide single-read export.
  * Retained audit events may describe deleted records, so do not require a live audit target. */
 function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],results: ArchiveRow[],approvals: ArchiveRow[],proofs: ArchiveRow[],validations: ArchiveRow[]){
@@ -47,6 +57,20 @@ function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],resul
       if(!proof||proof.result_id!==result.id||proof.sample_id!==result.sample_id)
         throw new Error('Archive current calculation proof changed');
     }
+  }
+  // Approval records use (result_id, approved_at) as their actual primary
+  // key. Preserve distinct historical revisions even within one millisecond,
+  // but refuse duplicated or malformed evidence before delivering the archive.
+  const approvalKeys=new Set<string>();
+  for(const approval of approvals){
+    const instant=approvalInstant(approval.approved_at);
+    if(typeof approval.result_id!=='string'||instant===null||
+        typeof approval.approved_by!=='string'||!approval.approved_by||
+        !record(approval.metadata)||!record(approval.analytical_value))
+      throw new Error('Invalid archive approval evidence');
+    const key=JSON.stringify([approval.result_id,instant]);
+    if(approvalKeys.has(key))throw new Error('Duplicate archive approval evidence');
+    approvalKeys.add(key);
   }
   for(const evidence of [...approvals,...proofs]){
     const result=resultMap.get(evidence.result_id);
