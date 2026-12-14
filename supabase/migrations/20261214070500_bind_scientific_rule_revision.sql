@@ -25,26 +25,8 @@ BEGIN
        'ec25_confirmed_freshwater','ec25_confirmed_brackish','ec25_confirmed_seawater')
       AND v.value::numeric NOT IN (0,1))
     OR (v.key='carbonate_max_ph' AND v.value::numeric NOT BETWEEN 8.3 AND 10)
-    OR (v.key ~ '^ec_(factor|min|max)_(freshwater|brackish|seawater) WHERE id=_id AND organization_id=lab AND updated_at=_expected_updated_at
- AND enabled=_expected_enabled AND overrides=_expected_overrides;
- GET DIAGNOSTICS changed=ROW_COUNT;
- IF changed<>1 THEN RAISE EXCEPTION 'Calculation rule changed or unavailable' USING ERRCODE='40001'; END IF;
- RETURN true;
-END;
-$rule$;
-REVOKE ALL ON FUNCTION public.update_calculation_rule_for_actor(uuid,uuid,uuid,timestamptz,boolean,jsonb,boolean,jsonb) FROM PUBLIC,anon,authenticated,service_role;
-GRANT EXECUTE ON FUNCTION public.update_calculation_rule_for_actor(uuid,uuid,uuid,timestamptz,boolean,jsonb,boolean,jsonb) TO authenticated;
- AND v.value::numeric<0)
-    OR (v.key ~ '^ec_tolerance_(freshwater|brackish|seawater) WHERE id=_id AND organization_id=lab AND updated_at=_expected_updated_at
- AND enabled=_expected_enabled AND overrides=_expected_overrides;
- GET DIAGNOSTICS changed=ROW_COUNT;
- IF changed<>1 THEN RAISE EXCEPTION 'Calculation rule changed or unavailable' USING ERRCODE='40001'; END IF;
- RETURN true;
-END;
-$rule$;
-REVOKE ALL ON FUNCTION public.update_calculation_rule_for_actor(uuid,uuid,uuid,timestamptz,boolean,jsonb,boolean,jsonb) FROM PUBLIC,anon,authenticated,service_role;
-GRANT EXECUTE ON FUNCTION public.update_calculation_rule_for_actor(uuid,uuid,uuid,timestamptz,boolean,jsonb,boolean,jsonb) TO authenticated;
- AND
+    OR (v.key ~ '^ec_(factor|min|max)_(freshwater|brackish|seawater)$' AND v.value::numeric<0)
+    OR (v.key ~ '^ec_tolerance_(freshwater|brackish|seawater)$' AND
        (v.value::numeric<0 OR v.value::numeric>=1)))
    OR EXISTS (SELECT 1 FROM unnest(ARRAY['freshwater','brackish','seawater']) AS water(kind)
      WHERE COALESCE((_overrides->>('ec_factor_'||water.kind))::numeric,0)>0
