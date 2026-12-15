@@ -170,6 +170,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     }
     const startedScope = scopeKey;
     const startedOperation = operation.current;
+    try {
     // Create workbook using ExcelJS
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet('Results');
@@ -249,10 +250,13 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     const link = document.createElement('a');
     link.href = url;
     link.download = `${sanitizedPrefix}_${labLabel}_Template.xlsx`;
-    link.click();
-    URL.revokeObjectURL(url);
-    
+    try { link.click(); } finally { URL.revokeObjectURL(url); }
     toast.success('Template downloaded');
+    } catch (error) {
+      if (activeScope.current !== startedScope || operation.current !== startedOperation) return;
+      console.error('Error creating bulk template:', error);
+      toast.error('Template could not be created. No results were changed.');
+    }
   };
 
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -328,6 +332,8 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
 
       // Parse the data
       const errors: string[] = [];
+      let errorCount = 0, entryCount = 0;
+      const addError = (message: string) => { errorCount++; if (errors.length < 200) errors.push(message); };
       const parsedData: BulkPreviewRow[] = [];
 
       // Get parameter abbreviations from headers (skip Sample ID, Field ID, and Matrix)
@@ -336,40 +342,47 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
       const relevantConfigs = getRelevantConfigs();
       const availableSamples = getSamplesWithResults();
       const samplesById = new Map(availableSamples.map(s => [s.id,s]));
+      // Resolve each column once per matrix, not once per cell in a large workbook.
+      const configCache = new Map<string, Array<(typeof relevantConfigs)[number] | undefined>>();
       dataRows.forEach(({ row, rowNumber }) => {
         if (row.slice(headers.length).some(v => v !== undefined && v !== null && v !== '')) {
-          errors.push('Row ' + rowNumber + ': data outside the template columns'); return;
+          addError('Row ' + rowNumber + ': data outside the template columns'); return;
         }
         if (!row.some(v => v !== undefined && v !== null && v !== '')) return;
         const sample = typeof row[4] === 'string' ? samplesById.get(row[4]) : undefined;
         if (!sample || !bulkRowMatches(sample,row)) {
-          errors.push('Row ' + rowNumber + ': sample record ID, sample ID, field ID, matrix or depth does not match this project. Download a fresh template.');
+          addError('Row ' + rowNumber + ': sample record ID, sample ID, field ID, matrix or depth does not match this project. Download a fresh template.');
           return;
         }
-        if (seenSamples.has(sample.id)) { errors.push(`Row ${rowNumber}: duplicate sample record ${sample.sample_id}`); return; }
+        if (seenSamples.has(sample.id)) { addError(`Row ${rowNumber}: duplicate sample record ${sample.sample_id}`); return; }
         seenSamples.add(sample.id);
         previewSamples.current.set(sample.id,bulkSampleIdentity(sample));
         const seenConfigs = new Set<string>();
+        const columns = configCache.get(sample.matrix) ?? paramAbbreviations.map(abbr => resolveBulkColumn(relevantConfigs, abbr, sample.matrix));
+        configCache.set(sample.matrix,columns);
 
         // Process each parameter column (offset by 3 for Sample ID, Field ID, Matrix)
         paramAbbreviations.forEach((abbr, colIndex) => {
           const cellValue = row[colIndex + 5];
-          const config = resolveBulkColumn(relevantConfigs, abbr, sample.matrix);
+          if (cellValue == null || cellValue === '') return;
+          const config = columns[colIndex];
           const result = config ? resultMap.get(sample.id)?.get(config.id) : undefined;
           const action = bulkCellAction(cellValue, !!config?.parameter && editable(result));
           if (action === 'skip') return;
           const where = `Row ${rowNumber}, ${String(abbr)}`;
-          if (!config?.parameter) { errors.push(where + ': unknown parameter for matrix'); return; }
-          if (seenConfigs.has(config.id)) { errors.push(where + ': duplicate parameter column'); return; }
+          if (!config?.parameter) { addError(where + ': unknown parameter for matrix'); return; }
+          if (seenConfigs.has(config.id)) { addError(where + ': duplicate parameter column'); return; }
           seenConfigs.add(config.id);
-          if (String(units[colIndex+5] || '').trim() !== '(' + config.canonical_unit + ')') { errors.push(where + ': unit does not match the configured matrix unit'); return; }
+          if (String(units[colIndex+5] || '').trim() !== '(' + config.canonical_unit + ')') { addError(where + ': unit does not match the configured matrix unit'); return; }
           if (action === 'reject' || !result || !result.updated_at) {
-            errors.push(where + ': result is missing, locked, calculated, assigned to another analyst or not editable'); return;
+            addError(where + ': result is missing, locked, calculated, assigned to another analyst or not editable'); return;
           }
-          if (typeof cellValue !== 'string' && typeof cellValue !== 'number') { errors.push(where + ': formulas and non-scalar cells are not accepted'); return; }
+          if (typeof cellValue !== 'string' && typeof cellValue !== 'number') { addError(where + ': formulas and non-scalar cells are not accepted'); return; }
           const parsed = parseResultEntry(String(cellValue),{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
-          if (!parsed.ok) { errors.push(where + ': ' + parsed.error); return; }
-          if (parsed.text === null) { errors.push(where + ': whitespace is not a result; leave the cell empty to skip it'); return; }
+          if (!parsed.ok) { addError(where + ': ' + parsed.error); return; }
+          if (parsed.text === null) { addError(where + ': whitespace is not a result; leave the cell empty to skip it'); return; }
+          entryCount++;
+          if (entryCount > BULK_MAX_RESULTS) return;
           parsedData.push({
             rowNumber, sampleId: sample.id, sampleLabel: bulkSampleIdentity(sample).slice(0,4).filter(Boolean).join(' / '),
             configId: config.id, parameter: config.parameter.name, method: config.method?.code ?? config.method_id,
@@ -383,13 +396,12 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
 
       if (!current()) return;
 
-      const entryCount = parsedData.length;
-
-      if (entryCount > BULK_MAX_RESULTS) errors.push('A single upload may save at most 5000 results. Split the entries into separate files using fresh templates.');
+      if (entryCount > BULK_MAX_RESULTS) addError('A single upload may save at most 5000 results. Split the entries into separate files using fresh templates.');
+      if (errorCount > errors.length) errors.push(`${errorCount - errors.length} additional errors not displayed; correct the workbook and re-upload. No results were saved.`);
       setParseErrors(errors);
-      setUploadedData(errors.length ? null : parsedData);
-      previewScope.current = errors.length ? null : expectedScope;
-      if (errors.length) { toast.error('Correct the file before uploading; no results have been saved.'); }
+      setUploadedData(errorCount ? null : parsedData);
+      previewScope.current = errorCount ? null : expectedScope;
+      if (errorCount) { toast.error('Correct the file before uploading; no results have been saved.'); }
       else if (entryCount > 0) {
         toast.success(`Parsed ${entryCount} results from ${new Set(parsedData.map(r => r.sampleId)).size} samples`);
       } else {
@@ -566,7 +578,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
                 </span>
               </AlertDescription>
             </Alert>
-            <p className="text-sm text-muted-foreground">Review the existing and proposed entries. Saving replaces the listed draft values only; empty cells are not imported.</p>
+            <p className="text-sm text-muted-foreground">Review the existing and proposed entries. Saving replaces the listed draft values only. Empty cells and N/A placeholders in unavailable cells are excluded.</p>
             <div className="max-h-80 overflow-auto border rounded-md">
               <table aria-label="Bulk import preview" className="w-full text-sm text-left">
                 <thead className="sticky top-0 bg-background">

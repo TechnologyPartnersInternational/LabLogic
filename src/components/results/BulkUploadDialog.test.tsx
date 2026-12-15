@@ -49,6 +49,47 @@ describe('real XLSX bulk import with revision-bound preview (#28)',()=>{
     await waitFor(()=>expect(state.save).toHaveBeenCalledWith([{id:'result',expectedUpdatedAt:'v1',entered_value:'ND',entered_unit:'mg/L',canonical_value:null,canonical_unit:'mg/L',qualifier:'ND',is_below_mdl:true}]));
     expect(state.save).toHaveBeenCalledTimes(1);
   });
+  it('round-trips the actual generated template with a measured value',async()=>{
+    mount();
+    const originalCreate=Object.getOwnPropertyDescriptor(URL,'createObjectURL');
+    const originalRevoke=Object.getOwnPropertyDescriptor(URL,'revokeObjectURL');
+    const create=vi.fn((_blob:Blob)=>'blob:synthetic-template');
+    const revoke=vi.fn();
+    const click=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
+    Object.defineProperty(URL,'createObjectURL',{configurable:true,writable:true,value:create});
+    Object.defineProperty(URL,'revokeObjectURL',{configurable:true,writable:true,value:revoke});
+    try {
+      fireEvent.click(screen.getByRole('button',{name:'Download'}));
+      await waitFor(()=>expect(create).toHaveBeenCalledTimes(1));
+      expect(click).toHaveBeenCalledTimes(1);
+      expect(revoke).toHaveBeenCalledWith('blob:synthetic-template');
+      const bytes=await new Promise<ArrayBuffer>((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>typeof reader.result==='string'||reader.result==null?reject(new Error('Expected workbook bytes')):resolve(reader.result);
+        reader.onerror=()=>reject(reader.error);
+        reader.readAsArrayBuffer(create.mock.calls[0][0]);
+      });
+      const book=new ExcelJS.Workbook();
+      await book.xlsx.load(bytes);
+      expect(book.getWorksheet(BULK_SCOPE_SHEET)).toBeDefined();
+      const sheet=book.getWorksheet('Results')!;
+      expect(sheet.getCell('E3').value).toBe(sample.id);
+      expect(sheet.getCell('F1').value).toBe(bulkColumnHeader(config));
+      sheet.getCell('F3').value=25;
+      const completed=Uint8Array.from(new Uint8Array(await book.xlsx.writeBuffer()));
+      const file=new File([completed],'completed.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+      Object.defineProperty(file,'arrayBuffer',{value:async()=>completed.buffer});
+      await upload(file);
+      const preview=await screen.findByRole('table',{name:'Bulk import preview'});
+      expect(within(preview).getByText('25 mg/L')).toBeInTheDocument();
+      fireEvent.click(save());
+      await waitFor(()=>expect(state.save).toHaveBeenCalledWith([{id:'result',expectedUpdatedAt:'v1',entered_value:'25',entered_unit:'mg/L',canonical_value:25,canonical_unit:'mg/L',qualifier:null,is_below_mdl:false}]));
+    } finally {
+      click.mockRestore();
+      if(originalCreate)Object.defineProperty(URL,'createObjectURL',originalCreate);else Reflect.deleteProperty(URL,'createObjectURL');
+      if(originalRevoke)Object.defineProperty(URL,'revokeObjectURL',originalRevoke);else Reflect.deleteProperty(URL,'revokeObjectURL');
+    }
+  });
   it('prevents saving when the result revision changes after preview',async()=>{
     const view=mount();await upload(await workbook(25));
     await screen.findByRole('table',{name:'Bulk import preview'});
