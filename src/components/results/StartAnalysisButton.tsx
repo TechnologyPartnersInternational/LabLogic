@@ -50,7 +50,7 @@ function AnalysisSession({identity,labLabel,sessionKey}:{identity:AnalysisIdenti
       if(active.current)toast.error('Start not confirmed. Refresh and check recorded commencement before retrying.');
     }finally{
       busy.current=false;
-      for(const prefix of ['department-analysis','samples','sample','sample-progress','project-samples-progress','dashboard-counts','dashboard-scope','projects'])
+      for(const prefix of ['department-analysis','samples','sample','project-samples','sample-progress','project-samples-progress','dashboard-exact-counts','projects','project'])
         void client.invalidateQueries({queryKey:[prefix]});
     }
   }

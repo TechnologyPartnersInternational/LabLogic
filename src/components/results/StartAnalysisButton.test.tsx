@@ -13,19 +13,23 @@ const recorded={...identity,samples:[{...ready,state:'recorded',started_at:'2026
 function mount(){
   const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
   const component=()=> <QueryClientProvider client={client}><StartAnalysisButton projectId="project" departmentId={state.department} labSection="wet_chemistry" labLabel="Wet chemistry"/></QueryClientProvider>;
-  const view=render(component());return {...view,refresh:()=>view.rerender(component())};
+  const view=render(component());return {...view,client,refresh:()=>view.rerender(component())};
 }
 afterEach(()=>{cleanup();state.rpc.mockReset();state.actor='supervisor';state.department='dept-a';state.role='lab_supervisor';});
 describe('department commencement dialog',()=>{
   it('starts only the server-confirmed ready assignment and displays its date',async()=>{
     let started=false;
     state.rpc.mockImplementation(async(name:string)=>{if(name==='start_department_analysis_for_actor')started=true;return {data:started?recorded:initial,error:null};});
-    mount();fireEvent.click(screen.getByRole('button',{name:'Start Analysis'}));
+    const view=mount();
+    const keys=[['dashboard-exact-counts','fixture'],['project-samples','project'],['sample','s1']];
+    for(const key of keys)view.client.setQueryData(key,1);
+    fireEvent.click(screen.getByRole('button',{name:'Start Analysis'}));
     await screen.findByText('Work underway — start not recorded');
     fireEvent.click(screen.getByRole('button',{name:'Start 1 Sample(s)'}));
     await screen.findByText('2026-12-15T00:00:00.000Z');
     expect(state.rpc).toHaveBeenCalledWith('start_department_analysis_for_actor',{_expected_actor:'supervisor',_expected_lab:'lab',_project_id:'project',_department_id:'dept-a',_expected_sample_ids:['s1']});
     expect(screen.getByRole('button',{name:'Start 0 Sample(s)'})).toBeDisabled();
+    await waitFor(()=>{for(const key of keys)expect(view.client.getQueryState(key)?.isInvalidated).toBe(true);});
   });
   it('does not offer commencement for a different department or analyst-only account',()=>{
     state.department='dept-b';const view=mount();expect(screen.queryByRole('button',{name:'Start Analysis'})).not.toBeInTheDocument();
@@ -41,6 +45,7 @@ describe('department commencement dialog',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Refresh'}));await screen.findByText('S-1');
     state.rpc.mockResolvedValueOnce({data:null,error:{code:'40001'}}).mockResolvedValue({data:recorded,error:null});
     fireEvent.click(screen.getByRole('button',{name:'Start 1 Sample(s)'}));
-    await waitFor(()=>expect(screen.getByRole('button',{name:'Start 0 Sample(s)'})).toBeDisabled());
+    await screen.findByText('2026-12-15T00:00:00.000Z');
+    expect(screen.getByRole('button',{name:'Start 0 Sample(s)'})).toBeDisabled();
   });
 });

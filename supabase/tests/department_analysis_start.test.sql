@@ -79,5 +79,21 @@ SELECT ok((SELECT s.department_analysis_starts @> t.doc AND s.department_analysi
 SELECT is((SELECT count(*) FROM public.results WHERE sample_id IN (SELECT id FROM public.samples WHERE project_id='f6000000-0000-4000-8000-000000000010') AND status='draft'),5::bigint,'No analytical result status changed');
 SELECT ok((SELECT analysis_start_date IS NULL FROM public.projects WHERE id='f6000000-0000-4000-8000-000000000010'),'No invented project-wide date');
 SELECT ok(NOT has_function_privilege('anon','public.start_department_analysis_for_actor(uuid,uuid,uuid,uuid,uuid[])','EXECUTE'),'Anonymous start denied');
+-- Model a historical completed project only in this rolled-back synthetic fixture.
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.projects SET status='completed',results_issued_date=current_date,released_at=clock_timestamp()
+ WHERE id='f6000000-0000-4000-8000-000000000010';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT throws_ok($q$SELECT public.start_department_analysis_for_actor(auth.uid(),public.get_my_org_id(),
+ 'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000007',
+ ARRAY['f6000000-0000-4000-8000-000000000011']::uuid[])$q$,'42501',NULL,'Released project cannot restart');
+SELECT ok(EXISTS(SELECT 1 FROM jsonb_array_elements(public.export_released_project_records(
+ 'f6000000-0000-4000-8000-000000000010')::jsonb->'samples') s
+ WHERE s->>'id'='f6000000-0000-4000-8000-000000000042'
+ AND s->'department_analysis_starts' ? 'f6000000-0000-4000-8000-000000000007'
+ AND s->'department_analysis_starts' ? 'f6000000-0000-4000-8000-000000000008'),
+ 'Authorized released-project archive retains both departmental start records');
+RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;
