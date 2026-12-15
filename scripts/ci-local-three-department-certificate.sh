@@ -131,6 +131,8 @@ SQL
     and all($p.approval_snapshots[]; . as $row | any($lab.approval_snapshots[]; .==$row))
     and all($p.audit_events[]; . as $row | any($lab.audit_events[]; .==$row))
   ' "$work/pilot-lab-archive.json" >/dev/null
+  # Source only inside the guarded local pilot function, with its authenticated sessions.
+  source scripts/ci-local-pilot-role-sessions.sh
   printf 'Three-department archives: real admin-only session, exact approved values and prior returns, byte-identical issued PDF, complete project evidence in laboratory archive, unauthorized export refusal verified.\n'
   printf 'Three-department synthetic certificate: actual PDF values, methods, approval names, role isolation and byte-identical authorized non-QA retrieval verified. Not staff acceptance or a new report-writer grant.\n'
 }
