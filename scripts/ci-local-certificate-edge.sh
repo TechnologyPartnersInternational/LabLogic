@@ -49,10 +49,69 @@ login() {
 }
 qa_token=$(login "$qa_email" "$password")
 admin_token=$(login "$TEST_EMAIL" "$TEST_PASSWORD")
+# The edge runtime may still be booting its worker/dependencies after the local
+# database reset. Probe the authenticated handler with a deliberately invalid,
+# non-mutating body before exercising issuance. Never retry actual issuance.
+diagnose_edge() {
+  local edge_container="supabase_edge_runtime_$project_id" state logs
+  state=$(docker inspect --format '{{.State.Status}}' "$edge_container" 2>/dev/null || true)
+  case "$state" in
+    running|created|restarting|removing|paused|exited|dead) printf 'Local edge runtime container state: %s\n' "$state" >&2 ;;
+    *) printf 'Local edge runtime container state unavailable\n' >&2 ;;
+  esac
+  # Classify recent logs; never print their raw contents (could contain secrets).
+  logs=$(docker logs --tail 200 "$edge_container" 2>&1 || true)
+  if grep -Eiq 'failed to (create|boot|start) (a |the )?worker|worker boot (error|failed)|worker failed to boot' <<<"$logs"; then
+    printf 'Local edge runtime diagnostic: worker boot failure detected\n' >&2
+  fi
+  if grep -Eiq 'module not found|failed to resolve|failed to fetch|failed to download|could not resolve|npm registry|npm package.*not found' <<<"$logs"; then
+    printf 'Local edge runtime diagnostic: dependency resolution/fetch failure detected\n' >&2
+  fi
+  if grep -Eiq 'out of memory|memory limit|oomkilled' <<<"$logs"; then
+    printf 'Local edge runtime diagnostic: resource limit detected\n' >&2
+  fi
+  return 0
+}
+edge_ready() {
+  local attempt got
+  for attempt in 1 2 3 4 5 6; do
+    if ! got=$(curl "${H[@]}" --max-time 12 -H "Authorization: Bearer $qa_token" --output "$work/edge-ready.json" --write-out '%{http_code}' "$api/functions/v1/issue-certificate" --data '{}'); then
+      got=000
+    fi
+    case "$got" in
+      400)
+        if jq -e '.error == "Project and explicit reporting decision required"' "$work/edge-ready.json" >/dev/null; then
+          echo 'Local certificate edge handler ready (authenticated, invalid-input refusal verified).'
+          return 0
+        fi
+        printf 'Local edge readiness received unexpected HTTP 400 response\n' >&2
+        diagnose_edge
+        return 1
+        ;;
+      000|502|503|504)
+        printf 'Local edge readiness attempt %s/6: HTTP %s\n' "$attempt" "$got" >&2
+        if [ "$attempt" != 6 ]; then sleep 5; fi
+        ;;
+      *)
+        printf 'Local edge readiness received unexpected HTTP %s\n' "$got" >&2
+        diagnose_edge
+        return 1
+        ;;
+    esac
+  done
+  printf 'Local edge readiness failed after six non-mutating probes\n' >&2
+  diagnose_edge
+  return 1
+}
+edge_ready
 request() {
   local token=$1 path=$2 body=$3 expected=$4 got
   got=$(curl "${H[@]}" -H "Authorization: Bearer $token" --output "$work/response.json" --write-out '%{http_code}' "$api/$path" --data "$body")
-  if [ "$got" != "$expected" ]; then printf 'Local certificate endpoint: expected HTTP %s, got %s\n' "$expected" "$got" >&2; return 1; fi
+  if [ "$got" != "$expected" ]; then
+    printf 'Local certificate endpoint: expected HTTP %s, got %s\n' "$expected" "$got" >&2
+    case "$got" in 502|503|504) diagnose_edge ;; esac
+    return 1
+  fi
 }
 get_body=$(jq -nc --arg p "$project" '{_project_id:$p}')
 issue_body=$(jq -nc --arg p "$project" --arg a "$qa_id" --arg l "$lab" '{projectId:$p,includeCalculated:true,confirmAuthorization:true,expectedActor:$a,expectedLab:$l}')
@@ -115,7 +174,7 @@ cmp "$work/first.pdf" "$work/after-revision.pdf"
 # PostgreSQL DECIMAL(12,6) retains trailing zeros in the frozen metadata.
 # Match the exact numeric limits and complete original method code, not one
 # particular decimal rendering; do not accept a changed method or limit.
-original_limits='^[[:space:]]*MDL: 0\.10* \| LOQ: 0\.50* \| Method: HARD-M[[:space:]]*
+original_limits='^[[:space:]]*MDL: 0\.10* \| LOQ: 0\.50* \| Method: HARD-M[[:space:]]*$'
 grep -Eq "$original_limits" "$work/text.txt"
 request "$admin_token" rest/v1/rpc/get_issued_certificate "$get_body" 403
 echo 'Local edge issuance: actual QA authentication, corrected and measured hardness, duplicate refusal, exact original retrieval and cross-laboratory denial verified.'
@@ -175,264 +234,68 @@ BEGIN;
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002","role":"authenticated"}';
 WITH project_archive AS (
- SELECT public.export_released_project_records('f3300000-0000-4000-8000-000000000008')::jsonb a
-), lab_archive AS (SELECT public.export_laboratory_records()::jsonb a)
-SELECT (jsonb_array_length(p.a->'certificate_amendments')=2
- AND jsonb_array_length(l.a->'certificate_amendments')=2
- AND p.a->'certificate_amendments'=l.a->'certificate_amendments'
- -- Both export routes must preserve the synthetic corrected analytical history,
- -- not merely the PDF bytes. Compare complete JSONB rows (no floating-point conversion).
- AND (l.a->'samples') @> (p.a->'samples')
- AND (l.a->'results') @> (p.a->'results')
- AND (l.a->'approval_snapshots') @> (p.a->'approval_snapshots')
- AND (l.a->'result_calculation_provenance') @> (p.a->'calculation_provenance')
- AND jsonb_array_length(p.a->'samples')=1
- AND jsonb_array_length(p.a->'results')=4
- AND jsonb_array_length(p.a->'approval_snapshots')=6
- AND jsonb_array_length(p.a->'calculation_provenance')=2
- AND EXISTS (
-   SELECT 1 FROM jsonb_array_elements(p.a->'results') r
+ SELECT public.export_released_project_records('f3300000-0000-4000-8000-000000000008')::jsonb AS doc
+), lab_archive AS (SELECT public.export_laboratory_records()::jsonb AS doc)
+-- Preserve every exact archive predicate; report only the failed names, not data.
+SELECT CASE WHEN count(*)=19 AND bool_and(checks.ok IS TRUE) THEN 'true'
+       ELSE 'archive assertions failed: ' || coalesce(
+         string_agg(checks.label, ', ' ORDER BY checks.label) FILTER (WHERE checks.ok IS NOT TRUE),
+         'unexpected_check_count') END
+FROM project_archive p CROSS JOIN lab_archive l
+CROSS JOIN LATERAL (VALUES
+ ('project_amendment_count', (jsonb_array_length(p.doc->'certificate_amendments')=2)),
+ ('laboratory_amendment_count', (jsonb_array_length(l.doc->'certificate_amendments')=2)),
+ ('amendment_records_equal', (p.doc->'certificate_amendments'=l.doc->'certificate_amendments')),
+ ('lab_contains_project_samples', ((l.doc->'samples') @> (p.doc->'samples'))),
+ ('lab_contains_project_results', ((l.doc->'results') @> (p.doc->'results'))),
+ ('lab_contains_project_approval_snapshots', ((l.doc->'approval_snapshots') @> (p.doc->'approval_snapshots'))),
+ ('lab_contains_project_calculation_provenance', ((l.doc->'result_calculation_provenance') @> (p.doc->'calculation_provenance'))),
+ ('project_sample_count', (jsonb_array_length(p.doc->'samples')=1)),
+ ('project_result_count', (jsonb_array_length(p.doc->'results')=4)),
+ ('project_approval_count', (jsonb_array_length(p.doc->'approval_snapshots')=6)),
+ ('project_calculation_count', (jsonb_array_length(p.doc->'calculation_provenance')=2)),
+ ('current_calculation_and_provenance', (EXISTS (
+   SELECT 1 FROM jsonb_array_elements(p.doc->'results') r
    WHERE r->>'id'='f3300000-0000-4000-8000-000000000020'
      AND r->'canonical_value'='174.3'::jsonb AND r->'is_calculated'='true'::jsonb
-     AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.a->'calculation_provenance') q
+     AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.doc->'calculation_provenance') q
        WHERE q->>'id'=r->>'calculation_provenance_id' AND q->>'result_id'=r->>'id'
          AND q->'output_value'='174.3'::jsonb)
- )
- AND EXISTS (
-   SELECT 1 FROM jsonb_array_elements(p.a->'approval_snapshots') a
-   WHERE a->>'result_id'='f3300000-0000-4000-8000-000000000020'
-     AND a->'analytical_value'->'canonical_value'='149.3'::jsonb
- )
- AND EXISTS (
-   SELECT 1 FROM jsonb_array_elements(p.a->'calculation_provenance') q
+ ))),
+ ('historical_approval_value', (EXISTS (
+   SELECT 1 FROM jsonb_array_elements(p.doc->'approval_snapshots') AS snap(entry)
+   WHERE snap.entry->>'result_id'='f3300000-0000-4000-8000-000000000020'
+     AND snap.entry->'analytical_value'->'canonical_value'='149.3'::jsonb
+ ))),
+ ('historical_calculation_value', (EXISTS (
+   SELECT 1 FROM jsonb_array_elements(p.doc->'calculation_provenance') q
    WHERE q->'output_value'='149.3'::jsonb
- )
- AND NOT EXISTS (
-   SELECT 1 FROM jsonb_array_elements(p.a->'calculation_provenance') q
+ ))),
+ ('historical_input_approval_identity_and_values', (NOT EXISTS (
+   SELECT 1 FROM jsonb_array_elements(p.doc->'calculation_provenance') q
    CROSS JOIN LATERAL jsonb_array_elements(q->'input_snapshots') i
    WHERE NOT EXISTS (
-     SELECT 1 FROM jsonb_array_elements(p.a->'approval_snapshots') a
-     WHERE a->>'result_id'=i->>'result_id'
-       AND (a->>'approved_at')::timestamptz=(i->>'approved_at')::timestamptz
-       AND a->>'approved_by'=i->>'approved_by'
-       AND a->>'sample_id'=q->>'sample_id'
-       AND a->'metadata'=i->'metadata'
-       AND a->'analytical_value'=i->'analytical_value'
-       AND a->'analytical_value'->'is_calculated'='false'::jsonb
+     SELECT 1 FROM jsonb_array_elements(p.doc->'approval_snapshots') AS snap(entry)
+     WHERE snap.entry->>'result_id'=i->>'result_id'
+       AND (snap.entry->>'approved_at')::timestamptz=(i->>'approved_at')::timestamptz
+       AND snap.entry->>'approved_by'=i->>'approved_by'
+       AND snap.entry->>'sample_id'=q->>'sample_id'
+       AND snap.entry->'metadata'=i->'metadata'
+       AND snap.entry->'analytical_value'=i->'analytical_value'
+       AND snap.entry->'analytical_value'->'is_calculated'='false'::jsonb
    )
- )
- AND (l.a->'issued_certificates') @> jsonb_build_array(p.a->'issued_certificate')
- AND p.a->'issued_certificate'->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',1)::jsonb->>'pdf_base64'
- AND p.a->'certificate_amendments'->0->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',2)::jsonb->>'pdf_base64'
- AND p.a->'certificate_amendments'->1->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',3)::jsonb->>'pdf_base64')::text
-FROM project_archive p CROSS JOIN lab_archive l;
+ ))),
+ ('lab_contains_original_certificate', ((l.doc->'issued_certificates') @> jsonb_build_array(p.doc->'issued_certificate'))),
+ ('original_pdf_matches_retrieval', (p.doc->'issued_certificate'->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',1)::jsonb->>'pdf_base64')),
+ ('version_2_pdf_matches_retrieval', (p.doc->'certificate_amendments'->0->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',2)::jsonb->>'pdf_base64')),
+ ('version_3_pdf_matches_retrieval', (p.doc->'certificate_amendments'->1->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',3)::jsonb->>'pdf_base64'))
+) AS checks(label,ok);
 ROLLBACK;
 SQL
-grep -Fxq 'true' "$work/archive-check.txt"
-echo 'Local version chain: corrected hardness restored in version 3, earlier versions immutable, project and laboratory archives retain actual amended PDFs.'
-
-# Capacity test: store two synthetic padded artifacts through the same authorized
-# server RPC, solely in a transaction that is rolled back before the restore.
-# The padded bytes exercise size handling, not PDF rendering or client delivery.
-"${db[@]}" psql "${psql_args[@]}" -v qa_id="$qa_id" <<'SQL' > "$work/oversize-check.txt"
-BEGIN;
-SET LOCAL ROLE service_role;
-SELECT public.store_certificate_amendment(:'qa_id'::uuid,
- 'f3300000-0000-4000-8000-000000000008',false,3,'Synthetic archive capacity test',
- public.certificate_amendment_source(:'qa_id'::uuid,'f3300000-0000-4000-8000-000000000008',false,3,'Synthetic archive capacity test'),
- encode(convert_to('%PDF-'||repeat('0',8000000),'UTF8'),'base64'));
-SELECT public.store_certificate_amendment(:'qa_id'::uuid,
- 'f3300000-0000-4000-8000-000000000008',true,4,'Synthetic archive capacity test',
- public.certificate_amendment_source(:'qa_id'::uuid,'f3300000-0000-4000-8000-000000000008',true,4,'Synthetic archive capacity test'),
- encode(convert_to('%PDF-'||repeat('0',8000000),'UTF8'),'base64'));
-RESET ROLE;
-SET LOCAL ROLE authenticated;
-SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002","role":"authenticated"}';
-DO $test$
-BEGIN
- BEGIN
-  PERFORM public.export_released_project_records('f3300000-0000-4000-8000-000000000008');
-  RAISE EXCEPTION 'Oversized project archive unexpectedly succeeded';
- EXCEPTION WHEN SQLSTATE '54000' THEN NULL;
- END;
- BEGIN
-  PERFORM public.export_laboratory_records();
-  RAISE EXCEPTION 'Oversized laboratory archive unexpectedly succeeded';
- EXCEPTION WHEN SQLSTATE '54000' THEN NULL;
- END;
-END;
-$test$;
-ROLLBACK;
-SELECT count(*)=2 FROM public.issued_certificate_amendments WHERE project_id='f3300000-0000-4000-8000-000000000008';
-SQL
-grep -Fxq 't' "$work/oversize-check.txt"
-echo 'Local archive capacity: both oversized exports rejected; synthetic padding rolled back, original three-version chain retained.'
-
-
-# Verify the existing approved non-QA retrieval route using a distinct
-# authenticated supervisor-only identity. This is not a new report-writer role.
-reader_email=ci-certificate-reader@lablogic.test
-reader_signup=$(curl "${H[@]}" --fail "$api/auth/v1/signup" --data "$(jq -nc --arg e "$reader_email" --arg p "$password" '{email:$e,password:$p,data:{full_name:"CI Certificate Reader"}}')")
-reader_id=$(jq -er '.user.id // .id' <<<"$reader_signup")
-[[ "$reader_id" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]
-"${db[@]}" psql "${psql_args[@]}" -v reader_id="$reader_id" -v lab="$lab" <<'SQL' >/dev/null
-BEGIN;
-UPDATE public.profiles SET organization_id=:'lab'::uuid,full_name='CI Certificate Reader'
- WHERE id=:'reader_id'::uuid AND organization_id IS NULL
- AND EXISTS (SELECT 1 FROM auth.users WHERE id=:'reader_id'::uuid AND email='ci-certificate-reader@lablogic.test');
-INSERT INTO public.user_roles(user_id,role,organization_id,department_id)
- SELECT p.id,'lab_supervisor',p.organization_id,'f3300000-0000-4000-8000-000000000006'::uuid
- FROM public.profiles p JOIN auth.users a ON a.id=p.id
- WHERE p.id=:'reader_id'::uuid AND p.organization_id=:'lab'::uuid AND a.email='ci-certificate-reader@lablogic.test';
-COMMIT;
-SQL
-test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.user_roles WHERE user_id='$reader_id'")" = 1
-test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.user_roles WHERE user_id='$reader_id' AND organization_id='$lab' AND role='lab_supervisor' AND department_id='f3300000-0000-4000-8000-000000000006'")" = 1
-reader_token=$(login "$reader_email" "$password")
-request "$reader_token" rest/v1/rpc/get_issued_certificate "$get_body" 200
-jq -er 'fromjson | select(.version==1) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/reader-original.pdf"
-cmp "$work/first.pdf" "$work/reader-original.pdf"
-request "$reader_token" rest/v1/rpc/get_issued_certificate_version "$version_body" 200
-jq -er 'fromjson | select(.version==3) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/reader-latest.pdf"
-cmp "$work/third.pdf" "$work/reader-latest.pdf"
-request "$reader_token" functions/v1/issue-certificate "$(jq --arg a "$reader_id" '.expectedActor=$a' <<<"$issue_body")" 409
-request "$reader_token" functions/v1/issue-certificate "$(jq --arg a "$reader_id" '.expectedActor=$a | .expectedVersion=3 | .includeCalculated=false | .amendmentReason="Unauthorized scope change"' <<<"$issue_body")" 409
-echo 'Local assigned supervisor-only retrieval: original and latest PDF byte-identical; issuance and amendment denied.'
-
-# Exercise the exact actor-bound RPC used by the browser, not only legacy
-# retrieval. A supervisor-only account is not a report-writer policy grant.
-reader_body=$(jq -nc --arg a "$reader_id" --arg l "$lab" --arg p "$project" '{_expected_actor:$a,_expected_lab:$l,_project_id:$p,_version:null}')
-for version in 1 2 3 null; do
-  case "$version" in
-    1) expected=1; reference="$work/first.pdf" ;;
-    2) expected=2; reference="$work/amended.pdf" ;;
-    3|null) expected=3; reference="$work/third.pdf" ;;
-  esac
-  request "$reader_token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq --argjson v "$version" '._version=$v' <<<"$reader_body")" 200
-  jq -er --arg a "$reader_id" --arg l "$lab" --arg p "$project" --arg n "$number" --argjson v "$expected" \
-    'fromjson | select(.retrieved_by==$a and .organization_id==$l and .project_id==$p and .number==$n and .version==$v and .issuer_name=="CI Certificate QA") | .pdf_base64' "$work/response.json" | base64 --decode > "$work/reader-bound.pdf"
-  cmp "$reference" "$work/reader-bound.pdf"
-  digest=$(sha256sum "$work/reader-bound.pdf" | cut -d ' ' -f 1)
-  jq -e --arg d "$digest" 'fromjson | .pdf_sha256==$d' "$work/response.json" >/dev/null
-done
-request "$reader_token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq --arg a "$qa_id" '._expected_actor=$a' <<<"$reader_body")" 403
-request "$reader_token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq '._expected_lab="f3300000-0000-4000-8000-000000000099"' <<<"$reader_body")" 403
-request "$admin_token" rest/v1/rpc/get_issued_certificate_for_actor "$reader_body" 403
-echo 'Local browser retrieval RPC: supervisor-only original, amended and latest PDF bytes/digest, actor binding and wrong-lab denial verified.'
-
-grep -Eq "$original_limits" "$work/text.txt"
-request "$admin_token" rest/v1/rpc/get_issued_certificate "$get_body" 403
-echo 'Local edge issuance: actual QA authentication, corrected and measured hardness, duplicate refusal, exact original retrieval and cross-laboratory denial verified.'
-
-# Real scope amendment; no changes to released analytical data.
-version_body=$(jq -nc --arg p "$project" '{_project_id:$p,_version:null}')
-amend_body=$(jq '. + {includeCalculated:false,expectedVersion:1,amendmentReason:"Correct reporting scope"}' <<<"$issue_body")
-request "$admin_token" functions/v1/issue-certificate "$amend_body" 409
-request "$qa_token" functions/v1/issue-certificate "$(jq '.amendmentReason=""' <<<"$amend_body")" 400
-request "$qa_token" functions/v1/issue-certificate "$(jq '.includeCalculated=true' <<<"$amend_body")" 409
-request "$qa_token" functions/v1/issue-certificate "$amend_body" 200
-jq -e --arg number "$number" '.number==$number and .version==2' "$work/response.json" >/dev/null
-request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$version_body" 200
-jq -er 'fromjson | select(.version==2 and .include_calculated==false) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/amended.pdf"
-pdftotext "$work/amended.pdf" "$work/amended.txt"
-grep -Fq 'AMENDED CERTIFICATE - supersedes version 1' "$work/amended.txt"
-grep -Fq 'Correct reporting scope' "$work/amended.txt"
-grep -Fq 'Sampled by: Synthetic Sampler | Company: Synthetic Sampling Co' "$work/amended.txt"
-grep -Fq 'Containers: Glass, Plastic | Count: 2' "$work/amended.txt"
-grep -Fq 'Result: 150 mg/L as CaCO3' "$work/amended.txt"
-grep -Eq "$original_limits" "$work/amended.txt"
-if grep -Fq 'HARD-M-CI-V2' "$work/amended.txt"; then exit 1; fi
-if grep -Fq '174.3 mg/L as CaCO3' "$work/amended.txt" || grep -Fq '149.3 mg/L as CaCO3' "$work/amended.txt"; then exit 1; fi
-request "$qa_token" functions/v1/issue-certificate "$amend_body" 409
-request "$admin_token" rest/v1/rpc/get_issued_certificate_version "$version_body" 403
-request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$(jq '._version=1' <<<"$version_body")" 200
-jq -er 'fromjson | select(.version==1 and .include_calculated==true) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/old.pdf"
-cmp "$work/first.pdf" "$work/old.pdf"
-request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$(jq '._version=2' <<<"$version_body")" 200
-jq -er 'fromjson | select(.version==2) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/amended-again.pdf"
-cmp "$work/amended.pdf" "$work/amended-again.pdf"
-echo 'Local scope amendment: reasoned QA authorization, prior version reference, stale/no-op refusal, cross-lab denial, measured-only PDF and byte-identical prior/current retrieval verified.'
-
-# Reinclude the approved calculated value in a further authorized version.
-# This must not resurrect the superseded 149.3 result or replace either PDF.
-third_body=$(jq '. + {includeCalculated:true,expectedVersion:2,amendmentReason:"Restore approved calculated scope"}' <<<"$issue_body")
-request "$qa_token" functions/v1/issue-certificate "$third_body" 200
-jq -e --arg number "$number" '.number==$number and .version==3' "$work/response.json" >/dev/null
-request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$version_body" 200
-jq -er 'fromjson | select(.version==3 and .include_calculated==true) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/third.pdf"
-pdftotext "$work/third.pdf" "$work/third.txt"
-grep -Fq 'AMENDED CERTIFICATE - supersedes version 2' "$work/third.txt"
-grep -Fq 'Result: 174.3 mg/L as CaCO3' "$work/third.txt"
-grep -Fq 'Result: 150 mg/L as CaCO3' "$work/third.txt"
-grep -Eq "$original_limits" "$work/third.txt"
-if grep -Fq 'HARD-M-CI-V2' "$work/third.txt"; then exit 1; fi
-if grep -Fq '149.3 mg/L as CaCO3' "$work/third.txt"; then exit 1; fi
-request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$(jq '._version=2' <<<"$version_body")" 200
-jq -er 'fromjson | select(.version==2) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/second-after-third.pdf"
-cmp "$work/amended.pdf" "$work/second-after-third.pdf"
-retrieve "$work/original-after-third.pdf"
-cmp "$work/first.pdf" "$work/original-after-third.pdf"
-# Check archives using the synthetic fixture's original administrator context
-# inside the ephemeral local database (never a hosted SQL connection).
-"${db[@]}" psql "${psql_args[@]}" <<'SQL' > "$work/archive-check.txt"
-BEGIN;
-SET LOCAL ROLE authenticated;
-SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002","role":"authenticated"}';
-WITH project_archive AS (
- SELECT public.export_released_project_records('f3300000-0000-4000-8000-000000000008')::jsonb a
-), lab_archive AS (SELECT public.export_laboratory_records()::jsonb a)
-SELECT (jsonb_array_length(p.a->'certificate_amendments')=2
- AND jsonb_array_length(l.a->'certificate_amendments')=2
- AND p.a->'certificate_amendments'=l.a->'certificate_amendments'
- -- Both export routes must preserve the synthetic corrected analytical history,
- -- not merely the PDF bytes. Compare complete JSONB rows (no floating-point conversion).
- AND (l.a->'samples') @> (p.a->'samples')
- AND (l.a->'results') @> (p.a->'results')
- AND (l.a->'approval_snapshots') @> (p.a->'approval_snapshots')
- AND (l.a->'result_calculation_provenance') @> (p.a->'calculation_provenance')
- AND jsonb_array_length(p.a->'samples')=1
- AND jsonb_array_length(p.a->'results')=4
- AND jsonb_array_length(p.a->'approval_snapshots')=6
- AND jsonb_array_length(p.a->'calculation_provenance')=2
- AND EXISTS (
-   SELECT 1 FROM jsonb_array_elements(p.a->'results') r
-   WHERE r->>'id'='f3300000-0000-4000-8000-000000000020'
-     AND r->'canonical_value'='174.3'::jsonb AND r->'is_calculated'='true'::jsonb
-     AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.a->'calculation_provenance') q
-       WHERE q->>'id'=r->>'calculation_provenance_id' AND q->>'result_id'=r->>'id'
-         AND q->'output_value'='174.3'::jsonb)
- )
- AND EXISTS (
-   SELECT 1 FROM jsonb_array_elements(p.a->'approval_snapshots') a
-   WHERE a->>'result_id'='f3300000-0000-4000-8000-000000000020'
-     AND a->'analytical_value'->'canonical_value'='149.3'::jsonb
- )
- AND EXISTS (
-   SELECT 1 FROM jsonb_array_elements(p.a->'calculation_provenance') q
-   WHERE q->'output_value'='149.3'::jsonb
- )
- AND NOT EXISTS (
-   SELECT 1 FROM jsonb_array_elements(p.a->'calculation_provenance') q
-   CROSS JOIN LATERAL jsonb_array_elements(q->'input_snapshots') i
-   WHERE NOT EXISTS (
-     SELECT 1 FROM jsonb_array_elements(p.a->'approval_snapshots') a
-     WHERE a->>'result_id'=i->>'result_id'
-       AND (a->>'approved_at')::timestamptz=(i->>'approved_at')::timestamptz
-       AND a->>'approved_by'=i->>'approved_by'
-       AND a->>'sample_id'=q->>'sample_id'
-       AND a->'metadata'=i->'metadata'
-       AND a->'analytical_value'=i->'analytical_value'
-       AND a->'analytical_value'->'is_calculated'='false'::jsonb
-   )
- )
- AND (l.a->'issued_certificates') @> jsonb_build_array(p.a->'issued_certificate')
- AND p.a->'issued_certificate'->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',1)::jsonb->>'pdf_base64'
- AND p.a->'certificate_amendments'->0->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',2)::jsonb->>'pdf_base64'
- AND p.a->'certificate_amendments'->1->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',3)::jsonb->>'pdf_base64')::text
-FROM project_archive p CROSS JOIN lab_archive l;
-ROLLBACK;
-SQL
-grep -Fxq 'true' "$work/archive-check.txt"
+if ! grep -Fxq 'true' "$work/archive-check.txt"; then
+  grep -E '^archive assertions failed: [a-z0-9_ ,]+$' "$work/archive-check.txt" >&2 || true
+  exit 1
+fi
 echo 'Local version chain: corrected hardness restored in version 3, earlier versions immutable, project and laboratory archives retain actual amended PDFs.'
 
 # Capacity test: store two synthetic padded artifacts through the same authorized
