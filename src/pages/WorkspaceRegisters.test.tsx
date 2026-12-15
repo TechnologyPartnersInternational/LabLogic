@@ -1,0 +1,92 @@
+import { fireEvent, render, screen, within, cleanup } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import Projects from './Projects';
+import Samples from './Samples';
+import Reports from './Reports';
+import DepartmentManagement from './DepartmentManagement';
+
+const fixture = vi.hoisted(() => {
+  const projects = [
+    { id: 'p1', title: 'Offshore seawater monitoring', code: 'LL-001', status: 'active', client: { name: 'Coastal Energy' }, location: 'Lagos', sample_receipt_date: '2026-12-11' },
+    { id: 'p2', title: 'Sediment baseline', code: 'LL-002', status: 'completed', client: { name: 'Riverine Ltd' }, location: 'Warri', sample_receipt_date: '2026-12-09' },
+  ];
+  const samples = [
+    { id: 's1', project_id: 'p1', project: projects[0], sample_id: 'S-001', field_id: 'ST-01', status: 'received', matrix: 'seawater', sample_type: 'grab', collection_date: '2026-12-11' },
+    { id: 's2', project_id: 'p1', project: projects[0], sample_id: 'S-002', field_id: 'ST-02', status: 'released', matrix: 'seawater', sample_type: 'DUP', collection_date: '2026-12-11' },
+    { id: 's3', project_id: 'p2', project: projects[1], sample_id: 'S-003', field_id: 'ST-03', status: 'completed', matrix: 'sediment', sample_type: 'grab', collection_date: '2026-12-09' },
+  ];
+  return { projects, samples, samplesError: false, mutateAsync: vi.fn() };
+});
+vi.mock('@/hooks/useProjects', () => ({
+  useProjects: () => ({data:fixture.projects,isLoading:false,isError:false}),
+  useDeleteProject: () => ({mutateAsync:fixture.mutateAsync,isPending:false}),
+}));
+vi.mock('@/hooks/useSamples', () => ({useSamples: () => ({data:fixture.samples,isLoading:false,isError:fixture.samplesError,error:fixture.samplesError ? Error('Failed') : null})}));
+vi.mock('@/hooks/useResults', () => ({useResultsBySample: (id:string) => ({data:id==='s1' ? [{entered_value:'7.2',status:'draft'},{entered_value:null,status:'draft'}] : [{entered_value:'8',status:'approved'}],isError:false,isLoading:false})}));
+vi.mock('@/components/samples/RegisterSamplesDialog', () => ({RegisterSamplesDialog: ({children}:{children:React.ReactNode})=>children}));
+vi.mock('@/components/samples/QcPairDialog', () => ({QcPairDialog:()=> <span>QC pairing</span>}));
+vi.mock('@/components/samples/BlankQcDialog', () => ({BlankQcDialog:()=>null}));
+vi.mock('@/hooks/useAuth', () => ({useAuth:()=>({isAdmin:true,isLabSupervisor:false,isQaOfficer:false})}));
+vi.mock('@/hooks/useReportData', () => ({useReleasableProjects:()=>({data:fixture.projects.map((p,i)=>({...p,completedSamples:i?1:0,totalSamples:1,isReadyForRelease:!!i,isFullyReleased:false})),isLoading:false,isError:false})}));
+vi.mock('@/components/reports/COAExportDialog',()=>({COAExportDialog:()=> <button>Export certificate</button>}));
+vi.mock('@/components/reports/ReleaseProjectDialog',()=>({ReleaseProjectDialog:()=> <button>Release project</button>}));
+vi.mock('@/hooks/useDepartments',()=>({
+  useAllDepartments:()=>({data:[
+    {id:'d1',name:'Wet Chemistry',slug:'wet-chemistry',is_active:true,icon:'beaker',analyte_groups:[{key:'physicochemical',label:'Physicochemical'}]},
+    {id:'d2',name:'Instrumentation',slug:'instrumentation',is_active:false,icon:'activity',analyte_groups:[{key:'metals',label:'Metals'}]},
+  ],isLoading:false,isError:false}),
+  useCreateDepartment:()=>({mutateAsync:fixture.mutateAsync,isPending:false}),
+  useUpdateDepartment:()=>({mutateAsync:fixture.mutateAsync,isPending:false}),
+}));
+vi.mock('@/components/config/LabTemplateSelector',()=>({LabTemplateSelector:()=>null}));
+const renderPage = (page: React.ReactNode, initialEntry='/')=>render(<MemoryRouter initialEntries={[initialEntry]}>{page}</MemoryRouter>);
+afterEach(cleanup);
+beforeEach(()=>{fixture.samplesError=false;fixture.mutateAsync.mockReset();});
+describe('Unified workspace registers',()=>{
+  it('filters actual projects and distinguishes sample completion from project status',()=>{
+    renderPage(<Projects/>);
+    const table=screen.getByRole('table');
+    expect(within(table).getByText('1 / 2')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Completed 1'}));
+    expect(within(table).queryByText('Offshore seawater monitoring')).not.toBeInTheDocument();
+    expect(within(table).getByText('Sediment baseline')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Clear filters'}));
+    fireEvent.change(screen.getByRole('textbox',{name:'Search projects'}),{target:{value:'Lagos'}});
+    expect(within(table).getByText('Offshore seawater monitoring')).toBeInTheDocument();
+    expect(within(table).queryByText('Sediment baseline')).not.toBeInTheDocument();
+  });
+  it('does not display a zero or inferred completion for unavailable samples',()=>{
+    fixture.samplesError=true;
+    renderPage(<Projects/>);
+    expect(within(screen.getByRole('table')).getAllByText('Unavailable')).toHaveLength(2);
+  });
+  it('supports project shortcuts and distinguishes entered results from approved results',()=>{
+    renderPage(<Samples/>,'/samples?project=p1');
+    const table=screen.getByRole('table');
+    expect(within(table).queryByText('S-003')).not.toBeInTheDocument();
+    const row=within(table).getByRole('row',{name:/S-001/});
+    expect(within(row).getByText('1 / 2')).toBeInTheDocument();
+    expect(within(row).getByText('0 / 2')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Released 1'}));
+    expect(within(table).queryByText('S-001')).not.toBeInTheDocument();
+    expect(within(table).getByText('QC pairing')).toBeInTheDocument();
+  });
+  it('filters release readiness without changing release eligibility or actions',()=>{
+    renderPage(<Reports/>);
+    fireEvent.click(screen.getByRole('button',{name:'Ready for release 1'}));
+    const table=screen.getByRole('table');
+    expect(within(table).queryByText('Offshore seawater monitoring')).not.toBeInTheDocument();
+    expect(within(table).getByText('Sediment baseline')).toBeInTheDocument();
+    expect(within(table).getByRole('button',{name:'Release project'})).toBeInTheDocument();
+  });
+  it('filters department state without invoking a mutation',()=>{
+    renderPage(<DepartmentManagement/>);
+    fireEvent.click(screen.getByRole('button',{name:'Inactive 1'}));
+    const table=screen.getByRole('table');
+    expect(within(table).queryByText('Wet Chemistry')).not.toBeInTheDocument();
+    expect(within(table).getByText('Instrumentation')).toBeInTheDocument();
+    expect(within(table).getByRole('button',{name:'Reactivate'})).toBeInTheDocument();
+    expect(fixture.mutateAsync).not.toHaveBeenCalled();
+  });
+});

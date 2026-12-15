@@ -5,9 +5,10 @@ base=$(cd "$(dirname "$0")/.." && pwd)
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/scripts" "$root/supabase/tests" "$root/bin"
-cp "$base/scripts/ci-local-restore.sh" "$base/scripts/ci-local-restore-evidence.sql" "$root/scripts/"
+cp "$base/scripts/ci-local-restore.sh" "$base/scripts/ci-local-restore-evidence.sql" "$base/scripts/ci-local-restore-validation.sql" "$root/scripts/"
 printf 'project_id = "synthetic"\n' > "$root/supabase/config.toml"
 printf 'BEGIN;\nSELECT 1;\nROLLBACK;\n' > "$root/supabase/tests/calculated_hardness.test.sql"
+printf 'BEGIN;\n-- validation fixture\nSELECT 1;\nROLLBACK;\n' > "$root/supabase/tests/recorded_validation_acknowledgement.test.sql"
 cat > "$root/bin/docker" <<'MOCK'
 #!/usr/bin/env bash
 set -eu
@@ -27,7 +28,11 @@ case "$cmd" in
     else
       sql=$(cat)
       if [[ "$sql" == *'COMMIT;'* ]]; then
-        echo '1..1'; if [ "$MOCK_CASE" = tap ]; then echo 'not ok 1 - failure'; else echo 'ok 1 - pass'; fi
+        echo '1..1'; if [[ "$MOCK_CASE" = tap || ( "$MOCK_CASE" = validationtap && "$sql" == *'-- validation fixture'* ) ]]; then echo 'not ok 1 - failure'; else echo 'ok 1 - pass'; fi
+      elif [[ "$sql" == *'CI-only nonzero evidence for the separately committed validation fixture'* ]]; then
+        if [[ "$MOCK_CASE" = validationsourceempty && "$*" != *lablogic_ci_restore* ]]; then exit 0; fi
+        if [[ "$MOCK_CASE" = validationrestoreempty && "$*" == *lablogic_ci_restore* ]]; then exit 0; fi
+        if [[ "$MOCK_CASE" = validationmismatch && "$*" == *lablogic_ci_restore* ]]; then echo 'different validation evidence'; else echo 'nonzero validation evidence'; fi
       elif [[ "$*" == *lablogic_ci_restore* && "$MOCK_CASE" = mismatch ]]; then echo 'different evidence'
       else echo 'nonzero evidence'; fi
     fi ;;
@@ -41,7 +46,7 @@ MOCK
 chmod +x "$root/bin/docker"
 cd "$root"
 export PATH="$root/bin:$PATH" MOCK_LOG="$root/mock.log"
-for case_name in success auth tap mismatch restore; do
+for case_name in success auth tap validationtap validationsourceempty mismatch validationrestoreempty validationmismatch restore; do
   export MOCK_CASE="$case_name"; : > "$MOCK_LOG"
   if CI=true bash scripts/ci-local-restore.sh > "$root/output" 2>&1; then
     test "$case_name" = success
@@ -49,7 +54,7 @@ for case_name in success auth tap mismatch restore; do
     grep -q '^dropdb ' "$MOCK_LOG"
   else
     test "$case_name" != success
-    if [[ "$case_name" = auth || "$case_name" = tap ]]; then
+    if [[ "$case_name" = auth || "$case_name" = tap || "$case_name" = validationtap || "$case_name" = validationsourceempty ]]; then
       if grep -Eq '^(pg_dump|createdb) ' "$MOCK_LOG"; then
         echo 'Unexpected dump or database creation after a failed prerequisite' >&2
         exit 1

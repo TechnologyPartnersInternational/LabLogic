@@ -1,3 +1,4 @@
+import { MetricStrip } from '@/components/workspace/Workspace';
 import { useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
@@ -106,9 +107,9 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
   };
 
   return (
-    <Card className={!config.enabled ? 'opacity-60' : ''}>
-      <CardHeader className="pb-3">
-        <div className="flex items-start justify-between">
+    <Card className="shadow-none">
+      <CardHeader className="p-4 pb-3">
+        <div className="flex items-start justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-lg bg-primary/10">
               <Icon className="h-5 w-5 text-primary" />
@@ -134,7 +135,7 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
           </div>
         </div>
         {ruleDefinition && (
-          <div className="flex items-center gap-4 mt-2 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-muted-foreground">
             <span>Output: <strong>{ruleDefinition.outputParam}</strong></span>
             <span>Unit: {ruleDefinition.outputUnit}</span>
             <span>Required: {ruleDefinition.inputParams.join(', ')}</span>
@@ -145,7 +146,7 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
       </CardHeader>
 
       {overrideFields.length > 0 && (
-        <CardContent className="pt-0">
+        <CardContent className="p-4 pt-0">
           <Separator className="mb-4" />
           <div className="space-y-4">
             <p className="text-sm font-medium text-muted-foreground">Adjustable Parameters</p>
@@ -200,6 +201,10 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
 
 function CalculationsConfigContent() {
   const { data: configs, isLoading, error } = useCalculationRuleConfigs();
+  const [ruleFilter, setRuleFilter] = useState('all');
+  const [ruleSearch, setRuleSearch] = useState('');
+  const matchesRule = (config: CalculationRuleConfig) => (ruleFilter === 'all' || (ruleFilter === 'active') === config.enabled) &&
+    [config.rule_name, config.rule_id, config.category, CATEGORY_LABELS[config.category] ?? ''].some(value => value.toLowerCase().includes(ruleSearch.toLowerCase()));
   const updateMutation = useUpdateCalculationRuleConfig();
 
   const handleUpdate = async (config: CalculationRuleConfig, enabled?: boolean, overrides?: Record<string, number>) => {
@@ -226,7 +231,7 @@ function CalculationsConfigContent() {
   }
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="lab-workspace">
       <div>
         <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
           <Calculator className="h-6 w-6 text-primary" />
@@ -237,19 +242,15 @@ function CalculationsConfigContent() {
         </p>
       </div>
 
-      {configs && (
-        <div className="flex gap-4">
-          <Badge variant="outline" className="text-sm py-1 px-3">
-            {configs.filter(c => c.enabled).length} Active
-          </Badge>
-          <Badge variant="secondary" className="text-sm py-1 px-3">
-            {configs.filter(c => !c.enabled).length} Disabled
-          </Badge>
-          <Badge variant="outline" className="text-sm py-1 px-3">
-            {configs.length} Total Rules
-          </Badge>
+        {configs && <MetricStrip label="Rule status" metrics={[
+          {label:'All rules', value:configs.length,active:ruleFilter==='all',onSelect:()=>setRuleFilter('all')},
+          {label:'Active', value:configs.filter(c=>c.enabled).length,active:ruleFilter==='active',onSelect:()=>setRuleFilter('active')},
+          {label:'Disabled', value:configs.filter(c=>!c.enabled).length,active:ruleFilter==='disabled',onSelect:()=>setRuleFilter('disabled')},
+        ]}/>}
+        <div className="lab-section-card workspace-register-header">
+          <div className="workspace-register-title"><h3>Calculation rules</h3></div>
+          <Input aria-label="Search rules" placeholder="Search rule or category" className="max-w-sm" value={ruleSearch} onChange={e=>setRuleSearch(e.target.value)}/>
         </div>
-      )}
 
       {isLoading ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -261,23 +262,24 @@ function CalculationsConfigContent() {
           ))}
         </div>
       ) : (
-        <div className="space-y-8">
+        <div className="space-y-4">
+          {!configs?.some(matchesRule) && <p className="lab-section-card p-4 text-sm text-muted-foreground">No rules match these filters.</p>}
           {Object.entries(groupedConfigs).map(([category, categoryConfigs]) => {
             const Icon = categoryIcons[category] || Calculator;
             return (
-              <div key={category} className="space-y-4">
+              <div key={category} hidden={!categoryConfigs.some(matchesRule)} className="space-y-3">
                 <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
                   <Icon className="h-5 w-5 text-muted-foreground" />
                   {CATEGORY_LABELS[category] || category}
                 </h2>
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="workspace-rule-grid">
                   {categoryConfigs.map((config) => (
-                    <RuleCard
+                    <div key={config.id} hidden={!matchesRule(config)}><RuleCard
                       key={JSON.stringify([config.id, config.updated_at, config.enabled, config.overrides])}
                       config={config}
                       onUpdate={handleUpdate}
                       isUpdating={updateMutation.isPending}
-                    />
+                    /></div>
                   ))}
                 </div>
               </div>

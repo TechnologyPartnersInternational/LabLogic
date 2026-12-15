@@ -1,3 +1,6 @@
+import { WorkspaceHeading, MetricStrip, RegisterHeader } from '@/components/workspace/Workspace';
+import { Input } from '@/components/ui/input';
+import { Table, TableHeader, TableHead, TableBody, TableCell, TableRow } from '@/components/ui/table';
 import { useDepartments } from '@/hooks/useDepartments';
 import { useState, useMemo, useLayoutEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -110,7 +113,9 @@ function SessionReviewQueue() {
   const [correctionTarget, setCorrectionTarget] = useState<ResultWithDetails | null>(null);
   const [correctionReason, setCorrectionReason] = useState('');
 
-  const { data: projects } = useProjects();
+  const { data: projects, isLoading: projectsLoading, isError: projectsError } = useProjects();
+  const [projectSearch, setProjectSearch] = useState('');
+  const visibleProjects = (projects ?? []).filter(p => [p.code,p.title,p.client?.name,p.location].some(value => value?.toLowerCase().includes(projectSearch.toLowerCase())));
   const { data: departments } = useDepartments();
   const [department, setDepartment] = useState('');
   const departmentKey = (row: ResultWithDetails) =>
@@ -329,14 +334,15 @@ function SessionReviewQueue() {
 
   return (
     <>
-      <div className="space-y-4">
+      <div className="lab-workspace">
+        <WorkspaceHeading title="Review & Approval" description="Review analytical results, record feedback and authorize at the appropriate stage."/>
         {/* Project Filter */}
-        <div className="flex items-center justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-3">
+        <div className="lab-section-card workspace-context">
+          <div className="flex items-center gap-2 flex-wrap">
             <Filter className="w-4 h-4 text-muted-foreground" />
             <label className="text-sm font-medium text-muted-foreground">Project:</label>
             <Select value={selectedProjectId} onValueChange={handleProjectChange} disabled={isPending}>
-              <SelectTrigger aria-label="Project" className="w-[min(400px,50vw)]">
+              <SelectTrigger aria-label="Project" className="w-[min(400px,65vw)]">
                 <SelectValue placeholder="Select a project to review" />
               </SelectTrigger>
               <SelectContent>
@@ -355,6 +361,7 @@ function SessionReviewQueue() {
             </Select>
           </div>
 
+          {selectedProjectId && <Button variant="outline" size="sm" disabled={isPending} onClick={() => handleProjectChange('')}>All projects</Button>}
           {selectedProjectId && (groups.size > 1 || department) && (
             <label className="flex items-center gap-2 text-sm">Department
               <select className="rounded-md border bg-card p-2 max-w-56" value={department}
@@ -365,6 +372,28 @@ function SessionReviewQueue() {
               </select>
             </label>
           )}
+        </div>
+        {selectedProjectId && !unavailable && !isLoading && <MetricStrip label="Current review stage" metrics={[
+          {label: targetStatus === 'pending_review' ? 'Pending supervisor review' : 'Pending QA approval', value: results.length, detail: department ? 'Selected department' : 'All visible departments'},
+          {label: 'Eligible to authorize', value: canAct ? eligible.length : 'Read-only'},
+          {label: 'Selected results', value: selected.size},
+          {label: 'Complete samples', value: completeness?.complete ?? '—', detail: 'At this review stage, not release'},
+        ]}/>}
+        {(isLabSupervisor || isAdmin) && selectedProjectId && (
+          <Tabs value={activeTab} onValueChange={(v) => {
+            if(isPending)return;
+            setDepartment('');
+            setRejectReason('');
+            setActiveTab(v as typeof activeTab);
+            resetSelection();
+          }}>
+            <TabsList className="workspace-tabs flex w-full">
+              <TabsTrigger value="pending_review" className="gap-2">Pending Review</TabsTrigger>
+              <TabsTrigger value="reviewed" className="gap-2">Reviewed (QA Pending)</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        )}
+        {selectedProjectId && <div className="flex flex-wrap items-center justify-end gap-2">
           {/* Action Buttons */}
           {canAct && selectedProjectId && results && results.length > 0 && (
             <div className="flex items-center gap-2 flex-wrap">
@@ -399,35 +428,23 @@ function SessionReviewQueue() {
               </Button>
             </div>
           )}
-        </div>
-
-        {/* Role-based tabs */}
-        {(isLabSupervisor || isAdmin) && selectedProjectId && (
-          <Tabs value={activeTab} onValueChange={(v) => {
-            if(isPending)return;
-            setDepartment('');
-            setRejectReason('');
-            setActiveTab(v as typeof activeTab);
-            resetSelection();
-          }}>
-            <TabsList>
-              <TabsTrigger value="pending_review" className="gap-2">
-                Pending Review
-              </TabsTrigger>
-              <TabsTrigger value="reviewed" className="gap-2">
-                Reviewed (QA Pending)
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-        )}
+        </div>}
 
         {!canAct && selectedProjectId && <p className="text-sm text-muted-foreground">Read-only review stage. An assigned supervisor or QA officer must authorize results at the appropriate stage.</p>}
         {/* Review Grid */}
         {!selectedProjectId ? (
-          <div className="lab-section-card p-12 text-center text-muted-foreground">
-            <FileCheck className="w-12 h-12 mx-auto mb-4 opacity-50" />
-            <p className="text-lg font-medium">Select a project to begin review</p>
-            <p className="text-sm">Choose a project from the dropdown above to view results pending review</p>
+          <div className="lab-section-card">
+            <RegisterHeader title="Projects for review" count={projectsError || projectsLoading ? undefined : `${visibleProjects.length} visible projects`}>
+              <Input aria-label="Search review projects" placeholder="Search by project, code or client" value={projectSearch} onChange={e => setProjectSearch(e.target.value)} className="max-w-sm"/>
+            </RegisterHeader>
+            {projectsLoading ? <p className="p-4 text-sm text-muted-foreground">Loading projects…</p> : projectsError ? <p role="alert" className="p-4 text-destructive">Projects unavailable. Refresh before review.</p> : <Table className="workspace-register-table">
+              <TableHeader><TableRow><TableHead>Project</TableHead><TableHead>Client / location</TableHead><TableHead>Project status</TableHead><TableHead className="text-right">Review</TableHead></TableRow></TableHeader>
+              <TableBody>{visibleProjects.map(p => <TableRow key={p.id}>
+                <TableCell><span className="font-medium">{p.title}</span><span className="workspace-secondary">{p.code}</span></TableCell>
+                <TableCell>{p.client?.name || '—'}<span className="workspace-secondary">{p.location || '—'}</span></TableCell>
+                <TableCell className="capitalize">{p.status}</TableCell><TableCell className="text-right"><Button size="sm" variant="outline" onClick={() => handleProjectChange(p.id)}>Open review</Button></TableCell>
+              </TableRow>)}{!visibleProjects.length && <TableRow><TableCell colSpan={4} className="text-center text-muted-foreground">No projects match your search.</TableCell></TableRow>}</TableBody>
+            </Table>}
           </div>
         ) : isLoading ? (
           <div className="flex items-center justify-center h-64">
@@ -454,7 +471,7 @@ function SessionReviewQueue() {
           />
         )}
 
-        {canCorrect && <section className="rounded-lg border p-4 space-y-3">
+        {canCorrect && <section className="lab-section-card p-4 space-y-3">
           <h3 className="font-semibold">Correct an approved result before release</h3>
           <p className="text-sm text-muted-foreground">QA may return an eligible measured or verified calculated result to its original analyst. A reopened calculation is cleared and must be calculated again; manual replacement is prohibited. The prior approval is retained; the result must be reviewed and approved again. Released projects cannot be reopened. Persisted dependent calculations will be invalidated and must be recalculated; unverified legacy dependencies may block correction.</p>
           <label htmlFor="approved-correction-result" className="text-sm font-medium">Approved result</label>

@@ -1,3 +1,4 @@
+import { WorkspaceHeading, MetricStrip, RegisterHeader } from '@/components/workspace/Workspace';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
@@ -103,6 +104,8 @@ export default function UserManagement() {
   const { user, session } = useAuth();
   const queryClient = useQueryClient();
   const { data: departments } = useDepartments();
+  const [staffSearch, setStaffSearch] = useState('');
+  const [staffFilter, setStaffFilter] = useState('all');
   const [showAddRoleDialog, setShowAddRoleDialog] = useState(false);
   const [showInviteDialog, setShowInviteDialog] = useState(false);
   const [selectedUser, setSelectedUser] = useState<UserWithRoles | null>(null);
@@ -113,7 +116,7 @@ export default function UserManagement() {
   const [tempRole, setTempRole] = useState<SimpleRole | ''>('');
   const [tempDepartmentId, setTempDepartmentId] = useState('');
 
-  const { data: users, isLoading } = useQuery({
+  const { data: users, isLoading, isError: usersError } = useQuery({
     queryKey: ['users-with-roles'],
     queryFn: async () => {
       const { data: profiles, error: profilesError } = await supabase
@@ -140,7 +143,7 @@ export default function UserManagement() {
     },
   });
 
-  const { data: pendingInvitations } = useQuery({
+  const { data: pendingInvitations, isLoading: invitationsLoading, isError: invitationsError } = useQuery({
     queryKey: ['pending-invitations'],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -380,18 +383,90 @@ export default function UserManagement() {
     );
   }
 
+  const filteredUsers = (users ?? []).filter(u => (staffFilter === 'all' || (staffFilter === 'assigned') === (u.roles.length > 0))
+    && [u.full_name, u.email, ...u.roles.map(r => getRoleBadgeLabel(r.role, r.department_id))].some(value => value?.toLowerCase().includes(staffSearch.toLowerCase())));
+
   return (
     <>
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">User Management</h1>
-          <p className="text-muted-foreground">
-            Invite users and manage department assignments
-          </p>
+      <div className="lab-workspace">
+        <WorkspaceHeading title="User Management" description="Invite laboratory staff and manage role and department assignments." actions={<Button onClick={() => setShowInviteDialog(true)}><Mail className="w-4 h-4 mr-2"/>Invite User</Button>}/>
+        <MetricStrip label="Staff access" metrics={[
+          {label:'All staff',value:usersError?'—':users?.length ?? 0,active:staffFilter==='all',onSelect:()=>setStaffFilter('all')},
+          {label:'Role assigned',value:usersError?'—':users?.filter(u=>u.roles.length>0).length ?? 0,active:staffFilter==='assigned',onSelect:()=>setStaffFilter('assigned')},
+          {label:'No role assigned',value:usersError?'—':users?.filter(u=>!u.roles.length).length ?? 0,active:staffFilter==='unassigned',onSelect:()=>setStaffFilter('unassigned')},
+          {label:'Pending invitations',value:invitationsError || invitationsLoading?'—':pendingInvitations?.length ?? 0},
+        ]}/>
+        {usersError && <p role="alert" className="text-destructive">Staff records could not be loaded.</p>}
+        {invitationsError && <p role="alert" className="text-destructive">Pending invitations could not be loaded.</p>}
+
+        <div className="lab-section-card">
+          <RegisterHeader title="Lab staff" count={usersError ? undefined : `${filteredUsers.length} staff`}>
+            <Input aria-label="Search staff" placeholder="Search name, email or role" className="max-w-sm" value={staffSearch} onChange={e=>setStaffSearch(e.target.value)}/>
+            <Button variant="ghost" size="sm" onClick={()=>{setStaffSearch('');setStaffFilter('all');}}>Clear filters</Button>
+          </RegisterHeader>
+            <Table className="workspace-register-table">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Staff member</TableHead>
+                  <TableHead>Roles</TableHead>
+                  <TableHead>Joined</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {!usersError && filteredUsers.map((u) => (
+                  <TableRow key={u.id}>
+                    <TableCell className="font-medium">
+                      {u.full_name || 'Not set'}<span className="workspace-secondary">{u.email}</span>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap gap-1">
+                        {u.roles.length > 0 ? (
+                          u.roles.map((role) => (
+                            <Badge
+                              key={role.id}
+                              variant="secondary"
+                              className="gap-1 group cursor-pointer"
+                              onClick={() => {
+                                if (confirm('Remove this role?')) {
+                                  removeRoleMutation.mutate(role.id);
+                                }
+                              }}
+                            >
+                              {getRoleBadgeLabel(role.role, role.department_id)}
+                              <Trash2 className="w-3 h-3 ml-1 opacity-0 group-hover:opacity-100 text-destructive" />
+                            </Badge>
+                          ))
+                        ) : (
+                          <span className="text-muted-foreground text-sm">No roles assigned</span>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      {format(new Date(u.created_at), 'MMM d, yyyy')}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setSelectedUser(u);
+                          setShowAddRoleDialog(true);
+                        }}
+                      >
+                        <UserPlus className="w-4 h-4 mr-1" />
+                        Add Role
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {!usersError && !filteredUsers.length && <TableRow><TableCell colSpan={4} className="text-center text-muted-foreground">No staff match these filters.</TableCell></TableRow>}
+              </TableBody>
+            </Table>
         </div>
 
         {/* Pending Invitations */}
-        {pendingInvitations && pendingInvitations.length > 0 && (
+        {!invitationsError && pendingInvitations && pendingInvitations.length > 0 && (
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -403,7 +478,7 @@ export default function UserManagement() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <Table>
+              <Table className="workspace-register-table">
                 <TableHeader>
                   <TableRow>
                     <TableHead>Email</TableHead>
@@ -451,92 +526,10 @@ export default function UserManagement() {
           </Card>
         )}
 
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                <Users className="w-5 h-5" />
-                Lab Staff
-              </CardTitle>
-              <CardDescription>
-                {users?.length || 0} registered users
-              </CardDescription>
-            </div>
-            <Button onClick={() => setShowInviteDialog(true)}>
-              <Mail className="w-4 h-4 mr-2" />
-              Invite User
-            </Button>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Email</TableHead>
-                  <TableHead>Roles</TableHead>
-                  <TableHead>Joined</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {users?.map((u) => (
-                  <TableRow key={u.id}>
-                    <TableCell className="font-medium">
-                      {u.full_name || 'Not set'}
-                    </TableCell>
-                    <TableCell>{u.email}</TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-1">
-                        {u.roles.length > 0 ? (
-                          u.roles.map((role) => (
-                            <Badge 
-                              key={role.id} 
-                              variant="secondary" 
-                              className="gap-1 group cursor-pointer"
-                              onClick={() => {
-                                if (confirm('Remove this role?')) {
-                                  removeRoleMutation.mutate(role.id);
-                                }
-                              }}
-                            >
-                              {getRoleBadgeLabel(role.role, role.department_id)}
-                              <Trash2 className="w-3 h-3 ml-1 opacity-0 group-hover:opacity-100 text-destructive" />
-                            </Badge>
-                          ))
-                        ) : (
-                          <span className="text-muted-foreground text-sm">No roles assigned</span>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      {format(new Date(u.created_at), 'MMM d, yyyy')}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          setSelectedUser(u);
-                          setShowAddRoleDialog(true);
-                        }}
-                      >
-                        <UserPlus className="w-4 h-4 mr-1" />
-                        Add Role
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-
         {/* Role Descriptions */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Role Descriptions</CardTitle>
-          </CardHeader>
-          <CardContent>
+        <details className="lab-section-card">
+          <summary className="cursor-pointer px-4 py-3 font-semibold text-sm">Role descriptions</summary>
+          <div className="p-4 border-t">
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               <div className="p-4 rounded-lg bg-muted/50">
                 <div className="flex items-center gap-2 mb-2">
@@ -562,12 +555,12 @@ export default function UserManagement() {
                   <h3 className="font-medium">QA Officer</h3>
                 </div>
                 <p className="text-sm text-muted-foreground">
-                  Final approval and release of results for reporting
+                  Final QA approval of results; release is governed by separate release permissions.
                 </p>
               </div>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </details>
 
         {/* Lab Settings */}
         <LabSettingsCard />

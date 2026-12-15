@@ -1,3 +1,4 @@
+import { MetricStrip, RegisterHeader } from '@/components/workspace/Workspace';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -91,12 +92,12 @@ export function ParameterLibrary() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="lab-workspace">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold text-foreground">Parameter Library</h1>
-          <p className="text-muted-foreground mt-1">
+          <p className="text-sm text-muted-foreground mt-1">
             Configure detection limits, units, and validation rules for each parameter
           </p>
         </div>
@@ -112,12 +113,16 @@ export function ParameterLibrary() {
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="flex items-center gap-4">
+      <MetricStrip label="Parameter categories" metrics={[
+        {label:'All parameters', value:parameters.length, active:categoryFilter === 'all', onSelect:()=>setCategoryFilter('all')},
+        ...Object.entries(categoryLabels).map(([key,label])=>({label,value:parameters.filter(p=>p.lab_section===key).length,active:categoryFilter===key,onSelect:()=>setCategoryFilter(key)})),
+      ]}/>
+      <div className="lab-section-card">
+        <RegisterHeader title="Parameter and matrix register" count={`${filteredParams.length} parameters`}>
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
-            placeholder="Search parameters..."
+            aria-label="Search parameters" placeholder="Search parameters..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="pl-9"
@@ -135,37 +140,9 @@ export function ParameterLibrary() {
             <SelectItem value="microbiology">Microbiology</SelectItem>
           </SelectContent>
         </Select>
-      </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="lab-section-card p-4">
-          <p className="text-sm text-muted-foreground">Total Parameters</p>
-          <p className="text-2xl font-semibold mt-1">{parameters.length}</p>
-        </div>
-        <div className="lab-section-card p-4">
-          <p className="text-sm text-muted-foreground">Wet Chemistry</p>
-          <p className="text-2xl font-semibold mt-1">
-            {parameters.filter(p => p.lab_section === 'wet_chemistry').length}
-          </p>
-        </div>
-        <div className="lab-section-card p-4">
-          <p className="text-sm text-muted-foreground">Instrumentation</p>
-          <p className="text-2xl font-semibold mt-1">
-            {parameters.filter(p => p.lab_section === 'instrumentation').length}
-          </p>
-        </div>
-        <div className="lab-section-card p-4">
-          <p className="text-sm text-muted-foreground">Microbiology</p>
-          <p className="text-2xl font-semibold mt-1">
-            {parameters.filter(p => p.lab_section === 'microbiology').length}
-          </p>
-        </div>
-      </div>
-
-      {/* Table */}
-      <div className="lab-section-card">
-        <Table>
+        </RegisterHeader>
+        <Table className="workspace-register-table">
           <TableHeader>
             <TableRow>
               <TableHead>Parameter</TableHead>

@@ -1,3 +1,4 @@
+import { WorkspaceHeading, MetricStrip } from '@/components/workspace/Workspace';
 import { useState } from 'react';
 import { RecordedValidationFlags } from '@/components/results/RecordedValidationFlags';
 import { Link } from 'react-router-dom';
@@ -20,7 +21,6 @@ import {
 } from 'lucide-react';
 
 import { useAllValidations, useValidationSummary } from '@/hooks/useAllValidations';
-import { StatsCard } from '@/components/dashboard/StatsCard';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -132,58 +132,20 @@ export default function ValidationDashboard() {
 
   return (
     <>
-      <div className="space-y-6">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <p className="text-sm text-muted-foreground">Saved results visible to your laboratory and role. Notices are not a certificate of QA acceptance.</p>
+      <div className="lab-workspace">
+        <WorkspaceHeading title="Validation Dashboard" description="Review scientific advisories for saved results visible to your laboratory and role. Notices are not QA acceptance." actions={
           <Button variant="outline" size="sm" disabled={isFetching} onClick={() => void refetch()}>{isFetching ? 'Refreshing…' : 'Refresh'}</Button>
-        </div>
+        } />
         <RecordedValidationFlags/>
-        {/* Stats Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {isLoading ? (
-            <>
-              <Skeleton className="h-32" />
-              <Skeleton className="h-32" />
-              <Skeleton className="h-32" />
-              <Skeleton className="h-32" />
-            </>
-          ) : (
-            <>
-              <StatsCard
-                title="Total Warnings"
-                value={summary.totalWarnings}
-                description="Require attention"
-                icon={AlertTriangle}
-                variant="warning"
-              />
-              <StatsCard
-                title="Info Notices"
-                value={summary.totalInfo}
-                description="For review"
-                icon={Info}
-                variant="default"
-              />
-              <StatsCard
-                title="Projects Affected"
-                value={summary.projectsAffected}
-                description="With validation issues"
-                icon={FolderKanban}
-                variant="accent"
-              />
-              <StatsCard
-                title="Samples Affected"
-                value={summary.samplesAffected}
-                description="Need review"
-                icon={FlaskConical}
-                variant="default"
-              />
-            </>
-          )}
-        </div>
-
+        <MetricStrip label="Current scientific advisories" metrics={[
+          {label: 'Warnings', value: isLoading ? '—' : summary.totalWarnings, active: severityFilter === 'warning', onSelect: () => setSeverityFilter(severityFilter === 'warning' ? 'all' : 'warning')},
+          {label: 'Info notices', value: isLoading ? '—' : summary.totalInfo, active: severityFilter === 'info', onSelect: () => setSeverityFilter(severityFilter === 'info' ? 'all' : 'info')},
+          {label: 'Projects affected', value: isLoading ? '—' : summary.projectsAffected},
+          {label: 'Samples affected', value: isLoading ? '—' : summary.samplesAffected},
+        ]}/>
         {/* Filters */}
         <div className="lab-section-card">
-          <div className="p-4 border-b border-border flex flex-wrap items-center gap-4">
+          <div className="workspace-register-header border-b"><div className="workspace-register-title"><h3>Scientific advisories</h3><span className="text-xs text-muted-foreground">{isLoading ? 'Loading…' : `${filteredValidations.length} samples`}</span></div><div className="workspace-toolbar">
             <div className="flex items-center gap-2 text-muted-foreground">
               <Filter className="w-4 h-4" />
               <span className="text-sm font-medium">Filters</span>
@@ -234,6 +196,7 @@ export default function ValidationDashboard() {
             </div>
           </div>
 
+          </div>
           {/* Validations List */}
           <div className="divide-y divide-border">
             {isLoading ? (
