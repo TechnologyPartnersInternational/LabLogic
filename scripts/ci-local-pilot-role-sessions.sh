@@ -12,6 +12,7 @@
   verify_pilot_session "$pilot_qa_token" "$pilot_qa_id" "$pilot_lab" qa_officer '[null]'
   verify_pilot_session "$pilot_admin_token" "$pilot_admin_id" "$pilot_lab" admin '[null]'
   verify_pilot_session "$pilot_reader_token" "$pilot_reader_id" "$pilot_lab" lab_supervisor '["f4700000-0000-4000-8000-000000000010","f4700000-0000-4000-8000-000000000011","f4700000-0000-4000-8000-000000000012"]'
+  source scripts/ci-local-pilot-inbox.sh
   local item role dept cfg name unit email actor token order_body denied_dept actor_lab other_dept
   other_dept=$("${db[@]}" psql "${psql_args[@]}" -c "SELECT d.id FROM public.departments d JOIN public.organizations o ON o.id=d.organization_id WHERE o.id='$other_lab' AND o.slug='ci-laboratory' AND d.slug='wet-chemistry' AND d.is_active")
   [[ "$other_dept" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]
@@ -43,6 +44,7 @@ SQL
     if [ "$actor_lab" = "$other_lab" ]; then
       request "$token" rest/v1/rpc/department_work_order_for_actor "$order_body" 403
       request "$token" rest/v1/rpc/export_released_project_records "$archive_body" 403
+      verify_pilot_inbox
       continue
     fi
     request "$token" rest/v1/rpc/department_work_order_for_actor "$order_body" 200
