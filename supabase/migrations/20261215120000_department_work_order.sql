@@ -34,6 +34,18 @@ BEGIN
     RAISE EXCEPTION 'Project unavailable' USING ERRCODE='42501';
   END IF;
   legacy_section:=replace(dept.slug,'-','_');
+  -- A bad historical link must not silently disappear in the inner joins.
+  -- Report only the existence of a catalogue inconsistency, not its contents.
+  IF EXISTS (
+    SELECT 1 FROM public.samples s JOIN public.results r ON r.sample_id=s.id
+    LEFT JOIN public.parameter_configs c ON c.id=r.parameter_config_id AND c.organization_id=lab AND c.matrix=s.matrix
+    LEFT JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=lab
+    LEFT JOIN public.methods m ON m.id=c.method_id AND m.organization_id=lab
+    WHERE s.project_id=project.id AND s.organization_id=lab AND
+      (r.organization_id IS DISTINCT FROM lab OR c.id IS NULL OR p.id IS NULL OR m.id IS NULL)
+  ) THEN
+    RAISE EXCEPTION 'Project assignment metadata inconsistent' USING ERRCODE='23514';
+  END IF;
   SELECT count(*),coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.lab_id,a.sample_id,a.parameter_name,a.config_id),'[]'::jsonb)
     INTO row_count,payload
   FROM (
@@ -43,7 +55,7 @@ BEGIN
     FROM public.samples s JOIN public.results r ON r.sample_id=s.id AND r.organization_id=lab
     JOIN public.parameter_configs c ON c.id=r.parameter_config_id AND c.organization_id=lab AND c.matrix=s.matrix
     JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=lab
-    LEFT JOIN public.methods m ON m.id=c.method_id AND (m.organization_id=lab OR m.organization_id IS NULL)
+    JOIN public.methods m ON m.id=c.method_id AND m.organization_id=lab
     WHERE s.project_id=project.id AND s.organization_id=lab
       AND (p.department_id=dept.id OR (p.department_id IS NULL
         AND legacy_section IN ('wet_chemistry','instrumentation','microbiology') AND p.lab_section::text=legacy_section))

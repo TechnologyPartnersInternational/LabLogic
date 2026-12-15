@@ -58,6 +58,11 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000006"
 SELECT is(jsonb_array_length(public.department_work_order_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000008')->'assignments'),1,'Other department gets only its own test');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000022","role":"authenticated"}';
 SELECT throws_ok($q$SELECT public.department_work_order_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000007')$q$,'42501',NULL,'Cross-lab admin denied');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT throws_ok($q$SELECT public.department_work_order_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000007')$q$,'42501',NULL,'QA-only with no department assignment denied');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT is(jsonb_array_length(public.department_work_order_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000007')->'assignments'),2,'Lab admin can generate department A order');
+SELECT is(jsonb_array_length(public.department_work_order_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000008')->'assignments'),1,'Lab admin can generate department B order separately');
 SELECT ok(NOT has_function_privilege('anon','public.department_work_order_for_actor(uuid,uuid,uuid,uuid)','EXECUTE'),'Anonymous execution denied');
 RESET ROLE;
 SELECT * FROM finish();
