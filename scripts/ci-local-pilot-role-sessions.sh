@@ -17,6 +17,7 @@
   other_dept=$("${db[@]}" psql "${psql_args[@]}" -c "SELECT d.id FROM public.departments d JOIN public.organizations o ON o.id=d.organization_id WHERE o.id='$other_lab' AND o.slug='ci-laboratory' AND d.slug='wet-chemistry' AND d.is_active")
   [[ "$other_dept" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]
   verify_pilot_session "$admin_token" "$other_id" "$other_lab" admin '[null]'
+  source scripts/ci-local-pilot-entry.sh
   for item in 'wet_chemistry_analyst|010|050|Calcium|mg/L' 'instrumentation_analyst|011|051|Iron|mg/L' 'microbiology_analyst|012|052|Total coliform|CFU/100mL' 'wet_chemistry_analyst|other|||'; do
     IFS='|' read -r role dept cfg name unit <<<"$item"
     actor_lab="$pilot_lab"
@@ -60,5 +61,10 @@ SQL
     done
     request "$token" rest/v1/rpc/department_work_order_for_actor "$(jq --arg a "$pilot_admin_id" '._expected_actor=$a' <<<"$order_body")" 403
     request "$token" rest/v1/rpc/department_analysis_for_actor "$order_body" 403
+    verify_entry_as_analyst
   done
+  verify_entry_review pending_review "$pilot_reader_token" "$pilot_reader_id" reviewed "$pilot_qa_token" "$pilot_qa_id"
+  verify_entry_review reviewed "$pilot_qa_token" "$pilot_qa_id" approved "$pilot_reader_token" "$pilot_reader_id"
+  verify_entry_completed
+  printf 'Authenticated three-department draft entry, submission, independent review and QA approval verified.\n'
   printf 'Real pilot sign-ins in two laboratories: exact role hydration, own department work order, other department, cross-laboratory and supervisor-only route refusal verified.\n'
