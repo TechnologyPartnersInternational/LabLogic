@@ -26,6 +26,21 @@ describe('recorded validation flags',()=>{
    expect(await screen.findByText(/Recorded reason: Checked source/)).toBeInTheDocument();
    expect(screen.getByText(/Acknowledged at this result revision/)).toBeInTheDocument();
  });
+ it('does not apply an old acknowledgement draft to a new result revision after a rejected request',async()=>{
+   let changed=false;
+   state.rpc.mockImplementation(async(name:string)=>{
+     if(name==='acknowledge_recorded_validation_flag_for_actor'){changed=true;return {data:null,error:{message:'stale revision'}};}
+     return {data:[changed?{...row,result_updated_at:'2026-12-15T01:03:03+00:00'}:row],error:null};
+   });
+   mount();fireEvent.click(await screen.findByRole('button',{name:'Acknowledge recorded flag'}));
+   fireEvent.change(screen.getByLabelText(/Reason \(required/),{target:{value:'Old revision only'}});
+   fireEvent.click(screen.getByRole('button',{name:'Confirm acknowledgement'}));
+   expect(await screen.findByText(/The result revision changed/)).toBeInTheDocument();
+   expect(screen.queryByRole('button',{name:'Confirm acknowledgement'})).not.toBeInTheDocument();
+   fireEvent.click(screen.getByRole('button',{name:'Acknowledge recorded flag'}));
+   expect(screen.getByLabelText(/Reason \(required/)).toHaveValue('');
+   expect(screen.getByRole('button',{name:'Confirm acknowledgement'})).toBeDisabled();
+ });
  it('admin is read-only even if an inconsistent response advertises an action',async()=>{
    state.qa=false;state.rpc.mockResolvedValue({data:[row],error:null});mount();
    expect(await screen.findByText('Synthetic warning')).toBeInTheDocument();

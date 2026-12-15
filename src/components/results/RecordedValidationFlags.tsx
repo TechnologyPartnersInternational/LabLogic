@@ -19,7 +19,7 @@ function FlagHistory({actor,lab,scopeKey,qa}:{actor:string;lab:string;scopeKey:r
   const client=useQueryClient();
   const [cursors,setCursors]=useState<(string|null)[]>([null]);
   const after=cursors[cursors.length-1];
-  const [selected,setSelected]=useState<string|null>(null);
+  const [selected,setSelected]=useState<{id:string;revision:string}|null>(null);
   const [reason,setReason]=useState('');
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
@@ -36,7 +36,7 @@ function FlagHistory({actor,lab,scopeKey,qa}:{actor:string;lab:string;scopeKey:r
   const reset=()=>{setSelected(null);setReason('');setError('');};
   async function acknowledge(row:RecordedFlag){
     const normalized=flagReason(reason);
-    if(!normalized||!qa||!row.can_acknowledge||!page||selected!==row.id||running.current)return;
+    if(!normalized||!qa||!row.can_acknowledge||!page||selected?.id!==row.id||selected.revision!==row.result_updated_at||running.current)return;
     running.current=true;setBusy(true);setError('');
     try{
       const {data,error}=await supabase.rpc('acknowledge_recorded_validation_flag_for_actor',{
@@ -67,8 +67,9 @@ function FlagHistory({actor,lab,scopeKey,qa}:{actor:string;lab:string;scopeKey:r
       {row.reason&&<p className="whitespace-pre-wrap break-words">Recorded reason: {row.reason}</p>}
       {row.resolved_at&&<p>Recorded resolution: {formatLabTimestamp(row.resolved_at)} · {row.resolved_by_name??row.resolved_by??'Name not recorded'}</p>}
       {row.resolved_result_updated_at&&<p>Acknowledged result revision: {formatLabTimestamp(row.resolved_result_updated_at)}</p>}
-      {qa&&row.can_acknowledge&&selected!==row.id&&<Button variant="outline" size="sm" disabled={busy} onClick={()=>{reset();setSelected(row.id);}}>Acknowledge recorded flag</Button>}
-      {qa&&row.can_acknowledge&&selected===row.id&&<div className="space-y-2">
+      {selected?.id===row.id&&selected.revision!==row.result_updated_at&&<p role="alert">The result revision changed. Open a new acknowledgement and review the current recorded flag.</p>}
+      {qa&&row.can_acknowledge&&(selected?.id!==row.id||selected.revision!==row.result_updated_at)&&<Button variant="outline" size="sm" disabled={busy} onClick={()=>{reset();setSelected({id:row.id,revision:row.result_updated_at});}}>Acknowledge recorded flag</Button>}
+      {qa&&row.can_acknowledge&&selected?.id===row.id&&selected.revision===row.result_updated_at&&<div className="space-y-2">
         <label className="block" htmlFor={'reason-'+row.id}>Reason (required, up to {MAX_FLAG_REASON} characters)</label>
         <Textarea id={'reason-'+row.id} value={reason} disabled={busy} onChange={e=>setReason(e.target.value)}/>
         <Button size="sm" disabled={busy||!flagReason(reason)} onClick={()=>void acknowledge(row)}>Confirm acknowledgement</Button>{' '}
