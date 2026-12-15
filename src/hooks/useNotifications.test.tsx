@@ -29,12 +29,14 @@ describe('notification query scope and bulk actions', () => {
     client = new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
   });
   afterEach(() => { cleanup(); client.clear(); });
-  function setup() {
+  function setup(action: 'read' | 'dismiss' | 'none' = 'none', failed = false) {
     const recent = query({data:Array.from({length:50},(_,id)=>({id:String(id),read:true})), count:1200, error:null});
-    const unread = query({data:null,count:1150,error:null});
+    const unread = query({data:null,count:failed ? null : 1150,error:failed ? new Error('count unavailable') : null});
     const mutation = query({data:null,count:null,error:null});
-    mock.from.mockImplementation(() => mock.from.mock.calls.length % 2 === 1 ? recent : unread);
-    mock.from.mockReturnValueOnce(recent).mockReturnValueOnce(unread).mockReturnValueOnce(mutation);
+    const afterRecent = query({data:action === 'dismiss' ? [] : Array.from({length:50},(_,id)=>({id:String(id),read:true})),count:action === 'dismiss' ? 0 : 1200,error:null});
+    const afterUnread = query({data:null,count:0,error:null});
+    mock.from.mockReturnValueOnce(recent).mockReturnValueOnce(unread).mockReturnValueOnce(mutation)
+      .mockReturnValueOnce(afterRecent).mockReturnValueOnce(afterUnread);
     const wrapper = ({children}:{children:ReactNode}) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
     return {...renderHook(() => useNotifications(), {wrapper}), recent, unread, mutation};
   }
@@ -54,19 +56,28 @@ describe('notification query scope and bulk actions', () => {
     expect(unread.eq).toHaveBeenCalledWith('read',false);
   });
   it('marks all active unread rows, not only the newest 50', async () => {
-    const {result,mutation} = setup();
+    const {result,mutation} = setup('read');
     await waitFor(() => expect(result.current.unreadCount).toBe(1150));
     act(() => result.current.markAllAsRead());
     await waitFor(() => expect(mutation.update).toHaveBeenCalledWith({read:true}));
     expect(mutation.eq.mock.calls).toEqual([['organization_id','lab'],['user_id','actor'],['read',false],['dismissed',false]]);
     expect(mutation.limit).not.toHaveBeenCalled();
+    await waitFor(() => expect(result.current.unreadCount).toBe(0));
+    expect(result.current.totalCount).toBe(1200);
   });
   it('clears every active row using the same scope', async () => {
-    const {result,mutation} = setup();
+    const {result,mutation} = setup('dismiss');
     await waitFor(() => expect(result.current.totalCount).toBe(1200));
     act(() => result.current.clearAll());
     await waitFor(() => expect(mutation.update).toHaveBeenCalledWith({dismissed:true}));
     expect(mutation.eq.mock.calls).toEqual([['organization_id','lab'],['user_id','actor'],['dismissed',false]]);
     expect(mutation.limit).not.toHaveBeenCalled();
+    await waitFor(() => expect(result.current.totalCount).toBe(0));
+    expect(result.current.notifications).toEqual([]);
+  });
+  it('exposes a failed count as an error rather than a successful empty inbox', async () => {
+    const {result} = setup('none', true);
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.notifications).toEqual([]);
   });
 });
