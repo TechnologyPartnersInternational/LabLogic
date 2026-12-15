@@ -447,7 +447,7 @@ function SessionReviewQueue() {
             onChange={e => {setCorrectionTarget(correctionCandidates.find(r => r.id === e.target.value) ?? null);setCorrectionReason('');}}>
             <option value="">Select an eligible approval</option>
             {correctionCandidates.map(r => <option key={r.id} value={r.id}>
-              {samples?.find(s => s.id === r.sample_id)?.sample_id} — {r.parameter_config.parameter.name} {r.is_calculated ? '(calculated)' : '(measured)'}: {r.entered_value} {r.canonical_unit}
+              {samples?.find(s => s.id === r.sample_id)?.sample_id} — {r.parameter_config.parameter.name} {r.is_calculated ? '(calculated)' : '(measured)'}: {r.entered_value} {r.entered_unit || 'unit not recorded'}
             </option>)}
           </select>
           {correctionTarget && <>

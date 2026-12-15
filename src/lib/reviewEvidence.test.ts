@@ -21,7 +21,7 @@ describe('revision-bound review evidence',()=>{
       parameter:{id,name,abbreviation:id,analyte_group:'Physico-Chemical'}},
   });
   const sample=[{id:'s',matrix:'surface_water'}];
-  expect(sampleReviewAdvisories([make('COD','Chemical Oxygen Demand',5),make('BOD','Biological Oxygen Demand',20)],sample,{},{}).get('s')?.some(v=>v.ruleId==='cod_bod_ratio')).toBe(true);
-  expect(sampleReviewAdvisories([make('COD','Chemical Oxygen Demand',5),make('BOD','Biological Oxygen Demand',20,'soil')],sample,{},{}).get('s')?.some(v=>v.ruleId==='cod_bod_ratio')).toBe(false);
+  expect(sampleReviewAdvisories([make('COD','Chemical Oxygen Demand',5),make('BOD','Biological Oxygen Demand',20)],sample,{},{}).get('s')?.some(v=>v.ruleId==='OD_001')).toBe(true);
+  expect(sampleReviewAdvisories([make('COD','Chemical Oxygen Demand',5),make('BOD','Biological Oxygen Demand',20,'soil')],sample,{},{}).get('s')?.some(v=>v.ruleId==='OD_001')).toBe(false);
  });
 });

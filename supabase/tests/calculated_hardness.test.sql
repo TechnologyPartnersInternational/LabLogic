@@ -288,6 +288,19 @@ SELECT ok((SELECT proof IS NULL FROM public.review_result_evidence_for_actor(aut
 SELECT is((SELECT count(*) FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000099']::uuid[])),0::bigint,'Nonexistent result returns no evidence');
 SELECT throws_ok($q$SELECT * FROM public.review_result_evidence_for_actor('f3300000-0000-4000-8000-000000000003',public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020']::uuid[])$q$,'42501',NULL,'Stale review actor denied');
 SELECT throws_ok($q$SELECT * FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020','f3300000-0000-4000-8000-000000000020']::uuid[])$q$,'22023',NULL,'Duplicate result selection denied');
+SELECT throws_ok($q$SELECT * FROM public.review_result_evidence_for_actor(auth.uid(),'f3300000-0000-4000-8000-000000000099','f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020']::uuid[])$q$,'42501',NULL,'Wrong expected laboratory denied');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.user_roles SET department_id='f3300000-0000-4000-8000-000000000006'
+ WHERE user_id='f3300000-0000-4000-8000-000000000004' AND role='lab_supervisor';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT is((SELECT (proof->>'output_value')::numeric FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020']::uuid[])),174.3::numeric,'Assigned supervisor-only receives exact current calculation proof');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.user_roles SET department_id='f3300000-0000-4000-8000-000000000032'
+ WHERE user_id='f3300000-0000-4000-8000-000000000004' AND role='lab_supervisor';
+SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT ok((SELECT proof IS NULL FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020']::uuid[])),'Unassigned supervisor cannot acquire calculation proof through evidence RPC');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000003","role":"authenticated"}';

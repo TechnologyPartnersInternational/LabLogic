@@ -248,7 +248,7 @@ export function ReviewGrid({
                         <ChemicalFormula formula={col.abbreviation} />
                       </div>
                       <span className="text-[10px] font-normal text-muted-foreground">
-                        ({col.unit})
+                        (configured: {col.unit})
                       </span>
                     </div>
                   </th>
@@ -347,7 +347,7 @@ export function ReviewGrid({
                                 <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
                                   <dt>Source</dt><dd>{result.is_calculated?'Calculated':'Measured'}</dd>
                                   <dt>Analyst (current name)</dt><dd>{e?.analyst_name||'Name unavailable'}{result.entered_by&&<span className="block break-all text-muted-foreground">Recorded actor: {result.entered_by}</span>}</dd>
-                                  <dt>Stored canonical value</dt><dd>{result.canonical_value===null?'Not recorded':String(result.canonical_value)} {result.canonical_unit||''}</dd>
+                                  <dt>Stored canonical value (not a reporting decision)</dt><dd>{result.canonical_value===null?'Not recorded':String(result.canonical_value)} {result.canonical_unit||''}</dd>
                                   <dt>Qualifier</dt><dd>{result.qualifier||'None recorded'}</dd>
                                   <dt>MDL / LOQ</dt><dd>{result.parameter_config.mdl} / {result.parameter_config.loq} {col.unit}</dd>
                                 </dl>
