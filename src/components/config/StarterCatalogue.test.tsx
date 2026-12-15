@@ -1,0 +1,93 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { AddParameterDialog } from './AddParameterDialog';
+import { ParameterLibrary } from './ParameterLibrary';
+import { RegisterSamplesDialog } from '@/components/samples/RegisterSamplesDialog';
+
+const fixture = vi.hoisted(() => ({ configs: [] as unknown[], error: false, fetching: false, create: vi.fn(), restore: vi.fn(), refresh: vi.fn() }));
+const parameter = {id:'p1',name:'Total Nitrogen',abbreviation:'N',lab_section:'wet_chemistry',analyte_group:'Nutrients',result_type:'numeric'};
+const method = {id:'f9700000-0000-4000-8000-000000000031',code:'SYN',name:'Synthetic lab method'};
+const config = {id:'cfg1',parameter_id:parameter.id,matrix:'surface_water',parameter,method,canonical_unit:'mg/L',mdl:0.1,loq:0.2};
+vi.mock('@/hooks/useStarterCatalogue',()=>({useCreateParameterWithMatrices:()=>({mutateAsync:fixture.create,isPending:false}),useRestoreStarterCatalogue:()=>({mutateAsync:fixture.restore,isPending:false})}));
+vi.mock('@/hooks/useMethods',()=>({ useMethods:()=>({data:[method],isSuccess:true,isFetching:false,isError:false}) }));
+vi.mock('@/hooks/useParameters',()=>({useParameters:()=>({data:[parameter],isLoading:false,isError:false})}));
+vi.mock('@/hooks/useParameterConfigs',()=>({useParameterConfigs:()=>({data:fixture.error ? undefined : fixture.configs,isSuccess:!fixture.error&&!fixture.fetching,isError:fixture.error,isLoading:fixture.fetching,isFetching:fixture.fetching,refetch:fixture.refresh})}));
+vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({isAdmin:true,isLabSupervisor:false})}));
+vi.mock('@/hooks/useProjects',()=>({useProjects:()=>({data:[]})}));
+vi.mock('@/hooks/useSamples',()=>({useRegisterSamples:()=>({isPending:false,mutateAsync:vi.fn()}),useSampleCountByProject:()=>({data:0,isSuccess:true,isFetching:false})}));
+vi.mock('@/hooks/useMatrixDepths',()=>({useMatrixDepths:()=>({data:[]})}));
+vi.mock('@/components/samples/SampleIdGenerator',()=>({SampleIdGenerator:({onGenerate}:{onGenerate:(ids:string[])=>void})=><button type="button" onClick={()=>onGenerate(['SW-001'])}>Generate Series</button>}));
+vi.mock('@/components/samples/ControlSampleButton',()=>({ControlSampleButton:()=>null}));
+vi.mock('./AddParameterConfigDialog',()=>({AddParameterConfigDialog:({open,preselectedParameterId,preselectedMatrix}:{open:boolean;preselectedParameterId:string;preselectedMatrix:string})=>open?<div>Configure {preselectedParameterId} for {preselectedMatrix}</div>:null}));
+vi.mock('./EditParameterDialog',()=>({EditParameterDialog:()=>null}));
+const wrap = (node:React.ReactNode)=><MemoryRouter>{node}</MemoryRouter>;
+const mountRegistration = () => {
+  const node = wrap(<RegisterSamplesDialog><button>Open registration</button></RegisterSamplesDialog>);
+  const view = render(node);
+  fireEvent.click(screen.getByRole('button',{name:'Open registration'}));
+  fireEvent.click(screen.getByRole('button',{name:'Generate Series'}));
+  return {view};
+};
+beforeEach(()=>{fixture.configs=[];fixture.error=false;fixture.fetching=false;fixture.create.mockReset().mockResolvedValue('created');fixture.restore.mockReset().mockResolvedValue({methods:7,parameters:50,configurations:159});fixture.refresh.mockReset();});
+beforeEach(()=>vi.stubGlobal("ResizeObserver",class { observe(){} unobserve(){} disconnect(){} }));
+afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+
+describe('Starter catalogue and matrix association',()=>{
+  it('shows coverage for every matrix and preserves a custom unconfigured parameter',()=>{
+    render(wrap(<ParameterLibrary/>));
+    expect(screen.getByRole('button',{name:'Surface Water 0 configured'})).toBeInTheDocument();
+    expect(screen.getByRole('button',{name:'Fish 0 configured'})).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Groundwater 0 configured'}));
+    expect(screen.getByText('Suggested analytes for Groundwater')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Configure matrices for Total Nitrogen'}));
+    expect(screen.getByText('Configure p1 for groundwater')).toBeInTheDocument();
+  });
+  it('requires confirmation before restoring the catalogue',async()=>{
+    render(wrap(<ParameterLibrary/>));
+    fireEvent.click(screen.getByRole('button',{name:'Load Starter Catalogue'}));
+    expect(fixture.restore).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:'Load missing starter tests'}));
+    await waitFor(()=>expect(fixture.restore).toHaveBeenCalledTimes(1));
+  });
+  it('creates two matrix-specific tests in one request, without assuming MDL or LOQ',async()=>{
+    render(wrap(<AddParameterDialog open onOpenChange={vi.fn()} preselectedMatrix="groundwater"/>));
+    fireEvent.change(screen.getByLabelText('Parameter Name'),{target:{value:'Synthetic nutrient'}});
+    fireEvent.change(screen.getByLabelText('Abbreviation'),{target:{value:'SN'}});
+    fireEvent.change(screen.getByLabelText('Analyte Group'),{target:{value:'Nutrients'}});
+    const first = screen.getByRole('group',{name:'Matrix 1'});
+    expect(within(first).getByLabelText('Matrix')).toHaveValue('groundwater');
+    expect(within(first).getByLabelText('MDL',{exact:true})).toHaveValue('');
+    fireEvent.click(screen.getByRole('button',{name:'Add another matrix'}));
+    const second = screen.getByRole('group',{name:'Matrix 2'});
+    expect(within(second).getByLabelText('Matrix')).toHaveValue('surface_water');
+    for (const [group,mdl,loq] of [[first,'0.1','0.2'],[second,'0.3','0.5']] as const) {
+      fireEvent.change(within(group).getByLabelText('Analytical method'),{target:{value:method.id}});
+      fireEvent.change(within(group).getByLabelText('Reporting unit'),{target:{value:'mg/L'}});
+      fireEvent.change(within(group).getByLabelText('MDL',{exact:true}),{target:{value:mdl}});
+      fireEvent.change(within(group).getByLabelText('LOQ',{exact:true}),{target:{value:loq}});
+    }
+    fireEvent.click(screen.getByRole('button',{name:'Create Parameter & Matrices'}));
+    await waitFor(()=>expect(fixture.create).toHaveBeenCalledWith(expect.objectContaining({parameter:expect.objectContaining({name:'Synthetic nutrient'}),configs:[expect.objectContaining({matrix:'groundwater',mdl:0.1,loq:0.2}),expect.objectContaining({matrix:'surface_water',mdl:0.3,loq:0.5})]})));
+    expect(fixture.create).toHaveBeenCalledTimes(1);
+  });
+  it('distinguishes an unsuccessful catalogue query from no configured tests',()=>{
+    fixture.error=true;
+    mountRegistration();
+    expect(screen.getByText(/Unable to load laboratory test configurations/)).toBeInTheDocument();
+    expect(screen.queryByText(/No complete test configurations for/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Retry loading tests'}));
+    expect(fixture.refresh).toHaveBeenCalledTimes(1);
+  });
+  it('keeps entered samples while refreshing and exposes newly restored tests',()=>{
+    const {view}=mountRegistration();
+    expect(screen.getByText(/No complete test configurations for Surface Water/)).toBeInTheDocument();
+    expect(screen.getByRole('link',{name:'Open Parameter Library'})).toHaveAttribute('target','_blank');
+    expect(screen.getByRole('button',{name:'Register 1 Sample(s)'})).toBeDisabled();
+    fixture.configs=[config];
+    view.rerender(wrap(<RegisterSamplesDialog><button>Open registration</button></RegisterSamplesDialog>));
+    expect(screen.getByDisplayValue('SW-001')).toBeInTheDocument();
+    expect(screen.getByText(/Total Nitrogen \(N\) · SYN · mg\/L/)).toBeInTheDocument();
+    expect(screen.queryByText(/No complete test configurations for/)).not.toBeInTheDocument();
+  });
+});

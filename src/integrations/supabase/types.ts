@@ -1461,6 +1461,14 @@ export type Database = {
         Args: { _expected_actor: string; _expected_lab: string; _sample_id: string }
         Returns: { parameter_config_id: string; parameter_name: string; unit: string | null; native_value: number | null; duplicate_value: number | null; rpd_percent: number | null; assessment: string }[]
       }
+      restore_starter_catalogue: {
+        Args: { _expected_actor: string; _expected_lab: string }
+        Returns: Json
+      }
+      create_parameter_with_matrices: {
+        Args: { _expected_actor: string; _expected_lab: string; _parameter: Json; _configs: Json }
+        Returns: string
+      }
       register_samples_with_tests: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _samples: Json; _config_ids: string[] }
         Returns: number

@@ -61,6 +61,7 @@ interface AddParameterConfigDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   preselectedParameterId?: string;
+  preselectedMatrix?: MatrixType;
   configuration?: ParameterConfigWithRelations | null;
 }
 
@@ -68,6 +69,7 @@ export function AddParameterConfigDialog({
   open, 
   onOpenChange,
   preselectedParameterId,
+  preselectedMatrix,
   configuration,
 }: AddParameterConfigDialogProps) {
   const { data: parameters = [] } = useParameters();
@@ -88,7 +90,7 @@ export function AddParameterConfigDialog({
     reset({
       parameter_id: configuration?.parameter_id ?? preselectedParameterId ?? '',
       method_id: configuration?.method_id ?? '',
-      matrix: configuration?.matrix ?? 'surface_water',
+      matrix: configuration?.matrix ?? preselectedMatrix ?? 'surface_water',
       canonical_unit: configuration?.canonical_unit ?? '',
       mdl: configuration ? String(configuration.mdl) : '',
       loq: configuration ? String(configuration.loq) : '',
@@ -97,7 +99,7 @@ export function AddParameterConfigDialog({
       decimal_places: String(configuration?.decimal_places ?? 2),
       report_below_mdl_as: configuration?.report_below_mdl_as === 'ND' ? 'ND' : configuration?.report_below_mdl_as === 'value' ? 'value' : '<MDL',
     });
-  }, [open, configuration, preselectedParameterId, reset]);
+  }, [open, configuration, preselectedParameterId, preselectedMatrix, reset]);
 
   const onSubmit = async (data: ConfigFormData) => {
     const parsed = validateParameterConfig(data);
