@@ -1574,6 +1574,10 @@ export type Database = {
       export_released_project_records: { Args: { _project_id: string }; Returns: string }
       export_laboratory_records: { Args: Record<PropertyKey, never>; Returns: string }
       export_laboratory_archive_page: { Args: { _expected_actor: string; _expected_lab: string; _collection: string; _after?: string | null; _limit?: number }; Returns: string }
+      department_work_order_for_actor: {
+        Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _department_id:string }
+        Returns: Json
+      }
       read_audit_page: {
         Args: { _expected_actor: string; _expected_lab: string; _entity_type?: string | null; _entity_id?: string | null; _before_created_at?: string | null; _before_id?: string | null }
         Returns: { id: string; organization_id: string; created_at: string; entity_type: string; entity_id: string; action: string; user_id: string | null; actor_source: string; actor_name: string | null; reason: string | null; previous_text: string | null; new_text: string | null }[]
