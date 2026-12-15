@@ -49,10 +49,69 @@ login() {
 }
 qa_token=$(login "$qa_email" "$password")
 admin_token=$(login "$TEST_EMAIL" "$TEST_PASSWORD")
+# The edge runtime may still be booting its worker/dependencies after the local
+# database reset. Probe the authenticated handler with a deliberately invalid,
+# non-mutating body before exercising issuance. Never retry actual issuance.
+diagnose_edge() {
+  local edge_container="supabase_edge_runtime_$project_id" state logs
+  state=$(docker inspect --format '{{.State.Status}}' "$edge_container" 2>/dev/null || true)
+  case "$state" in
+    running|created|restarting|removing|paused|exited|dead) printf 'Local edge runtime container state: %s\n' "$state" >&2 ;;
+    *) printf 'Local edge runtime container state unavailable\n' >&2 ;;
+  esac
+  # Classify recent logs; never print their raw contents (could contain secrets).
+  logs=$(docker logs --tail 200 "$edge_container" 2>&1 || true)
+  if grep -Eiq 'failed to (create|boot|start) (a |the )?worker|worker boot (error|failed)|worker failed to boot' <<<"$logs"; then
+    printf 'Local edge runtime diagnostic: worker boot failure detected\n' >&2
+  fi
+  if grep -Eiq 'module not found|failed to resolve|failed to fetch|failed to download|could not resolve|npm registry|npm package.*not found' <<<"$logs"; then
+    printf 'Local edge runtime diagnostic: dependency resolution/fetch failure detected\n' >&2
+  fi
+  if grep -Eiq 'out of memory|memory limit|oomkilled' <<<"$logs"; then
+    printf 'Local edge runtime diagnostic: resource limit detected\n' >&2
+  fi
+  return 0
+}
+edge_ready() {
+  local attempt got
+  for attempt in 1 2 3 4 5 6; do
+    if ! got=$(curl "${H[@]}" --max-time 12 -H "Authorization: Bearer $qa_token" --output "$work/edge-ready.json" --write-out '%{http_code}' "$api/functions/v1/issue-certificate" --data '{}'); then
+      got=000
+    fi
+    case "$got" in
+      400)
+        if jq -e '.error == "Project and explicit reporting decision required"' "$work/edge-ready.json" >/dev/null; then
+          echo 'Local certificate edge handler ready (authenticated, invalid-input refusal verified).'
+          return 0
+        fi
+        printf 'Local edge readiness received unexpected HTTP 400 response\n' >&2
+        diagnose_edge
+        return 1
+        ;;
+      000|502|503|504)
+        printf 'Local edge readiness attempt %s/6: HTTP %s\n' "$attempt" "$got" >&2
+        if [ "$attempt" != 6 ]; then sleep 5; fi
+        ;;
+      *)
+        printf 'Local edge readiness received unexpected HTTP %s\n' "$got" >&2
+        diagnose_edge
+        return 1
+        ;;
+    esac
+  done
+  printf 'Local edge readiness failed after six non-mutating probes\n' >&2
+  diagnose_edge
+  return 1
+}
+edge_ready
 request() {
   local token=$1 path=$2 body=$3 expected=$4 got
   got=$(curl "${H[@]}" -H "Authorization: Bearer $token" --output "$work/response.json" --write-out '%{http_code}' "$api/$path" --data "$body")
-  if [ "$got" != "$expected" ]; then printf 'Local certificate endpoint: expected HTTP %s, got %s\n' "$expected" "$got" >&2; return 1; fi
+  if [ "$got" != "$expected" ]; then
+    printf 'Local certificate endpoint: expected HTTP %s, got %s\n' "$expected" "$got" >&2
+    case "$got" in 502|503|504) diagnose_edge ;; esac
+    return 1
+  fi
 }
 get_body=$(jq -nc --arg p "$project" '{_project_id:$p}')
 issue_body=$(jq -nc --arg p "$project" --arg a "$qa_id" --arg l "$lab" '{projectId:$p,includeCalculated:true,confirmAuthorization:true,expectedActor:$a,expectedLab:$l}')
