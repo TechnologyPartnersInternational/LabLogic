@@ -347,7 +347,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
 
       {/* Rejected Results Alert */}
       {projectId && allResults && samples && rejectedCount > 0 && (
-        <RejectedResultsAlert results={allResults} samples={samples} />
+        <RejectedResultsAlert results={Array.from(relevantResultsMap.values()).flatMap(m=>Array.from(m.values()))} samples={samples} />
       )}
 
       {/* Legend */}
@@ -531,7 +531,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                                         <MessageSquare className="w-3 h-3 mr-1" /> Feedback
                                       </Button>
                                     </PopoverTrigger>
-                                    <PopoverContent className="w-80" align="center">
+                                    <PopoverContent className="w-[min(26rem,90vw)] max-h-[70vh] overflow-y-auto" align="center">
                                       <div className="space-y-3">
                                         <div>
                                           <p className="font-medium text-sm">
@@ -543,19 +543,19 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                                         </div>
                                         
                                         <div className="p-2 rounded bg-warning/10 border border-warning/30">
-                                          <p className="text-xs font-medium text-warning mb-1">Reviewer Comment:</p>
+                                          <p className="text-xs font-medium text-warning mb-1">Last recorded return reason:</p>
                                           <p className="text-sm whitespace-pre-wrap break-words">{returnReason}</p>
                                         </div>
 
                                         {fullResult?.analyst_notes && (
                                           <div className="p-2 rounded bg-primary/10 border border-primary/30">
-                                            <p className="text-xs font-medium text-primary mb-1">Your Previous Response:</p>
+                                            <p className="text-xs font-medium text-primary mb-1">Last saved analyst note:</p>
                                             <p className="text-sm whitespace-pre-wrap">{fullResult.analyst_notes}</p>
                                           </div>
                                         )}
 
                                         <ResultFeedbackHistory projectId={projectId} resultId={result.id} revision={result.updated_at}/>
-                                        {rejected&&canEdit&&<div>
+                                        {rejected&&canEdit&&result.entered_by===user?.id&&<div>
                                           <p className="text-xs font-medium mb-1">Your Response:</p>
                                           <Textarea
                                             placeholder="Explain the correction or provide clarification..."

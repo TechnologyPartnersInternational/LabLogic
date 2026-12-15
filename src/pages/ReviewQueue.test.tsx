@@ -35,7 +35,7 @@ vi.mock('@/components/ui/select',()=>({
 const updated='2026-12-12T10:00:00Z',approved='2026-12-12T09:00:00Z';
 const row=(id:string,name:string,value:number,calculated=false,status='approved')=>({
   id,sample_id:'sample',entered_value:String(value),entered_unit:'mg/L as CaCO3',qualifier:null,canonical_value:value,canonical_unit:'mg/L as CaCO3',
-  is_below_mdl:false,status,analyst_notes:null,entered_by:'analyst',reviewed_by:'supervisor',
+  is_below_mdl:false,status,analyst_notes:null,rejection_reason:null as string|null,entered_by:'analyst',reviewed_by:'supervisor',
   updated_at:updated,approved_at:status==='approved'?approved:null,is_calculated:calculated,
   calculation_provenance_id:calculated?'provenance':null,
   parameter_config:{id:'cfg-'+id,mdl:0,loq:0,matrix:'surface_water',canonical_unit:'mg/L as CaCO3',parameter:{id:'p-'+id,name,abbreviation:id,analyte_group:'Physico-Chemical',lab_section:'wet_chemistry',department_id:'wet'}},
@@ -151,6 +151,30 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
    _items:[{id:'sample-0-p0',expectedUpdatedAt:updated},{id:'sample-10-p0',expectedUpdatedAt:updated}],
   }));
  },30000);
+ it('sends only selected result feedback, retains returned analyst notes and identifies each specific reason',async()=>{
+  state.rows.push(row('second','Second analyte',3,false,'reviewed'),row('third','Unselected analyte',4,false,'reviewed'));
+  state.rows[2].analyst_notes='Analyst reply to supervisor';
+  state.rows[2].rejection_reason='Earlier reason';
+  state.rpc.mockResolvedValue({data:2,error:null});
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'SYN-1 · Other analyte · 2 · Feedback'}));
+  expect(await screen.findByText('Analyst reply to supervisor')).toBeInTheDocument();
+  expect(screen.getByText('Earlier reason')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Feedback draft'),{target:{value:'Check transcription'}});
+  fireEvent.click(screen.getByRole('button',{name:'Save draft'}));
+  fireEvent.click(screen.getByRole('button',{name:'SYN-1 · Second analyte · 3 · Feedback'}));
+  fireEvent.change(await screen.findByLabelText('Feedback draft'),{target:{value:'Check dilution'}});
+  fireEvent.click(screen.getByRole('button',{name:'Save draft'}));
+  fireEvent.click(screen.getByLabelText('Select SYN-1 / Other analyte'));
+  fireEvent.click(screen.getByLabelText('Select SYN-1 / Second analyte'));
+  fireEvent.click(screen.getByRole('button',{name:'Reject Selected'}));
+  fireEvent.change(await screen.findByLabelText('General rejection reason'),{target:{value:'Repeat checks'}});
+  fireEvent.click(screen.getByRole('button',{name:'Reject Selected Results'}));
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('transition_review_results_for_actor',{
+    _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_stage:'reviewed',_action:'reject',
+    _items:[{id:'pending',expectedUpdatedAt:updated,reason:'Repeat checks\n\nSpecific issue: Check transcription'},{id:'second',expectedUpdatedAt:updated,reason:'Repeat checks\n\nSpecific issue: Check dilution'}],
+  }));
+ });
  it('limits bulk actions to the displayed department',async()=>{
   const extra=row('metal','Metal',3,false,'reviewed');
   extra.parameter_config.parameter.department_id='instrumentation';

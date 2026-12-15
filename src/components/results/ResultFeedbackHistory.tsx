@@ -13,14 +13,14 @@ export function ResultFeedbackHistory(props:Props) {
   const scope=analyticalReadScope(user?.id,profile,roles,loading);
   if(!scope.enabled||!scope.orgId||!user)return null;
   return <FeedbackSession key={JSON.stringify([scope.key,props.projectId,props.resultId,props.revision])}
-    {...props} actor={user.id} lab={scope.orgId}/>;
+    {...props} actor={user.id} lab={scope.orgId} roleKey={scope.key[2]}/>;
 }
-function FeedbackSession({projectId,resultId,revision,actor,lab}:Props&{actor:string;lab:string}) {
+function FeedbackSession({projectId,resultId,revision,actor,lab,roleKey}:Props&{actor:string;lab:string;roleKey:string}) {
   const [open,setOpen]=useState(false);
   const [pages,setPages]=useState<readonly (AuditCursor|null)[]>([null]);
   const cursor=pages[pages.length-1];
   const query=useQuery({
-    queryKey:['result-feedback-history',actor,lab,projectId,resultId,revision,cursor],
+    queryKey:['result-feedback-history',actor,lab,roleKey,projectId,resultId,revision,cursor],
     enabled:open,
     queryFn:async()=>{
       const {data,error}=await supabase.rpc('result_feedback_history_for_actor',{

@@ -104,6 +104,7 @@ function SessionReviewQueue() {
   const [selected, setSelected] = useState<Map<string,string>>(new Map());
   const [showApproveDialog, setShowApproveDialog] = useState(false);
   const [comments, setComments] = useState<Map<string, string>>(new Map());
+  const [commentVersions,setCommentVersions]=useState<Map<string,string>>(new Map());
   const [showRejectDialog, setShowRejectDialog] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   const [correctionTarget, setCorrectionTarget] = useState<ResultWithDetails | null>(null);
@@ -188,7 +189,7 @@ function SessionReviewQueue() {
   const eligibleIds=new Set(eligible.map(r=>r.id));
   const chosen=selectedVersions(eligible,selected);
   const completeness=unavailable?null:reviewCompleteness(samples??[],allRows,targetStatus);
-  const resetSelection=()=>{setSelected(new Map());setComments(new Map());setShowApproveDialog(false);setShowRejectDialog(false);};
+  const resetSelection=()=>{setSelected(new Map());setComments(new Map());setCommentVersions(new Map());setShowApproveDialog(false);setShowRejectDialog(false);};
   const toggleSelection=(id:string)=>{
     const row=eligible.find(r=>r.id===id);
     if(!row)return;
@@ -220,7 +221,13 @@ function SessionReviewQueue() {
     resetSelection();
   };
 
-  const handleCommentChange = (resultId: string, comment: string) => {
+  const handleCommentChange = (resultId: string, comment: string, revision:string):boolean => {
+    const row=eligible.find(r=>r.id===resultId);
+    if(comment.trim() && (refreshing || unavailable || !row || row.updated_at!==revision)) {
+      toast.error('Result changed. Reload and review before saving feedback.');
+      return false;
+    }
+    setCommentVersions(prev=>{const next=new Map(prev);if(comment.trim())next.set(resultId,revision);else next.delete(resultId);return next;});
     setComments(prev => {
       const next = new Map(prev);
       if (comment.trim()) {
@@ -230,12 +237,15 @@ function SessionReviewQueue() {
       }
       return next;
     });
+    return true;
   };
 
   // Get comment count
   const commentCount = useMemo(() => {
     return Array.from(comments.entries()).filter(([id,c]) => selected.has(id) && c.trim()).length;
   }, [comments, selected]);
+
+  const staleComments=Array.from(selected).some(([id,revision])=>comments.has(id)&&commentVersions.get(id)!==revision);
 
   // Build comments summary for rejection
   const buildCommentsSummary = () => {
@@ -256,6 +266,7 @@ function SessionReviewQueue() {
   const transition = useMutation({
     mutationFn: async (action:'approve'|'reject') => {
       if(!active.current||!user||!scope.orgId||!canAct||unavailable||refreshing||!chosen?.length||chosen.length>5000) throw new Error('Refresh and select eligible results.');
+      if(staleComments)throw new Error('Review changed feedback before deciding.');
       if(action==='approve'&&commentCount)throw new Error('Resolve selected comments before approval.');
       if(action==='reject'&&!rejectReason.trim())throw new Error('Provide rejection reason.');
       const items=chosen.map(r=>({id:r.id,expectedUpdatedAt:r.updated_at,
@@ -304,7 +315,7 @@ function SessionReviewQueue() {
     },
   });
   const isPending=transition.isPending||correction.isPending;
-  const actionDisabled=isPending||refreshing||unavailable||!chosen?.length||chosen.length>5000;
+  const actionDisabled=isPending||refreshing||unavailable||!chosen?.length||chosen.length>5000||staleComments;
   const handleApproveAll=()=>{if(!actionDisabled&&!commentCount)setShowApproveDialog(true);};
   const runTransition=(action:'approve'|'reject')=>{
     if(!active.current||running.current||actionDisabled||(action==='approve'?commentCount>0:!rejectReason.trim()))return;
@@ -360,6 +371,7 @@ function SessionReviewQueue() {
               <Button variant="outline" disabled={isPending||refreshing||!eligible.length||eligible.length>5000} onClick={()=>setSelected(new Map(eligible.map(r=>[r.id,r.updated_at])))}>Select eligible ({eligible.length})</Button>
               <Button variant="ghost" disabled={isPending||!selected.size} onClick={()=>setSelected(new Map())}>Clear ({selected.size})</Button>
               {!chosen && <span role="alert" className="text-destructive text-sm">Selection changed. Clear and reselect.</span>}
+              {staleComments&&<span role="alert" className="text-destructive text-sm">Feedback belongs to an earlier result revision. Open the affected cell, review and replace or clear the draft.</span>}
               {commentCount > 0 && (
                 <Badge variant="secondary" className="gap-1 mr-2">
                   <MessageSquare className="w-3 h-3" />
@@ -432,6 +444,7 @@ function SessionReviewQueue() {
             advisories={advisories}
             isLoading={isLoading}
             comments={comments}
+            commentVersions={commentVersions}
             onCommentChange={handleCommentChange}
             selectedIds={new Set(selected.keys())}
             eligibleIds={eligibleIds}
@@ -500,6 +513,7 @@ function SessionReviewQueue() {
               <div>
                 <label className="text-sm font-medium">General Rejection Reason:</label>
                 <Textarea
+                  aria-label="General rejection reason"
                   value={rejectReason}
                   onChange={(e) => setRejectReason(e.target.value)}
                   placeholder="Provide overall reason for rejection..."

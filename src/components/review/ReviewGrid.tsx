@@ -75,7 +75,8 @@ interface ReviewGridProps {
   advisories: ReadonlyMap<string,ValidationResult[]> | null;
   isLoading: boolean;
   comments: Map<string, string>;
-  onCommentChange: (resultId: string, comment: string) => void;
+  commentVersions: ReadonlyMap<string,string>;
+  onCommentChange: (resultId: string, comment: string, revision:string) => boolean;
   selectedIds?: ReadonlySet<string>;
   eligibleIds?: ReadonlySet<string>;
   onToggleSelection?: (id:string)=>void;
@@ -89,11 +90,12 @@ export function ReviewGrid({
   results,
   advisories,
   isLoading,
-  comments,
+  comments, commentVersions,
   onCommentChange, selectedIds, eligibleIds, onToggleSelection, onToggleGroup, selectionDisabled,
 }: ReviewGridProps) {
   const [activePopover, setActivePopover] = useState<string | null>(null);
   const [tempComment, setTempComment] = useState('');
+  const [tempRevision,setTempRevision]=useState('');
   const [samplePage, setSamplePage] = useState(0);
 
   // Build results map: sample_id -> parameter_config_id -> result
@@ -154,16 +156,18 @@ export function ReviewGrid({
   const navigatePage = (next: number) => {
     setActivePopover(null);
     setTempComment('');
+    setTempRevision('');
     setSamplePage(next);
   };
 
-  const handleOpenPopover = (resultId: string) => {
+  const handleOpenPopover = (resultId: string, revision:string) => {
     setActivePopover(resultId);
-    setTempComment(comments.get(resultId) || '');
+    setTempRevision(revision);
+    setTempComment(commentVersions.get(resultId)===revision?comments.get(resultId)||'':'');
   };
 
   const handleSaveComment = (resultId: string) => {
-    onCommentChange(resultId, tempComment);
+    if(!onCommentChange(resultId, tempComment,tempRevision))return;
     setActivePopover(null);
     if (tempComment.trim()) {
       toast.success('Draft added. Select the result and reject to send feedback.');
@@ -172,7 +176,7 @@ export function ReviewGrid({
 
   const handleClearComment = (resultId: string) => {
     setTempComment('');
-    onCommentChange(resultId, '');
+    onCommentChange(resultId, '',tempRevision);
     setActivePopover(null);
   };
 
@@ -323,7 +327,7 @@ export function ReviewGrid({
                             open={activePopover === result.id} 
                             onOpenChange={(open) => {
                               if (open) {
-                                handleOpenPopover(result.id);
+                                handleOpenPopover(result.id,result.updated_at);
                               } else {
                                 setActivePopover(null);
                               }
@@ -344,7 +348,7 @@ export function ReviewGrid({
                                 <span className="block">{result.entered_value || '-'} {actualUnit}</span>
                                 <span className="block text-[10px] font-medium">{result.is_calculated?'Calculated':'Measured'}{e?.flag_count?` · ${e.flag_count} recorded flag(s)`:''}</span>
                                 {(result.analyst_notes || result.rejection_reason || hasComment) && (
-                                  <MessageSquare 
+                                  <MessageSquare aria-label="Has comment" 
                                     className={cn(
                                       'w-3 h-3 absolute right-1 top-1/2 -translate-y-1/2',
                                       hasComment ? 'text-warning' : 'text-muted-foreground'
@@ -428,9 +432,10 @@ export function ReviewGrid({
 
                                 <div>
                                   <p className="text-xs text-muted-foreground mb-1">Feedback draft · sent with rejection</p>
+                                  {hasComment&&commentVersions.get(result.id)!==result.updated_at&&<p role="alert" className="text-warning text-xs">Earlier revision draft (not transferable): {comments.get(result.id)}. Review the current value and write new feedback, or clear the draft.</p>}
                                   <Textarea
                                     aria-label="Feedback draft"
-                                    disabled={selectionDisabled || !eligibleIds?.has(result.id)}
+                                    disabled={selectionDisabled || !eligibleIds?.has(result.id) || tempRevision!==result.updated_at}
                                     value={tempComment}
                                     onChange={(e) => setTempComment(e.target.value)}
                                     placeholder="Add a comment for the analyst..."
@@ -442,13 +447,13 @@ export function ReviewGrid({
                                   <Button
                                     className="flex-1"
                                     size="sm"
-                                    disabled={selectionDisabled || !eligibleIds?.has(result.id)}
+                                    disabled={selectionDisabled || !eligibleIds?.has(result.id) || tempRevision!==result.updated_at}
                                     onClick={() => handleSaveComment(result.id)}
                                   >
                                     <Save className="w-4 h-4 mr-1" />
                                     Save draft
                                   </Button>
-                                  {tempComment.trim() && (
+                                  {(tempComment.trim()||hasComment) && (
                                     <Button
                                       size="sm"
                                       variant="outline"
