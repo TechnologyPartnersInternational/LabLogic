@@ -115,7 +115,7 @@ cmp "$work/first.pdf" "$work/after-revision.pdf"
 # PostgreSQL DECIMAL(12,6) retains trailing zeros in the frozen metadata.
 # Match the exact numeric limits and complete original method code, not one
 # particular decimal rendering; do not accept a changed method or limit.
-original_limits='^[[:space:]]*MDL: 0\.10* \| LOQ: 0\.50* \| Method: HARD-M[[:space:]]*
+original_limits='^[[:space:]]*MDL: 0\.10* \| LOQ: 0\.50* \| Method: HARD-M[[:space:]]*$'
 grep -Eq "$original_limits" "$work/text.txt"
 request "$admin_token" rest/v1/rpc/get_issued_certificate "$get_body" 403
 echo 'Local edge issuance: actual QA authentication, corrected and measured hardness, duplicate refusal, exact original retrieval and cross-laboratory denial verified.'
