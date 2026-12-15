@@ -14,7 +14,7 @@ vi.mock('./AppHeader', () => ({ AppHeader: () => <header>Application header</hea
 vi.mock('@/components/tour/WelcomeTour', () => ({ WelcomeTour: () => null }));
 
 describe('Shared authenticated layout', () => {
-  it('retains the same shell, sidebar and main spacing when switching dashboard, projects and samples', () => {
+  it('retains the same shell, sidebar and main spacing through workspace, quality and administration', () => {
     render(
       <MemoryRouter>
         <Routes>
@@ -22,6 +22,12 @@ describe('Shared authenticated layout', () => {
             <Route path="/" element={<h1>Dashboard page</h1>} />
             <Route path="/projects" element={<h1>Projects page</h1>} />
             <Route path="/samples" element={<h1>Samples page</h1>} />
+            <Route path="/review" element={<h1>Review page</h1>} />
+            <Route path="/validations" element={<h1>Validation page</h1>} />
+            <Route path="/audit" element={<h1>Audit page</h1>} />
+            <Route path="/reports" element={<h1>Reports page</h1>} />
+            <Route path="/config/parameters" element={<h1>Configuration page</h1>} />
+            <Route path="/admin/users" element={<h1>Staff page</h1>} />
           </Route>
         </Routes>
       </MemoryRouter>,
@@ -38,7 +44,9 @@ describe('Shared authenticated layout', () => {
     expect(sidebar).toHaveClass('bg-sidebar', 'w-64');
     expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveClass('bg-sidebar-accent');
     for (const [link, heading] of [
-      ['Projects', 'Projects page'], ['Samples', 'Samples page'], ['Dashboard', 'Dashboard page'],
+      ['Projects', 'Projects page'], ['Samples', 'Samples page'], ['Review & Approval', 'Review page'],
+      ['Validation Dashboard', 'Validation page'], ['Audit History', 'Audit page'], ['Reports', 'Reports page'],
+      ['Configuration', 'Configuration page'], ['User Management', 'Staff page'], ['Dashboard', 'Dashboard page'],
     ]) {
       fireEvent.click(screen.getByRole('link', { name: link }));
       expect(screen.getByRole('heading', { name: heading })).toBeInTheDocument();
@@ -55,6 +63,8 @@ describe('Shared authenticated layout', () => {
   it('keeps dashboard styling out of the shared shell and inherits the existing card and theme tokens', () => {
     const workflowStyles = readFileSync(resolve(process.cwd(), 'src/pages/workflow-control.css'), 'utf8');
     expect(workflowStyles).not.toMatch(/workflow-control-shell|#app-sidebar|--sidebar-[\w-]+\s*:|--background\s*:/);
+    const workspaceStyles = readFileSync(resolve(process.cwd(), 'src/components/workspace/workspace.css'), 'utf8');
+    expect(workspaceStyles).not.toMatch(/workflow-control-shell|#app-sidebar|--sidebar-[\w-]+\s*:|--background\s*:/);
     expect(workflowStyles).toMatch(/\.wfc-hero\s*\{[^}]*background:hsl\(var\(--card\)\)/);
   });
 });

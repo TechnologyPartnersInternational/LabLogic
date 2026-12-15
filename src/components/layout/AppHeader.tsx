@@ -25,13 +25,16 @@ const routeTitles: Record<string, { title: string; subtitle?: string }> = {
   '/results/instrumentation': { title: 'Results Entry', subtitle: 'Instrumentation' },
   '/results/microbiology': { title: 'Results Entry', subtitle: 'Microbiology' },
   '/completed': { title: 'Completed Projects' },
-  '/review': { title: 'Review Queue' },
+  '/review': { title: 'Review & Approval' },
   '/reports': { title: 'Reports' },
   '/validations': { title: 'Validation Dashboard' },
   '/audit': { title: 'Audit History' },
   '/config/parameters': { title: 'Configuration', subtitle: 'Parameter Library' },
   '/config/methods': { title: 'Configuration', subtitle: 'Methods Library' },
   '/config/validations': { title: 'Configuration', subtitle: 'Validation Rules' },
+  '/config/calculations': { title: 'Configuration', subtitle: 'Calculations' },
+  '/config/departments': { title: 'Configuration', subtitle: 'Departments' },
+  '/config/matrices': { title: 'Configuration', subtitle: 'Matrix Config' },
   '/admin/users': { title: 'Administration', subtitle: 'User Management' },
   '/settings/profile': { title: 'Settings', subtitle: 'Profile' },
 };
@@ -55,6 +58,8 @@ export function AppHeader({ onReplayTour }: { onReplayTour?: () => void }) {
       return { title: 'Projects', subtitle: 'Project Details' };
     }
     
+    if (path.startsWith('/results/')) return { title: 'Results Entry' };
+
     // Default fallback
     return { title: 'LabLogic' };
   };

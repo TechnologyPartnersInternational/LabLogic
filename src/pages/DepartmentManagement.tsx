@@ -1,3 +1,4 @@
+import { MetricStrip, RegisterHeader } from '@/components/workspace/Workspace';
 import { useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -58,6 +59,8 @@ export default function DepartmentManagement() {
   const createDept = useCreateDepartment();
   const updateDept = useUpdateDepartment();
 
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [search, setSearch] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [showTemplate, setShowTemplate] = useState(false);
   const [editingDept, setEditingDept] = useState<Department | null>(null);
@@ -141,13 +144,14 @@ export default function DepartmentManagement() {
 
   // Show template selector if no departments exist
   const isEmpty = !isLoading && (!departments || departments.length === 0);
+  const filteredDepartments = (departments ?? []).filter(d => (statusFilter === 'all' || (statusFilter === 'active') === d.is_active) && [d.name, d.slug, ...d.analyte_groups.map(g => g.label)].some(v => v.toLowerCase().includes(search.toLowerCase())));
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div className="lab-workspace">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold text-foreground">Department Management</h1>
-          <p className="text-muted-foreground">Configure laboratory departments and analyte groups</p>
+          <p className="text-sm text-muted-foreground">Configure laboratory departments and analyte groups</p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => setShowTemplate(true)} disabled={isLoading}>
@@ -161,6 +165,11 @@ export default function DepartmentManagement() {
         </div>
       </div>
 
+      <MetricStrip label="Department status" metrics={[
+        {label:'All departments', value:isLoading?'—':departments?.length ?? 0, active:statusFilter==='all', onSelect:()=>setStatusFilter('all')},
+        {label:'Active', value:isLoading?'—':departments?.filter(d=>d.is_active).length ?? 0, active:statusFilter==='active', onSelect:()=>setStatusFilter('active')},
+        {label:'Inactive', value:isLoading?'—':departments?.filter(d=>!d.is_active).length ?? 0, active:statusFilter==='inactive', onSelect:()=>setStatusFilter('inactive')},
+      ]}/>
       {isEmpty ? (
         <Card>
           <CardContent className="p-12 text-center">
@@ -182,43 +191,35 @@ export default function DepartmentManagement() {
           </CardContent>
         </Card>
       ) : (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <LayoutGrid className="w-5 h-5" />
-              Departments
-            </CardTitle>
-            <CardDescription>{departments?.length || 0} department(s) configured</CardDescription>
-          </CardHeader>
-          <CardContent>
+        <div className="lab-section-card">
+          <RegisterHeader title="Department register" count={isLoading ? undefined : `${filteredDepartments.length} departments`}>
+            <Input aria-label="Search departments" className="max-w-xs" placeholder="Search department or analyte group" value={search} onChange={e=>setSearch(e.target.value)}/>
+          </RegisterHeader>
             {isLoading ? (
               <div className="flex justify-center p-8">
                 <Loader2 className="w-6 h-6 animate-spin" />
               </div>
             ) : (
-              <Table>
+              <Table className="workspace-register-table">
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="w-10">#</TableHead>
+
                     <TableHead>Department</TableHead>
                     <TableHead>Slug</TableHead>
-                    <TableHead>Analyte Groups</TableHead>
+                    <TableHead>Analyte Groups</TableHead><TableHead>Status</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {departments?.map(dept => {
+                  {filteredDepartments.map(dept => {
                     const Icon = iconMap[dept.icon] || FlaskConical;
                     return (
                       <TableRow key={dept.id}>
                         <TableCell>
-                          <GripVertical className="w-4 h-4 text-muted-foreground" />
-                        </TableCell>
-                        <TableCell>
                           <div className="flex items-center gap-2">
                             <Icon className="w-4 h-4 text-primary" />
                             <span className="font-medium">{dept.name}</span>
-                            {!dept.is_active && <Badge variant="secondary">Inactive</Badge>}
+
                           </div>
                         </TableCell>
                         <TableCell>
@@ -233,6 +234,7 @@ export default function DepartmentManagement() {
                             ))}
                           </div>
                         </TableCell>
+                        <TableCell><Badge variant="outline" className={dept.is_active ? "status-approved" : "status-draft"}>{dept.is_active ? "Active" : "Inactive"}</Badge></TableCell>
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-1">
                             <Button variant="ghost" size="icon" onClick={() => openEdit(dept)}>
@@ -246,11 +248,11 @@ export default function DepartmentManagement() {
                       </TableRow>
                     );
                   })}
+                  {!filteredDepartments.length && <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground py-8">No departments match these filters.</TableCell></TableRow>}
                 </TableBody>
               </Table>
             )}
-          </CardContent>
-        </Card>
+        </div>
       )}
 
       {/* Add/Edit Dialog */}

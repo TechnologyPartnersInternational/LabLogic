@@ -1,3 +1,4 @@
+import { MetricStrip } from '@/components/workspace/Workspace';
 import { useState, useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -9,7 +10,7 @@ import { useMatrixDepths, MatrixDepthsConfig } from '@/hooks/useMatrixDepths';
 import { matrices } from '@/constants/matrices';
 
 export default function MatrixConfig() {
-  const { data: matrixDepths, isLoading, updateConfig } = useMatrixDepths();
+  const { data: matrixDepths, isLoading, isError, updateConfig } = useMatrixDepths();
   const [config, setConfig] = useState<MatrixDepthsConfig>({});
   const [newDepthName, setNewDepthName] = useState('');
   const [activeTab, setActiveTab] = useState<string>('surface_water');
@@ -65,6 +66,7 @@ export default function MatrixConfig() {
     await updateConfig.mutateAsync(config);
   };
 
+  if (isError) return <p role="alert" className="text-destructive">Matrix depth configuration is unavailable. Reload before editing.</p>;
   if (isLoading) {
     return (
       <div className="flex items-center justify-center p-8">
@@ -74,8 +76,8 @@ export default function MatrixConfig() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div className="lab-workspace">
+      <div className="flex flex-wrap gap-3 items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Matrix Depths Configuration</h1>
           <p className="text-muted-foreground">
@@ -92,7 +94,12 @@ export default function MatrixConfig() {
         </Button>
       </div>
 
-      <Card>
+      <MetricStrip label="Matrix depth options (including unsaved edits)" metrics={[
+        {label:'Matrix types', value:matrices.length},
+        {label:'Matrix types with depths', value:matrices.filter(m=>config[m.value]?.length).length},
+        {label:'Depth options', value:matrices.reduce((sum,m)=>sum+(config[m.value]?.length ?? 0),0)},
+      ]}/>
+      <Card className="shadow-none">
         <CardHeader>
           <CardTitle>Depth Options by Matrix Type</CardTitle>
           <CardDescription>
@@ -101,9 +108,9 @@ export default function MatrixConfig() {
         </CardHeader>
         <CardContent>
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-            <TabsList className="mb-4 flex flex-wrap h-auto bg-muted">
+            <TabsList className="workspace-tabs flex w-full mb-3">
               {matrices.map((m) => (
-                <TabsTrigger key={m.value} value={m.value} className="flex-1 sm:flex-none">
+                <TabsTrigger key={m.value} value={m.value} className="shrink-0">
                   {m.label}
                 </TabsTrigger>
               ))}
@@ -136,7 +143,7 @@ export default function MatrixConfig() {
                         {config[m.value].map((depth) => (
                           <div
                             key={depth}
-                            className="flex items-center justify-between p-2 pl-3 border rounded-md bg-background shadow-sm group"
+                            className="flex items-center justify-between p-2 pl-3 border rounded-md bg-background group"
                           >
                             <span className="text-sm font-medium">{depth}</span>
                             <Button
