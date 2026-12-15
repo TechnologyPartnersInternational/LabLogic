@@ -58,7 +58,7 @@ export function UrgentActionsList() {
           items.push({
             id: `sample-${sample.id}`,
             type: 'overdue_sample',
-            title: `Sample ${sample.sample_id} overdue`,
+            title: `Sample ${sample.sample_id} pending ≥5 days`,
             subtitle: `${sample.project?.code} • ${daysOld} days pending`,
             link: `/results?sample=${sample.id}`,
             urgency: daysOld >= 10 ? 'high' : 'medium',
@@ -216,7 +216,7 @@ export function UrgentActionsList() {
       <div className="lab-section-header">
         <div className="flex items-center gap-2">
           <AlertTriangle className="w-5 h-5 text-warning" />
-          <h2 className="font-semibold text-foreground">Requires Attention</h2>
+          <h2 className="font-semibold text-foreground">Exceptions & attention</h2>
         </div>
         <span className="text-sm text-muted-foreground">
           {isError || isLoading ? '—' : urgentItems.length + ' shown (up to 6)'}
