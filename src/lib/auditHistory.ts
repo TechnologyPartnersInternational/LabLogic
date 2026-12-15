@@ -7,14 +7,14 @@ export const isAuditEntityId = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9
 
 type AuditFilter = { type: string; id: string };
 /** Preserve PostgreSQL microsecond precision when comparing audit keyset cursors. */
-function auditInstant(value: string): readonly [number, number] | null {
+export function auditInstant(value: string): readonly [number, number] | null {
   const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
   if (!m) return null;
   const seconds = Date.parse(m[1] + m[3]);
   if (!Number.isFinite(seconds)) return null;
   return [seconds, Number((m[2] ?? '').padEnd(6, '0'))];
 }
-function strictlyBefore(row: AuditCursor, cursor: AuditCursor): boolean {
+export function strictlyBefore(row: AuditCursor, cursor: AuditCursor): boolean {
   const a = auditInstant(row.created_at), b = auditInstant(cursor.created_at);
   return a !== null && b !== null && (a[0] < b[0] || (a[0] === b[0] &&
     (a[1] < b[1] || (a[1] === b[1] && row.id.toLowerCase() < cursor.id.toLowerCase()))));

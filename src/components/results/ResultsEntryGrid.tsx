@@ -23,7 +23,8 @@ import { ChemicalFormula } from '@/components/ui/chemical-formula';
 import { ScientificValidationPanel } from './ScientificValidationPanel';
 import { CalculatedResultsPanel } from './CalculatedResultsPanel';
 import { PersistHardnessPanel, isHardnessTarget, isReservedCalculationTarget } from './PersistHardnessPanel';
-import { RejectedResultsAlert, extractSpecificComment } from './RejectedResultsAlert';
+import { RejectedResultsAlert } from './RejectedResultsAlert';
+import { ResultFeedbackHistory } from './ResultFeedbackHistory';
 import { useScientificValidation } from '@/hooks/useScientificValidation';
 import { useLabCalculations } from '@/hooks/useLabCalculations';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -169,13 +170,6 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   const isRejected = (sampleId: string, configId: string) => {
     const result = relevantResultsMap.get(sampleId)?.get(configId);
     return result?.status === 'draft' && !!result?.rejection_reason;
-  };
-
-  // Check if result has a specific comment from reviewer (not just general rejection)
-  const hasSpecificComment = (sampleId: string, configId: string) => {
-    const result = relevantResultsMap.get(sampleId)?.get(configId);
-    if (!result?.rejection_reason) return false;
-    return !!extractSpecificComment(result.rejection_reason);
   };
 
   // Check if result is editable (only draft status can be edited by analysts)
@@ -498,7 +492,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                           const canEdit = isEditable(sample.id, config.id);
                           const isPendingOrReviewed = fullResult?.status === 'pending_review' || fullResult?.status === 'reviewed';
                           const isApproved = fullResult?.status === 'approved';
-                          const specificComment = rejected ? extractSpecificComment(fullResult?.rejection_reason || null) : null;
+                          const returnReason = fullResult?.rejection_reason || null;
 
                           // Check if there's a calculated value for this parameter
                           const sampleCalcs = calculatedBySample.get(sample.id);
@@ -516,8 +510,8 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                               className={cn(
                                 'h-8 text-center scientific-value',
                                 belowMdl && !rejected && 'bg-info/10 text-info border-info/30',
-                                specificComment && 'bg-warning/10 border-warning/50 ring-1 ring-warning/30',
-                                rejected && !specificComment && 'border-destructive/30',
+                                returnReason && 'bg-warning/10 border-warning/50 ring-1 ring-warning/30',
+                                rejected && !returnReason && 'border-destructive/30',
                                 isPendingOrReviewed && 'bg-muted/50 text-muted-foreground cursor-not-allowed',
                                 isApproved && 'bg-success/10 text-success border-success/30 cursor-not-allowed',
                               )}
@@ -528,13 +522,14 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                           return (
                             <td key={col.paramId} className="p-1">
                               <div className="flex flex-col gap-0.5">
-                                {specificComment ? (
-                                  <Popover>
+                                {returnReason ? (
+                                  <>
+                                    {cellInput}
+                                    <Popover>
                                     <PopoverTrigger asChild>
-                                      <div className="relative cursor-pointer">
-                                        {cellInput}
-                                        <MessageSquare className="w-3 h-3 absolute right-1 top-1/2 -translate-y-1/2 text-warning" />
-                                      </div>
+                                      <Button type="button" variant="ghost" size="sm" className="h-6 text-warning" aria-label={`Feedback for ${sample.sample_id} / ${config.parameter?.abbreviation||'Parameter'}`}>
+                                        <MessageSquare className="w-3 h-3 mr-1" /> Feedback
+                                      </Button>
                                     </PopoverTrigger>
                                     <PopoverContent className="w-80" align="center">
                                       <div className="space-y-3">
@@ -549,7 +544,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                                         
                                         <div className="p-2 rounded bg-warning/10 border border-warning/30">
                                           <p className="text-xs font-medium text-warning mb-1">Reviewer Comment:</p>
-                                          <p className="text-sm whitespace-pre-wrap">{specificComment}</p>
+                                          <p className="text-sm whitespace-pre-wrap break-words">{returnReason}</p>
                                         </div>
 
                                         {fullResult?.analyst_notes && (
@@ -559,7 +554,8 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                                           </div>
                                         )}
 
-                                        <div>
+                                        <ResultFeedbackHistory projectId={projectId} resultId={result.id} revision={result.updated_at}/>
+                                        {rejected&&canEdit&&<div>
                                           <p className="text-xs font-medium mb-1">Your Response:</p>
                                           <Textarea
                                             placeholder="Explain the correction or provide clarification..."
@@ -569,14 +565,12 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                                             value={getAnalystResponse(result.id)}
                                             onChange={(e) => handleAnalystResponseChange(result.id, e.target.value)}
                                           />
-                                        </div>
-
-                                        <p className="text-xs text-muted-foreground">
-                                          Click "Save All" to submit your response and any value changes.
-                                        </p>
+                                          <p className="text-xs text-muted-foreground">Save All stores your response and value changes. Submit for Review sends the saved result to the reviewer.</p>
+                                        </div>}
                                       </div>
                                     </PopoverContent>
                                   </Popover>
+                                  </>
                                 ) : isCalcCell ? (
                                   <TooltipProvider>
                                     <Tooltip>

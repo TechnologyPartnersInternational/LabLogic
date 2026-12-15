@@ -1534,6 +1534,10 @@ export type Database = {
         Args: { _project_id: string; _result_id: string; _expected_updated_at: string; _expected_approved_at: string; _reason: string }
         Returns: undefined
       }
+      result_feedback_history_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _result_id: string; _expected_updated_at: string; _before_created_at?: string; _before_id?: string }
+        Returns: { id: string; organization_id: string; result_id: string; result_updated_at: string; created_at: string; event_kind: string; actor_id: string | null; actor_name: string | null; actor_source: string; from_status: string; to_status: string; reason: string | null; analyst_note: string | null }[]
+      }
       review_result_evidence_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _result_ids: string[] }
         Returns: { result_id: string; result_updated_at: string; analyst_name: string | null; flag_count: number; flags: Json; proof: Json }[]

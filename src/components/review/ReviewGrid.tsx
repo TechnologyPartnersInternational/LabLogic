@@ -20,6 +20,7 @@ import { toast } from 'sonner';
 import type { Database } from '@/integrations/supabase/types';
 import type { ReviewEvidence } from '@/lib/reviewEvidence';
 import type { ValidationResult } from '@/lib/scientificValidation';
+import { ResultFeedbackHistory } from '@/components/results/ResultFeedbackHistory';
 import { reviewGridPage } from '@/lib/reviewBatch';
 
 type ResultStatus = Database['public']['Enums']['result_status'];
@@ -38,6 +39,8 @@ interface ResultWithDetails {
   is_below_mdl: boolean | null;
   status: ResultStatus;
   analyst_notes: string | null;
+  rejection_reason: string | null;
+  updated_at: string;
   parameter_config: {
     id: string;
     mdl: number;
@@ -66,6 +69,7 @@ export interface ReviewComment {
 }
 
 interface ReviewGridProps {
+  projectId: string;
   samples: Sample[];
   results: ResultWithDetails[];
   advisories: ReadonlyMap<string,ValidationResult[]> | null;
@@ -80,6 +84,7 @@ interface ReviewGridProps {
 }
 
 export function ReviewGrid({ 
+  projectId,
   samples, 
   results,
   advisories,
@@ -338,7 +343,7 @@ export function ReviewGrid({
                               >
                                 <span className="block">{result.entered_value || '-'} {actualUnit}</span>
                                 <span className="block text-[10px] font-medium">{result.is_calculated?'Calculated':'Measured'}{e?.flag_count?` · ${e.flag_count} recorded flag(s)`:''}</span>
-                                {(result.analyst_notes || hasComment) && (
+                                {(result.analyst_notes || result.rejection_reason || hasComment) && (
                                   <MessageSquare 
                                     className={cn(
                                       'w-3 h-3 absolute right-1 top-1/2 -translate-y-1/2',
@@ -402,6 +407,11 @@ export function ReviewGrid({
                                       <p className="font-medium">{v.severity} · {v.ruleName}</p><p>{v.message}</p><p>{v.expectedRelationship}</p>
                                     </div>)}
                                 </section>
+                                {result.rejection_reason&&<div className="p-2 rounded bg-warning/10 text-sm">
+                                  <p className="text-xs font-medium mb-1">Last recorded return reason</p>
+                                  <p className="whitespace-pre-wrap break-words">{result.rejection_reason}</p>
+                                </div>}
+                                <ResultFeedbackHistory projectId={projectId} resultId={result.id} revision={result.updated_at}/>
                                 {result.analyst_notes && (
                                   <div className="p-2 rounded bg-muted text-sm">
                                     <p className="text-xs text-muted-foreground mb-1">Analyst Notes:</p>

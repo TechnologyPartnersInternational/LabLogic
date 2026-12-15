@@ -13,6 +13,7 @@ import { canSelectReview, reviewCompleteness, selectedVersions } from '@/lib/rev
 import { useProjects } from '@/hooks/useProjects';
 import { useSamplesByProject } from '@/hooks/useSamples';
 
+import { formatRejectionReason } from '@/lib/resultFeedback';
 import { ReviewGrid } from '@/components/review/ReviewGrid';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -59,6 +60,7 @@ interface ResultWithDetails {
   is_below_mdl: boolean | null;
   status: ResultStatus;
   analyst_notes: string | null;
+  rejection_reason: string | null;
   entered_by: string | null;
   reviewed_by: string | null;
   updated_at: string;
@@ -134,7 +136,7 @@ function SessionReviewQueue() {
       const rows:ResultWithDetails[]=[];
       for(let i=0;i<ids.length;i+=50) {
         const chunk=await readReportPages((from,to)=>supabase.from('results')
-          .select('id,sample_id,entered_value,entered_unit,qualifier,canonical_value,canonical_unit,is_below_mdl,status,analyst_notes,entered_by,reviewed_by,updated_at,approved_at,is_calculated,calculation_provenance_id,parameter_config:parameter_configs(id,mdl,loq,matrix,canonical_unit,parameter:parameters(id,name,abbreviation,analyte_group,lab_section,department_id))',{count:'exact'})
+          .select('id,sample_id,entered_value,entered_unit,qualifier,canonical_value,canonical_unit,is_below_mdl,status,analyst_notes,rejection_reason,entered_by,reviewed_by,updated_at,approved_at,is_calculated,calculation_provenance_id,parameter_config:parameter_configs(id,mdl,loq,matrix,canonical_unit,parameter:parameters(id,name,abbreviation,analyte_group,lab_section,department_id))',{count:'exact'})
           .eq('organization_id',scope.orgId!).in('sample_id',ids.slice(i,i+50)).order('id').range(from,to));
         rows.push(...chunk as unknown as ResultWithDetails[]);
       }
@@ -257,7 +259,7 @@ function SessionReviewQueue() {
       if(action==='approve'&&commentCount)throw new Error('Resolve selected comments before approval.');
       if(action==='reject'&&!rejectReason.trim())throw new Error('Provide rejection reason.');
       const items=chosen.map(r=>({id:r.id,expectedUpdatedAt:r.updated_at,
-        ...(action==='reject'?{reason:[rejectReason.trim(),comments.get(r.id)?.trim()].filter(Boolean).join('\n\n')}: {})}));
+        ...(action==='reject'?{reason:formatRejectionReason(rejectReason,comments.get(r.id))}: {})}));
       const {data,error}=await supabase.rpc('transition_review_results_for_actor',{_expected_actor:user.id,_expected_lab:scope.orgId,_project_id:selectedProjectId,_stage:targetStatus,_action:action,_items:items});
       if(error)throw error;
       if(data!==items.length)throw new Error('Incomplete acknowledgement');
@@ -424,6 +426,7 @@ function SessionReviewQueue() {
         ) : (
           <ReviewGrid
             key={JSON.stringify([selectedProjectId, targetStatus, department])}
+            projectId={selectedProjectId}
             samples={samples || []}
             results={results || []}
             advisories={advisories}
