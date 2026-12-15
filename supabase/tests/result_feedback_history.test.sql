@@ -34,19 +34,19 @@ SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000003","role":"authenticated"}';
 INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,entered_value,canonical_value,entered_unit,canonical_unit)
  VALUES('f6000000-0000-4000-8000-000000000015','f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000014','f6000000-0000-4000-8000-000000000003','f6000000-0000-4000-8000-000000000001','1.2',1.2,'mg/L','mg/L');
-UPDATE public.results SET status='pending_review' WHERE id='f6000000-0000-4000-8000-000000000015';
+SELECT is(public.submit_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000007',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015')))),1,'Submit selected version through browser RPC');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
-UPDATE public.results SET status='draft',rejection_reason='Supervisor: check transcription' WHERE id='f6000000-0000-4000-8000-000000000015';
+SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','pending_review','reject',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015')) || jsonb_build_object('reason','Supervisor: check transcription'))),1,'reject selected version through browser RPC');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000003","role":"authenticated"}';
-UPDATE public.results SET entered_value='1.3',canonical_value=1.3,analyst_notes='First response' WHERE id='f6000000-0000-4000-8000-000000000015';
-UPDATE public.results SET status='pending_review' WHERE id='f6000000-0000-4000-8000-000000000015';
+SELECT is(public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015')) || jsonb_build_object('patch',jsonb_build_object('entered_value','1.3','canonical_value',1.3,'entered_unit','mg/L','canonical_unit','mg/L','analyst_notes','First response')))),1,'Save first response through browser RPC');
+SELECT is(public.submit_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000007',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015')))),1,'Submit selected version through browser RPC');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
-UPDATE public.results SET status='reviewed' WHERE id='f6000000-0000-4000-8000-000000000015';
+SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','pending_review','approve',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015')))),1,'approve selected version through browser RPC');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
-UPDATE public.results SET status='draft',rejection_reason='QA: confirm repeat' WHERE id='f6000000-0000-4000-8000-000000000015';
+SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','reviewed','reject',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015')) || jsonb_build_object('reason','QA: confirm repeat'))),1,'reject selected version through browser RPC');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000003","role":"authenticated"}';
-UPDATE public.results SET entered_value='1.4',canonical_value=1.4,analyst_notes='Second response' WHERE id='f6000000-0000-4000-8000-000000000015';
-UPDATE public.results SET status='pending_review' WHERE id='f6000000-0000-4000-8000-000000000015';
+SELECT is(public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015')) || jsonb_build_object('patch',jsonb_build_object('entered_value','1.4','canonical_value',1.4,'entered_unit','mg/L','canonical_unit','mg/L','analyst_notes','Second response')))),1,'Save second response through browser RPC');
+SELECT is(public.submit_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000007',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015')))),1,'Submit selected version through browser RPC');
 CREATE TEMP VIEW feedback_events AS SELECT * FROM public.result_feedback_history_for_actor(auth.uid(),public.get_my_org_id(),
  'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015',
  (SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'));
@@ -58,10 +58,10 @@ SELECT ok(EXISTS(SELECT 1 FROM feedback_events WHERE event_kind='resubmitted' AN
 SELECT throws_ok($q$SELECT * FROM public.result_feedback_history_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015','2000-01-01T00:00:00Z')$q$,'40001',NULL,'Stale result revision refused');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM feedback_events),6::bigint,'Assigned supervisor-only sees same history');
-UPDATE public.results SET status='reviewed' WHERE id='f6000000-0000-4000-8000-000000000015';
+SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','pending_review','approve',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015')))),1,'approve selected version through browser RPC');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM feedback_events),6::bigint,'QA-only sees both rejection cycles');
-UPDATE public.results SET status='approved' WHERE id='f6000000-0000-4000-8000-000000000015';
+SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','reviewed','approve',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015')))),1,'approve selected version through browser RPC');
 SELECT is((SELECT count(*) FROM feedback_events),6::bigint,'Approval does not erase feedback history');
 SELECT throws_ok($q$SELECT * FROM public.result_feedback_history_for_actor('f6000000-0000-4000-8000-000000000004',public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015',now())$q$,'42501',NULL,'Stale actor denied');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000006","role":"authenticated"}';
