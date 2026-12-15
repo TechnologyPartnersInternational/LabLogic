@@ -5,6 +5,9 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { canActOnReviewStage } from '@/lib/accessPolicy';
 import { readReportPages } from '@/lib/reportIntegrity';
+import { attachReviewEvidence, sampleReviewAdvisories, type ReviewEvidence } from '@/lib/reviewEvidence';
+import { useValidationRuleConfigs } from '@/hooks/useValidationRuleConfigs';
+import { useCalculationRuleConfigs } from '@/hooks/useCalculationRuleConfigs';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
 import { canSelectReview, reviewCompleteness, selectedVersions } from '@/lib/reviewBatch';
 import { useProjects } from '@/hooks/useProjects';
@@ -49,6 +52,8 @@ interface ResultWithDetails {
   id: string;
   sample_id: string;
   entered_value: string | null;
+  entered_unit: string | null;
+  qualifier: string | null;
   canonical_value: number | null;
   canonical_unit: string | null;
   is_below_mdl: boolean | null;
@@ -60,14 +65,18 @@ interface ResultWithDetails {
   approved_at: string | null;
   is_calculated: boolean;
   calculation_provenance_id: string | null;
+  evidence?: ReviewEvidence;
   parameter_config: {
     id: string;
     mdl: number;
+    loq: number;
+    matrix: string;
     canonical_unit: string;
     parameter: {
       id: string;
       name: string;
       abbreviation: string;
+      analyte_group: string;
       lab_section: string;
       department_id: string | null;
     };
@@ -106,6 +115,8 @@ function SessionReviewQueue() {
 
   const sampleQuery = useSamplesByProject(selectedProjectId);
   const samples = sampleQuery.data;
+  const validationRules=useValidationRuleConfigs();
+  const calculationRules=useCalculationRuleConfigs(false);
 
   // Determine which status to fetch based on role
   const targetStatus = isQaOfficer && !isLabSupervisor && !isAdmin ? 'reviewed' : activeTab;
@@ -123,7 +134,7 @@ function SessionReviewQueue() {
       const rows:ResultWithDetails[]=[];
       for(let i=0;i<ids.length;i+=50) {
         const chunk=await readReportPages((from,to)=>supabase.from('results')
-          .select('id,sample_id,entered_value,canonical_value,canonical_unit,is_below_mdl,status,analyst_notes,entered_by,reviewed_by,updated_at,approved_at,is_calculated,calculation_provenance_id,parameter_config:parameter_configs(id,mdl,canonical_unit,parameter:parameters(id,name,abbreviation,lab_section,department_id))',{count:'exact'})
+          .select('id,sample_id,entered_value,entered_unit,qualifier,canonical_value,canonical_unit,is_below_mdl,status,analyst_notes,entered_by,reviewed_by,updated_at,approved_at,is_calculated,calculation_provenance_id,parameter_config:parameter_configs(id,mdl,loq,matrix,canonical_unit,parameter:parameters(id,name,abbreviation,analyte_group,lab_section,department_id))',{count:'exact'})
           .eq('organization_id',scope.orgId!).in('sample_id',ids.slice(i,i+50)).order('id').range(from,to));
         rows.push(...chunk as unknown as ResultWithDetails[]);
       }
@@ -134,7 +145,19 @@ function SessionReviewQueue() {
         if(cells.has(key)) throw new Error('Duplicate analytical result');
         cells.add(key);
       }
-      return rows;
+      // Read only the evidence of the exact visible project revisions. No
+      // laboratory-wide profile/validation query or client-authored evidence.
+      if(!user?.id) throw new Error('Review identity unavailable');
+      const evidenceIds=rows.filter(r=>['pending_review','reviewed','approved'].includes(r.status)).map(r=>r.id);
+      const evidence:unknown[]=[];
+      for(let i=0;i<evidenceIds.length;i+=200) {
+        const {data,error}=await supabase.rpc('review_result_evidence_for_actor',{
+          _expected_actor:user.id,_expected_lab:scope.orgId,_project_id:selectedProjectId,_result_ids:evidenceIds.slice(i,i+200),
+        });
+        if(error || !Array.isArray(data))throw new Error('Review evidence unavailable');
+        evidence.push(...data);
+      }
+      return attachReviewEvidence(rows,evidence);
     },
   });
   const isLoading = query.isLoading || sampleQuery.isLoading;
@@ -143,6 +166,13 @@ function SessionReviewQueue() {
   const unavailable = !scope.enabled || !query.isSuccess || !sampleQuery.isSuccess || query.isError || sampleQuery.isError || allRows.some(r=>!sampleIds.has(r.sample_id));
   const refreshing = query.isFetching || sampleQuery.isFetching;
   const stageRows=unavailable?[]:allRows.filter(r=>r.status===targetStatus);
+  const advisoryReady=!!query.isSuccess && !!sampleQuery.isSuccess && validationRules.isSuccess && calculationRules.isSuccess &&
+    !query.isError && !sampleQuery.isError && !validationRules.isError && !calculationRules.isError &&
+    !validationRules.isFetching && !calculationRules.isFetching && !refreshing;
+  const advisories=useMemo(()=>advisoryReady ? sampleReviewAdvisories(query.data??[],samples??[],
+    Object.fromEntries((validationRules.data??[]).map(r=>[r.rule_id,r])),
+    Object.fromEntries((calculationRules.data??[]).map(r=>[r.rule_id,r]))) : null,
+    [advisoryReady,query.data,samples,validationRules.data,calculationRules.data]);
   const groups = new Map<string,string>();
   for (const row of stageRows) {
     const key = departmentKey(row);
@@ -390,12 +420,13 @@ function SessionReviewQueue() {
             <Loader2 className="w-8 h-8 animate-spin text-primary" />
           </div>
         ) : unavailable ? (
-          <p role="alert" className="text-destructive">Complete review data could not be verified. Reload before acting.</p>
+          <p role="alert" className="text-destructive">Complete review data and evidence could not be verified. Reload before acting.</p>
         ) : (
           <ReviewGrid
             key={JSON.stringify([selectedProjectId, targetStatus, department])}
             samples={samples || []}
             results={results || []}
+            advisories={advisories}
             isLoading={isLoading}
             comments={comments}
             onCommentChange={handleCommentChange}

@@ -18,6 +18,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ChemicalFormula } from '@/components/ui/chemical-formula';
 import { toast } from 'sonner';
 import type { Database } from '@/integrations/supabase/types';
+import type { ReviewEvidence } from '@/lib/reviewEvidence';
+import type { ValidationResult } from '@/lib/scientificValidation';
 
 type ResultStatus = Database['public']['Enums']['result_status'];
 
@@ -25,6 +27,11 @@ interface ResultWithDetails {
   id: string;
   sample_id: string;
   entered_value: string | null;
+  entered_unit: string | null;
+  qualifier: string | null;
+  entered_by: string | null;
+  is_calculated: boolean;
+  evidence?: ReviewEvidence;
   canonical_value: number | null;
   canonical_unit: string | null;
   is_below_mdl: boolean | null;
@@ -33,6 +40,7 @@ interface ResultWithDetails {
   parameter_config: {
     id: string;
     mdl: number;
+    loq: number;
     canonical_unit: string;
     parameter: {
       id: string;
@@ -59,6 +67,7 @@ export interface ReviewComment {
 interface ReviewGridProps {
   samples: Sample[];
   results: ResultWithDetails[];
+  advisories: ReadonlyMap<string,ValidationResult[]> | null;
   isLoading: boolean;
   comments: Map<string, string>;
   onCommentChange: (resultId: string, comment: string) => void;
@@ -71,7 +80,8 @@ interface ReviewGridProps {
 
 export function ReviewGrid({ 
   samples, 
-  results, 
+  results,
+  advisories,
   isLoading,
   comments,
   onCommentChange, selectedIds, eligibleIds, onToggleSelection, onToggleGroup, selectionDisabled,
@@ -215,8 +225,9 @@ export function ReviewGrid({
         </span>
         <span className="flex items-center gap-1.5">
           <MessageSquare className="w-3 h-3 text-muted-foreground" />
-          Click a value for feedback. Use the row or column checkbox to select eligible results.
+          Click a value for analyst, limits, calculation evidence, validation and feedback. Use row or column selection.
         </span>
+        <span className="text-muted-foreground">Scientific checks are current sample-level advisories, not approval clearance.</span>
       </div>
 
       {/* Data Grid */}
@@ -258,6 +269,8 @@ export function ReviewGrid({
                     </td>
                     <td className="text-center text-xs text-muted-foreground capitalize">
                       {sample.matrix}
+                      <div className="mt-1 normal-case">{advisories===null?'Advisories unavailable':(advisories.get(sample.id)?.length??0)>0?
+                        <span className="text-warning">{advisories.get(sample.id)?.length} advisory flags</span>:'No advisory flags returned'}</div>
                     </td>
                     {parameterColumns.map(col => {
                       const result = sampleResultsMap?.get(col.configId);
@@ -274,6 +287,8 @@ export function ReviewGrid({
                       
                       const isBelowMdl = result.is_below_mdl;
                       const hasComment = !!comments.get(result.id)?.trim();
+                      const e=result.evidence;
+                      const actualUnit=result.entered_unit || (result.entered_value ? 'unit not recorded' : '');
                       
                       return (
                         <td key={col.configId} className="p-1">
@@ -295,7 +310,7 @@ export function ReviewGrid({
                               <button
                                 aria-label={`${sample.sample_id} · ${col.name} · ${result.entered_value || 'No value'} · Feedback`}
                                 className={cn(
-                                  'w-full h-8 px-2 text-center text-sm rounded border transition-all',
+                                  'w-full min-h-12 px-2 py-1 text-center text-sm rounded border transition-all',
                                   'hover:ring-2 hover:ring-primary/50 cursor-pointer',
                                   isBelowMdl && !hasComment && 'bg-info/10 text-info border-info/30',
                                   hasComment && 'bg-warning/10 border-warning/50 ring-1 ring-warning/30',
@@ -303,7 +318,8 @@ export function ReviewGrid({
                                   'relative'
                                 )}
                               >
-                                {result.entered_value || '-'}
+                                <span className="block">{result.entered_value || '-'} {actualUnit}</span>
+                                <span className="block text-[10px] font-medium">{result.is_calculated?'Calculated':'Measured'}{e?.flag_count?` · ${e.flag_count} recorded flag(s)`:''}</span>
                                 {(result.analyst_notes || hasComment) && (
                                   <MessageSquare 
                                     className={cn(
@@ -314,7 +330,7 @@ export function ReviewGrid({
                                 )}
                               </button>
                             </PopoverTrigger>
-                            <PopoverContent className="w-80" align="center">
+                            <PopoverContent className="w-[min(26rem,90vw)] max-h-[70vh] overflow-y-auto" align="center">
                               <div className="space-y-3">
                                 <div className="flex items-center justify-between">
                                   <div>
@@ -324,10 +340,50 @@ export function ReviewGrid({
                                     </p>
                                   </div>
                                   <Badge variant={isBelowMdl ? 'secondary' : 'outline'}>
-                                    {result.entered_value} {col.unit}
+                                    {result.entered_value} {actualUnit}
                                   </Badge>
                                 </div>
                                 
+                                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+                                  <dt>Source</dt><dd>{result.is_calculated?'Calculated':'Measured'}</dd>
+                                  <dt>Analyst (current name)</dt><dd>{e?.analyst_name||'Name unavailable'}{result.entered_by&&<span className="block break-all text-muted-foreground">Recorded actor: {result.entered_by}</span>}</dd>
+                                  <dt>Stored canonical value</dt><dd>{result.canonical_value===null?'Not recorded':String(result.canonical_value)} {result.canonical_unit||''}</dd>
+                                  <dt>Qualifier</dt><dd>{result.qualifier||'None recorded'}</dd>
+                                  <dt>MDL / LOQ</dt><dd>{result.parameter_config.mdl} / {result.parameter_config.loq} {col.unit}</dd>
+                                </dl>
+                                {result.is_calculated && <section className="rounded border p-2 text-xs space-y-1">
+                                  <p className="font-medium">Authoritative calculation evidence</p>
+                                  {e?.proof ? <>
+                                    <p>{e.proof.rule_id} · {e.proof.formula_version}</p>
+                                    <p>Output: {e.proof.output_value} {e.proof.output_unit}</p>
+                                    <p>Calculated at: {e.proof.calculated_at}</p>
+                                    <p className="break-all text-muted-foreground">Evidence ID: {e.proof.id}</p>
+                                    <p className="font-medium">Retained approved inputs</p>
+                                    {e.proof.inputs.map(i=><div key={i.result_id} className="border-t pt-1">
+                                      <p>{i.parameter||'Unnamed input'}: {i.value??'Not recorded'} {i.unit||''}</p>
+                                      <p className="text-muted-foreground">Approved: {i.approved_at||'Not recorded'}</p>
+                                    </div>)}
+                                  </> : <p>Current calculation proof unavailable to this session.</p>}
+                                </section>}
+                                <section className="rounded border p-2 text-xs space-y-1">
+                                  <p className="font-medium">Recorded result validation flags</p>
+                                  {!e ? <p>Evidence unavailable.</p> : e.flag_count===0 ? <p>No recorded flags (not validation clearance).</p> : <>
+                                    {e.flags.map(f=><div key={f.id} className="border-b pb-1 last:border-0">
+                                      <p className="font-medium">{f.severity} · {f.code} · {f.resolved===true?'Resolved':'Open'}</p>
+                                      <p>{f.message}</p>
+                                      {f.reason&&<p>Recorded reason: {f.reason}</p>}
+                                    </div>)}
+                                    {e.flag_count>e.flags.length&&<p>Showing latest {e.flags.length} of {e.flag_count} records; review the remaining history separately.</p>}
+                                  </>}
+                                </section>
+                                <section className="rounded border p-2 text-xs space-y-1">
+                                  <p className="font-medium">Current sample scientific advisories</p>
+                                  {advisories===null?<p>Unavailable; rule settings or current results could not be verified.</p>:
+                                    (advisories.get(sample.id)?.length??0)===0?<p>No advisory flags returned for visible inputs. This does not mean every check was applicable.</p>:
+                                    advisories.get(sample.id)?.map((v,i)=><div key={v.ruleId+'-'+i} className="border-b pb-1 last:border-0">
+                                      <p className="font-medium">{v.severity} · {v.ruleName}</p><p>{v.message}</p><p>{v.expectedRelationship}</p>
+                                    </div>)}
+                                </section>
                                 {result.analyst_notes && (
                                   <div className="p-2 rounded bg-muted text-sm">
                                     <p className="text-xs text-muted-foreground mb-1">Analyst Notes:</p>
@@ -338,7 +394,7 @@ export function ReviewGrid({
                                 {isBelowMdl && (
                                   <div className="flex items-center gap-2 text-sm text-info">
                                     <AlertTriangle className="w-4 h-4" />
-                                    Below MDL ({result.parameter_config.mdl})
+                                    Below MDL ({result.parameter_config.mdl} {col.unit})
                                   </div>
                                 )}
 

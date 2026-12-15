@@ -6,7 +6,7 @@ import ReviewQueue from './ReviewQueue';
 
 const state=vi.hoisted(()=>({
   actor:'qa',role:'qa_officer',projectStatus:'active',issued:null as string|null,
-  rows:[] as Record<string,unknown>[],rpc:vi.fn(),from:vi.fn(),
+  rows:[] as Record<string,unknown>[],rpc:vi.fn(),from:vi.fn(),evidenceRpc:vi.fn(),
 }));
 vi.mock('@/hooks/useDepartments',()=>({useDepartments:()=>({data:[{id:'wet',name:'Wet Chemistry'}]})}));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({
@@ -19,7 +19,9 @@ vi.mock('@/hooks/useSamples',()=>({useSamplesByProject:()=>({
   data:[{id:'sample',sample_id:'SYN-1',matrix:'surface_water',status:'completed'}],
   isLoading:false,isSuccess:true,isError:false,isFetching:false,
 })}));
-vi.mock('@/integrations/supabase/client',()=>({supabase:{from:state.from,rpc:state.rpc}}));
+vi.mock('@/hooks/useValidationRuleConfigs',()=>({useValidationRuleConfigs:()=>({data:[],isSuccess:true,isError:false,isFetching:false})}));
+vi.mock('@/hooks/useCalculationRuleConfigs',()=>({useCalculationRuleConfigs:()=>({data:[],isSuccess:true,isError:false,isFetching:false})}));
+vi.mock('@/integrations/supabase/client',()=>({supabase:{from:state.from,rpc:(name:string,args:unknown)=>name==='review_result_evidence_for_actor'?state.evidenceRpc(name,args):state.rpc(name,args)}}));
 vi.mock('sonner',()=>({toast:{success:vi.fn(),error:vi.fn()}}));
 // Replace only the Radix project picker with a native select; keep the actual
 // review page, correction controls, grid and mutation state.
@@ -32,11 +34,11 @@ vi.mock('@/components/ui/select',()=>({
 }));
 const updated='2026-12-12T10:00:00Z',approved='2026-12-12T09:00:00Z';
 const row=(id:string,name:string,value:number,calculated=false,status='approved')=>({
-  id,sample_id:'sample',entered_value:String(value),canonical_value:value,canonical_unit:'mg/L as CaCO3',
+  id,sample_id:'sample',entered_value:String(value),entered_unit:'mg/L as CaCO3',qualifier:null,canonical_value:value,canonical_unit:'mg/L as CaCO3',
   is_below_mdl:false,status,analyst_notes:null,entered_by:'analyst',reviewed_by:'supervisor',
   updated_at:updated,approved_at:status==='approved'?approved:null,is_calculated:calculated,
   calculation_provenance_id:calculated?'provenance':null,
-  parameter_config:{id:'cfg-'+id,mdl:0,canonical_unit:'mg/L as CaCO3',parameter:{id:'p-'+id,name,abbreviation:id,lab_section:'wet_chemistry',department_id:'wet'}},
+  parameter_config:{id:'cfg-'+id,mdl:0,loq:0,matrix:'surface_water',canonical_unit:'mg/L as CaCO3',parameter:{id:'p-'+id,name,abbreviation:id,analyte_group:'Physico-Chemical',lab_section:'wet_chemistry',department_id:'wet'}},
 });
 function mount(){
   const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
@@ -51,6 +53,13 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
  beforeEach(()=>{
   state.actor='qa';state.role='qa_officer';state.projectStatus='active';state.issued=null;
   state.rows=[row('measured','Measured hardness',150),row('calculated','Calculated hardness',174.3,true),row('pending','Other analyte',2,false,'reviewed')];
+  state.evidenceRpc.mockReset();state.evidenceRpc.mockImplementation(async(_name:string,args:{_result_ids:string[]})=>({
+    data:state.rows.filter(r=>args._result_ids.includes(String(r.id))).map(r=>({
+      result_id:r.id,result_updated_at:r.updated_at,analyst_name:'Synthetic Analyst',flag_count:r.id==='pending'?1:0,
+      flags:r.id==='pending'?[{id:'flag',code:'SYN',message:'Synthetic advisory record',severity:'warning',resolved:false,reason:null,created_at:updated}]:[],
+      proof:r.is_calculated?{id:r.calculation_provenance_id,rule_id:'CALC_TH',formula_version:'hardness-v1',calculated_at:updated,output_value:'174.3',output_unit:'mg/L as CaCO3',inputs:[{result_id:'ca',parameter:'Calcium',value:'50',unit:'mg/L',approved_at:approved}]}:null,
+    })),error:null,
+  }));
   state.rpc.mockReset();state.rpc.mockImplementation(async(name:string)=>({data:name==='transition_review_results_for_actor'?1:null,error:null}));
   state.from.mockReset();state.from.mockImplementation((table:string)=>{
     const chain={select:()=>chain,eq:()=>chain,in:()=>chain,order:()=>chain,
@@ -76,6 +85,29 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
    _reason:'Recalculate against independently approved source',
   }));
   expect(state.rpc).toHaveBeenCalledTimes(1);
+ });
+ it('shows separate measured and calculated results, reviewer evidence and exact units for QA only',async()=>{
+  state.rows.push(row('derived','Derived hardness',174.3,true,'reviewed'));
+  mount();await project();
+  expect(await screen.findByText('Calculated')).toBeInTheDocument();
+  expect(screen.getByText('Measured · 1 recorded flag(s)')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'SYN-1 · Derived hardness · 174.3 · Feedback'}));
+  expect(await screen.findByText('Synthetic Analyst')).toBeInTheDocument();
+  expect(screen.getByText('CALC_TH · hardness-v1')).toBeInTheDocument();
+  expect(screen.getByText('Calcium: 50 mg/L')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'SYN-1 · Other analyte · 2 · Feedback'}));
+  expect(await screen.findByText('Synthetic advisory record')).toBeInTheDocument();
+  expect(state.evidenceRpc).toHaveBeenCalledWith('review_result_evidence_for_actor',{
+    _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_result_ids:['measured','calculated','pending','derived'],
+  });
+  expect(state.rpc).not.toHaveBeenCalled();
+ });
+ it('fails closed when review evidence is missing or no longer matches the result revision',async()=>{
+  state.evidenceRpc.mockResolvedValue({data:[],error:null});
+  mount();await project();
+  expect(await screen.findByText('Complete review data and evidence could not be verified. Reload before acting.')).toBeInTheDocument();
+  expect(screen.queryByRole('button',{name:'Final Approve Selected'})).not.toBeInTheDocument();
+  expect(state.rpc).not.toHaveBeenCalled();
  });
  it('selects only eligible cells by row and column and keeps decisions explicit',async()=>{
   state.rows.push(row('second','Second analyte',3,false,'reviewed'),
