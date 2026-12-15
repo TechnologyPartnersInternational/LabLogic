@@ -13,9 +13,8 @@ verify_three_department_certificate() {
   test "$(grep -Fxc 'ROLLBACK;' "$fixture")" = 1
   test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.organizations WHERE id='$pilot_lab'")" = 0
   { printf 'SET search_path TO public, extensions;\n'; sed '$s/^ROLLBACK;$/COMMIT;/' "$fixture"; } | "${db[@]}" psql "${psql_args[@]}" > "$work/pilot-tap.txt"
-  grep -Eq '^1\.\.[1-9][0-9]*$' "$work/pilot-tap.txt"
-  if grep -Eq '^(not ok|Bail out!)' "$work/pilot-tap.txt"; then
-    printf 'Three-department SQL fixture failed\n' >&2; return 1
+  if ! awk -f scripts/verify-three-department-tap.awk "$work/pilot-tap.txt"; then
+    printf 'Three-department SQL fixture failed or incomplete\n' >&2; return 1
   fi
   test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.projects WHERE id='$pilot_project' AND organization_id='$pilot_lab' AND status='completed'")" = 1
   local pilot_qa_email=ci-pilot-certificate-qa@lablogic.test
@@ -70,6 +69,15 @@ SQL
   jq -er --arg n "$pilot_number" --arg d "$digest" 'fromjson | select(.number==$n and .version==1 and .pdf_sha256==$d) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/pilot-reader.pdf"
   cmp "$work/pilot.pdf" "$work/pilot-reader.pdf"
   request "$pilot_reader_token" functions/v1/issue-certificate "$(jq --arg a "$pilot_reader_id" '.expectedActor=$a' <<<"$body")" 409
+  # Bind the actual authenticated other-laboratory identity; a stale actor
+  # check alone does not demonstrate tenant isolation.
+  local other_id other_lab
+  other_id=$(curl "${H[@]}" --fail -H "Authorization: Bearer $admin_token" "$api/auth/v1/user" | jq -er '.id')
+  [[ "$other_id" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]
+  other_lab=$("${db[@]}" psql "${psql_args[@]}" -c "SELECT organization_id FROM public.profiles WHERE id='$other_id'")
+  [[ "$other_lab" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]
+  test "$other_lab" != "$pilot_lab"
+  request "$admin_token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq --arg a "$other_id" --arg l "$other_lab" '._expected_actor=$a | ._expected_lab=$l' <<<"$retrieval")" 403
   request "$admin_token" rest/v1/rpc/get_issued_certificate_for_actor "$retrieval" 403
   printf 'Three-department synthetic certificate: actual PDF values, methods, approval names, role isolation and byte-identical authorized non-QA retrieval verified. Not staff acceptance or a new report-writer grant.\n'
 }

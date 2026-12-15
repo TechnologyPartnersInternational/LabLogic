@@ -5,7 +5,7 @@ base=$(cd "$(dirname "$0")/.." && pwd)
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/scripts" "$root/supabase/tests" "$root/bin"
-cp "$base/scripts/ci-local-restore.sh" "$base/scripts/ci-local-restore-evidence.sql" "$base/scripts/ci-local-restore-validation.sql" "$root/scripts/"
+cp "$base/scripts/ci-local-restore.sh" "$base/scripts/ci-local-restore-evidence.sql" "$base/scripts/ci-local-restore-validation.sql" "$base/scripts/ci-local-restore-three-department.sql" "$root/scripts/"
 printf 'project_id = "synthetic"\n' > "$root/supabase/config.toml"
 printf 'BEGIN;\nSELECT 1;\nROLLBACK;\n' > "$root/supabase/tests/calculated_hardness.test.sql"
 printf 'BEGIN;\n-- validation fixture\nSELECT 1;\nROLLBACK;\n' > "$root/supabase/tests/recorded_validation_acknowledgement.test.sql"
@@ -33,6 +33,10 @@ case "$cmd" in
         if [[ "$MOCK_CASE" = validationsourceempty && "$*" != *lablogic_ci_restore* ]]; then exit 0; fi
         if [[ "$MOCK_CASE" = validationrestoreempty && "$*" == *lablogic_ci_restore* ]]; then exit 0; fi
         if [[ "$MOCK_CASE" = validationmismatch && "$*" == *lablogic_ci_restore* ]]; then echo 'different validation evidence'; else echo 'nonzero validation evidence'; fi
+      elif [[ "$sql" == *'CI-only nonzero evidence for the three-department issued certificate'* ]]; then
+        if [[ "$MOCK_CASE" = pilotsourceempty && "$*" != *lablogic_ci_restore* ]]; then exit 0; fi
+        if [[ "$MOCK_CASE" = pilotrestoreempty && "$*" == *lablogic_ci_restore* ]]; then exit 0; fi
+        if [[ "$MOCK_CASE" = pilotmismatch && "$*" == *lablogic_ci_restore* ]]; then echo 'altered pilot evidence'; else echo 'nonzero pilot evidence'; fi
       elif [[ "$*" == *lablogic_ci_restore* && "$MOCK_CASE" = mismatch ]]; then echo 'different evidence'
       else echo 'nonzero evidence'; fi
     fi ;;
@@ -79,17 +83,23 @@ set -eu
 echo edge >> "$MOCK_LOG"
 test "$MOCK_CASE" != edgefail
 MOCK_EDGE
-for case_name in success edgefail; do
+for case_name in success edgefail pilotsourceempty pilotrestoreempty pilotmismatch; do
   export MOCK_CASE="$case_name"; : > "$MOCK_LOG"
   if CI=true CI_CERTIFICATE_EDGE=1 bash scripts/ci-local-restore.sh > "$root/output" 2>&1; then
     test "$case_name" = success
     grep -Fq 'actual original and amended edge-issued PDF bytes/manifests matched' "$root/output"
+    grep -Fq 'Three-department certificate, exact issued PDF bytes' "$root/output"
     test "$(grep -c '^edge$' "$MOCK_LOG")" = 1
     grep -q '^pg_dump ' "$MOCK_LOG"
   else
-    test "$case_name" = edgefail
+    test "$case_name" != success
     grep -q '^edge$' "$MOCK_LOG"
-    if grep -Eq '^(pg_dump|createdb) ' "$MOCK_LOG"; then exit 1; fi
+    if [[ "$case_name" = edgefail || "$case_name" = pilotsourceempty ]]; then
+      if grep -Eq '^(pg_dump|createdb) ' "$MOCK_LOG"; then exit 1; fi
+    else
+      grep -q '^pg_restore ' "$MOCK_LOG"
+      grep -q '^dropdb ' "$MOCK_LOG"
+    fi
   fi
   echo "PASS: edge mode $case_name"
 done

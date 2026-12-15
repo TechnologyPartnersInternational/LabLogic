@@ -76,12 +76,17 @@ if [ "$edge" = 1 ]; then
   bash scripts/ci-local-certificate-edge.sh
 fi
 read_evidence() {
-  local analytical validation
+  local analytical validation pilot
   analytical=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-evidence.sql) || return 1
   test -n "$analytical" || return 1
   validation=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-validation.sql) || return 1
   test -n "$validation" || return 1
   printf '%s\n%s\n' "$analytical" "$validation"
+  if [ "$edge" = 1 ]; then
+    pilot=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-three-department.sql) || return 1
+    test -n "$pilot" || return 1
+    printf '%s\n' "$pilot"
+  fi
 }
 source_evidence=$(read_evidence "$source_db")
 test -n "$source_evidence"
@@ -101,6 +106,7 @@ rm -f "$tmp" "$tap"
 trap - EXIT
 if [ "$edge" = 1 ]; then
   echo 'Local logical restore: released synthetic project, approvals, provenance and actual original and amended edge-issued PDF bytes/manifests matched; scratch database removed.'
+  echo 'Three-department certificate, exact issued PDF bytes, approved values, and separated role evidence matched.'
 else
   echo 'Local logical restore: released synthetic project, current and historical analytical approvals, calculation provenance and exact stored synthetic certificate PDF bytes/manifest matched; scratch database removed.'
 fi
