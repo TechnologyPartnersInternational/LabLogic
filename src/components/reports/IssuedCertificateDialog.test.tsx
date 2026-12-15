@@ -90,14 +90,24 @@ describe('certificate issuance entry point',()=>{
    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(2);
  });
  it('allows an assigned non-QA supervisor to retrieve the original without becoming an issuer',async()=>{
-   state.auth.isQaOfficer=false;
-   state.auth.isLabSupervisor=true;
-   state.rpc.mockResolvedValue({data:original,error:null});
+   // Use a genuinely distinct reader identity, not the QA actor with a flipped flag.
+   state.auth={user:{id:'reader'},profile:{id:'reader',organization_id:'lab'},isQaOfficer:false,isLabSupervisor:true,isAdmin:false};
+   state.getUser.mockResolvedValue({data:{user:{id:'reader'}},error:null});
+   const readerArtifact=JSON.stringify({...JSON.parse(original),retrieved_by:'reader'});
+   state.rpc.mockResolvedValue({data:readerArtifact,error:null});
    open();
    expect(screen.queryByRole('button',{name:'Authorize and store original'})).not.toBeInTheDocument();
    fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
    await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Stored original retrieved'));
    expect(state.invoke).not.toHaveBeenCalled();
+   expect(state.rpc).toHaveBeenCalledTimes(2);
+   expect(state.rpc).toHaveBeenLastCalledWith('get_issued_certificate_for_actor',{_expected_actor:'reader',_expected_lab:'lab',_project_id:project,_version:1});
+   expect(screen.getByRole('status')).toHaveTextContent('Authorized by: Synthetic QA');
+   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
+   state.rpc.mockResolvedValue({data:original,error:null});
+   fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
+   await waitFor(()=>expect(state.rpc).toHaveBeenCalledTimes(3));
+   await waitFor(()=>expect(screen.getByRole('button',{name:'Retrieve stored original'})).toBeEnabled());
    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
  });
  it('refuses artifacts from a different identity, project or requested version',async()=>{

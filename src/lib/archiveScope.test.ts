@@ -179,6 +179,31 @@ describe('laboratory-wide archive analytical links',()=>{
     const equivalent=JSON.stringify(complete).replace('"output_value":149.3','"output_value":149.300');
     await expect(verifyArchiveContents(equivalent,'actor','lab')).resolves.toBeUndefined();
   });
+  it('requires the exact current QA revision for a proof-backed approved result in either complete archive',async()=>{
+    const current={...r,status:'approved',approved_at:approval.approved_at,approved_by:'qa',revision_number:2};
+    const currentApproval={...approval,analytical_value:{is_calculated:true,calculation_provenance_id:'proof' as string|null,
+      canonical_value:149.3,entered_value:'149.3',canonical_unit:'mg/L',entered_unit:'mg/L',revision_number:2}};
+    const checks=async(row:typeof current, snapshots:typeof currentApproval[], valid:boolean)=>{
+      const retained=[...snapshots,sourceApproval];
+      const labPayload={...complete,results:[row,source],approval_snapshots:retained};
+      const projectPayload={...project,coverage:{full_laboratory_backup:false,issued_certificate:false},
+        samples:[s],results:[row,source],approval_snapshots:retained,calculation_provenance:[proof],
+        audit_events:[],issued_certificate:null,certificate_amendments:[]};
+      for(const [payload,projectId] of [[labPayload,undefined],[projectPayload,'p']] as const){
+        const checked=verifyArchiveContents(JSON.stringify(payload),'actor','lab',projectId);
+        if(valid)await expect(checked).resolves.toBeUndefined();
+        else await expect(checked).rejects.toThrow('current calculated approval evidence changed');
+      }
+    };
+    await checks(current,[currentApproval],true);
+    await checks({...current,approved_at:'2026-12-14T07:00:00.123456-05:00'},[currentApproval],true);
+    await checks(current,[],false);
+    await checks({...current,approved_at:'2026-12-14T12:00:00.123457+00:00'},[currentApproval],false);
+    await checks({...current,approved_by:'another-qa'},[currentApproval],false);
+    await checks({...current,revision_number:3},[currentApproval],false);
+    await checks(current,[{...currentApproval,analytical_value:{...currentApproval.analytical_value,
+      calculation_provenance_id:null}}],false);
+  });
   it('refuses matched source approvals that are derived, unclassified, or carry a calculation reference in either archive',async()=>{
     for(const analytical_value of [{canonical_value:40,is_calculated:true},{canonical_value:40},{canonical_value:40,is_calculated:false,calculation_provenance_id:'other-proof'}]){
       const input={...sourceApproval,analytical_value};

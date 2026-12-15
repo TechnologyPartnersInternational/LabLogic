@@ -157,6 +157,20 @@ function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],resul
       checkProofOutput(value,proof,tokens);
     }
   }
+  // A proof-backed current approval must refer to the actual immutable QA
+  // revision of that same output. A historical approval with a valid proof
+  // cannot stand in for the new approval after a correction. Legacy records
+  // without authoritative provenance retain their explicitly disclosed gaps.
+  for(const result of results){
+    if(result.status!=='approved'||result.calculation_provenance_id==null)continue;
+    const instant=approvalInstant(result.approved_at);
+    const approved=instant===null?undefined:approvalKeys.get(JSON.stringify([result.id,instant]));
+    if(!approved||approved.approved_by!==result.approved_by||
+        approved.sample_id!==result.sample_id||!record(approved.analytical_value)||
+        approved.analytical_value.calculation_provenance_id!==result.calculation_provenance_id||
+        approved.analytical_value.revision_number!==result.revision_number)
+      throw new Error('Archive current calculated approval evidence changed');
+  }
   for(const evidence of [...approvals,...proofs]){
     const result=resultMap.get(evidence.result_id);
     if(!result||!sampleMap.has(evidence.sample_id)||result.sample_id!==evidence.sample_id)
