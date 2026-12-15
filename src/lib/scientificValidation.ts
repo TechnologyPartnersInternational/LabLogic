@@ -1,4 +1,5 @@
 import { findParameter } from './parameterMatching';
+import { MASS_VALIDATION_ALIASES } from './massValidationInputs';
 import { calculateIonBalance, ION_ALIASES } from './labCalculations';
 
 /**
@@ -36,16 +37,8 @@ export interface SampleResult {
 
 // Parameter abbreviation mappings for validation rules
 const PARAM_ABBREV = {
-  // Hydrocarbons
-  THC: ['THC', 'Total Hydrocarbons'],
-  TPH: ['TPH', 'Total Petroleum Hydrocarbons'],
-  PAH: ['PAH', 'Polycyclic Aromatic Hydrocarbons'],
-  BTEX: ['BTEX', 'Benzene Toluene Ethylbenzene Xylene'],
-  
-  // Oxygen Demand
-  COD: ['COD', 'Chemical Oxygen Demand'],
-  BOD5: ['BOD5', 'BOD₅', 'BOD', 'Biological Oxygen Demand', 'Biochemical Oxygen Demand'],
-  
+  ...MASS_VALIDATION_ALIASES,
+
   // Conductivity/TDS/Salinity
   EC: ['EC', 'Conductivity', 'Electrical Conductivity'],
   TDS: ['TDS', 'Total Dissolved Solids'],
@@ -84,6 +77,13 @@ function getValue(param: SampleResult | undefined): number | null {
   return param.value;
 }
 
+/** Avoid IEEE-754 roundoff being reported as an analytical difference.
+ * This is not a laboratory acceptance tolerance. */
+function strictlyLess(a:number,b:number):boolean {
+  return Number.isFinite(a)&&Number.isFinite(b)&&a<b&&
+    b-a>4*Number.EPSILON*Math.max(Math.abs(a),Math.abs(b));
+}
+
 /**
  * Hydrocarbon Hierarchy Validation
  * THC ≥ TPH ≥ PAH + BTEX
@@ -102,7 +102,7 @@ function validateHydrocarbonHierarchy(results: SampleResult[]): ValidationResult
   const btexVal = getValue(btex);
   
   // THC ≥ TPH
-  if (thcVal !== null && tphVal !== null && thcVal < tphVal) {
+  if (thcVal !== null && tphVal !== null && strictlyLess(thcVal,tphVal)) {
     validations.push({
       ruleId: 'HC_001',
       ruleName: 'THC ≥ TPH Check',
@@ -118,7 +118,7 @@ function validateHydrocarbonHierarchy(results: SampleResult[]): ValidationResult
   // TPH ≥ PAH + BTEX
   if (tphVal !== null && pahVal !== null && btexVal !== null) {
     const sumFractions = pahVal + btexVal;
-    if (tphVal < sumFractions) {
+    if (strictlyLess(tphVal,sumFractions)) {
       validations.push({
         ruleId: 'HC_002',
         ruleName: 'TPH ≥ PAH + BTEX Check',
@@ -137,7 +137,7 @@ function validateHydrocarbonHierarchy(results: SampleResult[]): ValidationResult
 
 /**
  * Oxygen Demand Validation
- * COD ≥ BOD₅ (always, since COD measures all oxidizable matter)
+ * COD ≥ BOD₅ is a consistency advisory for comparable oxygen-demand measurements.
  * COD/BOD₅ ratio typically 1.5-3.0 for domestic wastewater
  */
 function validateOxygenDemand(
@@ -156,13 +156,13 @@ function validateOxygenDemand(
   
   if (codVal !== null && bodVal !== null) {
     // COD must be ≥ BOD
-    if (codVal < bodVal) {
+    if (strictlyLess(codVal,bodVal)) {
       validations.push({
         ruleId: 'OD_001',
         ruleName: 'COD ≥ BOD₅ Check',
         category: 'oxygen_demand',
         severity: 'warning',
-        message: `COD (${codVal}) should always be ≥ BOD₅ (${bodVal}). COD measures all oxidizable matter while BOD only measures biodegradable.`,
+        message: `COD (${codVal}) is lower than BOD₅ (${bodVal}). Verify method comparability, sample handling and possible analytical interference.`,
         affectedParameters: [cod!.abbreviation, bod!.abbreviation],
         expectedRelationship: 'COD ≥ BOD₅',
         actualValues: { COD: codVal, BOD5: bodVal }
@@ -172,7 +172,7 @@ function validateOxygenDemand(
     // Check ratio (informational if outside typical range)
     if (bodVal > 0) {
       const ratio = codVal / bodVal;
-      if (ratio < ratioMin || ratio > ratioMax) {
+      if (Number.isFinite(ratio) && (ratio < ratioMin || ratio > ratioMax)) {
         validations.push({
           ruleId: 'OD_002',
           ruleName: 'COD/BOD₅ Ratio Check',
