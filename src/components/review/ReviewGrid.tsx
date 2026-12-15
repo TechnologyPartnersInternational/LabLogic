@@ -20,6 +20,7 @@ import { toast } from 'sonner';
 import type { Database } from '@/integrations/supabase/types';
 import type { ReviewEvidence } from '@/lib/reviewEvidence';
 import type { ValidationResult } from '@/lib/scientificValidation';
+import { reviewGridPage } from '@/lib/reviewBatch';
 
 type ResultStatus = Database['public']['Enums']['result_status'];
 
@@ -88,6 +89,7 @@ export function ReviewGrid({
 }: ReviewGridProps) {
   const [activePopover, setActivePopover] = useState<string | null>(null);
   const [tempComment, setTempComment] = useState('');
+  const [samplePage, setSamplePage] = useState(0);
 
   // Build results map: sample_id -> parameter_config_id -> result
   const resultsMap = useMemo(() => {
@@ -142,6 +144,13 @@ export function ReviewGrid({
   const samplesWithResults = useMemo(() => {
     return samples.filter(sample => resultsMap.has(sample.id));
   }, [samples, resultsMap]);
+
+  const page = reviewGridPage(samplesWithResults, parameterColumns.length, samplePage);
+  const navigatePage = (next: number) => {
+    setActivePopover(null);
+    setTempComment('');
+    setSamplePage(next);
+  };
 
   const handleOpenPopover = (resultId: string) => {
     setActivePopover(resultId);
@@ -225,10 +234,19 @@ export function ReviewGrid({
         </span>
         <span className="flex items-center gap-1.5">
           <MessageSquare className="w-3 h-3 text-muted-foreground" />
-          Click a value for analyst, limits, calculation evidence, validation and feedback. Use row or column selection.
+          Click a value for analyst, limits, calculation evidence, validation and feedback. Column selection includes eligible results across all sample pages in the current department filter.
         </span>
         <span className="text-muted-foreground">Scientific checks are current sample-level advisories, not approval clearance.</span>
       </div>
+
+      {page.pageCount > 1 && <nav aria-label="Review sample pages" className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <span role="status">Showing samples {page.start+1}–{page.end} of {samplesWithResults.length} · Page {page.page+1} of {page.pageCount}</span>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" disabled={page.page===0 || !!activePopover} onClick={()=>navigatePage(page.page-1)}>Previous samples</Button>
+          <Button variant="outline" size="sm" disabled={page.page===page.pageCount-1 || !!activePopover} onClick={()=>navigatePage(page.page+1)}>Next samples</Button>
+        </div>
+        <p className="basis-full text-xs text-muted-foreground">Selection and saved feedback are retained across pages. Approval confirmation covers the whole selected batch, not only this page.</p>
+      </nav>}
 
       {/* Data Grid */}
       <div className="lab-section-card overflow-hidden">
@@ -256,7 +274,7 @@ export function ReviewGrid({
               </tr>
             </thead>
             <tbody>
-              {samplesWithResults.map(sample => {
+              {page.rows.map(sample => {
                 const sampleResultsMap = resultsMap.get(sample.id);
                 
                 return (

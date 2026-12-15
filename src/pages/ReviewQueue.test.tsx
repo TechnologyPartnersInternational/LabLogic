@@ -6,7 +6,7 @@ import ReviewQueue from './ReviewQueue';
 
 const state=vi.hoisted(()=>({
   actor:'qa',role:'qa_officer',projectStatus:'active',issued:null as string|null,
-  rows:[] as Record<string,unknown>[],rpc:vi.fn(),from:vi.fn(),evidenceRpc:vi.fn(),
+  rows:[] as Record<string,unknown>[],samples:[] as {id:string;sample_id:string;matrix:string;status:string}[],rpc:vi.fn(),from:vi.fn(),evidenceRpc:vi.fn(),
 }));
 vi.mock('@/hooks/useDepartments',()=>({useDepartments:()=>({data:[{id:'wet',name:'Wet Chemistry'}]})}));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({
@@ -16,7 +16,7 @@ vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({
 })}));
 vi.mock('@/hooks/useProjects',()=>({useProjects:()=>({data:[{id:'project',code:'SYN',title:'Synthetic test',status:state.projectStatus,results_issued_date:state.issued}]})}));
 vi.mock('@/hooks/useSamples',()=>({useSamplesByProject:()=>({
-  data:[{id:'sample',sample_id:'SYN-1',matrix:'surface_water',status:'completed'}],
+  data:state.samples,
   isLoading:false,isSuccess:true,isError:false,isFetching:false,
 })}));
 vi.mock('@/hooks/useValidationRuleConfigs',()=>({useValidationRuleConfigs:()=>({data:[],isSuccess:true,isError:false,isFetching:false})}));
@@ -52,6 +52,7 @@ async function project(){
 describe('separate-role controlled correction and QA review (#37 #47)',()=>{
  beforeEach(()=>{
   state.actor='qa';state.role='qa_officer';state.projectStatus='active';state.issued=null;
+  state.samples=[{id:'sample',sample_id:'SYN-1',matrix:'surface_water',status:'completed'}];
   state.rows=[row('measured','Measured hardness',150),row('calculated','Calculated hardness',174.3,true),row('pending','Other analyte',2,false,'reviewed')];
   state.evidenceRpc.mockReset();state.evidenceRpc.mockImplementation(async(_name:string,args:{_result_ids:string[]})=>({
     data:state.rows.filter(r=>args._result_ids.includes(String(r.id))).map(r=>({
@@ -62,8 +63,9 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   }));
   state.rpc.mockReset();state.rpc.mockImplementation(async(name:string)=>({data:name==='transition_review_results_for_actor'?1:null,error:null}));
   state.from.mockReset();state.from.mockImplementation((table:string)=>{
-    const chain={select:()=>chain,eq:()=>chain,in:()=>chain,order:()=>chain,
-      range:async()=>{const data=table==='samples'?[{id:'sample'}]:state.rows;return {data,count:data.length,error:null};}};
+    let ids:string[]|undefined;
+    const chain={select:()=>chain,eq:()=>chain,in:(_column:string,values:string[])=>{ids=values;return chain;},order:()=>chain,
+      range:async(from:number,to:number)=>{const data=table==='samples'?state.samples.map(s=>({id:s.id})):state.rows.filter(r=>!ids||ids.includes(String(r.sample_id)));return {data:data.slice(from,to+1),count:data.length,error:null};}};
     return chain;
   });
  });
@@ -122,6 +124,33 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   expect(screen.getByLabelText('Select SYN-1 / Other analyte')).toBeChecked();
   expect(state.rpc).not.toHaveBeenCalled();
  });
+ it('pages a 100-sample 40-test project and retains exact cross-page selections and completeness',async()=>{
+  state.samples=Array.from({length:100},(_,i)=>({id:'sample-'+i,sample_id:'SYN-'+String(i+1).padStart(3,'0'),matrix:'surface_water',status:'completed'}));
+  state.rows=state.samples.flatMap((s,i)=>Array.from({length:40},(_,j)=>{
+   const base=row('p'+j,'Test '+j,j+1,false,i===99&&j===39?'draft':'reviewed');
+   return {...base,id:s.id+'-p'+j,sample_id:s.id};
+  }));
+  state.rpc.mockImplementation(async(_name:string,args:{_items?:unknown[]})=>({data:args._items?.length??null,error:null}));
+  mount();await project();
+  const first=await screen.findByLabelText('Select SYN-001 / Test 0',{}, {timeout:15000});
+  expect(screen.getByText('Showing samples 1–10 of 100 · Page 1 of 10')).toBeInTheDocument();
+  expect(screen.getAllByRole('row')).toHaveLength(11);
+  expect(screen.queryByLabelText('Select SYN-011 / Test 0')).not.toBeInTheDocument();
+  fireEvent.click(first);
+  fireEvent.click(screen.getByRole('button',{name:'Next samples'}));
+  expect(screen.getByText('Showing samples 11–20 of 100 · Page 2 of 10')).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('Select SYN-011 / Test 0'));
+  fireEvent.click(screen.getByRole('button',{name:'Previous samples'}));
+  expect(screen.getByLabelText('Select SYN-001 / Test 0')).toBeChecked();
+  expect(screen.getByRole('button',{name:'Clear (2)'})).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Final Approve Selected'}));
+  expect(await screen.findByText(/99 complete samples, 1 incomplete samples/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Confirm approval'}));
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('transition_review_results_for_actor',{
+   _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_stage:'reviewed',_action:'approve',
+   _items:[{id:'sample-0-p0',expectedUpdatedAt:updated},{id:'sample-10-p0',expectedUpdatedAt:updated}],
+  }));
+ },30000);
  it('limits bulk actions to the displayed department',async()=>{
   const extra=row('metal','Metal',3,false,'reviewed');
   extra.parameter_config.parameter.department_id='instrumentation';
