@@ -1,6 +1,6 @@
 import { formatLabTimestamp } from '@/lib/labDates';
 import { flagResolutionLabel } from '@/lib/recordedValidationFlags';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
@@ -96,6 +96,14 @@ export function ReviewGrid({
   onCommentChange, selectedIds, eligibleIds, onToggleSelection, onToggleGroup, selectionDisabled,
 }: ReviewGridProps) {
   const [activePopover, setActivePopover] = useState<string | null>(null);
+  // Radix closes and restores focus asynchronously. A prior cell must not
+  // close a newly opened cell or steal its focus after a quick switch.
+  const activePopoverRef = useRef<string | null>(null);
+  const closePopover = (resultId: string) => {
+    if (activePopoverRef.current !== resultId) return;
+    activePopoverRef.current = null;
+    setActivePopover(null);
+  };
   const [tempComment, setTempComment] = useState('');
   const [tempRevision,setTempRevision]=useState('');
   const [samplePage, setSamplePage] = useState(0);
@@ -156,6 +164,7 @@ export function ReviewGrid({
 
   const page = reviewGridPage(samplesWithResults, parameterColumns.length, samplePage);
   const navigatePage = (next: number) => {
+    activePopoverRef.current = null;
     setActivePopover(null);
     setTempComment('');
     setTempRevision('');
@@ -163,23 +172,25 @@ export function ReviewGrid({
   };
 
   const handleOpenPopover = (resultId: string, revision:string) => {
+    activePopoverRef.current = resultId;
     setActivePopover(resultId);
     setTempRevision(revision);
     setTempComment(commentVersions.get(resultId)===revision?comments.get(resultId)||'':'');
   };
 
   const handleSaveComment = (resultId: string) => {
-    if(!onCommentChange(resultId, tempComment,tempRevision))return;
-    setActivePopover(null);
+    if(activePopoverRef.current!==resultId || !onCommentChange(resultId, tempComment,tempRevision))return;
+    closePopover(resultId);
     if (tempComment.trim()) {
       toast.success('Draft added. Select the result and reject to send feedback.');
     }
   };
 
   const handleClearComment = (resultId: string) => {
+    if(activePopoverRef.current!==resultId)return;
     setTempComment('');
     onCommentChange(resultId, '',tempRevision);
-    setActivePopover(null);
+    closePopover(resultId);
   };
 
   if (isLoading) {
@@ -331,7 +342,7 @@ export function ReviewGrid({
                               if (open) {
                                 handleOpenPopover(result.id,result.updated_at);
                               } else {
-                                setActivePopover(null);
+                                closePopover(result.id);
                               }
                             }}
                           >
@@ -359,7 +370,10 @@ export function ReviewGrid({
                                 )}
                               </button>
                             </PopoverTrigger>
-                            <PopoverContent className="w-[min(26rem,90vw)] max-h-[70vh] overflow-y-auto" align="center">
+                            <PopoverContent className="w-[min(26rem,90vw)] max-h-[70vh] overflow-y-auto" align="center"
+                              onCloseAutoFocus={event=>{
+                                if(activePopoverRef.current!==null && activePopoverRef.current!==result.id)event.preventDefault();
+                              }}>
                               <div className="space-y-3">
                                 <div className="flex items-center justify-between">
                                   <div>

@@ -1,81 +1,68 @@
-import { QuickStats } from '@/components/dashboard/QuickStats';
+import { useState, type ReactNode } from 'react';
+import { ChevronDown, Activity, CalendarDays, ClipboardList, Archive, ShieldAlert, Clock3, ArrowRight } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { WorkflowControl } from '@/components/dashboard/WorkflowControl';
 import { TodaySummary } from '@/components/dashboard/TodaySummary';
-import { UrgentActionsList } from '@/components/dashboard/UrgentActionsList';
-import { LabSectionPerformance } from '@/components/dashboard/LabSectionPerformance';
-import { RecentProjects } from '@/components/dashboard/RecentProjects';
-import { WorkflowFunnel } from '@/components/dashboard/WorkflowFunnel';
 import { TurnaroundMetrics } from '@/components/dashboard/TurnaroundMetrics';
+import { LabSectionPerformance } from '@/components/dashboard/LabSectionPerformance';
 import { LabActivityChart } from '@/components/dashboard/LabActivityChart';
 import { PendingSamples } from '@/components/dashboard/PendingSamples';
 import { SampleStatusSyncManager } from '@/components/reports/SampleStatusSyncManager';
 import { CompletedProjectsList } from '@/components/dashboard/CompletedProjectsList';
 import { ValidationAlerts } from '@/components/dashboard/ValidationAlerts';
-
 import { AnalysisTimeline } from '@/components/dashboard/AnalysisTimeline';
 import { useDashboardScope } from '@/hooks/useDashboardScope';
-import { Link } from 'react-router-dom';
+import { formatLabDate, labToday } from '@/lib/labDates';
+import './workflow-control.css';
+
+function DetailSection({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return <details className="wfc-card wfc-detail" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{icon}<span>{title}</span><ChevronDown size={17} className="wfc-detail-chevron" aria-hidden="true" /></summary>
+    {open && <div className="wfc-detail-body">{children}</div>}
+  </details>;
+}
 
 export default function Dashboard() {
   const scope = useDashboardScope();
   return (
     <>
-      {/* Auto-sync sample statuses when results are approved */}
       <SampleStatusSyncManager />
-      
-      <div className="space-y-6 overview">
-        <section className="overview-title">
-          <p className="text-xs uppercase tracking-widest text-muted-foreground">{new Date().toLocaleDateString(undefined, { weekday:'long', day:'numeric', month:'long', year:'numeric' })}</p>
-          <h2 className="text-3xl lg:text-4xl font-semibold tracking-tight my-4">Laboratory overview</h2>
-          {scope.canVisit('/review') && <Link className="inline-flex rounded-md bg-primary text-primary-foreground px-4 py-2.5 text-sm" to="/review">Open review queue →</Link>}
-        </section>
-        {/* Quick Stats Bar - Overview of key workflow stages */}
-        <QuickStats />
-
-        <div className="grid xl:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)] gap-6">
-          {scope.canVisit('/projects') && <AnalysisTimeline />}
-          <UrgentActionsList />
-        </div>
-        <TodaySummary />
-
-        {/* Main Content Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Left Column - Urgent Actions & Projects */}
-          <div className="lg:col-span-2 space-y-6">
-
-            
-            {/* Lab Activity Chart */}
-            <LabActivityChart />
-            
-            {/* Active Projects */}
-            <RecentProjects />
-
-            {/* Recently Completed Projects */}
-            <CompletedProjectsList />
+      <div className="workflow-control">
+        <section className="wfc-page-heading">
+          <div>
+            <h2>Workflow control</h2>
+            <p>Monitor laboratory work from analysis through approval and release.</p>
           </div>
-
-          {/* Right Column - Performance & Metrics */}
-          <div className="space-y-6 overview">
-        <section className="overview-title">
-          <p className="text-xs uppercase tracking-widest text-muted-foreground">{new Date().toLocaleDateString(undefined, { weekday:'long', day:'numeric', month:'long', year:'numeric' })}</p>
-          <h2 className="text-3xl lg:text-4xl font-semibold tracking-tight my-4">Laboratory overview</h2>
-          {scope.canVisit('/review') && <Link className="inline-flex rounded-md bg-primary text-primary-foreground px-4 py-2.5 text-sm" to="/review">Open review queue →</Link>}
-        </section>
-            {/* Validation Alerts */}
-            <ValidationAlerts />
-
-            {/* Lab Section Performance */}
-            <LabSectionPerformance />
-            
-            {/* Approval Pipeline */}
-            <WorkflowFunnel />
-            
-            {/* Turnaround Metrics */}
-            <TurnaroundMetrics />
+          <div className="wfc-heading-actions">
+            <time dateTime={labToday()}>{formatLabDate(labToday())}</time>
+            {scope.canVisit('/review') && <Link to="/review" className="wfc-primary-action">Review queue <ArrowRight size={15} aria-hidden="true" /></Link>}
           </div>
-        </div>
-
-        {/* Pending Samples Table - Full Width */}
-        <PendingSamples />
+        </section>
+        <WorkflowControl key={JSON.stringify(scope.key)} />
+        <section className="wfc-additional" aria-label="Additional laboratory views">
+          <h2>Laboratory detail</h2>
+          <div className="wfc-detail-grid">
+            <DetailSection title="Activity and today's summary" icon={<Activity size={17} aria-hidden="true" />}>
+              <TodaySummary /><LabActivityChart />
+            </DetailSection>
+            <DetailSection title="Turnaround and department performance" icon={<Clock3 size={17} aria-hidden="true" />}>
+              <TurnaroundMetrics /><LabSectionPerformance />
+            </DetailSection>
+            {scope.canVisit('/projects') && <DetailSection title="Project timeline" icon={<CalendarDays size={17} aria-hidden="true" />}>
+              <AnalysisTimeline />
+            </DetailSection>}
+            {scope.canVisit('/samples') && <DetailSection title="Pending samples" icon={<ClipboardList size={17} aria-hidden="true" />}>
+              <PendingSamples />
+            </DetailSection>}
+            {scope.canVisit('/completed') && <DetailSection title="Recently completed projects" icon={<Archive size={17} aria-hidden="true" />}>
+              <CompletedProjectsList />
+            </DetailSection>}
+            {scope.canVisit('/validations') && <DetailSection title="Recorded validation alerts" icon={<ShieldAlert size={17} aria-hidden="true" />}>
+              <ValidationAlerts />
+            </DetailSection>}
+          </div>
+        </section>
       </div>
     </>
   );
