@@ -131,6 +131,50 @@ SQL
     and all($p.approval_snapshots[]; . as $row | any($lab.approval_snapshots[]; .==$row))
     and all($p.audit_events[]; . as $row | any($lab.audit_events[]; .==$row))
   ' "$work/pilot-lab-archive.json" >/dev/null
+  # Exercise every collection through the actual paged archive API and compare
+  # it to the same administrator's complete export, before new fixture writes.
+  local collection page_limit cursor next page_count collected expected_rows page_body paged
+  paged=rest/v1/rpc/export_laboratory_archive_page
+  page_body=$(jq -nc --arg a "$pilot_admin_id" --arg l "$pilot_lab" '{_expected_actor:$a,_expected_lab:$l,_collection:"results",_after:null,_limit:2}')
+  request "$pilot_qa_token" "$paged" "$(jq --arg a "$pilot_qa_id" '._expected_actor=$a' <<<"$page_body")" 403
+  request "$pilot_reader_token" "$paged" "$(jq --arg a "$pilot_reader_id" '._expected_actor=$a' <<<"$page_body")" 403
+  request "$pilot_admin_token" "$paged" "$(jq --arg a "$pilot_reader_id" '._expected_actor=$a' <<<"$page_body")" 403
+  request "$pilot_admin_token" "$paged" "$(jq --arg l "$other_lab" '._expected_lab=$l' <<<"$page_body")" 403
+  request "$pilot_admin_token" "$paged" "$(jq '._collection="auth.users"' <<<"$page_body")" 400
+  request "$pilot_admin_token" "$paged" "$(jq '._limit=201' <<<"$page_body")" 400
+  request "$admin_token" "$paged" "$(jq --arg a "$other_id" --arg l "$other_lab" '._expected_actor=$a | ._expected_lab=$l | ._collection="organizations"' <<<"$page_body")" 200
+  jq -e --arg l "$other_lab" 'fromjson | .organization_id==$l and .total_count==1 and (.records|length)==1 and .records[0].record.id==$l' "$work/response.json" >/dev/null
+  for collection in organizations clients projects samples results departments parameters parameter_configs methods test_packages test_package_parameters calculation_rule_configs validation_rule_configs validation_errors compliance_documents user_roles result_calculation_provenance profiles lab_settings approval_snapshots audit_events issued_certificates certificate_amendments; do
+    expected_rows="$work/pilot-expected-rows.json"
+    jq -e --arg c "$collection" 'if $c=="organizations" then [.organization] else .[$c] end | select(type=="array")' "$work/pilot-lab-archive.json" > "$expected_rows"
+    page_limit=100
+    case "$collection" in results|approval_snapshots) page_limit=2 ;; issued_certificates|certificate_amendments) page_limit=1 ;; esac
+    cursor='null'; page_count=0; collected="$work/pilot-collected.ndjson"
+    : > "$collected"
+    while :; do
+      page_count=$((page_count+1))
+      # The full archive's bounded row count supplies a finite traversal limit.
+      test "$page_count" -le "$(( $(jq 'length' "$expected_rows") / page_limit + 1 ))"
+      page_body=$(jq -nc --arg a "$pilot_admin_id" --arg l "$pilot_lab" --arg c "$collection" --argjson after "$cursor" --argjson n "$page_limit" '{_expected_actor:$a,_expected_lab:$l,_collection:$c,_after:$after,_limit:$n}')
+      request "$pilot_admin_token" "$paged" "$page_body" 200
+      jq -er 'fromjson' "$work/response.json" > "$work/pilot-page.json"
+      jq -e --arg a "$pilot_admin_id" --arg l "$pilot_lab" --arg c "$collection" --argjson after "$cursor" --argjson n "$page_limit" --slurpfile expected "$expected_rows" '
+        .schema_version==1 and .archive_type=="laboratory_operational_page" and .organization_id==$l and .exported_by==$a
+        and .collection==$c and .after==$after and .page_size==$n and .total_count==($expected[0]|length)
+        and (.records|type)=="array" and (.records|length)<=$n
+        and all(.records[]; (.key|type)=="string" and (.key|length)>0 and ($after==null or .key>$after) and (.record|type)=="object")
+        and ([.records[].key] == ([.records[].key]|sort|unique))
+        and (if .has_more==true then (.records|length)==$n and .next_cursor==.records[-1].key
+          else .has_more==false and .next_cursor==null end)
+      ' "$work/pilot-page.json" >/dev/null
+      jq -c '.records[].record' "$work/pilot-page.json" >> "$collected"
+      next=$(jq -c '.next_cursor' "$work/pilot-page.json")
+      if [ "$next" = null ]; then break; fi
+      cursor="$next"
+    done
+    jq -se --slurpfile expected "$expected_rows" 'sort_by(tojson)==($expected[0]|sort_by(tojson))' "$collected" >/dev/null
+  done
+  printf 'All 23 paged archive collections match the complete synthetic laboratory export; paging, identity, tenant and role restrictions verified.\n'
   # Source only inside the guarded local pilot function, with its authenticated sessions.
   source scripts/ci-local-pilot-role-sessions.sh
   printf 'Three-department archives: real admin-only session, exact approved values and prior returns, byte-identical issued PDF, complete project evidence in laboratory archive, unauthorized export refusal verified.\n'
