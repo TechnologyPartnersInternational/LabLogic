@@ -252,17 +252,10 @@ export function useSaveDraftResults(projectId: string) {
       if (data !== updates.length) throw new Error('Save acknowledgement is incomplete. Verify stored values before retrying.');
       return data;
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['results'] });
-      queryClient.invalidateQueries({ queryKey: ['samples'] });
-      queryClient.invalidateQueries({ queryKey: ['sample'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard-exact-counts'] });
-      queryClient.invalidateQueries({ queryKey: ['all-validations'] });
-      queryClient.invalidateQueries({ queryKey: ['duplicate-qc'] });
-      queryClient.invalidateQueries({ queryKey: ['sample-progress'] });
-      queryClient.invalidateQueries({ queryKey: ['project-samples-progress'] });
-      queryClient.invalidateQueries({ queryKey: ['releasable-projects'] });
-      queryClient.invalidateQueries({ queryKey: ['project-report'] });
+    // Await active read refreshes before dropping staged UI values. A failed
+    // read is not a second mutation; the result-entry view reports unavailable data.
+    onSettled: async () => {
+      await Promise.all(["results","samples","sample","dashboard-exact-counts","all-validations","duplicate-qc","sample-progress","project-samples-progress","releasable-projects","project-report"].map(key=>queryClient.invalidateQueries({queryKey:[key]})));
     },
   });
 }

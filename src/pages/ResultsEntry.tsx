@@ -1,7 +1,10 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useLayoutEffect } from 'react';
 import { useLocation, useNavigate, useSearchParams, useParams } from 'react-router-dom';
 
 import { ResultsEntryGrid } from '@/components/results/ResultsEntryGrid';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
+import { useEntryExitGuard } from '@/hooks/useEntryExitGuard';
+import type { EntryActivity } from '@/lib/entryExitGuard';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ShieldAlert } from 'lucide-react';
 import { useProjects } from '@/hooks/useProjects';
@@ -38,6 +41,13 @@ const iconMap: Record<string, React.ElementType> = {
 };
 
 export default function ResultsEntry() {
+  const {user,profile,roles,loading}=useAuth();
+  const scope=analyticalReadScope(user?.id,profile,roles,loading);
+  if(!scope.enabled)return <p role="status" className="p-8 text-muted-foreground">Laboratory entry session unavailable.</p>;
+  return <ResultsEntrySession key={JSON.stringify(scope.key)}/>;
+}
+
+function ResultsEntrySession() {
   const { departmentSlug } = useParams<{ departmentSlug: string }>();
   const location = useLocation();
   const navigate = useNavigate();
@@ -66,6 +76,12 @@ export default function ResultsEntry() {
 
   const [activeGroup, setActiveGroup] = useState<Record<string, string>>({});
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
+  const [entryActivity,setEntryActivity]=useState<EntryActivity>({dirty:false,saving:false});
+  const {requestChange,dialog}=useEntryExitGuard(entryActivity);
+  const entryBusy=entryActivity.dirty||entryActivity.saving;
+  const handleProjectChange=(project:string)=>{
+    if(project!==selectedProjectId)requestChange(()=>setSelectedProjectId(project));
+  };
 
   // Auto-select project from URL
   useEffect(() => {
@@ -109,12 +125,21 @@ export default function ResultsEntry() {
 
   // Fallback to template groups if no dynamic groups, but use generic matching
   const currentGroups = dynamicGroups.length > 0 ? dynamicGroups : (activeDepartment?.analyte_groups || []);
-  const currentGroupKey = activeGroup[activeDepartment?.id || ''] || currentGroups[0]?.key || '';
-
-  const handleGroupChange = (group: string) => {
-    if (activeDepartment) {
-      setActiveGroup(prev => ({ ...prev, [activeDepartment.id]: group }));
-    }
+  const departmentKey=activeDepartment?.id;
+  const rememberedGroup=departmentKey?activeGroup[departmentKey]:undefined;
+  // A catalogue refetch must not unmount dirty entry state by silently
+  // selecting a different analyte group.
+  const currentGroupKey=rememberedGroup&&(entryBusy||currentGroups.some(g=>g.key===rememberedGroup))
+    ?rememberedGroup:currentGroups[0]?.key||'';
+  useLayoutEffect(()=>{
+    if(departmentKey&&currentGroupKey&&rememberedGroup!==currentGroupKey)
+      setActiveGroup(prev=>({...prev,[departmentKey]:currentGroupKey}));
+  },[departmentKey,currentGroupKey,rememberedGroup]);
+  const groupUnavailable=!!currentGroupKey&&!currentGroups.some(g=>g.key===currentGroupKey);
+  const displayGroups=groupUnavailable?[...currentGroups,{key:currentGroupKey,label:'Selected group (unavailable)'}]:currentGroups;
+  const handleGroupChange=(group:string)=>{
+    if(departmentKey&&group!==currentGroupKey&&currentGroups.some(g=>g.key===group))
+      requestChange(()=>setActiveGroup(prev=>({...prev,[departmentKey]:group})));
   };
 
   if (deptsLoading) {
@@ -143,11 +168,12 @@ export default function ResultsEntry() {
 
   return (
     <div className="space-y-6 min-w-0">
+      {dialog}
       {/* Project Selector and Actions */}
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div className="flex items-center gap-3">
           <label className="text-sm font-medium text-muted-foreground">Project:</label>
-          <Select value={selectedProjectId} onValueChange={setSelectedProjectId}>
+          <Select value={selectedProjectId} onValueChange={handleProjectChange}>
             <SelectTrigger className="w-[400px]">
               <SelectValue placeholder="Select a project to enter results" />
             </SelectTrigger>
@@ -167,7 +193,8 @@ export default function ResultsEntry() {
           </Select>
         </div>
         
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {entryBusy?<p role="status" className="text-sm text-muted-foreground">Save or discard pending entry changes before starting analysis, bulk upload or submission.</p>:<>
           <BulkUploadDialog
             projectId={selectedProjectId}
             projectCode={projects?.find(p => p.id === selectedProjectId)?.code}
@@ -188,6 +215,7 @@ export default function ResultsEntry() {
             departmentId={activeDepartment.id}
             labLabel={activeDepartment.name}
           />
+          </>}
           <WorkOrderDialog 
             projectId={selectedProjectId} 
             labSection={labSection}
@@ -212,34 +240,22 @@ export default function ResultsEntry() {
 
       {/* Analyte Group Tabs or Single Grid */}
       <div className="space-y-4">
-        {currentGroups.length > 1 ? (
-          <Tabs value={currentGroupKey} onValueChange={handleGroupChange}>
-            <TabsList className="mb-4">
-              {currentGroups.map((group) => (
-                <TabsTrigger key={group.key} value={group.key}>
-                  {group.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-            {currentGroups.map((group) => (
-              <TabsContent key={group.key} value={group.key}>
-                <ResultsEntryGrid 
-                  labSection={labSection}
-                  departmentId={activeDepartment.id}
-                  analyteGroups={[group.key]}
-                  projectId={selectedProjectId}
-                />
-              </TabsContent>
-            ))}
-          </Tabs>
-        ) : (
-          <ResultsEntryGrid 
-            labSection={labSection}
-            departmentId={activeDepartment.id}
-            analyteGroups={currentGroups.map(g => g.key)}
-            projectId={selectedProjectId}
-          />
-        )}
+        {groupUnavailable&&<p role="alert" className="text-sm text-destructive">The selected analyte group is no longer available. Review or discard any unsaved edits before selecting a different group.</p>}
+        <Tabs value={currentGroupKey} onValueChange={handleGroupChange}>
+          {displayGroups.length>1&&<TabsList className="mb-4">
+            {displayGroups.map(group=><TabsTrigger key={group.key} value={group.key}>{group.label}</TabsTrigger>)}
+          </TabsList>}
+          <TabsContent value={currentGroupKey}>
+            <ResultsEntryGrid
+              key={JSON.stringify([selectedProjectId,activeDepartment.id,currentGroupKey])}
+              labSection={labSection}
+              departmentId={activeDepartment.id}
+              analyteGroups={currentGroupKey?[currentGroupKey]:[]}
+              projectId={selectedProjectId}
+              onActivityChange={setEntryActivity}
+            />
+          </TabsContent>
+        </Tabs>
       </div>
     </div>
   );

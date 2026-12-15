@@ -2,7 +2,8 @@ import { matchesDepartment } from '@/lib/accessPolicy';
 import { analyticalGridIssue, analyticalReadScope } from '@/lib/analyticalReadScope';
 import { canEditAnalystNote } from '@/lib/analystNoteAccess';
 import { AnalystNoteEditor } from './AnalystNoteEditor';
-import { useState, useMemo, useRef, useEffect } from 'react';
+import { useState, useMemo, useRef, useLayoutEffect } from 'react';
+import type { EntryActivity } from '@/lib/entryExitGuard';
 import { parseResultEntry } from '@/lib/resultEntryParser';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
@@ -35,6 +36,7 @@ interface ResultsEntryGridProps {
   departmentId?: string;
   analyteGroups: string[];
   projectId: string;
+  onActivityChange:(activity:EntryActivity)=>void;
 }
 
 export function ResultsEntryGrid(props:ResultsEntryGridProps) {
@@ -44,7 +46,7 @@ export function ResultsEntryGrid(props:ResultsEntryGridProps) {
   // Never expose an earlier identity's unsaved analytical notes or values.
   return <ResultsEntrySession key={JSON.stringify(scope.key)} {...props}/>;
 }
-function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectId }: ResultsEntryGridProps) {
+function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectId, onActivityChange }: ResultsEntryGridProps) {
   const [entryErrors, setEntryErrors] = useState<string[]>([]);
   const [editedCells, setEditedCells] = useState<Record<string, Record<string, string>>>({});
   const [analystResponses, setAnalystResponses] = useState<Record<string, string>>({});
@@ -61,6 +63,13 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
     [allResults, parameterConfigs]);
   const dataUnavailable = samplesQuery.isError || resultsQuery.isError || configsQuery.isError || !!gridIssue;
   const updateResults = useSaveDraftResults(projectId);
+  const saveLock=useRef(false), active=useRef(false);
+  const [savingNow,setSavingNow]=useState(false);
+  const saving=savingNow||updateResults.isPending;
+  useLayoutEffect(()=>{
+    active.current=true;
+    return ()=>{active.current=false;onActivityChange({dirty:false,saving:false});};
+  },[onActivityChange]);
   // Capture the version when the edit begins; a background refetch cannot silently rebase edits.
   const editVersions = useRef(new Map<string, string>());
   
@@ -135,7 +144,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
   
   const handleCellChange = (sampleId: string, configId: string, value: string) => {
     const result = relevantResultsMap.get(sampleId)?.get(configId);
-    if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result) || updateResults.isPending) return;
+    if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result) || saving || saveLock.current) return;
     if (!editVersions.current.has(result.id)) editVersions.current.set(result.id, result.updated_at);
     setEditedCells(prev => ({
       ...prev,
@@ -190,7 +199,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
 
   const handleAnalystResponseChange = (resultId: string, value: string) => {
     const result = allResults?.find(r => r.id === resultId);
-    if (!result || !noteEditable(result) || updateResults.isPending) return;
+    if (!result || !noteEditable(result) || saving || saveLock.current) return;
     if (!editVersions.current.has(resultId)) editVersions.current.set(resultId, result.updated_at);
     setAnalystResponses(prev => ({
       ...prev,
@@ -203,7 +212,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
   };
 
   const handleSaveAll = async () => {
-    if (!user || dataUnavailable || !samples || !allResults || !parameterConfigs) return;
+    if (!active.current || saveLock.current || saving || !user || dataUnavailable || !samples || !allResults || !parameterConfigs) return;
     const updates: Parameters<typeof updateResults.mutateAsync>[0] = [];
     const errors: string[] = [];
     const addedResultIds = new Set<string>();
@@ -240,27 +249,37 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
       return;
     }
 
+    saveLock.current=true;
+    setSavingNow(true);
+    onActivityChange({dirty:true,saving:true});
     try {
       await updateResults.mutateAsync(updates);
+      if(!active.current)return;
       toast.success(`${updates.length} result(s) saved`);
       setEditedCells({});
       setAnalystResponses({});
       editVersions.current.clear();
     } catch (error) {
-      console.error('Error saving results:', error);
-      toast.error(error instanceof Error ? error.message : 'Save not confirmed. Verify stored values before retrying; your edits have been retained.');
+      if(active.current)toast.error(error instanceof Error ? error.message : 'Save not confirmed. Verify stored values before retrying; your edits have been retained.');
+    } finally {
+      saveLock.current=false;
+      if(active.current)setSavingNow(false);
     }
   };
 
   const hasChanges = Object.keys(editedCells).some(sampleId => 
     Object.keys(editedCells[sampleId]).length > 0
   ) || Object.values(analystResponses).some(r => r.trim() !== '');
-  useEffect(() => {
-    if (!hasChanges) return;
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [hasChanges]);
+  useLayoutEffect(()=>{
+    onActivityChange({dirty:hasChanges,saving});
+  },[hasChanges,saving,onActivityChange]);
+  function discardChanges(){
+    if(saving||saveLock.current||!hasChanges||!window.confirm('Discard all unsaved values and comments in this grid?'))return;
+    setEditedCells({});
+    setAnalystResponses({});
+    setEntryErrors([]);
+    editVersions.current.clear();
+  }
   const isLoading = projectId && (samplesLoading || resultsLoading || configsQuery.isLoading);
 
   // Count stats
@@ -320,7 +339,8 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
     return (
       <div role="alert" className="rounded-md border border-destructive p-4 space-y-3">
         <p className="text-sm text-destructive">{gridIssue || 'The complete visible analytical dataset could not be verified. Entry and scientific previews are unavailable.'}</p>
-        <p className="text-xs text-muted-foreground">Unsaved edits have been retained.</p>
+        <p className="text-xs text-muted-foreground">{hasChanges?'Unsaved edits have been retained.':'No unsaved edits in this grid.'}</p>
+        {hasChanges&&<Button variant="outline" disabled={saving} onClick={discardChanges}>Discard changes</Button>}
         <Button variant="outline" onClick={() => { void samplesQuery.refetch(); void resultsQuery.refetch(); void configsQuery.refetch(); }}>Retry</Button>
       </div>
     );
@@ -345,14 +365,17 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
           )}
         </div>
         
-        <Button onClick={handleSaveAll} disabled={!hasChanges || !!isLoading || dataUnavailable || updateResults.isPending}>
-          {updateResults.isPending ? (
+        <div className="flex items-center gap-2">
+        {hasChanges&&<Button variant="outline" disabled={saving} onClick={discardChanges}>Discard changes</Button>}
+        <Button onClick={handleSaveAll} disabled={!hasChanges || !!isLoading || dataUnavailable || saving}>
+          {saving ? (
             <Loader2 className="w-4 h-4 mr-2 animate-spin" />
           ) : (
             <Save className="w-4 h-4 mr-2" />
           )}
           Save All
         </Button>
+        </div>
       </div>
       {entryErrors.length > 0 && <div role="alert" className="rounded-md border border-destructive p-3 text-sm text-destructive"><p className="font-medium">Correct these entries before saving:</p><ul className="list-disc pl-5">{entryErrors.map((error,i)=><li key={i}>{error}</li>)}</ul></div>}
 
@@ -517,7 +540,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                             <Input
                               value={value}
                               onChange={(e) => handleCellChange(sample.id, config.id, e.target.value)}
-                              disabled={!canEdit || updateResults.isPending}
+                              disabled={!canEdit || saving}
                               className={cn(
                                 'h-8 text-center scientific-value',
                                 belowMdl && !rejected && 'bg-info/10 text-info border-info/30',
@@ -560,7 +583,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
 
                                         <ResultFeedbackHistory projectId={projectId} resultId={result.id} revision={result.updated_at}/>
                                         <AnalystNoteEditor savedNote={fullResult?.analyst_notes} draftNote={getAnalystResponse(result.id)}
-                                          editable={rejected&&noteEditable(result)} saving={updateResults.isPending} returned
+                                          editable={rejected&&noteEditable(result)} saving={saving} returned
                                           onChange={value=>handleAnalystResponseChange(result.id,value)} onSave={()=>void handleSaveAll()}/>
                                       </div>
                                     </PopoverContent>
@@ -593,7 +616,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                                   <PopoverContent className="w-[min(26rem,90vw)] max-h-[70vh] overflow-y-auto">
                                     <p className="text-sm font-medium mb-2">{sample.sample_id} / {config.parameter?.abbreviation||'Parameter'}</p>
                                     <AnalystNoteEditor savedNote={result.analyst_notes} draftNote={getAnalystResponse(result.id)}
-                                      editable={noteEditable(result)} saving={updateResults.isPending}
+                                      editable={noteEditable(result)} saving={saving}
                                       onChange={value=>handleAnalystResponseChange(result.id,value)} onSave={()=>void handleSaveAll()}/>
                                   </PopoverContent>
                                 </Popover>}
@@ -642,7 +665,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
       )}
       {projectId && !dataUnavailable && <PersistHardnessPanel projectId={projectId}
         results={Array.from(relevantResultsMap.values()).flatMap(rows=>Array.from(rows.values()))}
-        samples={samples??[]} disabled={hasChanges||updateResults.isPending||resultsQuery.isFetching||samplesQuery.isFetching}/>}
+        samples={samples??[]} disabled={hasChanges||saving||resultsQuery.isFetching||samplesQuery.isFetching}/>}
       {/* Automated Calculations Panel */}
       {projectId && (calculatedValues.length > 0 || skippedBySample.size > 0) && (
         <CalculatedResultsPanel calculatedValues={calculatedValues} skippedBySample={skippedBySample} samples={samples} />
