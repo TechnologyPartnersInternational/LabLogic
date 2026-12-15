@@ -66,6 +66,11 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
       let stored=await retrieve();
       ensureActive();
       if(stored.error) throw new Error('Certificate access unavailable');
+      if(stored.data && issue) {
+        setStatus('An original already exists. No certificate was issued or changed. Use Retrieve stored original, or retrieve the latest version for an authorized scope amendment.');
+        setConfirmed(false);
+        return;
+      }
       if(!stored.data && issue) {
         await verifySession();
         const result=await supabase.functions.invoke('issue-certificate',{body:{projectId,includeCalculated:choice,confirmAuthorization:true,expectedActor:actor,expectedLab:org}});
@@ -93,6 +98,16 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
         throw new Error('Invalid stored certificate identity or authorization evidence');
       const bytes=await verifiedCertificateBytes(base64,sha256);
       await verifySession();
+      // Re-run the exact version's existing server authorization (including
+      // department grants) after asynchronous verification. Never substitute
+      // a newly issued latest version for the artifact that was verified.
+      const current=await supabase.rpc('get_issued_certificate_for_actor',{
+        _expected_actor:actor,_expected_lab:org,_project_id:projectId,_version:storedVersion,
+      });
+      ensureActive();
+      if(current.error || !current.data || current.data!==stored.data)
+        throw new Error('Certificate access or stored evidence changed; retrieve again.');
+      await verifySession();
       const revoke=URL.revokeObjectURL.bind(URL);
       const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
       try {const a=document.createElement('a');a.href=url;a.download=number+'_v'+storedVersion+'.pdf';a.click();}
@@ -100,6 +115,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
       setStatus((storedVersion===1?'Stored original retrieved: ':'Stored amended certificate retrieved: ')+number+' / version '+storedVersion+
         ' | Release date: '+release_date+' | Issued at: '+issued_at+' | Authorized by: '+issuer_name+
         ' | Calculated results: '+(storedScope?'included':'excluded'));
+      if(created)setConfirmed(false);
       if((mode==='latest'||amend) && typeof storedScope==='boolean') {
         setBaseVersion(storedVersion);setBaseScope(storedScope);setChoice(null);setConfirmed(false);setAmendConfirmed(false);setAmendReason('');
       }

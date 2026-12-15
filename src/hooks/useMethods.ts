@@ -1,34 +1,38 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { Database } from '@/integrations/supabase/types';
+import { useCommercialScope, requireCommercialIdentity } from '@/hooks/useCommercialScope';
+import { readReportPages } from '@/lib/reportIntegrity';
 
 type Method = Database['public']['Tables']['methods']['Row'];
 type MethodInsert = Database['public']['Tables']['methods']['Insert'];
 type MethodUpdate = Database['public']['Tables']['methods']['Update'];
 
 export function useMethods() {
+  const scope = useCommercialScope();
   return useQuery({
-    queryKey: ['methods'],
+    queryKey: ['methods', ...scope.key],
+    enabled: scope.enabled,
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('methods')
-        .select('*')
-        .order('code');
-      
-      if (error) throw error;
-      return data as Method[];
+      if (!scope.orgId) throw new Error('Laboratory access required');
+      const orgId = scope.orgId;
+      return readReportPages((from, to) => supabase.from('methods')
+        .select('*', { count: 'exact' }).eq('organization_id', orgId)
+        .order('code').order('id').range(from, to));
     },
   });
 }
 
 export function useCreateMethod() {
   const queryClient = useQueryClient();
+  const scope = useCommercialScope();
   
   return useMutation({
     mutationFn: async (method: MethodInsert) => {
+      const { orgId } = await requireCommercialIdentity(scope);
       const { data, error } = await supabase
         .from('methods')
-        .insert(method)
+        .insert({ ...method, organization_id: orgId })
         .select()
         .single();
       
@@ -43,13 +47,16 @@ export function useCreateMethod() {
 
 export function useUpdateMethod() {
   const queryClient = useQueryClient();
+  const scope = useCommercialScope();
   
   return useMutation({
     mutationFn: async ({ id, ...updates }: { id: string } & MethodUpdate) => {
+      const { orgId } = await requireCommercialIdentity(scope);
+      delete updates.organization_id;
       const { data, error } = await supabase
         .from('methods')
         .update(updates)
-        .eq('id', id)
+        .eq('organization_id', orgId).eq('id', id)
         .select()
         .single();
       
@@ -64,15 +71,17 @@ export function useUpdateMethod() {
 
 export function useDeleteMethod() {
   const queryClient = useQueryClient();
+  const scope = useCommercialScope();
   
   return useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase
+      const { orgId } = await requireCommercialIdentity(scope);
+      const { data, error } = await supabase
         .from('methods')
         .delete()
-        .eq('id', id);
-      
+        .eq('organization_id', orgId).eq('id', id).select('id');
       if (error) throw error;
+      if (data?.length !== 1) throw new Error('Record was not deleted. Check laboratory access and dependencies.');
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['methods'] });

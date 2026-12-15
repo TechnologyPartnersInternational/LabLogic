@@ -58,13 +58,13 @@ function AuditHistory({ orgId, actorId, scopeKey }: { orgId: string; actorId: st
         _before_created_at: cursor?.created_at ?? null, _before_id: cursor?.id ?? null,
       });
       if (error) throw new Error('Audit history is unavailable');
-      return prepareAuditPage(data, orgId);
+      return prepareAuditPage(data, orgId, filter, cursor);
     },
     retry: false, staleTime: 0, gcTime: 0,
   });
   const invalidId = !!draftId.trim() && !isAuditEntityId(draftId.trim());
-  const rows = query.isError ? undefined : query.data?.rows;
-  const next = query.isError ? null : query.data?.next ?? null;
+  const rows = query.isError || query.isFetching ? undefined : query.data?.rows;
+  const next = query.isError || query.isFetching ? null : query.data?.next ?? null;
   return (
     <div className="space-y-5">
       <div className="lab-section-card p-4 space-y-2">
@@ -94,7 +94,7 @@ function AuditHistory({ orgId, actorId, scopeKey }: { orgId: string; actorId: st
         </form>
         {invalidId && <p className="text-sm text-destructive" role="alert">Enter a valid record UUID.</p>}
       </div>
-      {query.isPending ? <p role="status">Loading audit history…</p>
+      {query.isPending || query.isFetching ? <p role="status">Loading audit history…</p>
         : query.isError ? <div role="alert" className="lab-section-card p-4 space-y-2">
           <p className="text-destructive">Audit history could not be verified. No cached events are displayed.</p>
           <Button variant="outline" onClick={() => void query.refetch()}>Retry</Button>
@@ -104,7 +104,11 @@ function AuditHistory({ orgId, actorId, scopeKey }: { orgId: string; actorId: st
             <p role="status" className="text-sm text-muted-foreground">Page {cursors.length} · {rows?.length ?? 0} events</p>
             <div className="flex gap-2">
               <Button variant="outline" disabled={cursors.length===1 || query.isFetching} onClick={() => setCursors(previous => previous.slice(0,-1))}>Previous page</Button>
-              <Button variant="outline" disabled={!next || query.isFetching} onClick={() => { if (next) setCursors(previous => [...previous,next]); }}>Next page</Button>
+              <Button variant="outline" disabled={!next || query.isFetching} onClick={() => { if (next) setCursors(previous => {
+                const current = previous[previous.length - 1];
+                return current?.id === next.id && current.created_at === next.created_at
+                  ? previous : [...previous, next];
+              }); }}>Next page</Button>
             </div>
           </div>
           {rows?.length ? rows.map(row => <AuditEntry key={row.id} row={row} />) : <p className="lab-section-card p-4 text-muted-foreground">No retained audit events match these filters.</p>}

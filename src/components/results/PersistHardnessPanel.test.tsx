@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PersistHardnessPanel, isHardnessTarget, isReservedCalculationTarget } from './PersistHardnessPanel';
 import type { Result } from '@/hooks/useResults';
@@ -89,6 +89,18 @@ describe('hardness calculation entry point (#33)', () => {
     identity.loading=true;view.refresh([draft],'other-project');
     expect(screen.queryByLabelText('Calculation target')).not.toBeInTheDocument();
     expect(rpc).not.toHaveBeenCalled();
+  });
+  it('serializes repeated confirmation while a calculation is in flight',async()=>{
+    let finish!: (value:{data:number;error:null})=>void;
+    rpc.mockReturnValue(new Promise(resolve=>{finish=resolve;}));
+    renderPanel([draft]);
+    fireEvent.change(screen.getByLabelText('Calculation target'),{target:{value:draft.id}});
+    const button=screen.getByRole('button',{name:'Calculate and store draft'});
+    act(()=>{button.click();button.click();});
+    await waitFor(()=>expect(rpc).toHaveBeenCalledTimes(1));
+    await act(async()=>{finish({data:174.3,error:null});});
+    await waitFor(()=>expect(button).toBeDisabled());
+    expect(rpc).toHaveBeenCalledTimes(1);
   });
   it('refuses entry when the surrounding workflow is disabled', () => {
     renderPanel([draft], true);
