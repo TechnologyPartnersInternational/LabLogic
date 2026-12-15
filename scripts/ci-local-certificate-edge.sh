@@ -386,3 +386,6 @@ request "$reader_token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq --arg
 request "$reader_token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq '._expected_lab="f3300000-0000-4000-8000-000000000099"' <<<"$reader_body")" 403
 request "$admin_token" rest/v1/rpc/get_issued_certificate_for_actor "$reader_body" 403
 echo 'Local browser retrieval RPC: supervisor-only original, amended and latest PDF bytes/digest, actor binding and wrong-lab denial verified.'
+
+# Exercise one complete synthetic report spanning all three departments.
+source scripts/ci-local-three-department-certificate.sh

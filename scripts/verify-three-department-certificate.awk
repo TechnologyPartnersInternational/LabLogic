@@ -1,0 +1,26 @@
+# Require each result block to preserve the parameter/value/method/approver association.
+BEGIN {
+  expected["Calcium (Ca) - measured"]="Result: 40.0 mg/L"
+  expected["Iron (Fe) - measured"]="Result: 0.5 mg/L"
+  expected["Total coliform (TC) - measured"]="Result: 12 CFU/100mL"
+}
+{
+  gsub(/\f/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "")
+  if ($0 in expected) {
+    if (state || seen[$0]++) bad=1
+    label=$0; state=1; next
+  }
+  if (/^Result:/) {
+    if (state!=1 || $0!=expected[label]) bad=1
+    state=2; values++; next
+  }
+  if (/^MDL:/) {
+    if (state!=2 || $0 !~ /^MDL: 0(\.0+)? \| LOQ: 0(\.0+)? \| Method: SYN-M$/) bad=1
+    state=3; next
+  }
+  if (/^Approved by:/) {
+    if (state!=3 || $0 !~ /^Approved by: Synthetic QA \| /) bad=1
+    state=0; approvals++; next
+  }
+}
+END { if (bad || state || values!=3 || approvals!=3 || length(seen)!=3) exit 1 }

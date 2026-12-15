@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Sourced by the existing isolated edge rehearsal. Never runs on a hosted lab.
+verify_three_department_certificate() {
+  test "${CI:-}" = true
+  test "${GITHUB_ACTIONS:-}" = true
+  [[ "$api" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]]
+  local pilot_lab=f4700000-0000-4000-8000-000000000001
+  local pilot_project=f4700000-0000-4000-8000-000000000005
+  local pilot_number=COA-F4700000000040008000000000000005
+  local fixture=supabase/tests/three_department_pilot.test.sql
+  test "$(head -n 1 "$fixture")" = 'BEGIN;'
+  test "$(tail -n 1 "$fixture")" = 'ROLLBACK;'
+  test "$(grep -Fxc 'ROLLBACK;' "$fixture")" = 1
+  test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.organizations WHERE id='$pilot_lab'")" = 0
+  { printf 'SET search_path TO public, extensions;\n'; sed '$s/^ROLLBACK;$/COMMIT;/' "$fixture"; } | "${db[@]}" psql "${psql_args[@]}" > "$work/pilot-tap.txt"
+  grep -Eq '^1\.\.[1-9][0-9]*$' "$work/pilot-tap.txt"
+  if grep -Eq '^(not ok|Bail out!)' "$work/pilot-tap.txt"; then
+    printf 'Three-department SQL fixture failed\n' >&2; return 1
+  fi
+  test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.projects WHERE id='$pilot_project' AND organization_id='$pilot_lab' AND status='completed'")" = 1
+  local pilot_qa_email=ci-pilot-certificate-qa@lablogic.test
+  local pilot_reader_email=ci-pilot-certificate-reader@lablogic.test
+  local pilot_qa_id pilot_reader_id pilot_qa_token pilot_reader_token body retrieval digest
+  pilot_qa_id=$(curl "${H[@]}" --fail "$api/auth/v1/signup" --data "$(jq -nc --arg e "$pilot_qa_email" --arg p "$password" '{email:$e,password:$p,data:{full_name:"CI Pilot QA"}}')" | jq -er '.user.id // .id')
+  pilot_reader_id=$(curl "${H[@]}" --fail "$api/auth/v1/signup" --data "$(jq -nc --arg e "$pilot_reader_email" --arg p "$password" '{email:$e,password:$p,data:{full_name:"CI Pilot Reader"}}')" | jq -er '.user.id // .id')
+  [[ "$pilot_qa_id" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]
+  [[ "$pilot_reader_id" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]
+  test "$pilot_qa_id" != "$pilot_reader_id"
+  "${db[@]}" psql "${psql_args[@]}" -v q="$pilot_qa_id" -v r="$pilot_reader_id" -v lab="$pilot_lab" <<'SQL' >/dev/null
+BEGIN;
+UPDATE public.profiles SET organization_id=:'lab'::uuid,full_name='CI Pilot QA'
+ WHERE id=:'q'::uuid AND organization_id IS NULL AND EXISTS (SELECT 1 FROM auth.users WHERE id=:'q'::uuid AND email='ci-pilot-certificate-qa@lablogic.test');
+UPDATE public.profiles SET organization_id=:'lab'::uuid,full_name='CI Pilot Reader'
+ WHERE id=:'r'::uuid AND organization_id IS NULL AND EXISTS (SELECT 1 FROM auth.users WHERE id=:'r'::uuid AND email='ci-pilot-certificate-reader@lablogic.test');
+INSERT INTO public.user_roles(user_id,role,organization_id)
+ SELECT id,'qa_officer',organization_id FROM public.profiles WHERE id=:'q'::uuid AND organization_id=:'lab'::uuid;
+INSERT INTO public.user_roles(user_id,role,organization_id,department_id)
+ SELECT id,'lab_supervisor',organization_id,'f4700000-0000-4000-8000-000000000010'::uuid FROM public.profiles WHERE id=:'r'::uuid AND organization_id=:'lab'::uuid;
+COMMIT;
+SQL
+  test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.user_roles WHERE user_id='$pilot_qa_id'")" = 1
+  test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.user_roles WHERE user_id='$pilot_reader_id'")" = 1
+  pilot_qa_token=$(login "$pilot_qa_email" "$password")
+  pilot_reader_token=$(login "$pilot_reader_email" "$password")
+  body=$(jq -nc --arg p "$pilot_project" --arg a "$pilot_qa_id" --arg l "$pilot_lab" '{projectId:$p,includeCalculated:false,confirmAuthorization:true,expectedActor:$a,expectedLab:$l}')
+  request "$pilot_qa_token" functions/v1/issue-certificate "$body" 200
+  jq -e --arg n "$pilot_number" '.number==$n and .version==1' "$work/response.json" >/dev/null
+  retrieval=$(jq -nc --arg p "$pilot_project" --arg a "$pilot_qa_id" --arg l "$pilot_lab" '{_project_id:$p,_expected_actor:$a,_expected_lab:$l,_version:1}')
+  request "$pilot_qa_token" rest/v1/rpc/get_issued_certificate_for_actor "$retrieval" 200
+  jq -er --arg n "$pilot_number" 'fromjson | select(.number==$n and .version==1 and .issuer_name=="CI Pilot QA") | .pdf_base64' "$work/response.json" | base64 --decode > "$work/pilot.pdf"
+  digest=$(sha256sum "$work/pilot.pdf" | cut -d ' ' -f 1)
+  jq -e --arg d "$digest" 'fromjson | .pdf_sha256==$d' "$work/response.json" >/dev/null
+  pdftotext "$work/pilot.pdf" "$work/pilot.txt"
+  grep -Fq 'Number of samples: 1' "$work/pilot.txt"
+  grep -Fq 'Authenticated QA issuance authorization: CI Pilot QA' "$work/pilot.txt"
+  awk -f scripts/verify-three-department-certificate.awk "$work/pilot.txt"
+  # A single-department supervisor cannot receive the three-department report.
+  retrieval=$(jq --arg a "$pilot_reader_id" '._expected_actor=$a' <<<"$retrieval")
+  request "$pilot_reader_token" rest/v1/rpc/get_issued_certificate_for_actor "$retrieval" 403
+  # Existing permitted supervisor route: explicit assignments to all three departments, no QA or admin grants.
+  "${db[@]}" psql "${psql_args[@]}" -v r="$pilot_reader_id" -v lab="$pilot_lab" <<'SQL' >/dev/null
+INSERT INTO public.user_roles(user_id,role,organization_id,department_id)
+ SELECT p.id,'lab_supervisor',p.organization_id,d.id FROM public.profiles p CROSS JOIN public.departments d
+ WHERE p.id=:'r'::uuid AND p.organization_id=:'lab'::uuid AND d.organization_id=p.organization_id
+ AND d.id IN ('f4700000-0000-4000-8000-000000000011','f4700000-0000-4000-8000-000000000012');
+SQL
+  test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.user_roles WHERE user_id='$pilot_reader_id' AND role='lab_supervisor'")" = 3
+  test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.user_roles WHERE user_id='$pilot_reader_id' AND role<>'lab_supervisor'")" = 0
+  request "$pilot_reader_token" rest/v1/rpc/get_issued_certificate_for_actor "$retrieval" 200
+  jq -er --arg n "$pilot_number" --arg d "$digest" 'fromjson | select(.number==$n and .version==1 and .pdf_sha256==$d) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/pilot-reader.pdf"
+  cmp "$work/pilot.pdf" "$work/pilot-reader.pdf"
+  request "$pilot_reader_token" functions/v1/issue-certificate "$(jq --arg a "$pilot_reader_id" '.expectedActor=$a' <<<"$body")" 409
+  request "$admin_token" rest/v1/rpc/get_issued_certificate_for_actor "$retrieval" 403
+  printf 'Three-department synthetic certificate: actual PDF values, methods, approval names, role isolation and byte-identical authorized non-QA retrieval verified. Not staff acceptance or a new report-writer grant.\n'
+}
+verify_three_department_certificate
