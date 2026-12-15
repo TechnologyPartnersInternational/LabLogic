@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, Activity, CalendarDays, ClipboardList, Archive, ShieldAlert, Clock3, ArrowRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
 import { WorkflowControl } from '@/components/dashboard/WorkflowControl';
 import { TodaySummary } from '@/components/dashboard/TodaySummary';
 import { TurnaroundMetrics } from '@/components/dashboard/TurnaroundMetrics';
@@ -36,7 +37,7 @@ export default function Dashboard() {
           </div>
           <div className="wfc-heading-actions">
             <time dateTime={labToday()}>{formatLabDate(labToday())}</time>
-            {scope.canVisit('/review') && <Link to="/review" className="wfc-primary-action">Review queue <ArrowRight size={15} aria-hidden="true" /></Link>}
+            {scope.canVisit('/review') && <Button asChild size="sm"><Link to="/review">Review queue <ArrowRight size={15} aria-hidden="true" /></Link></Button>}
           </div>
         </section>
         <WorkflowControl key={JSON.stringify(scope.key)} />
