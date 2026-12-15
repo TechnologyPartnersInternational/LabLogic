@@ -214,7 +214,7 @@ function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],resul
   }
 }
 
-const projectCollections = ['samples','results','approval_snapshots','calculation_provenance','audit_events'] as const;
+const projectCollections = ['samples','results','approval_snapshots','calculation_provenance','validation_errors','audit_events'] as const;
 const labCollections = ['clients','projects','samples','results','departments','parameters','parameter_configs',
   'methods','test_packages','test_package_parameters','calculation_rule_configs','validation_rule_configs',
   'validation_errors','compliance_documents','user_roles','result_calculation_provenance','profiles','lab_settings',
@@ -242,13 +242,15 @@ export async function verifyArchiveContents(text: string, actor: string, lab: st
     // The same current-proof and historical-evidence checks apply to both
     // archive kinds. Keep the project-specific audit scope below.
     checkLaboratoryLinks([{id: project}], samples, results,
-      rows('approval_snapshots'), rows('calculation_provenance'), [],tokens);
+      rows('approval_snapshots'), rows('calculation_provenance'), rows('validation_errors'),tokens);
     const sampleIds = new Set(samples.map(s => s.id));
     const resultSamples = new Map(results.map(r => [r.id, r.sample_id]));
+    const flagIds = new Set(rows('validation_errors').map(v => v.id));
     if (rows('audit_events').some(a => !(
       (a.entity_type === 'projects' && a.entity_id === project) ||
       (a.entity_type === 'samples' && sampleIds.has(a.entity_id)) ||
-      (a.entity_type === 'results' && resultSamples.has(a.entity_id))
+      (a.entity_type === 'results' && resultSamples.has(a.entity_id)) ||
+      (a.entity_type === 'validation_errors' && flagIds.has(a.entity_id))
     ))) throw new Error('Archive audit evidence scope changed');
   } else {
     if (!record(value.organization) || value.organization.id !== lab)

@@ -87,10 +87,30 @@ SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_or
 SELECT is((SELECT count(*) FROM public.read_recorded_validation_flags_for_actor(auth.uid(),public.get_my_org_id(),NULL) WHERE can_acknowledge),0::bigint,'Approved result not actionable');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT lives_ok($q$SELECT public.release_project('f6000000-0000-4000-8000-000000000010')$q$,'Existing release remains separate from advisory acknowledgement policy');
+-- The actual retained warning and accountable audit event must be exported in
+-- all applicable formats, not just shown in the live review dashboard.
+SELECT is(jsonb_array_length(public.export_released_project_records('f6000000-0000-4000-8000-000000000010')::jsonb->'validation_errors'),3,'Released project archive retains open, legacy and acknowledged flags');
+SELECT ok(EXISTS(SELECT 1 FROM jsonb_array_elements(public.export_released_project_records('f6000000-0000-4000-8000-000000000010')::jsonb->'validation_errors') v
+ WHERE v->>'id'='f6000000-0000-4000-8000-000000000016' AND v->>'override_reason'='Check confirmed by QA'
+ AND v->>'resolved_by_name'='Synthetic QA Approver' AND v->>'resolved_result_updated_at' IS NOT NULL),'Released archive retains accountable exact-revision resolution');
+SELECT ok(EXISTS(SELECT 1 FROM jsonb_array_elements(public.export_released_project_records('f6000000-0000-4000-8000-000000000010')::jsonb->'audit_events') a
+ WHERE a->>'entity_type'='validation_errors' AND a->>'entity_id'='f6000000-0000-4000-8000-000000000016'
+ AND a->>'user_id'='f6000000-0000-4000-8000-000000000005' AND a->'new_value'->>'override_reason'='Check confirmed by QA'),'Released archive contains actual QA audit event');
+SELECT ok(EXISTS(SELECT 1 FROM jsonb_array_elements(public.export_laboratory_records()::jsonb->'audit_events') a
+ WHERE a->>'entity_type'='validation_errors' AND a->>'entity_id'='f6000000-0000-4000-8000-000000000016'
+ AND a->>'user_id'='f6000000-0000-4000-8000-000000000005' AND a->'new_value'->>'override_reason'='Check confirmed by QA'),'Laboratory archive contains actual QA audit event');
+SELECT ok(EXISTS(SELECT 1 FROM jsonb_array_elements(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'audit_events',NULL,200)::jsonb->'records') a
+ WHERE a->'record'->>'entity_type'='validation_errors' AND a->'record'->>'entity_id'='f6000000-0000-4000-8000-000000000016'
+ AND a->'record'->>'user_id'='f6000000-0000-4000-8000-000000000005'
+ AND a->'record'->'new_value'->>'override_reason'='Check confirmed by QA'),'Paged archive contains actual QA audit event');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
 SELECT throws_ok($q$SELECT public.acknowledge_recorded_validation_flag_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000018',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Check confirmed by QA')$q$,'42501',NULL,'Released project flag cannot be changed');
+SELECT throws_ok($q$SELECT public.export_released_project_records('f6000000-0000-4000-8000-000000000010')$q$,'42501',NULL,'QA-only cannot export confidential released archive');
+SELECT throws_ok($q$SELECT public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'audit_events',NULL,200)$q$,'42501',NULL,'QA-only cannot export confidential audit collection');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000022","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM public.read_recorded_validation_flags_for_actor(auth.uid(),public.get_my_org_id(),NULL)),0::bigint,'Other lab cannot read flags');
+SELECT throws_ok($q$SELECT public.export_released_project_records('f6000000-0000-4000-8000-000000000010')$q$,'42501',NULL,'Other laboratory admin cannot export project flags or audit');
+SELECT is(jsonb_array_length(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'audit_events',NULL,200)::jsonb->'records'),0,'Other laboratory archive does not disclose validation audit');
 SELECT throws_ok($q$SELECT public.acknowledge_recorded_validation_flag_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000016',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Check confirmed by QA')$q$,'42501',NULL,'Other lab cannot acknowledge');
 SELECT ok(NOT has_function_privilege('anon','public.acknowledge_recorded_validation_flag_for_actor(uuid,uuid,uuid,uuid,timestamptz,text)','EXECUTE'),'Anonymous acknowledgement denied');
 RESET ROLE;
