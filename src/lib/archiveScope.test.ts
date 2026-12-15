@@ -31,7 +31,8 @@ describe('complete archive contents and certificate integrity',()=>{
     samples:[{id:'s',organization_id:'lab',project_id:'p'}],
     results:[{id:'r',organization_id:'lab',sample_id:'s'}],
     approval_snapshots:[{organization_id:'lab',sample_id:'s',result_id:'r',approved_at:'2026-12-14T12:00:00.123456+00:00',approved_by:'qa',metadata:{},analytical_value:{}}],
-    calculation_provenance:[],audit_events:[{organization_id:'lab',entity_type:'projects',entity_id:'p'}],
+    calculation_provenance:[],validation_errors:[{id:'v',organization_id:'lab',result_id:'r'}],
+    audit_events:[{organization_id:'lab',entity_type:'projects',entity_id:'p'},{organization_id:'lab',entity_type:'validation_errors',entity_id:'v'}],
     issued_certificate:certificate,certificate_amendments:[{...certificate,version:2,amends_version:1}]};
   it('checks every original and amended PDF, preserves exact input JSON, and rejects corrupt artifacts',async()=>{
     vi.stubGlobal('crypto',webcrypto);
@@ -46,7 +47,8 @@ describe('complete archive contents and certificate integrity',()=>{
     for(const patch of [
       {audit_events:[{organization_id:'other'}]}, {samples:[{...full.samples[0],project_id:'other'}]},
       {results:[{...full.results[0],sample_id:'other'}]}, {approval_snapshots:[{...full.approval_snapshots[0],result_id:'other'}]},
-      {calculation_provenance:null},{issued_certificate:null},
+      {calculation_provenance:null},{validation_errors:null},{issued_certificate:null},
+      {validation_errors:[{...full.validation_errors[0],organization_id:'other'}]},
       {certificate_amendments:[{...certificate,version:2,amends_version:1,organization_id:'other'}]},
     ]) {
       vi.stubGlobal('crypto',webcrypto);
@@ -60,6 +62,9 @@ describe('complete archive contents and certificate integrity',()=>{
       {samples:twoSamples,approval_snapshots:[{organization_id:'lab',sample_id:'s2',result_id:'r'}]},
       {samples:twoSamples,calculation_provenance:[{organization_id:'lab',sample_id:'s2',result_id:'r'}]},
       {audit_events:[{organization_id:'lab',entity_type:'projects',entity_id:'foreign'}]},
+      {audit_events:[{organization_id:'lab',entity_type:'validation_errors',entity_id:'foreign'}]},
+      {validation_errors:[{...full.validation_errors[0],result_id:'other'}]},
+      {validation_errors:[...full.validation_errors,...full.validation_errors]},
       {samples:[...full.samples,...full.samples]},
       {results:[...full.results,...full.results]},
     ];
@@ -187,7 +192,7 @@ describe('laboratory-wide archive analytical links',()=>{
       const retained=[...snapshots,sourceApproval];
       const labPayload={...complete,results:[row,source],approval_snapshots:retained};
       const projectPayload={...project,coverage:{full_laboratory_backup:false,issued_certificate:false},
-        samples:[s],results:[row,source],approval_snapshots:retained,calculation_provenance:[proof],
+        samples:[s],results:[row,source],approval_snapshots:retained,calculation_provenance:[proof],validation_errors:[validation],
         audit_events:[],issued_certificate:null,certificate_amendments:[]};
       for(const [payload,projectId] of [[labPayload,undefined],[projectPayload,'p']] as const){
         const checked=verifyArchiveContents(JSON.stringify(payload),'actor','lab',projectId);
@@ -209,7 +214,7 @@ describe('laboratory-wide archive analytical links',()=>{
       const input={...sourceApproval,analytical_value};
       const payload={...complete,approval_snapshots:[approval,input],result_calculation_provenance:[{...proof,input_snapshots:[input]}]};
       await expect(verifyArchiveContents(JSON.stringify(payload),'actor','lab')).rejects.toThrow(/not measured evidence|historical calculation proof changed/);
-      const projectPayload={...project,coverage:{full_laboratory_backup:false,issued_certificate:false},samples:[s],results:[r,source],approval_snapshots:[approval,input],calculation_provenance:[{...proof,input_snapshots:[input]}],audit_events:[],issued_certificate:null,certificate_amendments:[]};
+      const projectPayload={...project,coverage:{full_laboratory_backup:false,issued_certificate:false},samples:[s],results:[r,source],approval_snapshots:[approval,input],calculation_provenance:[{...proof,input_snapshots:[input]}],validation_errors:[validation],audit_events:[],issued_certificate:null,certificate_amendments:[]};
       await expect(verifyArchiveContents(JSON.stringify(projectPayload),'actor','lab','p')).rejects.toThrow(/not measured evidence|historical calculation proof changed/);
     }
   });
