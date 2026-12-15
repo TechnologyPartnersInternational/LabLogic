@@ -1,3 +1,4 @@
+import { WorkspaceHeading, MetricStrip, RegisterHeader, CountProgress } from '@/components/workspace/Workspace';
 import { useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { canReleaseFromReports } from '@/lib/accessPolicy';
@@ -70,80 +71,21 @@ export default function Reports() {
 
   return (
     <>
-      <div className="space-y-6">
+      <div className="lab-workspace">
+        <WorkspaceHeading title="Reports & Release" description="Review project readiness and issue certificates through the existing release process."/>
         {!canRelease && <p className="text-sm text-muted-foreground">QA reporting view. Release and draft certificate export are restricted to existing release roles.</p>}
-        {/* Summary Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="lab-section-card p-4">
-            <div className="flex items-center gap-3">
-              <div className="p-3 rounded-lg bg-emerald-500/10">
-                <CheckCircle className="w-6 h-6 text-emerald-500" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold">{isError || isLoading ? '—' : readyCount}</p>
-                <p className="text-sm text-muted-foreground">Ready for Release</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="lab-section-card p-4">
-            <div className="flex items-center gap-3">
-              <div className="p-3 rounded-lg bg-amber-500/10">
-                <Clock className="w-6 h-6 text-amber-500" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold">{isError || isLoading ? '—' : pendingCount}</p>
-                <p className="text-sm text-muted-foreground">Pending Approval</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="lab-section-card p-4">
-            <div className="flex items-center gap-3">
-              <div className="p-3 rounded-lg bg-primary/10">
-                <FileText className="w-6 h-6 text-primary" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold">{isError || isLoading ? '—' : projects?.length || 0}</p>
-                <p className="text-sm text-muted-foreground">Active Projects</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Filters */}
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="relative flex-1 max-w-sm">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input
-              placeholder="Search projects..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="pl-9"
-            />
-          </div>
-
-          <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as typeof statusFilter)}>
-            <SelectTrigger className="w-[180px]">
-              <SelectValue placeholder="Filter status" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Active</SelectItem>
-              <SelectItem value="ready">Ready for Release</SelectItem>
-              <SelectItem value="pending">Pending Approval</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        {/* Projects Table */}
+        <MetricStrip label="Release readiness" metrics={[
+          {label:'All unreleased projects', value:isError || isLoading ? '—' : readyCount + pendingCount, active: statusFilter === 'all', onSelect: () => setStatusFilter('all')},
+          {label:'Ready for release', value:isError || isLoading ? '—' : readyCount, active: statusFilter === 'ready', onSelect: () => setStatusFilter('ready')},
+          {label:'Pending approval', value:isError || isLoading ? '—' : pendingCount, active: statusFilter === 'pending', onSelect: () => setStatusFilter('pending')},
+        ]}/>
         <div className="lab-section-card">
-          <div className="lab-section-header">
-            <h2 className="font-semibold text-foreground flex items-center gap-2">
-              <FolderKanban className="w-5 h-5" />
-              Projects
-            </h2>
-          </div>
-
+          <RegisterHeader title="Project release register" count={isError || isLoading ? undefined : `${filteredProjects?.length ?? 0} projects`}>
+            <div className="relative flex-1 min-w-[170px] max-w-sm"><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground"/><Input aria-label="Search projects" placeholder="Search projects..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="pl-9"/></div>
+            <Select value={statusFilter} onValueChange={v => setStatusFilter(v as typeof statusFilter)}>
+              <SelectTrigger aria-label="Release status" className="w-[180px]"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="all">All unreleased</SelectItem><SelectItem value="ready">Ready for release</SelectItem><SelectItem value="pending">Pending approval</SelectItem></SelectContent>
+            </Select>
+          </RegisterHeader>
           {isLoading ? (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
@@ -154,11 +96,10 @@ export default function Reports() {
               <Button variant="outline" onClick={() => void refetch()}>Retry</Button>
             </div>
           ) : filteredProjects && filteredProjects.length > 0 ? (
-            <Table>
+            <Table className="workspace-register-table">
               <TableHeader>
                 <TableRow>
-                  <TableHead>Project Code</TableHead>
-                  <TableHead>Title</TableHead>
+                  <TableHead>Project</TableHead>
                   <TableHead>Client</TableHead>
                   <TableHead>Samples</TableHead>
                   <TableHead>Status</TableHead>
@@ -168,17 +109,14 @@ export default function Reports() {
               <TableBody>
                 {filteredProjects.map((project) => (
                   <TableRow key={project.id}>
-                    <TableCell className="font-medium">{project.code}</TableCell>
-                    <TableCell className="max-w-[200px] truncate">{project.title}</TableCell>
+                    <TableCell><span className="font-medium">{project.title}</span><span className="workspace-secondary">{project.code}</span></TableCell>
                     <TableCell>{project.client?.name || 'N/A'}</TableCell>
                     <TableCell>
-                      <span className="text-sm">
-                        {project.completedSamples}/{project.totalSamples} completed
-                      </span>
+                      <CountProgress value={project.completedSamples} total={project.totalSamples}/>
                     </TableCell>
                     <TableCell>
                       {project.isReadyForRelease ? (
-                        <Badge className="gap-1 bg-emerald-500">
+                        <Badge variant="outline" className="status-badge status-approved gap-1">
                           <CheckCircle className="w-3 h-3" />
                           Ready
                         </Badge>

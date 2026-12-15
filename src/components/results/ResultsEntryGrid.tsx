@@ -1,3 +1,4 @@
+import { MetricStrip } from '@/components/workspace/Workspace';
 import { matchesDepartment } from '@/lib/accessPolicy';
 import { analyticalGridIssue, analyticalReadScope } from '@/lib/analyticalReadScope';
 import { canEditAnalystNote } from '@/lib/analystNoteAccess';
@@ -346,37 +347,20 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
     );
   }
 
+  const visibleResults = samplesWithResults.flatMap(sample => [...(relevantResultsMap.get(sample.id)?.values() ?? [])]);
+  const entered = visibleResults.filter(result => result.entered_value !== null && result.entered_value !== '').length;
+  const approved = visibleResults.filter(result => result.status === 'approved').length;
+
   return (
-    <div className="space-y-4">
-      {/* Toolbar */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          {projectId && samples && (
-            <>
-              <Badge variant="outline" className="gap-1">
-                <CheckCircle className="w-3 h-3 text-success" />
-                {samplesWithResults.length} samples
-              </Badge>
-              <Badge variant="outline" className="gap-1">
-                <Info className="w-3 h-3 text-info" />
-                {configColumns.length} parameters
-              </Badge>
-            </>
-          )}
-        </div>
-        
-        <div className="flex items-center gap-2">
-        {hasChanges&&<Button variant="outline" disabled={saving} onClick={discardChanges}>Discard changes</Button>}
-        <Button onClick={handleSaveAll} disabled={!hasChanges || !!isLoading || dataUnavailable || saving}>
-          {saving ? (
-            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-          ) : (
-            <Save className="w-4 h-4 mr-2" />
-          )}
-          Save All
-        </Button>
-        </div>
-      </div>
+    <div className="workspace-grid">
+      {projectId && !isLoading && !dataUnavailable && <div className="p-3">
+        <MetricStrip label="Saved results in selected group" metrics={[
+          { label: 'Results entered', value: visibleResults.length ? `${Math.round(entered / visibleResults.length * 100)}%` : '—', detail: `${entered} of ${visibleResults.length} saved results` },
+          { label: 'Samples', value: samplesWithResults.length, detail: `${configColumns.length} parameter configurations` },
+          { label: 'Approved results', value: approved, detail: 'Read-only' },
+          { label: 'Returned results', value: rejectedCount, detail: 'Review feedback' },
+        ]}/>
+      </div>}
       {entryErrors.length > 0 && <div role="alert" className="rounded-md border border-destructive p-3 text-sm text-destructive"><p className="font-medium">Correct these entries before saving:</p><ul className="list-disc pl-5">{entryErrors.map((error,i)=><li key={i}>{error}</li>)}</ul></div>}
 
       {/* Rejected Results Alert */}
@@ -385,7 +369,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
       )}
 
       {/* Legend */}
-      <div className="flex items-center gap-4 text-sm flex-wrap">
+      <div className="flex items-center gap-3 text-xs flex-wrap px-4 pb-3">
         <span className="flex items-center gap-1.5">
           <span className="w-3 h-3 rounded bg-info/20 border border-info/40"></span>
           Below MDL
@@ -410,7 +394,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
       </div>
 
       {/* Data Grid */}
-      <div className="lab-section-card">
+      <div className="border-t border-b">
         {!projectId ? (
           <div className="p-12 text-center text-muted-foreground">
             <Info className="w-8 h-8 mx-auto mb-3 opacity-50" />
@@ -441,7 +425,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
             <table className="data-grid">
               <thead>
                 <tr>
-                  <th className="sticky-col min-w-[200px]" style={{ zIndex: 12 }}>
+                  <th className="sticky-col workspace-station min-w-[200px]" style={{ zIndex: 12 }}>
                     Sampling Station ID
                   </th>
                   <th className="sticky-col min-w-[100px]" style={{ left: '200px', zIndex: 12 }}>
@@ -452,7 +436,9 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                     <th key={col.paramId} className="text-center min-w-[100px]">
                       <div className="flex flex-col items-center">
                         <ChemicalFormula formula={col.abbreviation} />
+                        <span className="text-[10px] text-muted-foreground">{col.config.canonical_unit}</span>
                         <span className="text-[10px] text-muted-foreground">{col.config.matrix} · {col.config.method?.code || 'Method unavailable'}</span>
+                        <span className="text-[10px] text-muted-foreground">MDL {col.config.mdl ?? '—'}</span>
                       </div>
                     </th>
                   ))}
@@ -469,7 +455,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                       <tr key={sample.id}>
                         {isFirstInGroup && (
                           <td 
-                            className="sticky-col font-medium align-middle bg-muted/10 border-r"
+                            className="sticky-col workspace-station font-medium align-middle bg-muted/10 border-r"
                             rowSpan={group.samples.length}
                           >
                             <div className="flex flex-col gap-1">
@@ -538,11 +524,12 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                           
                           const cellInput = (
                             <Input
+                              aria-label={`${sample.sample_id} / ${config.parameter?.abbreviation || 'Parameter'}`}
                               value={value}
                               onChange={(e) => handleCellChange(sample.id, config.id, e.target.value)}
                               disabled={!canEdit || saving}
                               className={cn(
-                                'h-8 text-center scientific-value',
+                                'h-8 text-right scientific-value',
                                 belowMdl && !rejected && 'bg-info/10 text-info border-info/30',
                                 returnReason && 'bg-warning/10 border-warning/50 ring-1 ring-warning/30',
                                 rejected && !returnReason && 'border-destructive/30',
@@ -620,9 +607,6 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                                       onChange={value=>handleAnalystResponseChange(result.id,value)} onSave={()=>void handleSaveAll()}/>
                                   </PopoverContent>
                                 </Popover>}
-                                <span className="text-[10px] text-center text-muted-foreground">
-                                  {config.canonical_unit}
-                                </span>
                                 {result.qualifier === 'below_loq' && <span className="text-[10px] text-center text-warning">Below LOQ</span>}
                                 {value && <span className="text-[10px] text-center text-muted-foreground">{result.is_calculated ? 'Stored calculated' : fullResult && isReservedCalculationTarget(fullResult) ? 'Unverified calculation — review required' : 'Measured'}</span>}
                                 {fullResult && isReservedCalculationTarget(fullResult) && !isHardnessTarget(fullResult) && <span className="text-[10px] text-center text-warning">Preview only — no authorized persistence</span>}
@@ -641,6 +625,16 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
             </table>
           </div>
         )}
+      </div>
+
+      <div className="workspace-entry-footer">
+        <span role="status" className={cn("text-xs font-medium", hasChanges ? "text-warning" : "text-muted-foreground")}>{saving ? 'Saving changes…' : hasChanges ? 'Unsaved changes' : 'All changes saved'}</span>
+        <div className="flex items-center flex-wrap gap-2">
+          {hasChanges && <Button variant="outline" size="sm" disabled={saving} onClick={discardChanges}>Discard changes</Button>}
+          <Button size="sm" onClick={handleSaveAll} disabled={!hasChanges || !!isLoading || dataUnavailable || saving}>
+            {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin"/> : <Save className="w-4 h-4 mr-2"/>}Save All
+          </Button>
+        </div>
       </div>
 
       {/* Validation Summary */}

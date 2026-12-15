@@ -1,3 +1,4 @@
+import { WorkspaceHeading } from '@/components/workspace/Workspace';
 import React, { useState, useMemo, useEffect, useLayoutEffect } from 'react';
 import { useLocation, useNavigate, useSearchParams, useParams } from 'react-router-dom';
 
@@ -55,6 +56,7 @@ function ResultsEntrySession() {
   const { isAdmin, isLabSupervisor, isQaOfficer, roles } = useAuth();
   
   const sampleIdFromUrl = searchParams.get('sample');
+  const projectIdFromUrl = searchParams.get('project');
   const { data: sampleFromUrl } = useSample(sampleIdFromUrl || '');
   const { data: departments, isLoading: deptsLoading } = useDepartments();
   
@@ -100,7 +102,12 @@ function ResultsEntrySession() {
     }
   }, [activeDepartment, userDepartments, location.pathname, location.search, navigate]);
   
-  const { data: projects, isLoading: projectsLoading } = useProjects();
+  const { data: projects, isLoading: projectsLoading, isError: projectsError } = useProjects();
+  useEffect(() => {
+    if (!sampleIdFromUrl && projectIdFromUrl && !selectedProjectId && !projectsError && projects?.some(p => p.id === projectIdFromUrl)) {
+      setSelectedProjectId(projectIdFromUrl);
+    }
+  }, [sampleIdFromUrl, projectIdFromUrl, selectedProjectId, projects, projectsError]);
   const { data: samplesProgress } = useProjectSamplesProgress(selectedProjectId);
   const { data: allResults } = useResultsByProject(selectedProjectId);
 
@@ -167,14 +174,15 @@ function ResultsEntrySession() {
   const labSection = slugToLabSection(activeDepartment.slug);
 
   return (
-    <div className="space-y-6 min-w-0">
+    <div className="lab-workspace">
+      <WorkspaceHeading title="Results Entry" description="Enter analytical data by project, department and parameter group." />
       {dialog}
       {/* Project Selector and Actions */}
-      <div className="flex items-center justify-between gap-4 flex-wrap">
-        <div className="flex items-center gap-3">
-          <label className="text-sm font-medium text-muted-foreground">Project:</label>
+      <div className="lab-section-card workspace-context">
+        <div className="flex flex-col gap-1 min-w-0 w-full sm:w-auto">
+          <label className="text-sm font-medium text-muted-foreground">Project</label>
           <Select value={selectedProjectId} onValueChange={handleProjectChange}>
-            <SelectTrigger className="w-[400px]">
+            <SelectTrigger aria-label="Project" className="w-full sm:w-[min(400px,55vw)]">
               <SelectValue placeholder="Select a project to enter results" />
             </SelectTrigger>
             <SelectContent>
@@ -225,27 +233,16 @@ function ResultsEntrySession() {
         </div>
       </div>
 
-      {/* Project Progress Summary */}
-      {selectedProjectId && samplesProgress && samplesProgress.length > 0 && (
-        <ProjectProgressSummary samplesProgress={samplesProgress} />
-      )}
-
-      {/* Department Header */}
-      <div className="flex items-center gap-4 mb-6">
-        <div className="flex items-center gap-2">
-          <DeptIcon className="w-5 h-5 text-primary" />
-          <h2 className="text-lg font-semibold">{activeDepartment.name}</h2>
+      <div className="lab-section-card">
+        <div className="flex items-center gap-2 px-4 py-3 border-b">
+          <DeptIcon className="w-4 h-4 text-primary" /><h3 className="font-semibold">{activeDepartment.name}</h3>
         </div>
-      </div>
-
-      {/* Analyte Group Tabs or Single Grid */}
-      <div className="space-y-4">
         {groupUnavailable&&<p role="alert" className="text-sm text-destructive">The selected analyte group is no longer available. Review or discard any unsaved edits before selecting a different group.</p>}
         <Tabs value={currentGroupKey} onValueChange={handleGroupChange}>
-          {displayGroups.length>1&&<TabsList className="mb-4">
+          {displayGroups.length>1&&<TabsList className="workspace-tabs flex w-full">
             {displayGroups.map(group=><TabsTrigger key={group.key} value={group.key}>{group.label}</TabsTrigger>)}
           </TabsList>}
-          <TabsContent value={currentGroupKey}>
+          <TabsContent value={currentGroupKey} className="mt-0">
             <ResultsEntryGrid
               key={JSON.stringify([selectedProjectId,activeDepartment.id,currentGroupKey])}
               labSection={labSection}
@@ -257,6 +254,10 @@ function ResultsEntrySession() {
           </TabsContent>
         </Tabs>
       </div>
+      {selectedProjectId && samplesProgress && samplesProgress.length > 0 && <details className="lab-section-card">
+        <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">Project-wide approval progress by department</summary>
+        <ProjectProgressSummary samplesProgress={samplesProgress} />
+      </details>}
     </div>
   );
 }

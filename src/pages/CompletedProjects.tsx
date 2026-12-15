@@ -1,3 +1,4 @@
+import { WorkspaceHeading, MetricStrip, RegisterHeader } from '@/components/workspace/Workspace';
 import { formatLabDate, formatLabTimestamp } from '@/lib/labDates';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -154,31 +155,9 @@ function CompletedProjectsContent() {
 
   return (
     <>
-      <div className="space-y-6">
-        {/* Summary */}
-        <div className="lab-section-card p-4">
-          <div className="flex items-center gap-3">
-            <div className="p-3 rounded-lg bg-emerald-500/10">
-              <Archive className="w-6 h-6 text-emerald-500" />
-            </div>
-            <div>
-              <p className="text-2xl font-bold">{isLoading || isError ? '—' : projects?.length || 0}</p>
-              <p className="text-sm text-muted-foreground">Completed & Released Projects</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Search */}
-        <div className="relative max-w-sm">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-          <Input
-            placeholder="Search completed projects..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="pl-9"
-          />
-        </div>
-
+      <div className="lab-workspace">
+        <WorkspaceHeading title="Completed Projects" description="Access released certificates and retained project records."/>
+        <MetricStrip label="Release history" metrics={[{ label: 'Completed & released projects', value: isLoading || isError ? '—' : projects?.length ?? 0 }]}/>
         {isAdmin && <div className="space-y-2">
           <Button variant="outline" disabled={!orgId || !!exportingId} onClick={() => void exportLaboratoryRecords()}>
             {exportingId === 'laboratory' ? 'Exporting…' : 'Export laboratory records (JSON)'}
@@ -189,13 +168,9 @@ function CompletedProjectsContent() {
         </div>}
         {/* Projects Table */}
         <div className="lab-section-card">
-          <div className="lab-section-header">
-            <h2 className="font-semibold text-foreground flex items-center gap-2">
-              <CheckCircle className="w-5 h-5 text-emerald-500" />
-              Released Projects
-            </h2>
-          </div>
-
+          <RegisterHeader title="Released project register" count={isLoading || isError ? undefined : `${filteredProjects?.length ?? 0} projects`}>
+            <div className="relative flex-1 max-w-sm"><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground"/><Input aria-label="Search completed projects" placeholder="Search completed projects..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="pl-9"/></div>
+          </RegisterHeader>
           {isLoading ? (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
@@ -206,7 +181,7 @@ function CompletedProjectsContent() {
               <Button variant="outline" onClick={() => void refetch()}>Retry</Button>
             </div>
           ) : filteredProjects && filteredProjects.length > 0 ? (
-            <Table>
+            <Table className="workspace-register-table">
               <TableHeader>
                 <TableRow>
                   <TableHead>Project Code</TableHead>
