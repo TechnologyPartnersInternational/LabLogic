@@ -1,4 +1,4 @@
-import { Outlet, useLocation } from 'react-router-dom';
+import { Outlet } from 'react-router-dom';
 import { PageLoader } from '@/components/layout/PageLoader';
 import { Suspense, useState } from 'react';
 import { AppSidebar } from './AppSidebar';
@@ -7,14 +7,13 @@ import { WelcomeTour } from '@/components/tour/WelcomeTour';
 
 export function MainLayout() {
   const [forceRunTour, setForceRunTour] = useState(false);
-  const location = useLocation();
 
   const handleReplayTour = () => {
     setForceRunTour(true);
   };
 
   return (
-    <div className={`contour flex min-h-screen bg-background${location.pathname === '/' ? ' workflow-control-shell' : ''}`}>
+    <div className="contour flex min-h-screen bg-background">
       <WelcomeTour forceRun={forceRunTour} onFinish={() => setForceRunTour(false)} />
       <AppSidebar />
       <div className="flex-1 flex flex-col min-w-0">
