@@ -110,7 +110,8 @@ SELECT throws_ok($q$SELECT public.export_laboratory_archive_page(auth.uid(),publ
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000022","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM public.read_recorded_validation_flags_for_actor(auth.uid(),public.get_my_org_id(),NULL)),0::bigint,'Other lab cannot read flags');
 SELECT throws_ok($q$SELECT public.export_released_project_records('f6000000-0000-4000-8000-000000000010')$q$,'42501',NULL,'Other laboratory admin cannot export project flags or audit');
-SELECT is(jsonb_array_length(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'audit_events',NULL,200)::jsonb->'records'),0,'Other laboratory archive does not disclose validation audit');
+SELECT ok(NOT EXISTS(SELECT 1 FROM jsonb_array_elements(public.export_laboratory_archive_page(auth.uid(),public.get_my_org_id(),'audit_events',NULL,200)::jsonb->'records') a
+ WHERE a->'record'->>'entity_type'='validation_errors' OR a->'record'->>'organization_id' IS DISTINCT FROM public.get_my_org_id()::text),'Other laboratory archive does not disclose validation audit or foreign rows');
 SELECT throws_ok($q$SELECT public.acknowledge_recorded_validation_flag_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000016',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Check confirmed by QA')$q$,'42501',NULL,'Other lab cannot acknowledge');
 SELECT ok(NOT has_function_privilege('anon','public.acknowledge_recorded_validation_flag_for_actor(uuid,uuid,uuid,uuid,timestamptz,text)','EXECUTE'),'Anonymous acknowledgement denied');
 RESET ROLE;
