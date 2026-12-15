@@ -42,6 +42,7 @@ export function GlobalSearchBar() {
     currentPageResults,
     otherResults,
     isLoading,
+    isError,
     isOpen,
     setIsOpen,
   } = useGlobalSearch();
@@ -104,7 +105,8 @@ export function GlobalSearchBar() {
               </div>
             )}
             
-            {!isLoading && !hasResults && query.length >= 2 && (
+            {isError && <div role="alert" className="p-4 text-sm text-muted-foreground">Search unavailable. Try again.</div>}
+            {!isLoading && !isError && !hasResults && query.length >= 2 && (
               <CommandEmpty>No results found.</CommandEmpty>
             )}
 

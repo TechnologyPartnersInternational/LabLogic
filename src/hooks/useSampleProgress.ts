@@ -2,8 +2,9 @@ import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
-import { departmentProgressKey, matchesDepartment } from '@/lib/accessPolicy';
+import { departmentProgressKey } from '@/lib/accessPolicy';
 import { readReportPages, readReportIdBatches } from '@/lib/reportIntegrity';
+import { parseDepartmentWorkOrder } from '@/lib/departmentWorkOrder';
 
 export interface LabProgress {
   labSection: string;
@@ -219,110 +220,21 @@ export function useProjectSamplesProgress(projectId: string) {
   });
 }
 
-// Hook to get lab-specific work order data
-export function useLabWorkOrder(projectId: string, labSection: string, departmentId: string) {
+// Complete scoped manifest: the server returns assignment metadata, not other analysts' results.
+export function useLabWorkOrder(projectId:string,departmentId:string,enabled:boolean) {
   const {user,profile,roles,loading}=useAuth();
   const scope=analyticalReadScope(user?.id,profile,roles,loading);
   return useQuery({
-    queryKey: ['lab-work-order', projectId, departmentId, labSection, ...scope.key],
-    queryFn: async () => {
-      if (!scope.orgId || !departmentId) throw new Error('Laboratory and department required');
-      const labLabels = await getDepartmentLabels(scope.orgId);
-
-      const { data: project, error: projectError } = await supabase
-        .from('projects')
-        .select('id, code, title, client:clients(name)')
-        .eq('organization_id', scope.orgId)
-        .eq('id', projectId)
-        .single();
-
-      if (projectError) throw projectError;
-
-      const samples = await readReportPages((from, to) => supabase
-        .from('samples').select('id, sample_id, field_id, matrix, collection_date, location, status', { count: 'exact' })
-        .eq('organization_id', scope.orgId!).eq('project_id', projectId)
-        .order('sample_id').order('id').range(from, to));
-      if (!samples.length) return null;
-
-      const sampleIds = samples.map(s => s.id);
-
-      const results = await readReportIdBatches(sampleIds, (ids, from, to) => supabase
-        .from('results')
-        .select(`
-          id,
-          sample_id,
-          status,
-          entered_value,
-          parameter_config:parameter_configs(
-            id,
-            mdl,
-            loq,
-            canonical_unit,
-            parameter:parameters(id, name, abbreviation, lab_section, department_id, analyte_group)
-          )
-        `, { count: 'exact' })
-        .eq('organization_id', scope.orgId!).in('sample_id', ids)
-        .order('id').range(from, to));
-
-      const labResults = results?.filter(r => {
-        const parameter=r.parameter_config?.parameter;
-        return !!parameter && matchesDepartment(parameter,departmentId,labSection);
-      }) || [];
-
-      const uniqueParams = new Map<string, { name: string; abbreviation: string; unit: string; mdl: number; analyteGroup: string }>();
-      labResults.forEach(r => {
-        const param = r.parameter_config?.parameter;
-        const config = r.parameter_config;
-        if (param && config && !uniqueParams.has(param.id)) {
-          uniqueParams.set(param.id, {
-            name: param.name,
-            abbreviation: param.abbreviation,
-            unit: config.canonical_unit,
-            mdl: config.mdl,
-            analyteGroup: param.analyte_group,
-          });
-        }
+    queryKey:['lab-work-order',projectId,departmentId,...scope.key],
+    enabled:enabled&&!!projectId&&!!departmentId&&scope.enabled&&!!user?.id,
+    queryFn:async()=>{
+      if(!scope.orgId||!user?.id||!projectId||!departmentId)throw new Error('Laboratory and department required');
+      const {data,error}=await supabase.rpc('department_work_order_for_actor',{
+        _expected_actor:user.id,_expected_lab:scope.orgId,_project_id:projectId,_department_id:departmentId,
       });
-
-      const sampleRows = samples.map(sample => {
-        const sampleLabResults = labResults.filter(r => r.sample_id === sample.id);
-        const parameters = sampleLabResults.map(r => ({
-          parameterId: r.parameter_config?.parameter?.id || '',
-          abbreviation: r.parameter_config?.parameter?.abbreviation || '',
-          status: r.status,
-          hasValue: r.entered_value !== null && r.entered_value !== '',
-        }));
-
-        return {
-          sampleId: sample.id,
-          labId: sample.sample_id,
-          fieldId: sample.field_id,
-          matrix: sample.matrix,
-          collectionDate: sample.collection_date,
-          location: sample.location,
-          sampleStatus: sample.status,
-          parameters,
-          totalTests: parameters.length,
-          completedTests: parameters.filter(p => p.hasValue).length,
-        };
-      }).filter(s => s.totalTests > 0);
-
-      return {
-        project: {
-          id: project.id,
-          code: project.code,
-          title: project.title,
-          clientName: (project.client as { name: string } | null)?.name || 'Unknown',
-        },
-        labSection,
-        labLabel: labLabels[`department:${departmentId}`] || 'Unavailable department',
-        generatedAt: new Date().toISOString(),
-        parameters: Array.from(uniqueParams.values()),
-        samples: sampleRows,
-        totalSamples: sampleRows.length,
-        totalTests: sampleRows.reduce((sum, s) => sum + s.totalTests, 0),
-      };
+      if(error)throw error;
+      return parseDepartmentWorkOrder(data,{actor_id:user.id,organization_id:scope.orgId,project_id:projectId,department_id:departmentId});
     },
-    enabled: !!projectId && !!departmentId && scope.enabled,
+    staleTime:0,
   });
 }

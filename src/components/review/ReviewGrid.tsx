@@ -1,4 +1,6 @@
-import { useState, useMemo } from 'react';
+import { formatLabTimestamp } from '@/lib/labDates';
+import { flagResolutionLabel } from '@/lib/recordedValidationFlags';
+import { useState, useMemo, useRef } from 'react';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
@@ -18,6 +20,10 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ChemicalFormula } from '@/components/ui/chemical-formula';
 import { toast } from 'sonner';
 import type { Database } from '@/integrations/supabase/types';
+import type { ReviewEvidence } from '@/lib/reviewEvidence';
+import type { ValidationResult } from '@/lib/scientificValidation';
+import { ResultFeedbackHistory } from '@/components/results/ResultFeedbackHistory';
+import { reviewGridPage } from '@/lib/reviewBatch';
 
 type ResultStatus = Database['public']['Enums']['result_status'];
 
@@ -25,14 +31,22 @@ interface ResultWithDetails {
   id: string;
   sample_id: string;
   entered_value: string | null;
+  entered_unit: string | null;
+  qualifier: string | null;
+  entered_by: string | null;
+  is_calculated: boolean;
+  evidence?: ReviewEvidence;
   canonical_value: number | null;
   canonical_unit: string | null;
   is_below_mdl: boolean | null;
   status: ResultStatus;
   analyst_notes: string | null;
+  rejection_reason: string | null;
+  updated_at: string;
   parameter_config: {
     id: string;
     mdl: number;
+    loq: number;
     canonical_unit: string;
     parameter: {
       id: string;
@@ -57,11 +71,14 @@ export interface ReviewComment {
 }
 
 interface ReviewGridProps {
+  projectId: string;
   samples: Sample[];
   results: ResultWithDetails[];
+  advisories: ReadonlyMap<string,ValidationResult[]> | null;
   isLoading: boolean;
   comments: Map<string, string>;
-  onCommentChange: (resultId: string, comment: string) => void;
+  commentVersions: ReadonlyMap<string,string>;
+  onCommentChange: (resultId: string, comment: string, revision:string) => boolean;
   selectedIds?: ReadonlySet<string>;
   eligibleIds?: ReadonlySet<string>;
   onToggleSelection?: (id:string)=>void;
@@ -70,14 +87,26 @@ interface ReviewGridProps {
 }
 
 export function ReviewGrid({ 
+  projectId,
   samples, 
-  results, 
+  results,
+  advisories,
   isLoading,
-  comments,
+  comments, commentVersions,
   onCommentChange, selectedIds, eligibleIds, onToggleSelection, onToggleGroup, selectionDisabled,
 }: ReviewGridProps) {
   const [activePopover, setActivePopover] = useState<string | null>(null);
+  // Radix closes and restores focus asynchronously. A prior cell must not
+  // close a newly opened cell or steal its focus after a quick switch.
+  const activePopoverRef = useRef<string | null>(null);
+  const closePopover = (resultId: string) => {
+    if (activePopoverRef.current !== resultId) return;
+    activePopoverRef.current = null;
+    setActivePopover(null);
+  };
   const [tempComment, setTempComment] = useState('');
+  const [tempRevision,setTempRevision]=useState('');
+  const [samplePage, setSamplePage] = useState(0);
 
   // Build results map: sample_id -> parameter_config_id -> result
   const resultsMap = useMemo(() => {
@@ -133,23 +162,35 @@ export function ReviewGrid({
     return samples.filter(sample => resultsMap.has(sample.id));
   }, [samples, resultsMap]);
 
-  const handleOpenPopover = (resultId: string) => {
+  const page = reviewGridPage(samplesWithResults, parameterColumns.length, samplePage);
+  const navigatePage = (next: number) => {
+    activePopoverRef.current = null;
+    setActivePopover(null);
+    setTempComment('');
+    setTempRevision('');
+    setSamplePage(next);
+  };
+
+  const handleOpenPopover = (resultId: string, revision:string) => {
+    activePopoverRef.current = resultId;
     setActivePopover(resultId);
-    setTempComment(comments.get(resultId) || '');
+    setTempRevision(revision);
+    setTempComment(commentVersions.get(resultId)===revision?comments.get(resultId)||'':'');
   };
 
   const handleSaveComment = (resultId: string) => {
-    onCommentChange(resultId, tempComment);
-    setActivePopover(null);
+    if(activePopoverRef.current!==resultId || !onCommentChange(resultId, tempComment,tempRevision))return;
+    closePopover(resultId);
     if (tempComment.trim()) {
       toast.success('Draft added. Select the result and reject to send feedback.');
     }
   };
 
   const handleClearComment = (resultId: string) => {
+    if(activePopoverRef.current!==resultId)return;
     setTempComment('');
-    onCommentChange(resultId, '');
-    setActivePopover(null);
+    onCommentChange(resultId, '',tempRevision);
+    closePopover(resultId);
   };
 
   if (isLoading) {
@@ -215,9 +256,19 @@ export function ReviewGrid({
         </span>
         <span className="flex items-center gap-1.5">
           <MessageSquare className="w-3 h-3 text-muted-foreground" />
-          Click a value for feedback. Use the row or column checkbox to select eligible results.
+          Click a value for analyst, limits, calculation evidence, validation and feedback. Column selection includes eligible results across all sample pages in the current department filter.
         </span>
+        <span className="text-muted-foreground">Scientific checks are current sample-level advisories, not approval clearance.</span>
       </div>
+
+      {page.pageCount > 1 && <nav aria-label="Review sample pages" className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <span role="status">Showing samples {page.start+1}–{page.end} of {samplesWithResults.length} · Page {page.page+1} of {page.pageCount}</span>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" disabled={page.page===0 || !!activePopover} onClick={()=>navigatePage(page.page-1)}>Previous samples</Button>
+          <Button variant="outline" size="sm" disabled={page.page===page.pageCount-1 || !!activePopover} onClick={()=>navigatePage(page.page+1)}>Next samples</Button>
+        </div>
+        <p className="basis-full text-xs text-muted-foreground">Selection and saved feedback are retained across pages. Approval confirmation covers the whole selected batch, not only this page.</p>
+      </nav>}
 
       {/* Data Grid */}
       <div className="lab-section-card overflow-hidden">
@@ -237,7 +288,7 @@ export function ReviewGrid({
                         <ChemicalFormula formula={col.abbreviation} />
                       </div>
                       <span className="text-[10px] font-normal text-muted-foreground">
-                        ({col.unit})
+                        (configured: {col.unit})
                       </span>
                     </div>
                   </th>
@@ -245,7 +296,7 @@ export function ReviewGrid({
               </tr>
             </thead>
             <tbody>
-              {samplesWithResults.map(sample => {
+              {page.rows.map(sample => {
                 const sampleResultsMap = resultsMap.get(sample.id);
                 
                 return (
@@ -258,6 +309,8 @@ export function ReviewGrid({
                     </td>
                     <td className="text-center text-xs text-muted-foreground capitalize">
                       {sample.matrix}
+                      <div className="mt-1 normal-case">{advisories===null?'Advisories unavailable':(advisories.get(sample.id)?.length??0)>0?
+                        <span className="text-warning">{advisories.get(sample.id)?.length} advisory flags</span>:'No advisory flags returned'}</div>
                     </td>
                     {parameterColumns.map(col => {
                       const result = sampleResultsMap?.get(col.configId);
@@ -274,6 +327,8 @@ export function ReviewGrid({
                       
                       const isBelowMdl = result.is_below_mdl;
                       const hasComment = !!comments.get(result.id)?.trim();
+                      const e=result.evidence;
+                      const actualUnit=result.entered_unit || (result.entered_value ? 'unit not recorded' : '');
                       
                       return (
                         <td key={col.configId} className="p-1">
@@ -285,9 +340,9 @@ export function ReviewGrid({
                             open={activePopover === result.id} 
                             onOpenChange={(open) => {
                               if (open) {
-                                handleOpenPopover(result.id);
+                                handleOpenPopover(result.id,result.updated_at);
                               } else {
-                                setActivePopover(null);
+                                closePopover(result.id);
                               }
                             }}
                           >
@@ -295,7 +350,7 @@ export function ReviewGrid({
                               <button
                                 aria-label={`${sample.sample_id} · ${col.name} · ${result.entered_value || 'No value'} · Feedback`}
                                 className={cn(
-                                  'w-full h-8 px-2 text-center text-sm rounded border transition-all',
+                                  'w-full min-h-12 px-2 py-1 text-center text-sm rounded border transition-all',
                                   'hover:ring-2 hover:ring-primary/50 cursor-pointer',
                                   isBelowMdl && !hasComment && 'bg-info/10 text-info border-info/30',
                                   hasComment && 'bg-warning/10 border-warning/50 ring-1 ring-warning/30',
@@ -303,9 +358,10 @@ export function ReviewGrid({
                                   'relative'
                                 )}
                               >
-                                {result.entered_value || '-'}
-                                {(result.analyst_notes || hasComment) && (
-                                  <MessageSquare 
+                                <span className="block">{result.entered_value || '-'} {actualUnit}</span>
+                                <span className="block text-[10px] font-medium">{result.is_calculated?'Calculated':'Measured'}{e?.flag_count?` · ${e.flag_count} recorded flag(s)`:''}</span>
+                                {(result.analyst_notes || result.rejection_reason || hasComment) && (
+                                  <MessageSquare aria-label="Has comment" 
                                     className={cn(
                                       'w-3 h-3 absolute right-1 top-1/2 -translate-y-1/2',
                                       hasComment ? 'text-warning' : 'text-muted-foreground'
@@ -314,7 +370,10 @@ export function ReviewGrid({
                                 )}
                               </button>
                             </PopoverTrigger>
-                            <PopoverContent className="w-80" align="center">
+                            <PopoverContent className="w-[min(26rem,90vw)] max-h-[70vh] overflow-y-auto" align="center"
+                              onCloseAutoFocus={event=>{
+                                if(activePopoverRef.current!==null && activePopoverRef.current!==result.id)event.preventDefault();
+                              }}>
                               <div className="space-y-3">
                                 <div className="flex items-center justify-between">
                                   <div>
@@ -324,10 +383,57 @@ export function ReviewGrid({
                                     </p>
                                   </div>
                                   <Badge variant={isBelowMdl ? 'secondary' : 'outline'}>
-                                    {result.entered_value} {col.unit}
+                                    {result.entered_value} {actualUnit}
                                   </Badge>
                                 </div>
                                 
+                                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+                                  <dt>Source</dt><dd>{result.is_calculated?'Calculated':'Measured'}</dd>
+                                  <dt>Analyst (current name)</dt><dd>{e?.analyst_name||'Name unavailable'}{result.entered_by&&<span className="block break-all text-muted-foreground">Recorded actor: {result.entered_by}</span>}</dd>
+                                  <dt>Stored canonical value (not a reporting decision)</dt><dd>{result.canonical_value===null?'Not recorded':String(result.canonical_value)} {result.canonical_unit||''}</dd>
+                                  <dt>Qualifier</dt><dd>{result.qualifier||'None recorded'}</dd>
+                                  <dt>MDL / LOQ</dt><dd>{result.parameter_config.mdl} / {result.parameter_config.loq} {col.unit}</dd>
+                                </dl>
+                                {result.is_calculated && <section className="rounded border p-2 text-xs space-y-1">
+                                  <p className="font-medium">Authoritative calculation evidence</p>
+                                  {e?.proof ? <>
+                                    <p>{e.proof.rule_id} · {e.proof.formula_version}</p>
+                                    <p>Output: {e.proof.output_value} {e.proof.output_unit}</p>
+                                    <p>Calculated at: {e.proof.calculated_at}</p>
+                                    <p className="break-all text-muted-foreground">Evidence ID: {e.proof.id}</p>
+                                    <p className="font-medium">Retained approved inputs</p>
+                                    {e.proof.inputs.map(i=><div key={i.result_id} className="border-t pt-1">
+                                      <p>{i.parameter||'Unnamed input'}: {i.value??'Not recorded'} {i.unit||''}</p>
+                                      <p className="text-muted-foreground">Approved: {formatLabTimestamp(i.approved_at)}</p>
+                                    </div>)}
+                                  </> : <p>Current calculation proof unavailable to this session.</p>}
+                                </section>}
+                                <section className="rounded border p-2 text-xs space-y-1">
+                                  <p className="font-medium">Recorded result validation flags</p>
+                                  {!e ? <p>Evidence unavailable.</p> : e.flag_count===0 ? <p>No recorded flags (not validation clearance).</p> : <>
+                                    {e.flags.map(f=><div key={f.id} className="border-b pb-1 last:border-0">
+                                      <p className="font-medium">{f.severity} · {f.code} · {flagResolutionLabel(f,result.updated_at)}</p>
+                                      <p>{f.message}</p>
+                                      {f.reason&&<p>Recorded reason: {f.reason}</p>}
+                                      {f.resolved_at&&<p>Recorded resolution: {formatLabTimestamp(f.resolved_at)} · {f.resolved_by_name??f.resolved_by??'Name not recorded'}</p>}
+                                      {f.resolved_result_updated_at&&<p>Acknowledged revision: {formatLabTimestamp(f.resolved_result_updated_at)}</p>}
+                                    </div>)}
+                                    {e.flag_count>e.flags.length&&<p>Showing latest {e.flags.length} of {e.flag_count} records; review the remaining history separately.</p>}
+                                  </>}
+                                </section>
+                                <section className="rounded border p-2 text-xs space-y-1">
+                                  <p className="font-medium">Current sample scientific advisories</p>
+                                  {advisories===null?<p>Unavailable; rule settings or current results could not be verified.</p>:
+                                    (advisories.get(sample.id)?.length??0)===0?<p>No advisory flags returned for visible inputs. This does not mean every check was applicable.</p>:
+                                    advisories.get(sample.id)?.map((v,i)=><div key={v.ruleId+'-'+i} className="border-b pb-1 last:border-0">
+                                      <p className="font-medium">{v.severity} · {v.ruleName}</p><p>{v.message}</p><p>{v.expectedRelationship}</p>
+                                    </div>)}
+                                </section>
+                                {result.rejection_reason&&<div className="p-2 rounded bg-warning/10 text-sm">
+                                  <p className="text-xs font-medium mb-1">Last recorded return reason</p>
+                                  <p className="whitespace-pre-wrap break-words">{result.rejection_reason}</p>
+                                </div>}
+                                <ResultFeedbackHistory projectId={projectId} resultId={result.id} revision={result.updated_at}/>
                                 {result.analyst_notes && (
                                   <div className="p-2 rounded bg-muted text-sm">
                                     <p className="text-xs text-muted-foreground mb-1">Analyst Notes:</p>
@@ -338,15 +444,16 @@ export function ReviewGrid({
                                 {isBelowMdl && (
                                   <div className="flex items-center gap-2 text-sm text-info">
                                     <AlertTriangle className="w-4 h-4" />
-                                    Below MDL ({result.parameter_config.mdl})
+                                    Below MDL ({result.parameter_config.mdl} {col.unit})
                                   </div>
                                 )}
 
                                 <div>
                                   <p className="text-xs text-muted-foreground mb-1">Feedback draft · sent with rejection</p>
+                                  {hasComment&&commentVersions.get(result.id)!==result.updated_at&&<p role="alert" className="text-warning text-xs">Earlier revision draft (not transferable): {comments.get(result.id)}. Review the current value and write new feedback, or clear the draft.</p>}
                                   <Textarea
                                     aria-label="Feedback draft"
-                                    disabled={selectionDisabled || !eligibleIds?.has(result.id)}
+                                    disabled={selectionDisabled || !eligibleIds?.has(result.id) || tempRevision!==result.updated_at}
                                     value={tempComment}
                                     onChange={(e) => setTempComment(e.target.value)}
                                     placeholder="Add a comment for the analyst..."
@@ -358,13 +465,13 @@ export function ReviewGrid({
                                   <Button
                                     className="flex-1"
                                     size="sm"
-                                    disabled={selectionDisabled || !eligibleIds?.has(result.id)}
+                                    disabled={selectionDisabled || !eligibleIds?.has(result.id) || tempRevision!==result.updated_at}
                                     onClick={() => handleSaveComment(result.id)}
                                   >
                                     <Save className="w-4 h-4 mr-1" />
                                     Save draft
                                   </Button>
-                                  {tempComment.trim() && (
+                                  {(tempComment.trim()||hasComment) && (
                                     <Button
                                       size="sm"
                                       variant="outline"

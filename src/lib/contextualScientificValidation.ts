@@ -1,6 +1,7 @@
 import { validateSampleResults, SampleResult, ValidationRuleConfig } from './scientificValidation';
 import { CalculationContext, ContextRow, prepareInputs, canonicalUnit, classifyWater, ecProfile, WATER_MATRICES } from './calculationContext';
 import { RuleConfigs } from './contextualLabCalculations';
+import { massValidationGroups } from './massValidationInputs';
 export type ContextValidationRow = SampleResult & ContextRow;
 /** Keep PR #52's validator formulas but feed the same canonical inputs and gates. */
 export function validateContextualResults(rows: ContextValidationRow[], configs: Record<string,ValidationRuleConfig>|undefined, context:CalculationContext, calculationConfigs?:RuleConfigs) {
@@ -10,11 +11,19 @@ export function validateContextualResults(rows: ContextValidationRow[], configs:
   const cfg={...configs};
   const normalized=prepareInputs(rows);
   const {values,invalid,raw}=normalized;
-  const validRows=rows.filter(r=>r.source==='measured'&&!r.censored&&r.value!==null&&Number.isFinite(r.value));
-  // Preserve non-targeted validation rules, with oxygen-demand only on water.
+  // These comparisons must not bypass the common unit/matrix and duplicate
+  // gates. Only explicitly comparable measured concentrations are passed to
+  // the existing advisory rules; no new laboratory thresholds are imposed.
   const baseline:Record<string,ValidationRuleConfig>={...cfg,...Object.fromEntries(target.map(id=>[id,disabled(id)]))};
-  if(!water) baseline.cod_bod_ratio=disabled('cod_bod_ratio');
-  const other=validateSampleResults(validRows,baseline);
+  const other=massValidationGroups(rows,context.matrix,water).flatMap(group=>{
+    const oxygen=group.basis==='mg/L as O2';
+    const groupRules={...baseline,[oxygen?'hydrocarbon_hierarchy':'cod_bod_ratio']:disabled(oxygen?'hydrocarbon_hierarchy':'cod_bod_ratio')};
+    return validateSampleResults(group.rows,groupRules)
+      // The configured typical wastewater ratio is not a freshwater,
+      // groundwater or marine-water acceptance range.
+      .filter(v=>v.ruleId!=='OD_002'||context.matrix==='wastewater')
+      .map(v=>({...v,message:v.message+' Compared on '+group.basis+' basis; method-dependent advisory.'}));
+  });
   if(!water) return other;
   const strict:Record<string,ValidationRuleConfig>={...cfg,hydrocarbon_hierarchy:disabled('hydrocarbon_hierarchy'),cod_bod_ratio:disabled('cod_bod_ratio')};
   const kind=classifyWater(context,values);

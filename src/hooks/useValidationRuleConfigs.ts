@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 
 export interface ValidationRuleConfig {
   id: string;
+  organization_id?: string | null;
   rule_id: string;
   rule_name: string;
   category: string;
@@ -44,28 +45,22 @@ export function useUpdateValidationRuleConfig() {
 
   return useMutation({
     mutationFn: async ({
-      id,
+      config,
       enabled,
       thresholds,
     }: {
-      id: string;
+      config: ValidationRuleConfig;
       enabled?: boolean;
       thresholds?: Record<string, number>;
     }) => {
-      if (!orgId) throw new Error('Select a laboratory first.');
-      const updates: Partial<ValidationRuleConfig> = {};
-      if (enabled !== undefined) updates.enabled = enabled;
-      if (thresholds !== undefined) updates.thresholds = thresholds;
-
-      const { data, error } = await supabase
-        .from('validation_rule_configs')
-        .update(updates)
-        .eq('id', id)
-        .eq('organization_id', orgId)
-        .select()
-        .single();
-
-      if (error) throw error;
+      if (!orgId || !user?.id || config.organization_id !== orgId || !roles.some(r => r.role === 'admin')) throw new Error('Laboratory administrator access required.');
+      const { data, error } = await supabase.rpc('update_validation_rule_for_actor', {
+        _expected_actor: user.id, _expected_lab: orgId, _id: config.id,
+        _expected_updated_at: config.updated_at, _expected_enabled: config.enabled,
+        _expected_thresholds: config.thresholds ?? {},
+        _enabled: enabled ?? config.enabled, _thresholds: thresholds ?? config.thresholds ?? {},
+      });
+      if (error || data !== true) throw new Error('Validation settings were not saved. Refresh and verify the current rule before retrying.');
       return data;
     },
     onSuccess: () => {
@@ -74,7 +69,8 @@ export function useUpdateValidationRuleConfig() {
       toast.success('Validation rule updated');
     },
     onError: (error) => {
-      toast.error('Failed to update validation rule: ' + error.message);
+      queryClient.invalidateQueries({ queryKey: ['validation-rule-configs'] });
+      toast.error(error.message);
     },
   });
 }

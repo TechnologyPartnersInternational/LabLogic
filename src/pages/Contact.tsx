@@ -1,11 +1,10 @@
-import { useState } from 'react';
+import { buildContactDraft } from '@/lib/contactDraft';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent } from '@/components/ui/card';
 import { Mail, Clock, ArrowRight } from 'lucide-react';
-import { toast } from '@/hooks/use-toast';
 import { useEffect, useRef } from 'react';
 import { cn } from '@/lib/utils';
 
@@ -34,17 +33,15 @@ function Reveal({ children, className, delay = 0 }: { children: React.ReactNode;
 }
 
 export default function Contact() {
-  const [submitting, setSubmitting] = useState(false);
-
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setSubmitting(true);
-    // Simulated send
-    setTimeout(() => {
-      setSubmitting(false);
-      toast({ title: 'Message sent', description: 'We will get back to you within 24 hours.' });
-      (e.target as HTMLFormElement).reset();
-    }, 800);
+    const form = new FormData(e.currentTarget);
+    window.location.assign(buildContactDraft({
+      name: String(form.get('name') ?? ''),
+      email: String(form.get('email') ?? ''),
+      lab: String(form.get('lab') ?? ''),
+      message: String(form.get('message') ?? ''),
+    }));
   };
 
   return (
@@ -80,8 +77,8 @@ export default function Contact() {
                     <Clock className="h-5 w-5 text-accent" />
                   </div>
                   <div>
-                    <p className="text-sm font-medium text-foreground">Response Time</p>
-                    <p className="text-sm text-muted-foreground">We respond within 24 hours on business days.</p>
+                    <p className="text-sm font-medium text-foreground">Contact by email</p>
+                    <p className="text-sm text-muted-foreground">Open an email draft and send it from your email application.</p>
                   </div>
                 </div>
               </div>
@@ -96,24 +93,25 @@ export default function Contact() {
                   <div className="grid sm:grid-cols-2 gap-4">
                     <div className="space-y-2">
                       <Label htmlFor="name">Full Name</Label>
-                      <Input id="name" placeholder="Jane Mwangi" required />
+                      <Input id="name" name="name" placeholder="Jane Mwangi" required />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="email">Work Email</Label>
-                      <Input id="email" type="email" placeholder="jane@lab.co" required />
+                      <Input id="email" name="email" type="email" placeholder="jane@lab.co" required />
                     </div>
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="lab">Lab / Organization</Label>
-                    <Input id="lab" placeholder="AquaTest Labs" />
+                    <Input id="lab" name="lab" placeholder="AquaTest Labs" />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="message">How can we help?</Label>
-                    <Textarea id="message" rows={5} placeholder="Tell us about your lab and what you're looking for…" required />
+                    <Textarea id="message" name="message" rows={5} placeholder="Tell us about your lab and what you're looking for…" required />
                   </div>
-                  <Button type="submit" className="w-full h-11" disabled={submitting}>
-                    {submitting ? 'Sending…' : 'Send Message'} <ArrowRight className="ml-1 h-4 w-4" />
+                  <Button type="submit" className="w-full h-11">
+                    Open email draft <ArrowRight className="ml-1 h-4 w-4" />
                   </Button>
+                  <p className="text-xs text-muted-foreground">Nothing is sent by this form. If no email application opens, copy your enquiry and email <a className="underline" href="mailto:hello@lablogic.app">hello@lablogic.app</a> directly.</p>
                 </form>
               </CardContent>
             </Card>

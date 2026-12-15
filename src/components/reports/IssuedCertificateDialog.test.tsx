@@ -24,7 +24,7 @@ describe('certificate issuance entry point',()=>{
  afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();});
  function open(){render(<IssuedCertificateDialog projectId={project}/>);fireEvent.click(screen.getByRole('button',{name:'Issued certificate'}));}
  it('requires explicit reporting choice and authorization, then retrieves the original from the database',async()=>{
-   state.rpc.mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:original,error:null});
+   state.rpc.mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:original,error:null}).mockResolvedValueOnce({data:original,error:null});
    open();
    const issue=screen.getByRole('button',{name:'Authorize and store original'});
    expect(issue).toBeDisabled();
@@ -34,7 +34,7 @@ describe('certificate issuance entry point',()=>{
    fireEvent.click(issue);
    await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Stored original retrieved'));
    expect(state.invoke).toHaveBeenCalledWith('issue-certificate',{body:{projectId:project,includeCalculated:true,confirmAuthorization:true,expectedActor:'qa',expectedLab:'lab'}});
-   expect(state.rpc).toHaveBeenCalledTimes(2);
+   expect(state.rpc).toHaveBeenCalledTimes(3);
    expect(state.rpc).toHaveBeenLastCalledWith('get_issued_certificate_for_actor',{_expected_actor:'qa',_expected_lab:'lab',_project_id:project,_version:1});
    expect(screen.getByRole('status')).toHaveTextContent('Authorized by: Synthetic QA');
    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
@@ -51,10 +51,24 @@ describe('certificate issuance entry point',()=>{
    await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Stored original retrieved'));
    expect(state.invoke).not.toHaveBeenCalled();
  });
+ it('does not treat a pre-existing original as a new issuance or download the opposite scope',async()=>{
+   state.rpc.mockResolvedValue({data:original,error:null});
+   open();
+   fireEvent.click(screen.getByRole('radio',{name:'Exclude calculated results under the applicable laboratory policy'}));
+   fireEvent.click(screen.getByRole('checkbox'));
+   fireEvent.click(screen.getByRole('button',{name:'Authorize and store original'}));
+   await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('No certificate was issued or changed'));
+   expect(state.invoke).not.toHaveBeenCalled();
+   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+   expect(screen.getByRole('button',{name:'Authorize and store original'})).toBeDisabled();
+   fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
+   await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Stored original retrieved'));
+   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
+ });
  it('retrieves latest evidence before a reasoned scope-only amendment and retrieves the new immutable version',async()=>{
    const latest=JSON.stringify({...JSON.parse(original),include_calculated:true});
    const amended=JSON.stringify({...JSON.parse(original),version:2,include_calculated:false});
-   state.rpc.mockResolvedValueOnce({data:latest,error:null}).mockResolvedValueOnce({data:amended,error:null});
+   state.rpc.mockResolvedValueOnce({data:latest,error:null}).mockResolvedValueOnce({data:latest,error:null}).mockResolvedValueOnce({data:amended,error:null}).mockResolvedValueOnce({data:amended,error:null});
    open();
    fireEvent.click(screen.getByRole('button',{name:'Retrieve latest issued version'}));
    await screen.findByText('Reporting-scope amendment to version 1');
@@ -76,14 +90,24 @@ describe('certificate issuance entry point',()=>{
    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(2);
  });
  it('allows an assigned non-QA supervisor to retrieve the original without becoming an issuer',async()=>{
-   state.auth.isQaOfficer=false;
-   state.auth.isLabSupervisor=true;
-   state.rpc.mockResolvedValue({data:original,error:null});
+   // Use a genuinely distinct reader identity, not the QA actor with a flipped flag.
+   state.auth={user:{id:'reader'},profile:{id:'reader',organization_id:'lab'},isQaOfficer:false,isLabSupervisor:true,isAdmin:false};
+   state.getUser.mockResolvedValue({data:{user:{id:'reader'}},error:null});
+   const readerArtifact=JSON.stringify({...JSON.parse(original),retrieved_by:'reader'});
+   state.rpc.mockResolvedValue({data:readerArtifact,error:null});
    open();
    expect(screen.queryByRole('button',{name:'Authorize and store original'})).not.toBeInTheDocument();
    fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
    await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Stored original retrieved'));
    expect(state.invoke).not.toHaveBeenCalled();
+   expect(state.rpc).toHaveBeenCalledTimes(2);
+   expect(state.rpc).toHaveBeenLastCalledWith('get_issued_certificate_for_actor',{_expected_actor:'reader',_expected_lab:'lab',_project_id:project,_version:1});
+   expect(screen.getByRole('status')).toHaveTextContent('Authorized by: Synthetic QA');
+   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
+   state.rpc.mockResolvedValue({data:original,error:null});
+   fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
+   await waitFor(()=>expect(state.rpc).toHaveBeenCalledTimes(3));
+   await waitFor(()=>expect(screen.getByRole('button',{name:'Retrieve stored original'})).toBeEnabled());
    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
  });
  it('refuses artifacts from a different identity, project or requested version',async()=>{
@@ -126,6 +150,26 @@ describe('certificate issuance entry point',()=>{
    await act(async()=>{resolve({data:null,error:null});});
    expect(state.invoke).not.toHaveBeenCalled();
    expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+ });
+ it('withholds verified bytes if current department or role access is revoked before delivery',async()=>{
+   state.rpc.mockResolvedValueOnce({data:original,error:null}).mockResolvedValueOnce({data:null,error:{message:'denied'}});
+   open();
+   fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
+   await waitFor(()=>expect(state.rpc).toHaveBeenCalledTimes(2));
+   await waitFor(()=>expect(screen.getByRole('button',{name:'Retrieve stored original'})).toBeEnabled());
+   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+   expect(state.invoke).not.toHaveBeenCalled();
+ });
+ it('rechecks the exact selected version rather than substituting a newer latest version',async()=>{
+   const amended=JSON.stringify({...JSON.parse(original),version:2,include_calculated:false});
+   state.rpc.mockResolvedValueOnce({data:original,error:null}).mockResolvedValueOnce({data:amended,error:null});
+   open();
+   fireEvent.click(screen.getByRole('button',{name:'Retrieve latest issued version'}));
+   await waitFor(()=>expect(state.rpc).toHaveBeenCalledTimes(2));
+   await waitFor(()=>expect(screen.getByRole('button',{name:'Retrieve latest issued version'})).toBeEnabled());
+   expect(state.rpc).toHaveBeenLastCalledWith('get_issued_certificate_for_actor',{_expected_actor:'qa',_expected_lab:'lab',_project_id:project,_version:1});
+   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+   expect(screen.queryByText('Reporting-scope amendment to version 1')).not.toBeInTheDocument();
  });
  it('does not expose first issuance to a non-QA actor',()=>{
    state.auth.isQaOfficer=false;

@@ -6,7 +6,7 @@ import ReviewQueue from './ReviewQueue';
 
 const state=vi.hoisted(()=>({
   actor:'qa',role:'qa_officer',projectStatus:'active',issued:null as string|null,
-  rows:[] as Record<string,unknown>[],rpc:vi.fn(),from:vi.fn(),
+  rows:[] as Record<string,unknown>[],samples:[] as {id:string;sample_id:string;matrix:string;status:string}[],rpc:vi.fn(),from:vi.fn(),evidenceRpc:vi.fn(),
 }));
 vi.mock('@/hooks/useDepartments',()=>({useDepartments:()=>({data:[{id:'wet',name:'Wet Chemistry'}]})}));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({
@@ -16,10 +16,12 @@ vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({
 })}));
 vi.mock('@/hooks/useProjects',()=>({useProjects:()=>({data:[{id:'project',code:'SYN',title:'Synthetic test',status:state.projectStatus,results_issued_date:state.issued}]})}));
 vi.mock('@/hooks/useSamples',()=>({useSamplesByProject:()=>({
-  data:[{id:'sample',sample_id:'SYN-1',matrix:'surface_water',status:'completed'}],
+  data:state.samples,
   isLoading:false,isSuccess:true,isError:false,isFetching:false,
 })}));
-vi.mock('@/integrations/supabase/client',()=>({supabase:{from:state.from,rpc:state.rpc}}));
+vi.mock('@/hooks/useValidationRuleConfigs',()=>({useValidationRuleConfigs:()=>({data:[],isSuccess:true,isError:false,isFetching:false})}));
+vi.mock('@/hooks/useCalculationRuleConfigs',()=>({useCalculationRuleConfigs:()=>({data:[],isSuccess:true,isError:false,isFetching:false})}));
+vi.mock('@/integrations/supabase/client',()=>({supabase:{from:state.from,rpc:(name:string,args:unknown)=>name==='review_result_evidence_for_actor'?state.evidenceRpc(name,args):state.rpc(name,args)}}));
 vi.mock('sonner',()=>({toast:{success:vi.fn(),error:vi.fn()}}));
 // Replace only the Radix project picker with a native select; keep the actual
 // review page, correction controls, grid and mutation state.
@@ -32,11 +34,11 @@ vi.mock('@/components/ui/select',()=>({
 }));
 const updated='2026-12-12T10:00:00Z',approved='2026-12-12T09:00:00Z';
 const row=(id:string,name:string,value:number,calculated=false,status='approved')=>({
-  id,sample_id:'sample',entered_value:String(value),canonical_value:value,canonical_unit:'mg/L as CaCO3',
-  is_below_mdl:false,status,analyst_notes:null,entered_by:'analyst',reviewed_by:'supervisor',
+  id,sample_id:'sample',entered_value:String(value),entered_unit:'mg/L as CaCO3',qualifier:null,canonical_value:value,canonical_unit:'mg/L as CaCO3',
+  is_below_mdl:false,status,analyst_notes:null,rejection_reason:null as string|null,entered_by:'analyst',reviewed_by:'supervisor',
   updated_at:updated,approved_at:status==='approved'?approved:null,is_calculated:calculated,
   calculation_provenance_id:calculated?'provenance':null,
-  parameter_config:{id:'cfg-'+id,mdl:0,canonical_unit:'mg/L as CaCO3',parameter:{id:'p-'+id,name,abbreviation:id,lab_section:'wet_chemistry',department_id:'wet'}},
+  parameter_config:{id:'cfg-'+id,mdl:0,loq:0,matrix:'surface_water',canonical_unit:'mg/L as CaCO3',parameter:{id:'p-'+id,name,abbreviation:id,analyte_group:'Physico-Chemical',lab_section:'wet_chemistry',department_id:'wet'}},
 });
 function mount(){
   const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
@@ -50,11 +52,20 @@ async function project(){
 describe('separate-role controlled correction and QA review (#37 #47)',()=>{
  beforeEach(()=>{
   state.actor='qa';state.role='qa_officer';state.projectStatus='active';state.issued=null;
+  state.samples=[{id:'sample',sample_id:'SYN-1',matrix:'surface_water',status:'completed'}];
   state.rows=[row('measured','Measured hardness',150),row('calculated','Calculated hardness',174.3,true),row('pending','Other analyte',2,false,'reviewed')];
+  state.evidenceRpc.mockReset();state.evidenceRpc.mockImplementation(async(_name:string,args:{_result_ids:string[]})=>({
+    data:state.rows.filter(r=>args._result_ids.includes(String(r.id))).map(r=>({
+      result_id:r.id,result_updated_at:r.updated_at,analyst_name:'Synthetic Analyst',flag_count:r.id==='pending'?1:0,
+      flags:r.id==='pending'?[{id:'flag',code:'SYN',message:'Synthetic advisory record',severity:'warning',resolved:false,reason:null,created_at:updated,resolved_by:null,resolved_at:null,resolved_by_name:null,resolved_result_updated_at:null}]:[],
+      proof:r.is_calculated?{id:r.calculation_provenance_id,rule_id:'CALC_TH',formula_version:'hardness-v1',calculated_at:updated,output_value:'174.3',output_unit:'mg/L as CaCO3',inputs:[{result_id:'ca',parameter:'Calcium',value:'50',unit:'mg/L',approved_at:approved}]}:null,
+    })),error:null,
+  }));
   state.rpc.mockReset();state.rpc.mockImplementation(async(name:string)=>({data:name==='transition_review_results_for_actor'?1:null,error:null}));
   state.from.mockReset();state.from.mockImplementation((table:string)=>{
-    const chain={select:()=>chain,eq:()=>chain,in:()=>chain,order:()=>chain,
-      range:async()=>{const data=table==='samples'?[{id:'sample'}]:state.rows;return {data,count:data.length,error:null};}};
+    let ids:string[]|undefined;
+    const chain={select:()=>chain,eq:()=>chain,in:(_column:string,values:string[])=>{ids=values;return chain;},order:()=>chain,
+      range:async(from:number,to:number)=>{const data=table==='samples'?state.samples.map(s=>({id:s.id})):state.rows.filter(r=>!ids||ids.includes(String(r.sample_id)));return {data:data.slice(from,to+1),count:data.length,error:null};}};
     return chain;
   });
  });
@@ -77,6 +88,29 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   }));
   expect(state.rpc).toHaveBeenCalledTimes(1);
  });
+ it('shows separate measured and calculated results, reviewer evidence and exact units for QA only',async()=>{
+  state.rows.push(row('derived','Derived hardness',174.3,true,'reviewed'));
+  mount();await project();
+  expect(await screen.findByText('Calculated')).toBeInTheDocument();
+  expect(screen.getByText('Measured · 1 recorded flag(s)')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'SYN-1 · Derived hardness · 174.3 · Feedback'}));
+  expect(await screen.findByText('Synthetic Analyst')).toBeInTheDocument();
+  expect(screen.getByText('CALC_TH · hardness-v1')).toBeInTheDocument();
+  expect(screen.getByText('Calcium: 50 mg/L')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'SYN-1 · Other analyte · 2 · Feedback'}));
+  expect(await screen.findByText('Synthetic advisory record')).toBeInTheDocument();
+  expect(state.evidenceRpc).toHaveBeenCalledWith('review_result_evidence_for_actor',{
+    _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_result_ids:['measured','calculated','pending','derived'],
+  });
+  expect(state.rpc).not.toHaveBeenCalled();
+ });
+ it('fails closed when review evidence is missing or no longer matches the result revision',async()=>{
+  state.evidenceRpc.mockResolvedValue({data:[],error:null});
+  mount();await project();
+  expect(await screen.findByText('Complete review data and evidence could not be verified. Reload before acting.')).toBeInTheDocument();
+  expect(screen.queryByRole('button',{name:'Final Approve Selected'})).not.toBeInTheDocument();
+  expect(state.rpc).not.toHaveBeenCalled();
+ });
  it('selects only eligible cells by row and column and keeps decisions explicit',async()=>{
   state.rows.push(row('second','Second analyte',3,false,'reviewed'),
     {...row('own','Own analyte',4,false,'reviewed'),entered_by:'qa'});
@@ -89,6 +123,57 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   expect(screen.getByLabelText('Select SYN-1 / Second analyte')).not.toBeChecked();
   expect(screen.getByLabelText('Select SYN-1 / Other analyte')).toBeChecked();
   expect(state.rpc).not.toHaveBeenCalled();
+ });
+ it('pages a 100-sample 40-test project and retains exact cross-page selections and completeness',async()=>{
+  state.samples=Array.from({length:100},(_,i)=>({id:'sample-'+i,sample_id:'SYN-'+String(i+1).padStart(3,'0'),matrix:'surface_water',status:'completed'}));
+  state.rows=state.samples.flatMap((s,i)=>Array.from({length:40},(_,j)=>{
+   const base=row('p'+j,'Test '+j,j+1,false,i===99&&j===39?'draft':'reviewed');
+   return {...base,id:s.id+'-p'+j,sample_id:s.id};
+  }));
+  state.rpc.mockImplementation(async(_name:string,args:{_items?:unknown[]})=>({data:args._items?.length??null,error:null}));
+  mount();await project();
+  const first=await screen.findByLabelText('Select SYN-001 / Test 0',{}, {timeout:15000});
+  expect(screen.getByText('Showing samples 1–10 of 100 · Page 1 of 10')).toBeInTheDocument();
+  expect(screen.getAllByRole('row')).toHaveLength(11);
+  expect(screen.queryByLabelText('Select SYN-011 / Test 0')).not.toBeInTheDocument();
+  fireEvent.click(first);
+  fireEvent.click(screen.getByRole('button',{name:'Next samples'}));
+  expect(screen.getByText('Showing samples 11–20 of 100 · Page 2 of 10')).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('Select SYN-011 / Test 0'));
+  fireEvent.click(screen.getByRole('button',{name:'Previous samples'}));
+  expect(screen.getByLabelText('Select SYN-001 / Test 0')).toBeChecked();
+  expect(screen.getByRole('button',{name:'Clear (2)'})).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Final Approve Selected'}));
+  expect(await screen.findByText(/99 complete samples, 1 incomplete samples/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Confirm approval'}));
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('transition_review_results_for_actor',{
+   _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_stage:'reviewed',_action:'approve',
+   _items:[{id:'sample-0-p0',expectedUpdatedAt:updated},{id:'sample-10-p0',expectedUpdatedAt:updated}],
+  }));
+ },30000);
+ it('sends only selected result feedback, retains returned analyst notes and identifies each specific reason',async()=>{
+  state.rows.push(row('second','Second analyte',3,false,'reviewed'),row('third','Unselected analyte',4,false,'reviewed'));
+  state.rows[2].analyst_notes='Analyst reply to supervisor';
+  state.rows[2].rejection_reason='Earlier reason';
+  state.rpc.mockResolvedValue({data:2,error:null});
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'SYN-1 · Other analyte · 2 · Feedback'}));
+  expect(await screen.findByText('Analyst reply to supervisor')).toBeInTheDocument();
+  expect(screen.getByText('Earlier reason')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Feedback draft'),{target:{value:'Check transcription'}});
+  fireEvent.click(screen.getByRole('button',{name:'Save draft'}));
+  fireEvent.click(screen.getByRole('button',{name:'SYN-1 · Second analyte · 3 · Feedback'}));
+  fireEvent.change(await screen.findByLabelText('Feedback draft'),{target:{value:'Check dilution'}});
+  fireEvent.click(screen.getByRole('button',{name:'Save draft'}));
+  fireEvent.click(screen.getByLabelText('Select SYN-1 / Other analyte'));
+  fireEvent.click(screen.getByLabelText('Select SYN-1 / Second analyte'));
+  fireEvent.click(screen.getByRole('button',{name:'Reject Selected'}));
+  fireEvent.change(await screen.findByLabelText('General rejection reason'),{target:{value:'Repeat checks'}});
+  fireEvent.click(screen.getByRole('button',{name:'Reject Selected Results'}));
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('transition_review_results_for_actor',{
+    _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_stage:'reviewed',_action:'reject',
+    _items:[{id:'pending',expectedUpdatedAt:updated,reason:'Repeat checks\n\nSpecific issue: Check transcription'},{id:'second',expectedUpdatedAt:updated,reason:'Repeat checks\n\nSpecific issue: Check dilution'}],
+  }));
  });
  it('limits bulk actions to the displayed department',async()=>{
   const extra=row('metal','Metal',3,false,'reviewed');

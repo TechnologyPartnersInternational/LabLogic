@@ -1,3 +1,4 @@
+import { formatLabTimestamp } from '@/lib/labDates';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
@@ -11,7 +12,7 @@ const entities = [
   ['', 'All recorded entities'], ['results', 'Results'], ['samples', 'Samples'],
   ['projects', 'Projects'], ['parameters', 'Parameters'], ['parameter_configs', 'Parameter configurations'],
   ['methods', 'Methods'], ['calculation_rule_configs', 'Calculation rules'],
-  ['validation_rule_configs', 'Validation rules'], ['user_roles', 'User roles'],
+  ['validation_rule_configs', 'Validation rules'], ['validation_errors', 'Recorded validation flags'], ['user_roles', 'User roles'],
 ] as const;
 
 function AuditEntry({ row }: { row: AuditRow }) {
@@ -20,9 +21,10 @@ function AuditEntry({ row }: { row: AuditRow }) {
       <summary className="cursor-pointer space-y-1">
         <span className="font-medium">{row.entity_type} — {row.action}</span>
         <span className="block text-sm text-muted-foreground break-all">Entity ID: {row.entity_id}</span>
-        <time className="block text-sm text-muted-foreground" dateTime={row.created_at}>{row.created_at}</time>
+        <time className="block text-sm text-muted-foreground" dateTime={row.created_at} title={row.created_at}>{formatLabTimestamp(row.created_at)}</time>
       </summary>
       <div className="mt-3 space-y-3 text-sm">
+        <p>Recorded timestamp: {row.created_at}</p>
         <p>Event ID: <span className="break-all">{row.id}</span></p>
         <p>Actor source: {row.actor_source}</p>
         <p>Recorded actor ID: <span className="break-all">{row.user_id ?? 'No individual actor recorded'}</span></p>
@@ -58,18 +60,18 @@ function AuditHistory({ orgId, actorId, scopeKey }: { orgId: string; actorId: st
         _before_created_at: cursor?.created_at ?? null, _before_id: cursor?.id ?? null,
       });
       if (error) throw new Error('Audit history is unavailable');
-      return prepareAuditPage(data, orgId);
+      return prepareAuditPage(data, orgId, filter, cursor);
     },
     retry: false, staleTime: 0, gcTime: 0,
   });
   const invalidId = !!draftId.trim() && !isAuditEntityId(draftId.trim());
-  const rows = query.isError ? undefined : query.data?.rows;
-  const next = query.isError ? null : query.data?.next ?? null;
+  const rows = query.isError || query.isFetching ? undefined : query.data?.rows;
+  const next = query.isError || query.isFetching ? null : query.data?.next ?? null;
   return (
     <div className="space-y-5">
       <div className="lab-section-card p-4 space-y-2">
         <h2 className="font-semibold">Laboratory audit history</h2>
-        <p className="text-sm text-muted-foreground">Read-only history of retained events. Timestamps show the recorded timezone offset. Staff names, when available, are current names; actor IDs and snapshots are the recorded evidence. Legacy gaps are not reconstructed.</p>
+        <p className="text-sm text-muted-foreground">Read-only history of retained events. Timestamps are displayed in Nigerian local time (WAT). The exact stored timestamp is retained with each event. Staff names, when available, are current names; actor IDs and snapshots are the recorded evidence. Legacy gaps are not reconstructed.</p>
         <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
           event.preventDefault();
           if (invalidId) return;
@@ -94,7 +96,7 @@ function AuditHistory({ orgId, actorId, scopeKey }: { orgId: string; actorId: st
         </form>
         {invalidId && <p className="text-sm text-destructive" role="alert">Enter a valid record UUID.</p>}
       </div>
-      {query.isPending ? <p role="status">Loading audit history…</p>
+      {query.isPending || query.isFetching ? <p role="status">Loading audit history…</p>
         : query.isError ? <div role="alert" className="lab-section-card p-4 space-y-2">
           <p className="text-destructive">Audit history could not be verified. No cached events are displayed.</p>
           <Button variant="outline" onClick={() => void query.refetch()}>Retry</Button>
@@ -104,7 +106,11 @@ function AuditHistory({ orgId, actorId, scopeKey }: { orgId: string; actorId: st
             <p role="status" className="text-sm text-muted-foreground">Page {cursors.length} · {rows?.length ?? 0} events</p>
             <div className="flex gap-2">
               <Button variant="outline" disabled={cursors.length===1 || query.isFetching} onClick={() => setCursors(previous => previous.slice(0,-1))}>Previous page</Button>
-              <Button variant="outline" disabled={!next || query.isFetching} onClick={() => { if (next) setCursors(previous => [...previous,next]); }}>Next page</Button>
+              <Button variant="outline" disabled={!next || query.isFetching} onClick={() => { if (next) setCursors(previous => {
+                const current = previous[previous.length - 1];
+                return current?.id === next.id && current.created_at === next.created_at
+                  ? previous : [...previous, next];
+              }); }}>Next page</Button>
             </div>
           </div>
           {rows?.length ? rows.map(row => <AuditEntry key={row.id} row={row} />) : <p className="lab-section-card p-4 text-muted-foreground">No retained audit events match these filters.</p>}

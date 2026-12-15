@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -29,22 +29,24 @@ export function PersistHardnessPanel(props: PersistenceProps) {
 function SessionPersistence({projectId,results,samples,disabled,actor,lab}:PersistenceProps & {actor:string;lab:string}) {
   const [selection, setSelection] = useState<{ id:string; updatedAt:string } | null>(null);
   const qc = useQueryClient();
+  const active=useRef(false), running=useRef(false);
+  useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
   const candidates = results.filter(r => isHardnessTarget(r) && r.status === 'draft' &&
     (r.is_calculated || (!r.entered_value?.trim() && r.canonical_value == null)));
   const current = candidates.find(r => r.id === selection?.id);
   const ready = !disabled && !!current && current.updated_at === selection?.updatedAt;
   const mutation = useMutation({
     mutationFn: async () => {
-      if (!ready || !selection) throw new Error('Refresh and select a calculation draft.');
+      if (!active.current || !ready || !selection) throw new Error('Refresh and select a calculation draft.');
       const {data,error}=await supabase.rpc('persist_calculation_for_actor',{
         _expected_actor:actor,_expected_lab:lab,_project_id:projectId,_result_id:selection.id,_expected_updated_at:selection.updatedAt,
       });
       if(error) throw error;
       return data;
     },
-    onSuccess: () => { setSelection(null); toast.success('Calculated result stored. Submit it for independent review and QA approval.'); },
-    onError: () => toast.error('Calculation withheld. Verify approved inputs, method, limits, authorization and current draft version; refresh before retrying.'),
-    onSettled: () => { for(const key of ['results','review-queue','samples','sample','dashboard-exact-counts','sample-progress','project-samples-progress','project-report','releasable-projects','all-validations','duplicate-qc']) qc.invalidateQueries({queryKey:[key]}); },
+    onSuccess: () => { if(active.current){setSelection(null); toast.success('Calculated result stored. Submit it for independent review and QA approval.');} },
+    onError: () => {if(active.current)toast.error('Calculation withheld. Verify approved inputs, method, limits, authorization and current draft version; refresh before retrying.');},
+    onSettled: () => { running.current=false; for(const key of ['results','review-queue','samples','sample','dashboard-exact-counts','sample-progress','project-samples-progress','project-report','releasable-projects','all-validations','duplicate-qc']) qc.invalidateQueries({queryKey:[key]}); },
   });
   if (!candidates.length) return null;
   return <section className="rounded-lg border p-4 space-y-3">
@@ -57,6 +59,6 @@ function SessionPersistence({projectId,results,samples,disabled,actor,lab}:Persi
       {candidates.map(r=><option key={r.id} value={r.id}>{samples.find(s=>s.id===r.sample_id)?.sample_id} — {r.parameter_config?.parameter?.name} ({r.parameter_config?.method?.code})</option>)}
     </select>
     {selection&&!ready&&!disabled&&<p role="alert" className="text-sm text-destructive">Selection changed. Refresh and select it again.</p>}
-    <Button disabled={!ready||mutation.isPending} onClick={()=>mutation.mutate()}>Calculate and store draft</Button>
+    <Button disabled={!ready||mutation.isPending} onClick={()=>{if(!active.current||running.current||!ready||mutation.isPending)return;running.current=true;mutation.mutate();}}>Calculate and store draft</Button>
   </section>;
 }

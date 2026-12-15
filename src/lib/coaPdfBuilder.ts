@@ -1,3 +1,4 @@
+import { formatLabDate } from '@/lib/labDates';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { ProjectReportData, ApprovedResultData } from '@/hooks/useReportData';
@@ -70,8 +71,7 @@ async function loadImageAsDataUrl(url: string): Promise<{ data: string; w: numbe
 
 const formatDate = (d: string | null | undefined): string => {
   if (!d) return '-';
-  try { return new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }); }
-  catch { return d; }
+  return formatLabDate(d);
 };
 
 const formatValue = (r: ApprovedResultData): string => {

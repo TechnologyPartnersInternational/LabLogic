@@ -272,5 +272,42 @@ RESET ROLE;
 SET LOCAL "request.jwt.claims" TO '{}';
 UPDATE public.result_approval_snapshots a SET metadata=t.metadata FROM legacy_method_fixture t
  WHERE a.result_id=t.result_id AND a.approved_at=t.approved_at;
+-- #33/#35: current evidence must be scoped by actor, lab, project and result,
+-- and use the retained calculation inputs rather than current catalogue values.
+INSERT INTO public.validation_errors(result_id,organization_id,error_code,message,severity)
+ VALUES ('f3300000-0000-4000-8000-000000000020','f3300000-0000-4000-8000-000000000001','REVIEW-SYN','Synthetic review warning','warning');
+SELECT ok(NOT has_function_privilege('anon','public.review_result_evidence_for_actor(uuid,uuid,uuid,uuid[])','EXECUTE'),'Anonymous review evidence denied');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT is((SELECT analyst_name FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020']::uuid[])),'Synthetic Analyst','QA-only can see recorded analyst name without supervisor profile privileges');
+SELECT is((SELECT flag_count FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020']::uuid[])),1,'QA sees exact result flag count');
+SELECT is((SELECT flags->0->>'message' FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020']::uuid[])),'Synthetic review warning','QA receives the recorded flag');
+SELECT is((SELECT (proof->>'output_value')::numeric FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020']::uuid[])),174.3::numeric,'Current corrected proof only');
+SELECT ok(EXISTS(SELECT 1 FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020']::uuid[]) e CROSS JOIN LATERAL jsonb_array_elements(e.proof->'inputs') i WHERE i->>'result_id'='f3300000-0000-4000-8000-000000000018' AND (i->>'value')::numeric=50),'Corrected approved calcium evidence retained');
+SELECT ok((SELECT proof IS NULL FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000022']::uuid[])),'Measured hardness has no calculation proof');
+SELECT is((SELECT count(*) FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000099']::uuid[])),0::bigint,'Nonexistent result returns no evidence');
+SELECT throws_ok($q$SELECT * FROM public.review_result_evidence_for_actor('f3300000-0000-4000-8000-000000000003',public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020']::uuid[])$q$,'42501',NULL,'Stale review actor denied');
+SELECT throws_ok($q$SELECT * FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020','f3300000-0000-4000-8000-000000000020']::uuid[])$q$,'22023',NULL,'Duplicate result selection denied');
+SELECT throws_ok($q$SELECT * FROM public.review_result_evidence_for_actor(auth.uid(),'f3300000-0000-4000-8000-000000000099','f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020']::uuid[])$q$,'42501',NULL,'Wrong expected laboratory denied');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.user_roles SET department_id='f3300000-0000-4000-8000-000000000006'
+ WHERE user_id='f3300000-0000-4000-8000-000000000004' AND role='lab_supervisor';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT is((SELECT (proof->>'output_value')::numeric FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020']::uuid[])),174.3::numeric,'Assigned supervisor-only receives exact current calculation proof');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.user_roles SET department_id='f3300000-0000-4000-8000-000000000032'
+ WHERE user_id='f3300000-0000-4000-8000-000000000004' AND role='lab_supervisor';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT ok((SELECT proof IS NULL FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020']::uuid[])),'Unassigned supervisor cannot acquire calculation proof through evidence RPC');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT throws_ok($q$SELECT * FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020']::uuid[])$q$,'42501',NULL,'Analyst cannot invoke review evidence projection');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000030","role":"authenticated"}';
+SELECT throws_ok($q$SELECT * FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f3300000-0000-4000-8000-000000000008',ARRAY['f3300000-0000-4000-8000-000000000020']::uuid[])$q$,'42501',NULL,'Foreign QA cannot obtain project evidence');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
 SELECT * FROM finish();
 ROLLBACK;

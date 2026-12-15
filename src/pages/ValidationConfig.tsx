@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useAuth } from '@/hooks/useAuth';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
@@ -59,32 +61,40 @@ const thresholdLabels: Record<string, string> = {
 
 interface RuleCardProps {
   config: ValidationRuleConfig;
-  onUpdate: (id: string, enabled?: boolean, thresholds?: Record<string, number>) => void;
+  onUpdate: (config: ValidationRuleConfig, enabled?: boolean, thresholds?: Record<string, number>) => Promise<boolean>;
   isUpdating: boolean;
 }
 
 function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
-  const [localThresholds, setLocalThresholds] = useState<Record<string, number>>(config.thresholds || {});
+  const [localThresholds, setLocalThresholds] = useState<Record<string, string>>(() => Object.fromEntries(Object.entries(config.thresholds ?? {}).map(([key, value]) => [key, String(value)])));
+  const [configurationError, setConfigurationError] = useState('');
   const [hasChanges, setHasChanges] = useState(false);
 
   const Icon = categoryIcons[config.category] || Settings;
   const thresholdKeys = Object.keys(config.thresholds || {});
 
   const handleThresholdChange = (key: string, value: string) => {
-    const numValue = parseFloat(value);
-    if (!isNaN(numValue)) {
-      setLocalThresholds(prev => ({ ...prev, [key]: numValue }));
-      setHasChanges(true);
-    }
+    setLocalThresholds(prev => ({ ...prev, [key]: value }));
+    setHasChanges(true);
+    setConfigurationError('');
   };
 
-  const handleSaveThresholds = () => {
-    onUpdate(config.id, undefined, localThresholds);
-    setHasChanges(false);
+  const handleSaveThresholds = async () => {
+    const values = Object.fromEntries(Object.entries(localThresholds).map(([key, value]) => [key, Number(value)]));
+    if (Object.values(localThresholds).some(value => !value.trim()) ||
+        Object.values(values).some(value => !Number.isFinite(value) || value < 0) ||
+        (values.typical_ratio_min !== undefined && values.typical_ratio_max !== undefined && values.typical_ratio_min > values.typical_ratio_max) ||
+        (values.ratio_min !== undefined && values.ratio_max !== undefined && values.ratio_min > values.ratio_max) ||
+        (values.warning_threshold_percent !== undefined && values.error_threshold_percent !== undefined && values.warning_threshold_percent > values.error_threshold_percent)) {
+      setConfigurationError('Enter finite, non-negative thresholds with minimum and warning values no greater than their corresponding maximum and error values.');
+      return;
+    }
+    setConfigurationError('');
+    if (await onUpdate(config, undefined, values)) setHasChanges(false);
   };
 
   const handleToggle = (enabled: boolean) => {
-    onUpdate(config.id, enabled, undefined);
+    void onUpdate(config, enabled, undefined);
   };
 
   return (
@@ -109,7 +119,7 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
             <Switch
               checked={config.enabled}
               onCheckedChange={handleToggle}
-              disabled={isUpdating}
+              disabled={isUpdating || hasChanges}
             />
           </div>
         </div>
@@ -120,6 +130,7 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
           <Separator className="mb-4" />
           <div className="space-y-4">
             <p className="text-sm font-medium text-muted-foreground">Thresholds</p>
+            {configurationError && <p role="alert" className="text-sm text-destructive">{configurationError}</p>}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {thresholdKeys.map((key) => (
                 <div key={key} className="space-y-2">
@@ -138,6 +149,7 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
                 </div>
               ))}
             </div>
+            {hasChanges && <Button variant="outline" size="sm" disabled={isUpdating} onClick={() => { setLocalThresholds(Object.fromEntries(Object.entries(config.thresholds ?? {}).map(([key, value]) => [key, String(value)]))); setHasChanges(false); setConfigurationError(''); }}>Discard draft</Button>}
             {hasChanges && (
               <Button 
                 size="sm" 
@@ -160,12 +172,13 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
   );
 }
 
-export default function ValidationConfig() {
+function ValidationConfigContent() {
   const { data: configs, isLoading, error } = useValidationRuleConfigs();
   const updateMutation = useUpdateValidationRuleConfig();
 
-  const handleUpdate = (id: string, enabled?: boolean, thresholds?: Record<string, number>) => {
-    updateMutation.mutate({ id, enabled, thresholds });
+  const handleUpdate = async (config: ValidationRuleConfig, enabled?: boolean, thresholds?: Record<string, number>) => {
+    try { await updateMutation.mutateAsync({ config, enabled, thresholds }); return true; }
+    catch { return false; }
   };
 
   // Group configs by category
@@ -237,7 +250,7 @@ export default function ValidationConfig() {
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {categoryConfigs.map((config) => (
                     <RuleCard
-                      key={config.id}
+                      key={JSON.stringify([config.id, config.updated_at, config.enabled, config.thresholds])}
                       config={config}
                       onUpdate={handleUpdate}
                       isUpdating={updateMutation.isPending}
@@ -251,4 +264,12 @@ export default function ValidationConfig() {
       </div>
     </>
   );
+}
+
+export default function ValidationConfig() {
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
+  if (loading) return <p role="status">Verifying laboratory access…</p>;
+  if (!scope.orgId || !roles.some(r => r.role === 'admin')) return <p role="alert">Laboratory administrator access is required.</p>;
+  return <ValidationConfigContent key={JSON.stringify(scope.key)} />;
 }

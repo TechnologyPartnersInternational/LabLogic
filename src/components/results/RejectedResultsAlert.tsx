@@ -39,12 +39,11 @@ export function RejectedResultsAlert({ results, samples }: RejectedResultsAlertP
     return Array.from(reasons);
   }, [rejectedResults]);
 
-  // Get unique sample IDs that have SPECIFIC comments only
+  // Every returned result has a reason, including general-only and older feedback.
   const affectedSamplesWithComments = useMemo(() => {
     const sampleIds = new Set<string>();
     rejectedResults.forEach(r => {
-      // Only include if this result has a specific comment
-      if (extractSpecificComment(r.rejection_reason)) {
+      if (r.rejection_reason) {
         const sample = samples.find(s => s.id === r.sample_id);
         if (sample) sampleIds.add(sample.sample_id);
       }
@@ -91,7 +90,7 @@ export function RejectedResultsAlert({ results, samples }: RejectedResultsAlertP
               )}
             </div>
             <p className="text-xs text-muted-foreground">
-              💬 Click on highlighted cells in the grid to view comments and respond.
+              Open Feedback on the affected result to read the full reason, review history and save a response.
             </p>
           </>
         )}

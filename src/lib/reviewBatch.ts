@@ -23,3 +23,13 @@ export function selectedVersions<T extends {id:string;updated_at:string}>(rows:r
   if(chosen.length!==selected.size || chosen.some(r=>selected.get(r.id)!==r.updated_at)) return null;
   return chosen;
 }
+
+// Bound mounted matrix cells while retaining all fetched rows for completeness,
+// selection and atomic decisions. Columns remain stable across sample pages.
+export function reviewGridPage<T>(samples:readonly T[], columnCount:number, requestedPage:number) {
+  const pageSize=Math.max(1,Math.min(20,Math.floor(400/Math.max(1,columnCount))));
+  const pageCount=Math.max(1,Math.ceil(samples.length/pageSize));
+  const page=Math.min(Math.max(0,requestedPage),pageCount-1);
+  const start=page*pageSize;
+  return {page,pageCount,start,end:Math.min(start+pageSize,samples.length),rows:samples.slice(start,start+pageSize)};
+}

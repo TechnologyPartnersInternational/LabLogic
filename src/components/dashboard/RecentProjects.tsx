@@ -1,3 +1,4 @@
+import { formatLabDate } from '@/lib/labDates';
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -79,7 +80,7 @@ export function RecentProjects() {
                       {project.sample_receipt_date && (
                         <span className="flex items-center gap-1">
                           <Calendar className="w-3 h-3" />
-                          {new Date(project.sample_receipt_date).toLocaleDateString()}
+                          {formatLabDate(project.sample_receipt_date)}
                         </span>
                       )}
                       {project.location && (

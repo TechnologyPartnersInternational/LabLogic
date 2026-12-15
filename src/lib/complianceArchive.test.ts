@@ -24,11 +24,25 @@ describe('compliance attachment archive',()=>{
  expect(JSON.parse(await packCompliancePage(text,ref)).attachment.status).toBe(path?'external_reference_not_archived':'no_attachment');
  }
  });
+ it('compares exact numeric literals and ignores nested records keys and escaped brackets',()=>{
+ const a=JSON.stringify({nested:{records:[0]},records:[{note:'"records": [ ]',amount:'EXACT_AMOUNT'}],total_count:1,next_cursor:null,has_more:false}).replace('"EXACT_AMOUNT"','9007199254740992');
+ const b=a.replace('9007199254740992','9007199254740993');
+ expect(JSON.stringify(JSON.parse(a))).toBe(JSON.stringify(JSON.parse(b)));
+ expect(()=>assertCompliancePageUnchanged(a,b)).toThrow();
+ expect(()=>assertCompliancePageUnchanged(a,a)).not.toThrow();
+ });
  it('rejects missing or mismatched bytes and a changed metadata row',async()=>{
  const text=page('lab-a/test.pdf'),ref=complianceReference(text,'lab-a');
  await expect(packCompliancePage(text,ref)).rejects.toThrow();
  await expect(packCompliancePage(text,ref,new Blob(['x'],{type:'image/png'}))).rejects.toThrow();
  expect(()=>assertCompliancePageUnchanged(text,page('lab-a/other.pdf'))).toThrow();
  expect(()=>assertCompliancePageUnchanged(text,JSON.stringify({...JSON.parse(text),exported_at:'new'}))).not.toThrow();
+ });
+ it('rejects changes to archive identity even if the retained record bytes are identical',()=>{
+ const original={...JSON.parse(page('lab-a/test.pdf')),exported_by:'actor-a',archive_type:'laboratory_operational_records',schema_version:1};
+ const raw=JSON.stringify(original);
+ for(const patch of [{organization_id:'lab-b'},{collection:'profiles'},{exported_by:'actor-b'},{archive_type:'other'},{schema_version:2}])
+ expect(()=>assertCompliancePageUnchanged(raw,JSON.stringify({...original,...patch}))).toThrow();
+ expect(()=>assertCompliancePageUnchanged(raw,raw)).not.toThrow();
  });
 });

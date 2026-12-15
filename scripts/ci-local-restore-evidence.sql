@@ -85,4 +85,34 @@ WHERE (SELECT count(*) FROM lab)=1
  AND (a->'analytical_value'->>'canonical_value_text')::numeric=149.3)
  AND (SELECT count(*) FROM proofs)=2
  AND EXISTS (SELECT 1 FROM proofs WHERE output_value=149.3 AND jsonb_array_length(input_snapshots)=2)
- AND EXISTS (SELECT 1 FROM proofs WHERE output_value=174.3 AND jsonb_array_length(input_snapshots)=2);
+ AND EXISTS (SELECT 1 FROM proofs WHERE output_value=174.3 AND jsonb_array_length(input_snapshots)=2)
+ -- Historical calculation inputs must match their retained approval evidence
+ -- exactly, not today's corrected values. JSONB comparison preserves numeric
+ -- precision, and the cast preserves the original approval instant.
+ AND NOT EXISTS (
+   SELECT 1 FROM proofs q CROSS JOIN LATERAL jsonb_array_elements(q.input_snapshots) i
+   WHERE NOT EXISTS (
+     SELECT 1 FROM approvals a
+     WHERE a.result_id::text=i->>'result_id'
+       AND a.approved_at=(i->>'approved_at')::timestamptz
+       AND a.approved_by::text=i->>'approved_by'
+       AND a.organization_id=q.organization_id AND a.sample_id=q.sample_id
+       AND a.metadata=i->'metadata' AND a.analytical_value=i->'analytical_value'
+       AND a.analytical_value->>'is_calculated'='false'
+   )
+ )
+ AND NOT EXISTS (
+   SELECT 1 FROM proofs q
+   WHERE (SELECT count(DISTINCT i->>'result_id') FROM jsonb_array_elements(q.input_snapshots) i)<>2
+     OR NOT EXISTS (
+       SELECT 1 FROM jsonb_array_elements(q.input_snapshots) i
+       WHERE i->>'result_id'='f3300000-0000-4000-8000-000000000018'
+         AND (i->'analytical_value'->>'canonical_value')::numeric=
+           CASE WHEN q.output_value=149.3 THEN 40 WHEN q.output_value=174.3 THEN 50 END
+     )
+     OR NOT EXISTS (
+       SELECT 1 FROM jsonb_array_elements(q.input_snapshots) i
+       WHERE i->>'result_id'='f3300000-0000-4000-8000-000000000019'
+         AND (i->'analytical_value'->>'canonical_value')::numeric=12
+     )
+ );

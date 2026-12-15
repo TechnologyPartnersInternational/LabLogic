@@ -1,3 +1,4 @@
+import { formatLabDate } from '@/lib/labDates';
 import { errorMessage } from '@/lib/errorMessage';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -156,7 +157,7 @@ export default function Projects() {
                         {project.sample_receipt_date && (
                           <div className="flex items-center gap-1 text-sm text-muted-foreground">
                             <Calendar className="w-3 h-3" />
-                            {new Date(project.sample_receipt_date).toLocaleDateString()}
+                            {formatLabDate(project.sample_receipt_date)}
                           </div>
                         )}
                       </TableCell>
