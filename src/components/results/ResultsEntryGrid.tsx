@@ -1,5 +1,7 @@
 import { matchesDepartment } from '@/lib/accessPolicy';
-import { analyticalGridIssue } from '@/lib/analyticalReadScope';
+import { analyticalGridIssue, analyticalReadScope } from '@/lib/analyticalReadScope';
+import { canEditAnalystNote } from '@/lib/analystNoteAccess';
+import { AnalystNoteEditor } from './AnalystNoteEditor';
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { parseResultEntry } from '@/lib/resultEntryParser';
 import { cn } from '@/lib/utils';
@@ -11,7 +13,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import { Textarea } from '@/components/ui/textarea';
 import { Save, AlertTriangle, CheckCircle, Info, Loader2, MessageSquare, Calculator } from 'lucide-react';
 import { useSamplesByProject } from '@/hooks/useSamples';
 import { useResultsByProject, useSaveDraftResults, type Result } from '@/hooks/useResults';
@@ -36,12 +37,19 @@ interface ResultsEntryGridProps {
   projectId: string;
 }
 
-export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, projectId }: ResultsEntryGridProps) {
+export function ResultsEntryGrid(props:ResultsEntryGridProps) {
+  const {user,profile,roles,loading}=useAuth();
+  const scope=analyticalReadScope(user?.id,profile,roles,loading);
+  if(!scope.enabled)return null;
+  // Never expose an earlier identity's unsaved analytical notes or values.
+  return <ResultsEntrySession key={JSON.stringify(scope.key)} {...props}/>;
+}
+function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectId }: ResultsEntryGridProps) {
   const [entryErrors, setEntryErrors] = useState<string[]>([]);
   const [editedCells, setEditedCells] = useState<Record<string, Record<string, string>>>({});
   const [analystResponses, setAnalystResponses] = useState<Record<string, string>>({});
   
-  const { user } = useAuth();
+  const { user, roles } = useAuth();
   const samplesQuery = useSamplesByProject(projectId);
   const resultsQuery = useResultsByProject(projectId);
   const configsQuery = useParameterConfigs();
@@ -178,9 +186,11 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
     return result?.status === 'draft' && !result.is_calculated && !isReservedCalculationTarget(result);
   };
 
+  const noteEditable = (result:Result|undefined) => canEditAnalystNote(result,user?.id,roles)&&!!result&&!isReservedCalculationTarget(result);
+
   const handleAnalystResponseChange = (resultId: string, value: string) => {
     const result = allResults?.find(r => r.id === resultId);
-    if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result) || updateResults.isPending) return;
+    if (!result || !noteEditable(result) || updateResults.isPending) return;
     if (!editVersions.current.has(resultId)) editVersions.current.set(resultId, result.updated_at);
     setAnalystResponses(prev => ({
       ...prev,
@@ -206,12 +216,13 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
         if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result) || !config?.parameter) { errors.push(label + ': result is no longer editable or configuration is missing'); continue; }
         const parsed = parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
         if (!parsed.ok) { errors.push(label + ': ' + ('error' in parsed ? parsed.error : 'Invalid value')); continue; }
+        if (analystResponses[result.id]?.trim() && !noteEditable(result)) { errors.push(label + ': comment is no longer editable'); continue; }
         updates.push({
           id:result.id, expectedUpdatedAt:editVersions.current.get(result.id) || '', entered_value:parsed.text,
           entered_unit:parsed.text === null ? null : config.canonical_unit,
           canonical_unit:parsed.text === null ? null : config.canonical_unit,
           canonical_value:parsed.value, qualifier:parsed.qualifier, is_below_mdl:parsed.belowMdl,
-          analyst_notes:analystResponses[result.id] || undefined
+          analyst_notes:analystResponses[result.id]?.trim() ? analystResponses[result.id] : undefined
         });
         addedResultIds.add(result.id);
       }
@@ -219,7 +230,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
     for (const [id,response] of Object.entries(analystResponses)) {
       if (addedResultIds.has(id) || !response.trim()) continue;
       const result = [...relevantResultsMap.values()].flatMap(m => [...m.values()]).find(r => r.id === id);
-      if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result)) { errors.push('A response refers to a result that is no longer editable.'); continue; }
+      if (!result || !noteEditable(result)) { errors.push('A comment refers to a result that is no longer editable by you.'); continue; }
       updates.push({id,expectedUpdatedAt:editVersions.current.get(id) || '',analyst_notes:response});
     }
     if (errors.length) { setEntryErrors(errors); toast.error('Correct the listed results before saving. Nothing was submitted.'); return; }
@@ -547,26 +558,10 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                                           <p className="text-sm whitespace-pre-wrap break-words">{returnReason}</p>
                                         </div>
 
-                                        {fullResult?.analyst_notes && (
-                                          <div className="p-2 rounded bg-primary/10 border border-primary/30">
-                                            <p className="text-xs font-medium text-primary mb-1">Last saved analyst note:</p>
-                                            <p className="text-sm whitespace-pre-wrap">{fullResult.analyst_notes}</p>
-                                          </div>
-                                        )}
-
                                         <ResultFeedbackHistory projectId={projectId} resultId={result.id} revision={result.updated_at}/>
-                                        {rejected&&canEdit&&result.entered_by===user?.id&&<div>
-                                          <p className="text-xs font-medium mb-1">Your Response:</p>
-                                          <Textarea
-                                            placeholder="Explain the correction or provide clarification..."
-                                            rows={2}
-                                            className="text-sm"
-                                            disabled={!canEdit || updateResults.isPending}
-                                            value={getAnalystResponse(result.id)}
-                                            onChange={(e) => handleAnalystResponseChange(result.id, e.target.value)}
-                                          />
-                                          <p className="text-xs text-muted-foreground">Save All stores your response and value changes. Submit for Review sends the saved result to the reviewer.</p>
-                                        </div>}
+                                        <AnalystNoteEditor savedNote={fullResult?.analyst_notes} draftNote={getAnalystResponse(result.id)}
+                                          editable={rejected&&noteEditable(result)} saving={updateResults.isPending} returned
+                                          onChange={value=>handleAnalystResponseChange(result.id,value)} onSave={()=>void handleSaveAll()}/>
                                       </div>
                                     </PopoverContent>
                                   </Popover>
@@ -590,6 +585,18 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                                 ) : (
                                   cellInput
                                 )}
+                                {!returnReason&&(noteEditable(result)||!!result.analyst_notes)&&<Popover>
+                                  <PopoverTrigger asChild><Button variant="ghost" size="sm" className="h-6"
+                                    aria-label={`Comment for ${sample.sample_id} / ${config.parameter?.abbreviation||'Parameter'}`}>
+                                    <MessageSquare className="w-3 h-3 mr-1"/>{result.analyst_notes?'Comment saved':'Add comment'}
+                                  </Button></PopoverTrigger>
+                                  <PopoverContent className="w-[min(26rem,90vw)] max-h-[70vh] overflow-y-auto">
+                                    <p className="text-sm font-medium mb-2">{sample.sample_id} / {config.parameter?.abbreviation||'Parameter'}</p>
+                                    <AnalystNoteEditor savedNote={result.analyst_notes} draftNote={getAnalystResponse(result.id)}
+                                      editable={noteEditable(result)} saving={updateResults.isPending}
+                                      onChange={value=>handleAnalystResponseChange(result.id,value)} onSave={()=>void handleSaveAll()}/>
+                                  </PopoverContent>
+                                </Popover>}
                                 <span className="text-[10px] text-center text-muted-foreground">
                                   {config.canonical_unit}
                                 </span>
