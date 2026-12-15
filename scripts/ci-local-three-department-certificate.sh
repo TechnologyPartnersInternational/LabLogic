@@ -79,6 +79,59 @@ SQL
   test "$other_lab" != "$pilot_lab"
   request "$admin_token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq --arg a "$other_id" --arg l "$other_lab" '._expected_actor=$a | ._expected_lab=$l' <<<"$retrieval")" 403
   request "$admin_token" rest/v1/rpc/get_issued_certificate_for_actor "$retrieval" 403
+  # #42: prove the browser-facing archive route under a real administrator-only
+  # session, independently of privileged SQL and certificate retrieval rights.
+  local pilot_admin_email=ci-pilot-archive-admin@lablogic.test
+  local pilot_admin_id pilot_admin_token archive_body
+  pilot_admin_id=$(curl "${H[@]}" --fail "$api/auth/v1/signup" --data "$(jq -nc --arg e "$pilot_admin_email" --arg p "$password" '{email:$e,password:$p,data:{full_name:"CI Pilot Archive Admin"}}')" | jq -er '.user.id // .id')
+  [[ "$pilot_admin_id" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]
+  test "$pilot_admin_id" != "$pilot_qa_id"
+  test "$pilot_admin_id" != "$pilot_reader_id"
+  "${db[@]}" psql "${psql_args[@]}" -v a="$pilot_admin_id" -v lab="$pilot_lab" <<'SQL' >/dev/null
+BEGIN;
+UPDATE public.profiles SET organization_id=:'lab'::uuid,full_name='CI Pilot Archive Admin'
+ WHERE id=:'a'::uuid AND organization_id IS NULL AND EXISTS (SELECT 1 FROM auth.users WHERE id=:'a'::uuid AND email='ci-pilot-archive-admin@lablogic.test');
+INSERT INTO public.user_roles(user_id,role,organization_id)
+ SELECT id,'admin',organization_id FROM public.profiles WHERE id=:'a'::uuid AND organization_id=:'lab'::uuid;
+COMMIT;
+SQL
+  test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.user_roles WHERE user_id='$pilot_admin_id'")" = 1
+  test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.user_roles WHERE user_id='$pilot_admin_id' AND organization_id='$pilot_lab' AND role='admin'")" = 1
+  pilot_admin_token=$(login "$pilot_admin_email" "$password")
+  test "$(curl "${H[@]}" --fail -H "Authorization: Bearer $pilot_admin_token" "$api/auth/v1/user" | jq -er '.id')" = "$pilot_admin_id"
+  archive_body=$(jq -nc --arg p "$pilot_project" '{_project_id:$p}')
+  request "$pilot_qa_token" rest/v1/rpc/export_released_project_records "$archive_body" 403
+  request "$pilot_reader_token" rest/v1/rpc/export_released_project_records "$archive_body" 403
+  request "$admin_token" rest/v1/rpc/export_released_project_records "$archive_body" 403
+  request "$pilot_admin_token" rest/v1/rpc/export_released_project_records "$archive_body" 200
+  jq -er 'fromjson' "$work/response.json" > "$work/pilot-project-archive.json"
+  jq -e --arg a "$pilot_admin_id" --arg l "$pilot_lab" --arg p "$pilot_project" --arg n "$pilot_number" --arg d "$digest" '
+    .archive_type=="released_project_records" and .organization_id==$l and .exported_by==$a and .project.id==$p
+    and (.samples|length)==1 and (.results|length)==3 and (.approval_snapshots|length)==3
+    and (.issued_certificate|.certificate_number==$n and .version==1 and .pdf_sha256==$d)
+    and ([.results[] | {id,canonical_value,is_calculated}]|sort_by(.id))==[
+      {id:"f4700000-0000-4000-8000-000000000060",canonical_value:40,is_calculated:false},
+      {id:"f4700000-0000-4000-8000-000000000061",canonical_value:0.5,is_calculated:false},
+      {id:"f4700000-0000-4000-8000-000000000062",canonical_value:12,is_calculated:false}]
+    and ([.audit_events[] | select(.entity_id=="f4700000-0000-4000-8000-000000000060" and .new_value.status=="draft" and (.previous_value.status=="pending_review" or .previous_value.status=="reviewed")) | {reason:.new_value.rejection_reason,value:.previous_value.canonical_value}]|sort_by(.value))==[
+      {reason:"Supervisor: check transcription",value:38},{reason:"QA: confirm repeat",value:39}]
+  ' "$work/pilot-project-archive.json" >/dev/null
+  jq -er '.issued_certificate.pdf_base64' "$work/pilot-project-archive.json" | base64 --decode > "$work/pilot-archive.pdf"
+  cmp "$work/pilot.pdf" "$work/pilot-archive.pdf"
+  request "$pilot_reader_token" rest/v1/rpc/export_laboratory_records '{}' 403
+  request "$pilot_qa_token" rest/v1/rpc/export_laboratory_records '{}' 403
+  request "$pilot_admin_token" rest/v1/rpc/export_laboratory_records '{}' 200
+  jq -er 'fromjson' "$work/response.json" > "$work/pilot-lab-archive.json"
+  jq -e --arg a "$pilot_admin_id" --arg l "$pilot_lab" --slurpfile project "$work/pilot-project-archive.json" '
+    . as $lab | $project[0] as $p |
+    .archive_type=="laboratory_operational_records" and .organization_id==$l and .exported_by==$a
+    and ([.issued_certificates[] | select(.project_id==$p.project.id)]==[$p.issued_certificate])
+    and all($p.samples[]; . as $row | any($lab.samples[]; .==$row))
+    and all($p.results[]; . as $row | any($lab.results[]; .==$row))
+    and all($p.approval_snapshots[]; . as $row | any($lab.approval_snapshots[]; .==$row))
+    and all($p.audit_events[]; . as $row | any($lab.audit_events[]; .==$row))
+  ' "$work/pilot-lab-archive.json" >/dev/null
+  printf 'Three-department archives: real admin-only session, exact approved values and prior returns, byte-identical issued PDF, complete project evidence in laboratory archive, unauthorized export refusal verified.\n'
   printf 'Three-department synthetic certificate: actual PDF values, methods, approval names, role isolation and byte-identical authorized non-QA retrieval verified. Not staff acceptance or a new report-writer grant.\n'
 }
 verify_three_department_certificate
