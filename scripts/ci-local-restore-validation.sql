@@ -28,7 +28,7 @@ WHERE (SELECT count(*) FROM project)=1 AND (SELECT count(*) FROM result)=1
  AND EXISTS (SELECT 1 FROM flags WHERE id='f6000000-0000-4000-8000-000000000017'
    AND resolved AND resolved_result_updated_at IS NULL)
  AND EXISTS (SELECT 1 FROM flags WHERE id='f6000000-0000-4000-8000-000000000018' AND NOT resolved)
- AND (SELECT count(*) FROM audit WHERE action='insert')=3
+ AND (SELECT count(*) FROM audit WHERE action='create')=3
  AND (SELECT count(*) FROM audit WHERE action='update')=1
  AND EXISTS (SELECT 1 FROM audit a JOIN flags v ON v.id=a.entity_id
    WHERE a.action='update' AND a.user_id=v.resolved_by AND v.id='f6000000-0000-4000-8000-000000000016'
