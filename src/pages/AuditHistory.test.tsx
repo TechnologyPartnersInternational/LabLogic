@@ -33,6 +33,8 @@ describe('read-only QA audit history',()=>{
     await screen.findByText('Page 1 · 50 events');
     expect(state.rpc).toHaveBeenCalledWith('read_audit_page',{_expected_actor:'actor',_expected_lab:'lab',_entity_type:null,_entity_id:null,_before_created_at:null,_before_id:null});
     expect(container.querySelectorAll('details')).toHaveLength(50);
+    expect(container.querySelector('time')).toHaveTextContent('13 Dec 2026, 01:00:00.000001 WAT');
+    expect(container.querySelector('time')).toHaveAttribute('datetime',page[0].created_at);
     expect(container.querySelector('script')).toBeNull();
     expect(container.querySelector('pre')?.textContent).toContain('149.3');
     fireEvent.click(screen.getByRole('button',{name:'Next page'}));

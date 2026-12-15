@@ -1,3 +1,4 @@
+import { formatLabTimestamp } from '@/lib/labDates';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
@@ -20,9 +21,10 @@ function AuditEntry({ row }: { row: AuditRow }) {
       <summary className="cursor-pointer space-y-1">
         <span className="font-medium">{row.entity_type} — {row.action}</span>
         <span className="block text-sm text-muted-foreground break-all">Entity ID: {row.entity_id}</span>
-        <time className="block text-sm text-muted-foreground" dateTime={row.created_at}>{row.created_at}</time>
+        <time className="block text-sm text-muted-foreground" dateTime={row.created_at} title={row.created_at}>{formatLabTimestamp(row.created_at)}</time>
       </summary>
       <div className="mt-3 space-y-3 text-sm">
+        <p>Recorded timestamp: {row.created_at}</p>
         <p>Event ID: <span className="break-all">{row.id}</span></p>
         <p>Actor source: {row.actor_source}</p>
         <p>Recorded actor ID: <span className="break-all">{row.user_id ?? 'No individual actor recorded'}</span></p>
@@ -69,7 +71,7 @@ function AuditHistory({ orgId, actorId, scopeKey }: { orgId: string; actorId: st
     <div className="space-y-5">
       <div className="lab-section-card p-4 space-y-2">
         <h2 className="font-semibold">Laboratory audit history</h2>
-        <p className="text-sm text-muted-foreground">Read-only history of retained events. Timestamps show the recorded timezone offset. Staff names, when available, are current names; actor IDs and snapshots are the recorded evidence. Legacy gaps are not reconstructed.</p>
+        <p className="text-sm text-muted-foreground">Read-only history of retained events. Timestamps are displayed in Nigerian local time (WAT). The exact stored timestamp is retained with each event. Staff names, when available, are current names; actor IDs and snapshots are the recorded evidence. Legacy gaps are not reconstructed.</p>
         <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
           event.preventDefault();
           if (invalidId) return;

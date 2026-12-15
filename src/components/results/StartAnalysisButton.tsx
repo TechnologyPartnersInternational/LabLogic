@@ -1,3 +1,4 @@
+import { formatLabTimestamp } from '@/lib/labDates';
 import {useLayoutEffect,useRef,useState} from 'react';
 import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
 import {Button} from '@/components/ui/button';
@@ -64,8 +65,8 @@ function AnalysisSession({identity,labLabel,sessionKey}:{identity:AnalysisIdenti
         <div className="space-y-3">
           <p>{ids.length} eligible sample(s) in this department.</p>
           <div className="max-h-72 overflow-auto">
-            <table className="w-full text-sm" aria-label="Department analysis commencement"><thead><tr><th className="text-left">Sample</th><th className="text-left">Department state</th><th className="text-left">Recorded start (UTC)</th></tr></thead>
-              <tbody>{snapshot.samples.map(s=><tr key={s.sample_id} className="border-t"><td className="p-2">{s.lab_id}</td><td>{stateLabels[s.state]}</td><td>{s.started_at?new Date(s.started_at).toISOString():'—'}</td></tr>)}</tbody>
+            <table className="w-full text-sm" aria-label="Department analysis commencement"><thead><tr><th className="text-left">Sample</th><th className="text-left">Department state</th><th className="text-left">Recorded start (WAT)</th></tr></thead>
+              <tbody>{snapshot.samples.map(s=><tr key={s.sample_id} className="border-t"><td className="p-2">{s.lab_id}</td><td>{stateLabels[s.state]}</td><td>{s.started_at?formatLabTimestamp(s.started_at):'—'}</td></tr>)}</tbody>
             </table>
             {!snapshot.samples.length&&<p>No registered assignments for this department.</p>}
           </div>

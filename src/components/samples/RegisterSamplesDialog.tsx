@@ -1,3 +1,4 @@
+import { labToday } from '@/lib/labDates';
 import { useState, useEffect } from 'react';
 import { useForm, useFieldArray } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -222,7 +223,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
       location: lastSample?.location || '',
       depths: [],
       custom_depth: '',
-      collection_date: lastSample?.collection_date || new Date().toISOString().split('T')[0],
+      collection_date: lastSample?.collection_date || labToday(),
       collection_time: '',
       preservation_types: lastSample?.preservation_types || [],
       container_types: lastSample?.container_types || [],
@@ -256,7 +257,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
   // Handle serial ID generation
   const handleGenerateSeries = (fieldIds: string[]) => {
     const currentMatrix = fields[0]?.matrix || 'surface_water';
-    const currentDate = fields[0]?.collection_date || new Date().toISOString().split('T')[0];
+    const currentDate = fields[0]?.collection_date || labToday();
     const currentLocation = fields[0]?.location || '';
     const currentPreservations = fields[0]?.preservation_types || [];
     const currentContainers = fields[0]?.container_types || [];

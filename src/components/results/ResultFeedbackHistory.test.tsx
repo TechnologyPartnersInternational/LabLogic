@@ -20,6 +20,7 @@ describe('result-scoped feedback history',()=>{
   expect(state.rpc).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button',{name:'Load feedback history'}));
   expect(await screen.findByText('Retained reason')).toBeInTheDocument();
+  expect(screen.getByText('14 Dec 2026, 02:00:00 WAT')).toHaveAttribute('datetime',event.created_at);
   expect(state.rpc).toHaveBeenCalledWith('result_feedback_history_for_actor',{_expected_actor:'analyst',_expected_lab:'lab',_project_id:'project',_result_id:'result',_expected_updated_at:revision});
  });
  it('discards history cache when assignments change and never displays a rejected access response',async()=>{
@@ -27,6 +28,7 @@ describe('result-scoped feedback history',()=>{
   const view=mount();
   fireEvent.click(screen.getByRole('button',{name:'Load feedback history'}));
   expect(await screen.findByText('Retained reason')).toBeInTheDocument();
+  expect(screen.getByText('14 Dec 2026, 02:00:00 WAT')).toHaveAttribute('datetime',event.created_at);
   state.role='microbiology_analyst';view.refresh();
   expect(screen.queryByText('Retained reason')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button',{name:'Load feedback history'}));

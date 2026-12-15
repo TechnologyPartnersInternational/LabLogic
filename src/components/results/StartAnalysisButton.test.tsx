@@ -26,7 +26,7 @@ describe('department commencement dialog',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Start Analysis'}));
     await screen.findByText('Work underway — start not recorded');
     fireEvent.click(screen.getByRole('button',{name:'Start 1 Sample(s)'}));
-    await screen.findByText('2026-12-15T00:00:00.000Z');
+    await screen.findByText('15 Dec 2026, 01:00:00 WAT');
     expect(state.rpc).toHaveBeenCalledWith('start_department_analysis_for_actor',{_expected_actor:'supervisor',_expected_lab:'lab',_project_id:'project',_department_id:'dept-a',_expected_sample_ids:['s1']});
     expect(screen.getByRole('button',{name:'Start 0 Sample(s)'})).toBeDisabled();
     await waitFor(()=>{for(const key of keys)expect(view.client.getQueryState(key)?.isInvalidated).toBe(true);});
@@ -45,7 +45,7 @@ describe('department commencement dialog',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Refresh'}));await screen.findByText('S-1');
     state.rpc.mockResolvedValueOnce({data:null,error:{code:'40001'}}).mockResolvedValue({data:recorded,error:null});
     fireEvent.click(screen.getByRole('button',{name:'Start 1 Sample(s)'}));
-    await screen.findByText('2026-12-15T00:00:00.000Z');
+    await screen.findByText('15 Dec 2026, 01:00:00 WAT');
     expect(screen.getByRole('button',{name:'Start 0 Sample(s)'})).toBeDisabled();
   });
 });

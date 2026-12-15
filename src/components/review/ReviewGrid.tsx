@@ -1,3 +1,4 @@
+import { formatLabTimestamp } from '@/lib/labDates';
 import { useState, useMemo } from 'react';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
@@ -388,7 +389,7 @@ export function ReviewGrid({
                                     <p className="font-medium">Retained approved inputs</p>
                                     {e.proof.inputs.map(i=><div key={i.result_id} className="border-t pt-1">
                                       <p>{i.parameter||'Unnamed input'}: {i.value??'Not recorded'} {i.unit||''}</p>
-                                      <p className="text-muted-foreground">Approved: {i.approved_at||'Not recorded'}</p>
+                                      <p className="text-muted-foreground">Approved: {formatLabTimestamp(i.approved_at)}</p>
                                     </div>)}
                                   </> : <p>Current calculation proof unavailable to this session.</p>}
                                 </section>}

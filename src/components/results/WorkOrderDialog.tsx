@@ -1,3 +1,4 @@
+import { formatLabTimestamp } from '@/lib/labDates';
 import {useState,useRef} from 'react';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle,DialogTrigger} from '@/components/ui/dialog';
@@ -51,7 +52,7 @@ function WorkOrderSession({projectId,departmentId,labLabel}:WorkOrderDialogProps
             <p>{order.project_code} – {order.project_title}</p>
             <p>Department: {order.department_name}</p>
             <p>{counts.samples} samples · {counts.tests} assigned tests</p>
-            <p>Generated: {new Date(order.generated_at).toISOString()}</p>
+            <p>Generated: {formatLabTimestamp(order.generated_at)}</p>
             {counts.tests===0?<p>No registered tests for this department.</p>:<table aria-label="Department work order assignments" className="w-full border-collapse text-xs">
               <thead><tr>{['Lab / field ID','Matrix / collection date','Parameter','Method / unit','Check'].map(h=><th key={h} className="border p-2 text-left">{h}</th>)}</tr></thead>
               <tbody>{order.assignments.map(a=><tr key={JSON.stringify([a.sample_id,a.config_id])}>
