@@ -1,3 +1,5 @@
+import { WorkspaceHeading, RegisterHeader } from '@/components/workspace/Workspace';
+import { ChevronRight } from 'lucide-react';
 import { formatLabTimestamp } from '@/lib/labDates';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -17,13 +19,14 @@ const entities = [
 
 function AuditEntry({ row }: { row: AuditRow }) {
   return (
-    <details className="rounded-md border bg-card p-4">
-      <summary className="cursor-pointer space-y-1">
-        <span className="font-medium">{row.entity_type} — {row.action}</span>
-        <span className="block text-sm text-muted-foreground break-all">Entity ID: {row.entity_id}</span>
-        <time className="block text-sm text-muted-foreground" dateTime={row.created_at} title={row.created_at}>{formatLabTimestamp(row.created_at)}</time>
+    <details className="workspace-audit-entry">
+      <summary>
+        <span><span className="font-semibold text-sm">{row.entity_type}</span><span className="workspace-secondary">{row.action}</span></span>
+        <span className="workspace-audit-secondary text-xs text-muted-foreground break-all">Entity ID: {row.entity_id}</span>
+        <time className="workspace-audit-secondary text-xs text-muted-foreground" dateTime={row.created_at} title={row.created_at}>{formatLabTimestamp(row.created_at)}</time>
+        <ChevronRight aria-hidden className="workspace-disclosure w-4 h-4 text-muted-foreground"/>
       </summary>
-      <div className="mt-3 space-y-3 text-sm">
+      <div className="workspace-audit-body space-y-3 text-sm">
         <p>Recorded timestamp: {row.created_at}</p>
         <p>Event ID: <span className="break-all">{row.id}</span></p>
         <p>Actor source: {row.actor_source}</p>
@@ -68,9 +71,9 @@ function AuditHistory({ orgId, actorId, scopeKey }: { orgId: string; actorId: st
   const rows = query.isError || query.isFetching ? undefined : query.data?.rows;
   const next = query.isError || query.isFetching ? null : query.data?.next ?? null;
   return (
-    <div className="space-y-5">
+    <div className="lab-workspace">
+      <WorkspaceHeading title="Audit History" description="Inspect the retained laboratory audit trail and recorded evidence."/>
       <div className="lab-section-card p-4 space-y-2">
-        <h2 className="font-semibold">Laboratory audit history</h2>
         <p className="text-sm text-muted-foreground">Read-only history of retained events. Timestamps are displayed in Nigerian local time (WAT). The exact stored timestamp is retained with each event. Staff names, when available, are current names; actor IDs and snapshots are the recorded evidence. Legacy gaps are not reconstructed.</p>
         <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
           event.preventDefault();
@@ -101,8 +104,9 @@ function AuditHistory({ orgId, actorId, scopeKey }: { orgId: string; actorId: st
           <p className="text-destructive">Audit history could not be verified. No cached events are displayed.</p>
           <Button variant="outline" onClick={() => void query.refetch()}>Retry</Button>
         </div>
-        : <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        : <div className="lab-section-card">
+          <RegisterHeader title="Recorded events"/>
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 pb-3 border-b">
             <p role="status" className="text-sm text-muted-foreground">Page {cursors.length} · {rows?.length ?? 0} events</p>
             <div className="flex gap-2">
               <Button variant="outline" disabled={cursors.length===1 || query.isFetching} onClick={() => setCursors(previous => previous.slice(0,-1))}>Previous page</Button>

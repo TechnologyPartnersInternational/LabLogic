@@ -1,3 +1,7 @@
+import { WorkspaceHeading, MetricStrip, RegisterHeader, CountProgress } from '@/components/workspace/Workspace';
+import { useSamples } from '@/hooks/useSamples';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import type { Project } from '@/hooks/useProjects';
 import { formatLabDate } from '@/lib/labDates';
 import { errorMessage } from '@/lib/errorMessage';
 import { useEffect, useState } from 'react';
@@ -25,7 +29,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Plus, Search, Calendar, MapPin, ExternalLink, FileText, Trash2 } from 'lucide-react';
+import { Plus, Search, ExternalLink, Trash2, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from 'sonner';
@@ -35,6 +39,9 @@ export default function Projects() {
   const [searchParams] = useSearchParams();
   const urlQuery = searchParams.get('q') ?? '';
   const [searchQuery, setSearchQuery] = useState(urlQuery);
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [quickProject, setQuickProject] = useState<Project | null>(null);
+  const samplesQuery = useSamples();
   const [page, setPage] = useState(0);
   useEffect(() => setSearchQuery(urlQuery), [urlQuery]);
   const [projectToDelete, setProjectToDelete] = useState<{ id: string; code: string } | null>(null);
@@ -47,17 +54,23 @@ export default function Projects() {
     archived: 'status-draft',
   };
 
-  const filteredProjects = projects?.filter(project =>
-    project.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    project.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    project.client?.name?.toLowerCase().includes(searchQuery.toLowerCase())
-  ) || [];
+  const filteredProjects = (projects ?? []).filter(project =>
+    (statusFilter === 'all' || project.status === statusFilter) &&
+    [project.title, project.code, project.client?.name, project.location].some(value => value?.toLowerCase().includes(searchQuery.toLowerCase()))
+  );
+  const progressByProject = new Map<string, { total: number; completed: number }>();
+  for (const sample of samplesQuery.data ?? []) {
+    const progress = progressByProject.get(sample.project_id) ?? { total: 0, completed: 0 };
+    progress.total++;
+    if (sample.status === 'completed' || sample.status === 'released') progress.completed++;
+    progressByProject.set(sample.project_id, progress);
+  }
 
   const pageSize = 50;
   const pageCount = Math.max(1, Math.ceil(filteredProjects.length / pageSize));
   const currentPage = Math.min(page, pageCount - 1);
   const visibleProjects = filteredProjects.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
-  useEffect(() => setPage(0), [searchQuery]);
+  useEffect(() => setPage(0), [searchQuery, statusFilter]);
 
   const handleDeleteProject = async () => {
     if (!projectToDelete) return;
@@ -81,27 +94,29 @@ export default function Projects() {
 
   return (
     <>
-      <div className="space-y-6">
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input
-              placeholder="Search projects..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-9"
-            />
-          </div>
-          
-          <Button id="new-project-link" onClick={() => navigate('/projects/new')}>
-            <Plus className="w-4 h-4 mr-2" />
-            New Project
-          </Button>
-        </div>
-
-        {/* Projects Table */}
+      <div className="lab-workspace">
+        <WorkspaceHeading title="Projects" description="Manage project records and follow sample progress across the laboratory." actions={
+          <Button id="new-project-link" onClick={() => navigate('/projects/new')}><Plus className="w-4 h-4 mr-2" />New Project</Button>
+        } />
+        <MetricStrip label="Project status" metrics={[
+          { label: 'All projects', value: isLoading ? '—' : projects?.length ?? 0, active: statusFilter === 'all', onSelect: () => setStatusFilter('all') },
+          ...['active', 'completed', 'archived'].map(status => ({
+            label: status[0].toUpperCase() + status.slice(1), value: isLoading ? '—' : projects?.filter(p => p.status === status).length ?? 0,
+            active: statusFilter === status, onSelect: () => setStatusFilter(status),
+          })),
+        ]} />
         <div className="lab-section-card">
+          <RegisterHeader title="Project register" count={isLoading ? undefined : `${filteredProjects.length} projects`}>
+            <div className="relative flex-1 min-w-[170px] max-w-sm">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+              <Input aria-label="Search projects" placeholder="Search project, client or location" value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)} className="pl-9" />
+            </div>
+            <select aria-label="Project status" className="h-9 rounded-md border bg-card px-2 text-sm" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+              <option value="all">All statuses</option><option value="active">Active</option><option value="completed">Completed</option><option value="archived">Archived</option>
+            </select>
+            {(searchQuery || statusFilter !== 'all') && <Button variant="ghost" size="sm" onClick={() => { setSearchQuery(''); setStatusFilter('all'); }}>Clear filters</Button>}
+          </RegisterHeader>
           {isLoading ? (
             <div className="p-4 space-y-2">
               <Skeleton className="h-10 w-full" />
@@ -109,80 +124,57 @@ export default function Projects() {
               <Skeleton className="h-10 w-full" />
             </div>
           ) : (
-            <Table>
+            <Table className="workspace-register-table">
               <TableHeader>
                 <TableRow>
-                  <TableHead>Project Code</TableHead>
-                  <TableHead>Title</TableHead>
-                  <TableHead>Client</TableHead>
-                  <TableHead>Location</TableHead>
-                  <TableHead>Receipt Date</TableHead>
+                  <TableHead>Project</TableHead>
+                  <TableHead>Client / location</TableHead>
+                  <TableHead>Receipt date</TableHead>
+                  <TableHead>Visible samples completed / released</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead className="w-[120px]">Actions</TableHead>
+                  <TableHead className="w-[100px] text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {filteredProjects.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
-                      {searchQuery ? 'No projects match your search.' : 'No projects found.'}
+                    <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                      {(searchQuery || statusFilter !== 'all') ? 'No projects match your filters.' : 'No projects found.'}
                     </TableCell>
                   </TableRow>
                 ) : (
                   visibleProjects.map((project) => (
                     <TableRow key={project.id}>
                       <TableCell>
-                        <Link 
-                          to={`/projects/${project.id}`}
-                          className="font-mono text-primary hover:underline"
-                        >
-                          {project.code}
-                        </Link>
+                        <Link to={`/projects/${project.id}`} className="workspace-identity">{project.title}</Link>
+                        <span className="workspace-secondary">{project.code}</span>
                       </TableCell>
+                      <TableCell><span>{project.client?.name || 'N/A'}</span><span className="workspace-secondary">{project.location || '—'}</span></TableCell>
+                      <TableCell className="whitespace-nowrap">{project.sample_receipt_date ? formatLabDate(project.sample_receipt_date) : '—'}</TableCell>
                       <TableCell>
-                        <span className="font-medium">{project.title}</span>
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-muted-foreground">{project.client?.name || 'N/A'}</span>
-                      </TableCell>
-                      <TableCell>
-                        {project.location && (
-                          <span className="flex items-center gap-1 text-sm text-muted-foreground">
-                            <MapPin className="w-3 h-3" />
-                            {project.location}
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {project.sample_receipt_date && (
-                          <div className="flex items-center gap-1 text-sm text-muted-foreground">
-                            <Calendar className="w-3 h-3" />
-                            {formatLabDate(project.sample_receipt_date)}
-                          </div>
-                        )}
+                        {samplesQuery.isError ? <span className="text-xs text-destructive">Unavailable</span> : samplesQuery.isLoading || !samplesQuery.data ? <Skeleton className="h-3 w-20" /> :
+                          <CountProgress value={progressByProject.get(project.id)?.completed ?? 0} total={progressByProject.get(project.id)?.total ?? 0}/>}
                       </TableCell>
                       <TableCell>
                         <Badge 
                           variant="outline" 
                           className={cn('status-badge', statusStyles[project.status])}
                         >
-                          {project.status}
+                          {project.status[0].toUpperCase() + project.status.slice(1)}
                         </Badge>
                       </TableCell>
                       <TableCell>
-                        <div className="flex items-center gap-1">
-                          <Button variant="ghost" size="icon" asChild>
+                        <div className="flex items-center justify-end gap-1">
+                          <Button variant="ghost" size="icon" asChild aria-label={`Open project ${project.code}`}>
                             <Link to={`/projects/${project.id}`}>
                               <ExternalLink className="w-4 h-4" />
                             </Link>
                           </Button>
-                          <Button variant="ghost" size="icon">
-                            <FileText className="w-4 h-4" />
-                          </Button>
+                          <Button variant="ghost" size="icon" aria-label={`Quick view ${project.code}`} onClick={() => setQuickProject(project)}><ChevronRight className="w-4 h-4" /></Button>
                           <Button 
                             variant="ghost" 
                             size="icon"
-                            className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                            aria-label={`Delete project ${project.code}`} className="text-destructive hover:text-destructive hover:bg-destructive/10"
                             onClick={() => setProjectToDelete({ id: project.id, code: project.code })}
                           >
                             <Trash2 className="w-4 h-4" />
@@ -207,6 +199,19 @@ export default function Projects() {
           )}
         </div>
       </div>
+
+      <Dialog open={!!quickProject} onOpenChange={open => !open && setQuickProject(null)}>
+        {quickProject && <DialogContent><DialogHeader><DialogTitle>{quickProject.title}</DialogTitle><DialogDescription>{quickProject.code} · {quickProject.status}</DialogDescription></DialogHeader>
+          <dl className="grid grid-cols-2 gap-4 text-sm">
+            <div><dt className="text-muted-foreground">Client</dt><dd>{quickProject.client?.name || '—'}</dd></div>
+            <div><dt className="text-muted-foreground">Location</dt><dd>{quickProject.location || '—'}</dd></div>
+            <div><dt className="text-muted-foreground">Date received</dt><dd>{quickProject.sample_receipt_date ? formatLabDate(quickProject.sample_receipt_date) : '—'}</dd></div>
+            <div><dt className="text-muted-foreground">Samples completed / released</dt><dd>{samplesQuery.isError || !samplesQuery.data ? 'Unavailable' : <CountProgress value={progressByProject.get(quickProject.id)?.completed ?? 0} total={progressByProject.get(quickProject.id)?.total ?? 0}/>}</dd></div>
+          </dl>
+          <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" asChild><Link to={`/samples?project=${quickProject.id}`}>View samples</Link></Button>
+          <Button variant="outline" asChild><Link to={`/results?project=${quickProject.id}`}>Results Entry</Link></Button><Button asChild><Link to={`/projects/${quickProject.id}`}>Open project</Link></Button></div>
+        </DialogContent>}
+      </Dialog>
 
       {/* Delete Confirmation Dialog */}
       <AlertDialog open={!!projectToDelete} onOpenChange={(open) => !open && setProjectToDelete(null)}>
