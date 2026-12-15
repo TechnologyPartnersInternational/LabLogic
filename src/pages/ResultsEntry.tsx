@@ -179,6 +179,7 @@ export default function ResultsEntry() {
           {(isAdmin || isLabSupervisor) && <StartAnalysisButton
             projectId={selectedProjectId}
             labSection={labSection}
+            departmentId={activeDepartment.id}
             labLabel={activeDepartment.name}
           />}
           <SubmitForReviewButton

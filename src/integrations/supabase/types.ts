@@ -1049,6 +1049,7 @@ export type Database = {
           container_type: string[] | null
           created_at: string
           created_by: string | null
+          department_analysis_starts: Json
           depth: string | null
           field_id: string | null
           id: string
@@ -1075,6 +1076,7 @@ export type Database = {
           container_type?: string[] | null
           created_at?: string
           created_by?: string | null
+          department_analysis_starts?: Json
           depth?: string | null
           field_id?: string | null
           id?: string
@@ -1100,6 +1102,7 @@ export type Database = {
           container_type?: string[] | null
           created_at?: string
           created_by?: string | null
+          department_analysis_starts?: Json
           depth?: string | null
           field_id?: string | null
           id?: string
@@ -1420,6 +1423,14 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      department_analysis_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _department_id: string }
+        Returns: Json
+      }
+      start_department_analysis_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _department_id: string; _expected_sample_ids: string[] }
+        Returns: Json
+      }
       set_qc_parent_sample: {
         Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_parent: string | null; _parent_id: string | null; _reason: string }
         Returns: undefined
