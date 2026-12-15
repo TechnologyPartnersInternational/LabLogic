@@ -234,60 +234,68 @@ BEGIN;
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002","role":"authenticated"}';
 WITH project_archive AS (
- SELECT public.export_released_project_records('f3300000-0000-4000-8000-000000000008')::jsonb a
-), lab_archive AS (SELECT public.export_laboratory_records()::jsonb a)
-SELECT (jsonb_array_length(p.a->'certificate_amendments')=2
- AND jsonb_array_length(l.a->'certificate_amendments')=2
- AND p.a->'certificate_amendments'=l.a->'certificate_amendments'
- -- Both export routes must preserve the synthetic corrected analytical history,
- -- not merely the PDF bytes. Compare complete JSONB rows (no floating-point conversion).
- AND (l.a->'samples') @> (p.a->'samples')
- AND (l.a->'results') @> (p.a->'results')
- AND (l.a->'approval_snapshots') @> (p.a->'approval_snapshots')
- AND (l.a->'result_calculation_provenance') @> (p.a->'calculation_provenance')
- AND jsonb_array_length(p.a->'samples')=1
- AND jsonb_array_length(p.a->'results')=4
- AND jsonb_array_length(p.a->'approval_snapshots')=6
- AND jsonb_array_length(p.a->'calculation_provenance')=2
- AND EXISTS (
-   SELECT 1 FROM jsonb_array_elements(p.a->'results') r
+ SELECT public.export_released_project_records('f3300000-0000-4000-8000-000000000008')::jsonb AS doc
+), lab_archive AS (SELECT public.export_laboratory_records()::jsonb AS doc)
+-- Preserve every exact archive predicate; report only the failed names, not data.
+SELECT CASE WHEN count(*)=19 AND bool_and(checks.ok IS TRUE) THEN 'true'
+       ELSE 'archive assertions failed: ' || coalesce(
+         string_agg(checks.label, ', ' ORDER BY checks.label) FILTER (WHERE checks.ok IS NOT TRUE),
+         'unexpected_check_count') END
+FROM project_archive p CROSS JOIN lab_archive l
+CROSS JOIN LATERAL (VALUES
+ ('project_amendment_count', (jsonb_array_length(p.doc->'certificate_amendments')=2)),
+ ('laboratory_amendment_count', (jsonb_array_length(l.doc->'certificate_amendments')=2)),
+ ('amendment_records_equal', (p.doc->'certificate_amendments'=l.doc->'certificate_amendments')),
+ ('lab_contains_project_samples', ((l.doc->'samples') @> (p.doc->'samples'))),
+ ('lab_contains_project_results', ((l.doc->'results') @> (p.doc->'results'))),
+ ('lab_contains_project_approval_snapshots', ((l.doc->'approval_snapshots') @> (p.doc->'approval_snapshots'))),
+ ('lab_contains_project_calculation_provenance', ((l.doc->'result_calculation_provenance') @> (p.doc->'calculation_provenance'))),
+ ('project_sample_count', (jsonb_array_length(p.doc->'samples')=1)),
+ ('project_result_count', (jsonb_array_length(p.doc->'results')=4)),
+ ('project_approval_count', (jsonb_array_length(p.doc->'approval_snapshots')=6)),
+ ('project_calculation_count', (jsonb_array_length(p.doc->'calculation_provenance')=2)),
+ ('current_calculation_and_provenance', (EXISTS (
+   SELECT 1 FROM jsonb_array_elements(p.doc->'results') r
    WHERE r->>'id'='f3300000-0000-4000-8000-000000000020'
      AND r->'canonical_value'='174.3'::jsonb AND r->'is_calculated'='true'::jsonb
-     AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.a->'calculation_provenance') q
+     AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.doc->'calculation_provenance') q
        WHERE q->>'id'=r->>'calculation_provenance_id' AND q->>'result_id'=r->>'id'
          AND q->'output_value'='174.3'::jsonb)
- )
- AND EXISTS (
-   SELECT 1 FROM jsonb_array_elements(p.a->'approval_snapshots') a
-   WHERE a->>'result_id'='f3300000-0000-4000-8000-000000000020'
-     AND a->'analytical_value'->'canonical_value'='149.3'::jsonb
- )
- AND EXISTS (
-   SELECT 1 FROM jsonb_array_elements(p.a->'calculation_provenance') q
+ ))),
+ ('historical_approval_value', (EXISTS (
+   SELECT 1 FROM jsonb_array_elements(p.doc->'approval_snapshots') AS snap(entry)
+   WHERE snap.entry->>'result_id'='f3300000-0000-4000-8000-000000000020'
+     AND snap.entry->'analytical_value'->'canonical_value'='149.3'::jsonb
+ ))),
+ ('historical_calculation_value', (EXISTS (
+   SELECT 1 FROM jsonb_array_elements(p.doc->'calculation_provenance') q
    WHERE q->'output_value'='149.3'::jsonb
- )
- AND NOT EXISTS (
-   SELECT 1 FROM jsonb_array_elements(p.a->'calculation_provenance') q
+ ))),
+ ('historical_input_approval_identity_and_values', (NOT EXISTS (
+   SELECT 1 FROM jsonb_array_elements(p.doc->'calculation_provenance') q
    CROSS JOIN LATERAL jsonb_array_elements(q->'input_snapshots') i
    WHERE NOT EXISTS (
-     SELECT 1 FROM jsonb_array_elements(p.a->'approval_snapshots') a
-     WHERE a->>'result_id'=i->>'result_id'
-       AND (a->>'approved_at')::timestamptz=(i->>'approved_at')::timestamptz
-       AND a->>'approved_by'=i->>'approved_by'
-       AND a->>'sample_id'=q->>'sample_id'
-       AND a->'metadata'=i->'metadata'
-       AND a->'analytical_value'=i->'analytical_value'
-       AND a->'analytical_value'->'is_calculated'='false'::jsonb
+     SELECT 1 FROM jsonb_array_elements(p.doc->'approval_snapshots') AS snap(entry)
+     WHERE snap.entry->>'result_id'=i->>'result_id'
+       AND (snap.entry->>'approved_at')::timestamptz=(i->>'approved_at')::timestamptz
+       AND snap.entry->>'approved_by'=i->>'approved_by'
+       AND snap.entry->>'sample_id'=q->>'sample_id'
+       AND snap.entry->'metadata'=i->'metadata'
+       AND snap.entry->'analytical_value'=i->'analytical_value'
+       AND snap.entry->'analytical_value'->'is_calculated'='false'::jsonb
    )
- )
- AND (l.a->'issued_certificates') @> jsonb_build_array(p.a->'issued_certificate')
- AND p.a->'issued_certificate'->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',1)::jsonb->>'pdf_base64'
- AND p.a->'certificate_amendments'->0->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',2)::jsonb->>'pdf_base64'
- AND p.a->'certificate_amendments'->1->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',3)::jsonb->>'pdf_base64')::text
-FROM project_archive p CROSS JOIN lab_archive l;
+ ))),
+ ('lab_contains_original_certificate', ((l.doc->'issued_certificates') @> jsonb_build_array(p.doc->'issued_certificate'))),
+ ('original_pdf_matches_retrieval', (p.doc->'issued_certificate'->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',1)::jsonb->>'pdf_base64')),
+ ('version_2_pdf_matches_retrieval', (p.doc->'certificate_amendments'->0->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',2)::jsonb->>'pdf_base64')),
+ ('version_3_pdf_matches_retrieval', (p.doc->'certificate_amendments'->1->>'pdf_base64'=public.get_issued_certificate_version('f3300000-0000-4000-8000-000000000008',3)::jsonb->>'pdf_base64'))
+) AS checks(label,ok);
 ROLLBACK;
 SQL
-grep -Fxq 'true' "$work/archive-check.txt"
+if ! grep -Fxq 'true' "$work/archive-check.txt"; then
+  grep -E '^archive assertions failed: [a-z0-9_ ,]+$' "$work/archive-check.txt" >&2 || true
+  exit 1
+fi
 echo 'Local version chain: corrected hardness restored in version 3, earlier versions immutable, project and laboratory archives retain actual amended PDFs.'
 
 # Capacity test: store two synthetic padded artifacts through the same authorized
