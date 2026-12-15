@@ -1049,6 +1049,7 @@ export type Database = {
           container_type: string[] | null
           created_at: string
           created_by: string | null
+          department_analysis_starts: Json
           depth: string | null
           field_id: string | null
           id: string
@@ -1075,6 +1076,7 @@ export type Database = {
           container_type?: string[] | null
           created_at?: string
           created_by?: string | null
+          department_analysis_starts?: Json
           depth?: string | null
           field_id?: string | null
           id?: string
@@ -1100,6 +1102,7 @@ export type Database = {
           container_type?: string[] | null
           created_at?: string
           created_by?: string | null
+          department_analysis_starts?: Json
           depth?: string | null
           field_id?: string | null
           id?: string
@@ -1311,6 +1314,8 @@ export type Database = {
           resolved: boolean | null
           resolved_at: string | null
           resolved_by: string | null
+          resolved_by_name: string | null
+          resolved_result_updated_at: string | null
           result_id: string
           severity: string
         }
@@ -1326,6 +1331,8 @@ export type Database = {
           resolved?: boolean | null
           resolved_at?: string | null
           resolved_by?: string | null
+          resolved_by_name?: string | null
+          resolved_result_updated_at?: string | null
           result_id: string
           severity: string
         }
@@ -1340,6 +1347,8 @@ export type Database = {
           resolved?: boolean | null
           resolved_at?: string | null
           resolved_by?: string | null
+          resolved_by_name?: string | null
+          resolved_result_updated_at?: string | null
           result_id?: string
           severity?: string
         }
@@ -1420,6 +1429,14 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      department_analysis_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _department_id: string }
+        Returns: Json
+      }
+      start_department_analysis_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _department_id: string; _expected_sample_ids: string[] }
+        Returns: Json
+      }
       set_qc_parent_sample: {
         Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_parent: string | null; _parent_id: string | null; _reason: string }
         Returns: undefined
@@ -1534,6 +1551,22 @@ export type Database = {
         Args: { _project_id: string; _result_id: string; _expected_updated_at: string; _expected_approved_at: string; _reason: string }
         Returns: undefined
       }
+      result_feedback_history_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _result_id: string; _expected_updated_at: string; _before_created_at?: string; _before_id?: string }
+        Returns: { id: string; organization_id: string; result_id: string; result_updated_at: string; created_at: string; event_kind: string; actor_id: string | null; actor_name: string | null; actor_source: string; from_status: string; to_status: string; reason: string | null; analyst_note: string | null }[]
+      }
+      read_recorded_validation_flags_for_actor: {
+        Args: { _expected_actor:string; _expected_lab:string; _after?:string|null }
+        Returns: { id:string; actor_id:string; organization_id:string; project_id:string; project_code:string; sample_name:string; parameter_name:string; result_id:string; result_updated_at:string; code:string; message:string; severity:string; created_at:string; resolved:boolean|null; reason:string|null; resolved_by:string|null; resolved_at:string|null; resolved_by_name:string|null; resolved_result_updated_at:string|null; can_acknowledge:boolean }[]
+      }
+      acknowledge_recorded_validation_flag_for_actor: {
+        Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _flag_id:string; _expected_result_updated_at:string; _reason:string }
+        Returns: string
+      }
+      review_result_evidence_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _result_ids: string[] }
+        Returns: { result_id: string; result_updated_at: string; analyst_name: string | null; flag_count: number; flags: Json; proof: Json }[]
+      }
       transition_review_results_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _stage: Database['public']['Enums']['result_status']; _action: string; _items: Json }
         Returns: number
@@ -1566,6 +1599,10 @@ export type Database = {
       export_released_project_records: { Args: { _project_id: string }; Returns: string }
       export_laboratory_records: { Args: Record<PropertyKey, never>; Returns: string }
       export_laboratory_archive_page: { Args: { _expected_actor: string; _expected_lab: string; _collection: string; _after?: string | null; _limit?: number }; Returns: string }
+      department_work_order_for_actor: {
+        Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _department_id:string }
+        Returns: Json
+      }
       read_audit_page: {
         Args: { _expected_actor: string; _expected_lab: string; _entity_type?: string | null; _entity_id?: string | null; _before_created_at?: string | null; _before_id?: string | null }
         Returns: { id: string; organization_id: string; created_at: string; entity_type: string; entity_id: string; action: string; user_id: string | null; actor_source: string; actor_name: string | null; reason: string | null; previous_text: string | null; new_text: string | null }[]

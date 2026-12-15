@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { RecordedValidationFlags } from '@/components/results/RecordedValidationFlags';
 import { Link } from 'react-router-dom';
 import { 
   AlertTriangle, 
@@ -120,13 +121,14 @@ export default function ValidationDashboard() {
     setExpandedSamples(new Set());
   };
 
-  if (isError) return (
+  if (isError) return (<>
+    <RecordedValidationFlags/>
     <div role="alert" className="lab-section-card p-6 space-y-3">
       <h2 className="font-semibold text-destructive">Validation data unavailable</h2>
       <p className="text-sm text-muted-foreground">Results or rule settings could not be loaded. No validation outcome can be inferred.</p>
       <Button variant="outline" disabled={isFetching} onClick={() => void refetch()}>Retry</Button>
     </div>
-  );
+  </>);
 
   return (
     <>
@@ -135,6 +137,7 @@ export default function ValidationDashboard() {
           <p className="text-sm text-muted-foreground">Saved results visible to your laboratory and role. Notices are not a certificate of QA acceptance.</p>
           <Button variant="outline" size="sm" disabled={isFetching} onClick={() => void refetch()}>{isFetching ? 'Refreshing…' : 'Refresh'}</Button>
         </div>
+        <RecordedValidationFlags/>
         {/* Stats Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {isLoading ? (

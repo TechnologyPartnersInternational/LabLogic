@@ -1,3 +1,4 @@
+import { formatLabDate } from '@/lib/labDates';
 import { useEffect, useState } from 'react';
 import { matrixLabels } from '@/constants/matrices';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -314,7 +315,7 @@ function SampleTableRow({ sample, allSamples, statusStyles, statusIcons, matrixL
         )}
       </TableCell>
       <TableCell className="text-sm">
-        {new Date(sample.collection_date).toLocaleDateString()}
+        {formatLabDate(sample.collection_date)}
         {sample.collection_time && (
           <span className="text-muted-foreground ml-1">
             {sample.collection_time}

@@ -5,11 +5,15 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { canActOnReviewStage } from '@/lib/accessPolicy';
 import { readReportPages } from '@/lib/reportIntegrity';
+import { attachReviewEvidence, sampleReviewAdvisories, type ReviewEvidence } from '@/lib/reviewEvidence';
+import { useValidationRuleConfigs } from '@/hooks/useValidationRuleConfigs';
+import { useCalculationRuleConfigs } from '@/hooks/useCalculationRuleConfigs';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
 import { canSelectReview, reviewCompleteness, selectedVersions } from '@/lib/reviewBatch';
 import { useProjects } from '@/hooks/useProjects';
 import { useSamplesByProject } from '@/hooks/useSamples';
 
+import { formatRejectionReason } from '@/lib/resultFeedback';
 import { ReviewGrid } from '@/components/review/ReviewGrid';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -49,25 +53,32 @@ interface ResultWithDetails {
   id: string;
   sample_id: string;
   entered_value: string | null;
+  entered_unit: string | null;
+  qualifier: string | null;
   canonical_value: number | null;
   canonical_unit: string | null;
   is_below_mdl: boolean | null;
   status: ResultStatus;
   analyst_notes: string | null;
+  rejection_reason: string | null;
   entered_by: string | null;
   reviewed_by: string | null;
   updated_at: string;
   approved_at: string | null;
   is_calculated: boolean;
   calculation_provenance_id: string | null;
+  evidence?: ReviewEvidence;
   parameter_config: {
     id: string;
     mdl: number;
+    loq: number;
+    matrix: string;
     canonical_unit: string;
     parameter: {
       id: string;
       name: string;
       abbreviation: string;
+      analyte_group: string;
       lab_section: string;
       department_id: string | null;
     };
@@ -93,6 +104,7 @@ function SessionReviewQueue() {
   const [selected, setSelected] = useState<Map<string,string>>(new Map());
   const [showApproveDialog, setShowApproveDialog] = useState(false);
   const [comments, setComments] = useState<Map<string, string>>(new Map());
+  const [commentVersions,setCommentVersions]=useState<Map<string,string>>(new Map());
   const [showRejectDialog, setShowRejectDialog] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   const [correctionTarget, setCorrectionTarget] = useState<ResultWithDetails | null>(null);
@@ -106,6 +118,8 @@ function SessionReviewQueue() {
 
   const sampleQuery = useSamplesByProject(selectedProjectId);
   const samples = sampleQuery.data;
+  const validationRules=useValidationRuleConfigs();
+  const calculationRules=useCalculationRuleConfigs(false);
 
   // Determine which status to fetch based on role
   const targetStatus = isQaOfficer && !isLabSupervisor && !isAdmin ? 'reviewed' : activeTab;
@@ -123,7 +137,7 @@ function SessionReviewQueue() {
       const rows:ResultWithDetails[]=[];
       for(let i=0;i<ids.length;i+=50) {
         const chunk=await readReportPages((from,to)=>supabase.from('results')
-          .select('id,sample_id,entered_value,canonical_value,canonical_unit,is_below_mdl,status,analyst_notes,entered_by,reviewed_by,updated_at,approved_at,is_calculated,calculation_provenance_id,parameter_config:parameter_configs(id,mdl,canonical_unit,parameter:parameters(id,name,abbreviation,lab_section,department_id))',{count:'exact'})
+          .select('id,sample_id,entered_value,entered_unit,qualifier,canonical_value,canonical_unit,is_below_mdl,status,analyst_notes,rejection_reason,entered_by,reviewed_by,updated_at,approved_at,is_calculated,calculation_provenance_id,parameter_config:parameter_configs(id,mdl,loq,matrix,canonical_unit,parameter:parameters(id,name,abbreviation,analyte_group,lab_section,department_id))',{count:'exact'})
           .eq('organization_id',scope.orgId!).in('sample_id',ids.slice(i,i+50)).order('id').range(from,to));
         rows.push(...chunk as unknown as ResultWithDetails[]);
       }
@@ -134,7 +148,19 @@ function SessionReviewQueue() {
         if(cells.has(key)) throw new Error('Duplicate analytical result');
         cells.add(key);
       }
-      return rows;
+      // Read only the evidence of the exact visible project revisions. No
+      // laboratory-wide profile/validation query or client-authored evidence.
+      if(!user?.id) throw new Error('Review identity unavailable');
+      const evidenceIds=rows.filter(r=>['pending_review','reviewed','approved'].includes(r.status)).map(r=>r.id);
+      const evidence:unknown[]=[];
+      for(let i=0;i<evidenceIds.length;i+=200) {
+        const {data,error}=await supabase.rpc('review_result_evidence_for_actor',{
+          _expected_actor:user.id,_expected_lab:scope.orgId,_project_id:selectedProjectId,_result_ids:evidenceIds.slice(i,i+200),
+        });
+        if(error || !Array.isArray(data))throw new Error('Review evidence unavailable');
+        evidence.push(...data);
+      }
+      return attachReviewEvidence(rows,evidence);
     },
   });
   const isLoading = query.isLoading || sampleQuery.isLoading;
@@ -143,6 +169,13 @@ function SessionReviewQueue() {
   const unavailable = !scope.enabled || !query.isSuccess || !sampleQuery.isSuccess || query.isError || sampleQuery.isError || allRows.some(r=>!sampleIds.has(r.sample_id));
   const refreshing = query.isFetching || sampleQuery.isFetching;
   const stageRows=unavailable?[]:allRows.filter(r=>r.status===targetStatus);
+  const advisoryReady=!!query.isSuccess && !!sampleQuery.isSuccess && validationRules.isSuccess && calculationRules.isSuccess &&
+    !query.isError && !sampleQuery.isError && !validationRules.isError && !calculationRules.isError &&
+    !validationRules.isFetching && !calculationRules.isFetching && !refreshing;
+  const advisories=useMemo(()=>advisoryReady ? sampleReviewAdvisories(query.data??[],samples??[],
+    Object.fromEntries((validationRules.data??[]).map(r=>[r.rule_id,r])),
+    Object.fromEntries((calculationRules.data??[]).map(r=>[r.rule_id,r]))) : null,
+    [advisoryReady,query.data,samples,validationRules.data,calculationRules.data]);
   const groups = new Map<string,string>();
   for (const row of stageRows) {
     const key = departmentKey(row);
@@ -156,7 +189,7 @@ function SessionReviewQueue() {
   const eligibleIds=new Set(eligible.map(r=>r.id));
   const chosen=selectedVersions(eligible,selected);
   const completeness=unavailable?null:reviewCompleteness(samples??[],allRows,targetStatus);
-  const resetSelection=()=>{setSelected(new Map());setComments(new Map());setShowApproveDialog(false);setShowRejectDialog(false);};
+  const resetSelection=()=>{setSelected(new Map());setComments(new Map());setCommentVersions(new Map());setShowApproveDialog(false);setShowRejectDialog(false);};
   const toggleSelection=(id:string)=>{
     const row=eligible.find(r=>r.id===id);
     if(!row)return;
@@ -188,7 +221,13 @@ function SessionReviewQueue() {
     resetSelection();
   };
 
-  const handleCommentChange = (resultId: string, comment: string) => {
+  const handleCommentChange = (resultId: string, comment: string, revision:string):boolean => {
+    const row=eligible.find(r=>r.id===resultId);
+    if(comment.trim() && (refreshing || unavailable || !row || row.updated_at!==revision)) {
+      toast.error('Result changed. Reload and review before saving feedback.');
+      return false;
+    }
+    setCommentVersions(prev=>{const next=new Map(prev);if(comment.trim())next.set(resultId,revision);else next.delete(resultId);return next;});
     setComments(prev => {
       const next = new Map(prev);
       if (comment.trim()) {
@@ -198,12 +237,15 @@ function SessionReviewQueue() {
       }
       return next;
     });
+    return true;
   };
 
   // Get comment count
   const commentCount = useMemo(() => {
     return Array.from(comments.entries()).filter(([id,c]) => selected.has(id) && c.trim()).length;
   }, [comments, selected]);
+
+  const staleComments=Array.from(selected).some(([id,revision])=>comments.has(id)&&commentVersions.get(id)!==revision);
 
   // Build comments summary for rejection
   const buildCommentsSummary = () => {
@@ -224,10 +266,11 @@ function SessionReviewQueue() {
   const transition = useMutation({
     mutationFn: async (action:'approve'|'reject') => {
       if(!active.current||!user||!scope.orgId||!canAct||unavailable||refreshing||!chosen?.length||chosen.length>5000) throw new Error('Refresh and select eligible results.');
+      if(staleComments)throw new Error('Review changed feedback before deciding.');
       if(action==='approve'&&commentCount)throw new Error('Resolve selected comments before approval.');
       if(action==='reject'&&!rejectReason.trim())throw new Error('Provide rejection reason.');
       const items=chosen.map(r=>({id:r.id,expectedUpdatedAt:r.updated_at,
-        ...(action==='reject'?{reason:[rejectReason.trim(),comments.get(r.id)?.trim()].filter(Boolean).join('\n\n')}: {})}));
+        ...(action==='reject'?{reason:formatRejectionReason(rejectReason,comments.get(r.id))}: {})}));
       const {data,error}=await supabase.rpc('transition_review_results_for_actor',{_expected_actor:user.id,_expected_lab:scope.orgId,_project_id:selectedProjectId,_stage:targetStatus,_action:action,_items:items});
       if(error)throw error;
       if(data!==items.length)throw new Error('Incomplete acknowledgement');
@@ -272,7 +315,7 @@ function SessionReviewQueue() {
     },
   });
   const isPending=transition.isPending||correction.isPending;
-  const actionDisabled=isPending||refreshing||unavailable||!chosen?.length||chosen.length>5000;
+  const actionDisabled=isPending||refreshing||unavailable||!chosen?.length||chosen.length>5000||staleComments;
   const handleApproveAll=()=>{if(!actionDisabled&&!commentCount)setShowApproveDialog(true);};
   const runTransition=(action:'approve'|'reject')=>{
     if(!active.current||running.current||actionDisabled||(action==='approve'?commentCount>0:!rejectReason.trim()))return;
@@ -328,6 +371,7 @@ function SessionReviewQueue() {
               <Button variant="outline" disabled={isPending||refreshing||!eligible.length||eligible.length>5000} onClick={()=>setSelected(new Map(eligible.map(r=>[r.id,r.updated_at])))}>Select eligible ({eligible.length})</Button>
               <Button variant="ghost" disabled={isPending||!selected.size} onClick={()=>setSelected(new Map())}>Clear ({selected.size})</Button>
               {!chosen && <span role="alert" className="text-destructive text-sm">Selection changed. Clear and reselect.</span>}
+              {staleComments&&<span role="alert" className="text-destructive text-sm">Feedback belongs to an earlier result revision. Open the affected cell, review and replace or clear the draft.</span>}
               {commentCount > 0 && (
                 <Badge variant="secondary" className="gap-1 mr-2">
                   <MessageSquare className="w-3 h-3" />
@@ -390,14 +434,17 @@ function SessionReviewQueue() {
             <Loader2 className="w-8 h-8 animate-spin text-primary" />
           </div>
         ) : unavailable ? (
-          <p role="alert" className="text-destructive">Complete review data could not be verified. Reload before acting.</p>
+          <p role="alert" className="text-destructive">Complete review data and evidence could not be verified. Reload before acting.</p>
         ) : (
           <ReviewGrid
             key={JSON.stringify([selectedProjectId, targetStatus, department])}
+            projectId={selectedProjectId}
             samples={samples || []}
             results={results || []}
+            advisories={advisories}
             isLoading={isLoading}
             comments={comments}
+            commentVersions={commentVersions}
             onCommentChange={handleCommentChange}
             selectedIds={new Set(selected.keys())}
             eligibleIds={eligibleIds}
@@ -416,7 +463,7 @@ function SessionReviewQueue() {
             onChange={e => {setCorrectionTarget(correctionCandidates.find(r => r.id === e.target.value) ?? null);setCorrectionReason('');}}>
             <option value="">Select an eligible approval</option>
             {correctionCandidates.map(r => <option key={r.id} value={r.id}>
-              {samples?.find(s => s.id === r.sample_id)?.sample_id} — {r.parameter_config.parameter.name} {r.is_calculated ? '(calculated)' : '(measured)'}: {r.entered_value} {r.canonical_unit}
+              {samples?.find(s => s.id === r.sample_id)?.sample_id} — {r.parameter_config.parameter.name} {r.is_calculated ? '(calculated)' : '(measured)'}: {r.entered_value} {r.entered_unit || 'unit not recorded'}
             </option>)}
           </select>
           {correctionTarget && <>
@@ -466,6 +513,7 @@ function SessionReviewQueue() {
               <div>
                 <label className="text-sm font-medium">General Rejection Reason:</label>
                 <Textarea
+                  aria-label="General rejection reason"
                   value={rejectReason}
                   onChange={(e) => setRejectReason(e.target.value)}
                   placeholder="Provide overall reason for rejection..."

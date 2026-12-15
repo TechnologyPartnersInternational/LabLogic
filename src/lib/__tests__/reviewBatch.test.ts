@@ -1,5 +1,5 @@
 import { describe,it,expect } from 'vitest';
-import {canSelectReview,reviewCompleteness,selectedVersions} from '../reviewBatch';
+import {canSelectReview,reviewCompleteness,selectedVersions,reviewGridPage} from '../reviewBatch';
 const r={id:'r',sample_id:'s',status:'pending_review',entered_value:'0',entered_by:'analyst',reviewed_by:null,updated_at:'v1',parameter_config:{id:'c',parameter:{department_id:'A',lab_section:'wet_chemistry'}}};
 const role={role:'lab_supervisor',department_id:'A',lab_section:null};
 describe('selective review',()=>{
@@ -25,5 +25,17 @@ describe('selective review',()=>{
   expect(selectedVersions([r],new Map([['r','v1']]))).toEqual([r]);
   expect(selectedVersions([r],new Map([['r','v0']]))).toBeNull();
   expect(selectedVersions([],new Map([['r','v1']]))).toBeNull();
+ });
+});
+
+describe('bounded review matrix',()=>{
+ it('covers all 100 samples and 40 columns without dropping or duplicating samples',()=>{
+  const samples=Array.from({length:100},(_,i)=>({id:'s'+i}));
+  const first=reviewGridPage(samples,40,0);
+  expect(first.pageCount).toBe(10);expect(first.rows.length*40).toBe(400);
+  const seen=Array.from({length:first.pageCount},(_,i)=>reviewGridPage(samples,40,i).rows).flat();
+  expect(seen).toEqual(samples);
+  expect(reviewGridPage(samples.slice(0,3),40,9).rows).toEqual(samples.slice(0,3));
+  expect(reviewGridPage([],40,5)).toEqual({page:0,pageCount:1,start:0,end:0,rows:[]});
  });
 });

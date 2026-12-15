@@ -1,3 +1,4 @@
+import { formatLabDate, formatLabTimestamp } from '@/lib/labDates';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Link } from 'react-router-dom';
@@ -240,7 +241,7 @@ function CompletedProjectsContent() {
                       <span className="flex items-center gap-1 text-sm">
                         <Calendar className="w-3 h-3 text-muted-foreground" />
                         {project.results_issued_date 
-                          ? new Date(project.results_issued_date + 'T00:00:00Z').toLocaleDateString('en-NG', { timeZone: 'Africa/Lagos' })
+                          ? formatLabDate(project.results_issued_date)
                           : 'N/A'}
                       </span>
                     </TableCell>
@@ -248,7 +249,7 @@ function CompletedProjectsContent() {
                       {project.released_by ? (
                         <div className="space-y-1 text-sm">
                           <p title={project.released_by} className="break-words">{project.released_by_name || project.released_by}</p>
-                          {project.released_at && <p className="text-muted-foreground">{new Date(project.released_at).toLocaleString('en-NG', { timeZone: 'Africa/Lagos' })}</p>}
+                          {project.released_at && <p className="text-muted-foreground">{formatLabTimestamp(project.released_at)}</p>}
                           {project.release_notes && <p className="whitespace-pre-wrap break-words">{project.release_notes}</p>}
                         </div>
                       ) : <span className="text-sm text-muted-foreground">Legacy release — actor not recorded</span>}

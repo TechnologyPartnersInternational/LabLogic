@@ -1,3 +1,4 @@
+import { formatLabDate, formatLabTimestamp } from '@/lib/labDates';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -113,7 +114,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
       try {const a=document.createElement('a');a.href=url;a.download=number+'_v'+storedVersion+'.pdf';a.click();}
       finally {setTimeout(()=>revoke(url),1000);}
       setStatus((storedVersion===1?'Stored original retrieved: ':'Stored amended certificate retrieved: ')+number+' / version '+storedVersion+
-        ' | Release date: '+release_date+' | Issued at: '+issued_at+' | Authorized by: '+issuer_name+
+        ' | Release date: '+formatLabDate(release_date)+' | Issued at: '+formatLabTimestamp(issued_at)+' | Authorized by: '+issuer_name+
         ' | Calculated results: '+(storedScope?'included':'excluded'));
       if(created)setConfirmed(false);
       if((mode==='latest'||amend) && typeof storedScope==='boolean') {

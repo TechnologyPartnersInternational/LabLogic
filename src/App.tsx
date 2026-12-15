@@ -3,7 +3,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route } from "react-router-dom";
 import { AuthProvider } from "@/hooks/useAuth";
 import { OrganizationProvider } from "@/hooks/useOrganization";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
@@ -43,6 +43,68 @@ const NotFound = lazy(() => import("./pages/NotFound"));
 
 const queryClient = new QueryClient();
 
+// The data router supports a real navigation blocker for unsaved analytical entry,
+// including browser history navigation. The route definitions and guards are unchanged.
+const router = createBrowserRouter(createRoutesFromElements(
+  <>
+    {/* Public marketing pages */}
+    <Route element={<PublicLayout />}>
+      <Route path="/landing" element={<Landing />} />
+      <Route path="/features" element={<Features />} />
+      <Route path="/pricing" element={<Pricing />} />
+      <Route path="/contact" element={<Contact />} />
+    </Route>
+
+    {/* Auth routes */}
+    <Route path="/auth" element={<Auth />} />
+    <Route path="/auth/reset-password" element={<ResetPassword />} />
+    <Route path="/register-lab" element={<RegisterLab />} />
+    <Route path="/join/:orgSlug" element={<JoinOrganization />} />
+              
+    {/* Setup wizard */}
+    <Route path="/setup" element={<ProtectedRoute><LabSetupWizard /></ProtectedRoute>} />
+
+    {/* Protected routes */}
+    <Route element={<ProtectedRoute><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
+      <Route path="/" element={<Dashboard />} />
+      <Route path="/projects" element={<Projects />} />
+      <Route path="/projects/:id" element={<ProjectDetail />} />
+      <Route path="/projects/new" element={<CreateProject />} />
+      <Route path="/samples" element={<Samples />} />
+      <Route path="/results" element={<ResultsEntry />} />
+      <Route path="/results/:departmentSlug" element={<ResultsEntry />} />
+      <Route path="/completed" element={<CompletedProjects />} />
+      <Route path="/settings/profile" element={<ProfileSettings />} />
+    </Route>
+
+    {/* Supervisor routes */}
+    <Route element={<ProtectedRoute><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
+      <Route path="/review" element={<ReviewQueue />} />
+      <Route path="/reports" element={<Reports />} />
+    </Route>
+
+    {/* QA Officer routes */}
+    <Route element={<ProtectedRoute><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
+      <Route path="/validations" element={<ValidationDashboard />} />
+      <Route path="/audit" element={<AuditHistoryPage />} />
+    </Route>
+
+    {/* Admin routes */}
+    <Route element={<ProtectedRoute><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
+      <Route path="/config/parameters" element={<ParameterConfig />} />
+      <Route path="/config/methods" element={<MethodsConfig />} />
+      <Route path="/config/validations" element={<ValidationConfig />} />
+      <Route path="/config/calculations" element={<CalculationsConfig />} />
+      <Route path="/config/matrices" element={<MatrixConfig />} />
+      <Route path="/config/departments" element={<DepartmentManagement />} />
+      <Route path="/admin/users" element={<UserManagement />} />
+    </Route>
+
+    {/* Catch-all */}
+    <Route path="*" element={<NotFound />} />
+  </>
+));
+
 const App = () => (
   <QueryClientProvider client={queryClient}>
     <AuthProvider>
@@ -50,67 +112,9 @@ const App = () => (
         <TooltipProvider>
           <Toaster />
           <Sonner />
-          <BrowserRouter>
-            <Suspense fallback={<PageLoader fullScreen />}>
-              <Routes>
-                {/* Public marketing pages */}
-                <Route element={<PublicLayout />}>
-                  <Route path="/landing" element={<Landing />} />
-                  <Route path="/features" element={<Features />} />
-                  <Route path="/pricing" element={<Pricing />} />
-                  <Route path="/contact" element={<Contact />} />
-                </Route>
-
-                {/* Auth routes */}
-                <Route path="/auth" element={<Auth />} />
-                <Route path="/auth/reset-password" element={<ResetPassword />} />
-                <Route path="/register-lab" element={<RegisterLab />} />
-                <Route path="/join/:orgSlug" element={<JoinOrganization />} />
-              
-                {/* Setup wizard */}
-                <Route path="/setup" element={<ProtectedRoute><LabSetupWizard /></ProtectedRoute>} />
-
-                {/* Protected routes */}
-                <Route element={<ProtectedRoute><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
-                  <Route path="/" element={<Dashboard />} />
-                  <Route path="/projects" element={<Projects />} />
-                  <Route path="/projects/:id" element={<ProjectDetail />} />
-                  <Route path="/projects/new" element={<CreateProject />} />
-                  <Route path="/samples" element={<Samples />} />
-                  <Route path="/results" element={<ResultsEntry />} />
-                  <Route path="/results/:departmentSlug" element={<ResultsEntry />} />
-                  <Route path="/completed" element={<CompletedProjects />} />
-                  <Route path="/settings/profile" element={<ProfileSettings />} />
-                </Route>
-
-                {/* Supervisor routes */}
-                <Route element={<ProtectedRoute><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
-                  <Route path="/review" element={<ReviewQueue />} />
-                  <Route path="/reports" element={<Reports />} />
-                </Route>
-
-                {/* QA Officer routes */}
-                <Route element={<ProtectedRoute><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
-                  <Route path="/validations" element={<ValidationDashboard />} />
-                  <Route path="/audit" element={<AuditHistoryPage />} />
-                </Route>
-
-                {/* Admin routes */}
-                <Route element={<ProtectedRoute><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
-                  <Route path="/config/parameters" element={<ParameterConfig />} />
-                  <Route path="/config/methods" element={<MethodsConfig />} />
-                  <Route path="/config/validations" element={<ValidationConfig />} />
-                  <Route path="/config/calculations" element={<CalculationsConfig />} />
-                  <Route path="/config/matrices" element={<MatrixConfig />} />
-                  <Route path="/config/departments" element={<DepartmentManagement />} />
-                  <Route path="/admin/users" element={<UserManagement />} />
-                </Route>
-
-                {/* Catch-all */}
-                <Route path="*" element={<NotFound />} />
-              </Routes>
-            </Suspense>
-          </BrowserRouter>
+          <Suspense fallback={<PageLoader fullScreen />}>
+            <RouterProvider router={router} />
+          </Suspense>
         </TooltipProvider>
       </OrganizationProvider>
     </AuthProvider>

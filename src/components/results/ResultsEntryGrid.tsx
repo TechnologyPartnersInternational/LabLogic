@@ -1,6 +1,9 @@
 import { matchesDepartment } from '@/lib/accessPolicy';
-import { analyticalGridIssue } from '@/lib/analyticalReadScope';
-import { useState, useMemo, useRef, useEffect } from 'react';
+import { analyticalGridIssue, analyticalReadScope } from '@/lib/analyticalReadScope';
+import { canEditAnalystNote } from '@/lib/analystNoteAccess';
+import { AnalystNoteEditor } from './AnalystNoteEditor';
+import { useState, useMemo, useRef, useLayoutEffect } from 'react';
+import type { EntryActivity } from '@/lib/entryExitGuard';
 import { parseResultEntry } from '@/lib/resultEntryParser';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
@@ -11,7 +14,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import { Textarea } from '@/components/ui/textarea';
 import { Save, AlertTriangle, CheckCircle, Info, Loader2, MessageSquare, Calculator } from 'lucide-react';
 import { useSamplesByProject } from '@/hooks/useSamples';
 import { useResultsByProject, useSaveDraftResults, type Result } from '@/hooks/useResults';
@@ -23,7 +25,8 @@ import { ChemicalFormula } from '@/components/ui/chemical-formula';
 import { ScientificValidationPanel } from './ScientificValidationPanel';
 import { CalculatedResultsPanel } from './CalculatedResultsPanel';
 import { PersistHardnessPanel, isHardnessTarget, isReservedCalculationTarget } from './PersistHardnessPanel';
-import { RejectedResultsAlert, extractSpecificComment } from './RejectedResultsAlert';
+import { RejectedResultsAlert } from './RejectedResultsAlert';
+import { ResultFeedbackHistory } from './ResultFeedbackHistory';
 import { useScientificValidation } from '@/hooks/useScientificValidation';
 import { useLabCalculations } from '@/hooks/useLabCalculations';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -33,14 +36,22 @@ interface ResultsEntryGridProps {
   departmentId?: string;
   analyteGroups: string[];
   projectId: string;
+  onActivityChange:(activity:EntryActivity)=>void;
 }
 
-export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, projectId }: ResultsEntryGridProps) {
+export function ResultsEntryGrid(props:ResultsEntryGridProps) {
+  const {user,profile,roles,loading}=useAuth();
+  const scope=analyticalReadScope(user?.id,profile,roles,loading);
+  if(!scope.enabled)return null;
+  // Never expose an earlier identity's unsaved analytical notes or values.
+  return <ResultsEntrySession key={JSON.stringify(scope.key)} {...props}/>;
+}
+function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectId, onActivityChange }: ResultsEntryGridProps) {
   const [entryErrors, setEntryErrors] = useState<string[]>([]);
   const [editedCells, setEditedCells] = useState<Record<string, Record<string, string>>>({});
   const [analystResponses, setAnalystResponses] = useState<Record<string, string>>({});
   
-  const { user } = useAuth();
+  const { user, roles } = useAuth();
   const samplesQuery = useSamplesByProject(projectId);
   const resultsQuery = useResultsByProject(projectId);
   const configsQuery = useParameterConfigs();
@@ -52,6 +63,13 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
     [allResults, parameterConfigs]);
   const dataUnavailable = samplesQuery.isError || resultsQuery.isError || configsQuery.isError || !!gridIssue;
   const updateResults = useSaveDraftResults(projectId);
+  const saveLock=useRef(false), active=useRef(false);
+  const [savingNow,setSavingNow]=useState(false);
+  const saving=savingNow||updateResults.isPending;
+  useLayoutEffect(()=>{
+    active.current=true;
+    return ()=>{active.current=false;onActivityChange({dirty:false,saving:false});};
+  },[onActivityChange]);
   // Capture the version when the edit begins; a background refetch cannot silently rebase edits.
   const editVersions = useRef(new Map<string, string>());
   
@@ -126,7 +144,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   
   const handleCellChange = (sampleId: string, configId: string, value: string) => {
     const result = relevantResultsMap.get(sampleId)?.get(configId);
-    if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result) || updateResults.isPending) return;
+    if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result) || saving || saveLock.current) return;
     if (!editVersions.current.has(result.id)) editVersions.current.set(result.id, result.updated_at);
     setEditedCells(prev => ({
       ...prev,
@@ -171,22 +189,17 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
     return result?.status === 'draft' && !!result?.rejection_reason;
   };
 
-  // Check if result has a specific comment from reviewer (not just general rejection)
-  const hasSpecificComment = (sampleId: string, configId: string) => {
-    const result = relevantResultsMap.get(sampleId)?.get(configId);
-    if (!result?.rejection_reason) return false;
-    return !!extractSpecificComment(result.rejection_reason);
-  };
-
   // Check if result is editable (only draft status can be edited by analysts)
   const isEditable = (sampleId: string, configId: string) => {
     const result = relevantResultsMap.get(sampleId)?.get(configId);
     return result?.status === 'draft' && !result.is_calculated && !isReservedCalculationTarget(result);
   };
 
+  const noteEditable = (result:Result|undefined) => canEditAnalystNote(result,user?.id,roles)&&!!result&&!isReservedCalculationTarget(result);
+
   const handleAnalystResponseChange = (resultId: string, value: string) => {
     const result = allResults?.find(r => r.id === resultId);
-    if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result) || updateResults.isPending) return;
+    if (!result || !noteEditable(result) || saving || saveLock.current) return;
     if (!editVersions.current.has(resultId)) editVersions.current.set(resultId, result.updated_at);
     setAnalystResponses(prev => ({
       ...prev,
@@ -199,7 +212,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
   };
 
   const handleSaveAll = async () => {
-    if (!user || dataUnavailable || !samples || !allResults || !parameterConfigs) return;
+    if (!active.current || saveLock.current || saving || !user || dataUnavailable || !samples || !allResults || !parameterConfigs) return;
     const updates: Parameters<typeof updateResults.mutateAsync>[0] = [];
     const errors: string[] = [];
     const addedResultIds = new Set<string>();
@@ -212,12 +225,13 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
         if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result) || !config?.parameter) { errors.push(label + ': result is no longer editable or configuration is missing'); continue; }
         const parsed = parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
         if (!parsed.ok) { errors.push(label + ': ' + ('error' in parsed ? parsed.error : 'Invalid value')); continue; }
+        if (analystResponses[result.id]?.trim() && !noteEditable(result)) { errors.push(label + ': comment is no longer editable'); continue; }
         updates.push({
           id:result.id, expectedUpdatedAt:editVersions.current.get(result.id) || '', entered_value:parsed.text,
           entered_unit:parsed.text === null ? null : config.canonical_unit,
           canonical_unit:parsed.text === null ? null : config.canonical_unit,
           canonical_value:parsed.value, qualifier:parsed.qualifier, is_below_mdl:parsed.belowMdl,
-          analyst_notes:analystResponses[result.id] || undefined
+          analyst_notes:analystResponses[result.id]?.trim() ? analystResponses[result.id] : undefined
         });
         addedResultIds.add(result.id);
       }
@@ -225,7 +239,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
     for (const [id,response] of Object.entries(analystResponses)) {
       if (addedResultIds.has(id) || !response.trim()) continue;
       const result = [...relevantResultsMap.values()].flatMap(m => [...m.values()]).find(r => r.id === id);
-      if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result)) { errors.push('A response refers to a result that is no longer editable.'); continue; }
+      if (!result || !noteEditable(result)) { errors.push('A comment refers to a result that is no longer editable by you.'); continue; }
       updates.push({id,expectedUpdatedAt:editVersions.current.get(id) || '',analyst_notes:response});
     }
     if (errors.length) { setEntryErrors(errors); toast.error('Correct the listed results before saving. Nothing was submitted.'); return; }
@@ -235,27 +249,37 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
       return;
     }
 
+    saveLock.current=true;
+    setSavingNow(true);
+    onActivityChange({dirty:true,saving:true});
     try {
       await updateResults.mutateAsync(updates);
+      if(!active.current)return;
       toast.success(`${updates.length} result(s) saved`);
       setEditedCells({});
       setAnalystResponses({});
       editVersions.current.clear();
     } catch (error) {
-      console.error('Error saving results:', error);
-      toast.error(error instanceof Error ? error.message : 'Save not confirmed. Verify stored values before retrying; your edits have been retained.');
+      if(active.current)toast.error(error instanceof Error ? error.message : 'Save not confirmed. Verify stored values before retrying; your edits have been retained.');
+    } finally {
+      saveLock.current=false;
+      if(active.current)setSavingNow(false);
     }
   };
 
   const hasChanges = Object.keys(editedCells).some(sampleId => 
     Object.keys(editedCells[sampleId]).length > 0
   ) || Object.values(analystResponses).some(r => r.trim() !== '');
-  useEffect(() => {
-    if (!hasChanges) return;
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [hasChanges]);
+  useLayoutEffect(()=>{
+    onActivityChange({dirty:hasChanges,saving});
+  },[hasChanges,saving,onActivityChange]);
+  function discardChanges(){
+    if(saving||saveLock.current||!hasChanges||!window.confirm('Discard all unsaved values and comments in this grid?'))return;
+    setEditedCells({});
+    setAnalystResponses({});
+    setEntryErrors([]);
+    editVersions.current.clear();
+  }
   const isLoading = projectId && (samplesLoading || resultsLoading || configsQuery.isLoading);
 
   // Count stats
@@ -315,7 +339,8 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
     return (
       <div role="alert" className="rounded-md border border-destructive p-4 space-y-3">
         <p className="text-sm text-destructive">{gridIssue || 'The complete visible analytical dataset could not be verified. Entry and scientific previews are unavailable.'}</p>
-        <p className="text-xs text-muted-foreground">Unsaved edits have been retained.</p>
+        <p className="text-xs text-muted-foreground">{hasChanges?'Unsaved edits have been retained.':'No unsaved edits in this grid.'}</p>
+        {hasChanges&&<Button variant="outline" disabled={saving} onClick={discardChanges}>Discard changes</Button>}
         <Button variant="outline" onClick={() => { void samplesQuery.refetch(); void resultsQuery.refetch(); void configsQuery.refetch(); }}>Retry</Button>
       </div>
     );
@@ -340,20 +365,23 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
           )}
         </div>
         
-        <Button onClick={handleSaveAll} disabled={!hasChanges || !!isLoading || dataUnavailable || updateResults.isPending}>
-          {updateResults.isPending ? (
+        <div className="flex items-center gap-2">
+        {hasChanges&&<Button variant="outline" disabled={saving} onClick={discardChanges}>Discard changes</Button>}
+        <Button onClick={handleSaveAll} disabled={!hasChanges || !!isLoading || dataUnavailable || saving}>
+          {saving ? (
             <Loader2 className="w-4 h-4 mr-2 animate-spin" />
           ) : (
             <Save className="w-4 h-4 mr-2" />
           )}
           Save All
         </Button>
+        </div>
       </div>
       {entryErrors.length > 0 && <div role="alert" className="rounded-md border border-destructive p-3 text-sm text-destructive"><p className="font-medium">Correct these entries before saving:</p><ul className="list-disc pl-5">{entryErrors.map((error,i)=><li key={i}>{error}</li>)}</ul></div>}
 
       {/* Rejected Results Alert */}
       {projectId && allResults && samples && rejectedCount > 0 && (
-        <RejectedResultsAlert results={allResults} samples={samples} />
+        <RejectedResultsAlert results={Array.from(relevantResultsMap.values()).flatMap(m=>Array.from(m.values()))} samples={samples} />
       )}
 
       {/* Legend */}
@@ -498,7 +526,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                           const canEdit = isEditable(sample.id, config.id);
                           const isPendingOrReviewed = fullResult?.status === 'pending_review' || fullResult?.status === 'reviewed';
                           const isApproved = fullResult?.status === 'approved';
-                          const specificComment = rejected ? extractSpecificComment(fullResult?.rejection_reason || null) : null;
+                          const returnReason = fullResult?.rejection_reason || null;
 
                           // Check if there's a calculated value for this parameter
                           const sampleCalcs = calculatedBySample.get(sample.id);
@@ -512,12 +540,12 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                             <Input
                               value={value}
                               onChange={(e) => handleCellChange(sample.id, config.id, e.target.value)}
-                              disabled={!canEdit || updateResults.isPending}
+                              disabled={!canEdit || saving}
                               className={cn(
                                 'h-8 text-center scientific-value',
                                 belowMdl && !rejected && 'bg-info/10 text-info border-info/30',
-                                specificComment && 'bg-warning/10 border-warning/50 ring-1 ring-warning/30',
-                                rejected && !specificComment && 'border-destructive/30',
+                                returnReason && 'bg-warning/10 border-warning/50 ring-1 ring-warning/30',
+                                rejected && !returnReason && 'border-destructive/30',
                                 isPendingOrReviewed && 'bg-muted/50 text-muted-foreground cursor-not-allowed',
                                 isApproved && 'bg-success/10 text-success border-success/30 cursor-not-allowed',
                               )}
@@ -528,15 +556,16 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                           return (
                             <td key={col.paramId} className="p-1">
                               <div className="flex flex-col gap-0.5">
-                                {specificComment ? (
-                                  <Popover>
+                                {returnReason ? (
+                                  <>
+                                    {cellInput}
+                                    <Popover>
                                     <PopoverTrigger asChild>
-                                      <div className="relative cursor-pointer">
-                                        {cellInput}
-                                        <MessageSquare className="w-3 h-3 absolute right-1 top-1/2 -translate-y-1/2 text-warning" />
-                                      </div>
+                                      <Button type="button" variant="ghost" size="sm" className="h-6 text-warning" aria-label={`Feedback for ${sample.sample_id} / ${config.parameter?.abbreviation||'Parameter'}`}>
+                                        <MessageSquare className="w-3 h-3 mr-1" /> Feedback
+                                      </Button>
                                     </PopoverTrigger>
-                                    <PopoverContent className="w-80" align="center">
+                                    <PopoverContent className="w-[min(26rem,90vw)] max-h-[70vh] overflow-y-auto" align="center">
                                       <div className="space-y-3">
                                         <div>
                                           <p className="font-medium text-sm">
@@ -548,35 +577,18 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                                         </div>
                                         
                                         <div className="p-2 rounded bg-warning/10 border border-warning/30">
-                                          <p className="text-xs font-medium text-warning mb-1">Reviewer Comment:</p>
-                                          <p className="text-sm whitespace-pre-wrap">{specificComment}</p>
+                                          <p className="text-xs font-medium text-warning mb-1">Last recorded return reason:</p>
+                                          <p className="text-sm whitespace-pre-wrap break-words">{returnReason}</p>
                                         </div>
 
-                                        {fullResult?.analyst_notes && (
-                                          <div className="p-2 rounded bg-primary/10 border border-primary/30">
-                                            <p className="text-xs font-medium text-primary mb-1">Your Previous Response:</p>
-                                            <p className="text-sm whitespace-pre-wrap">{fullResult.analyst_notes}</p>
-                                          </div>
-                                        )}
-
-                                        <div>
-                                          <p className="text-xs font-medium mb-1">Your Response:</p>
-                                          <Textarea
-                                            placeholder="Explain the correction or provide clarification..."
-                                            rows={2}
-                                            className="text-sm"
-                                            disabled={!canEdit || updateResults.isPending}
-                                            value={getAnalystResponse(result.id)}
-                                            onChange={(e) => handleAnalystResponseChange(result.id, e.target.value)}
-                                          />
-                                        </div>
-
-                                        <p className="text-xs text-muted-foreground">
-                                          Click "Save All" to submit your response and any value changes.
-                                        </p>
+                                        <ResultFeedbackHistory projectId={projectId} resultId={result.id} revision={result.updated_at}/>
+                                        <AnalystNoteEditor savedNote={fullResult?.analyst_notes} draftNote={getAnalystResponse(result.id)}
+                                          editable={rejected&&noteEditable(result)} saving={saving} returned
+                                          onChange={value=>handleAnalystResponseChange(result.id,value)} onSave={()=>void handleSaveAll()}/>
                                       </div>
                                     </PopoverContent>
                                   </Popover>
+                                  </>
                                 ) : isCalcCell ? (
                                   <TooltipProvider>
                                     <Tooltip>
@@ -596,6 +608,18 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
                                 ) : (
                                   cellInput
                                 )}
+                                {!returnReason&&(noteEditable(result)||!!result.analyst_notes)&&<Popover>
+                                  <PopoverTrigger asChild><Button variant="ghost" size="sm" className="h-6"
+                                    aria-label={`Comment for ${sample.sample_id} / ${config.parameter?.abbreviation||'Parameter'}`}>
+                                    <MessageSquare className="w-3 h-3 mr-1"/>{result.analyst_notes?'Comment saved':'Add comment'}
+                                  </Button></PopoverTrigger>
+                                  <PopoverContent className="w-[min(26rem,90vw)] max-h-[70vh] overflow-y-auto">
+                                    <p className="text-sm font-medium mb-2">{sample.sample_id} / {config.parameter?.abbreviation||'Parameter'}</p>
+                                    <AnalystNoteEditor savedNote={result.analyst_notes} draftNote={getAnalystResponse(result.id)}
+                                      editable={noteEditable(result)} saving={saving}
+                                      onChange={value=>handleAnalystResponseChange(result.id,value)} onSave={()=>void handleSaveAll()}/>
+                                  </PopoverContent>
+                                </Popover>}
                                 <span className="text-[10px] text-center text-muted-foreground">
                                   {config.canonical_unit}
                                 </span>
@@ -641,7 +665,7 @@ export function ResultsEntryGrid({ labSection, departmentId, analyteGroups, proj
       )}
       {projectId && !dataUnavailable && <PersistHardnessPanel projectId={projectId}
         results={Array.from(relevantResultsMap.values()).flatMap(rows=>Array.from(rows.values()))}
-        samples={samples??[]} disabled={hasChanges||updateResults.isPending||resultsQuery.isFetching||samplesQuery.isFetching}/>}
+        samples={samples??[]} disabled={hasChanges||saving||resultsQuery.isFetching||samplesQuery.isFetching}/>}
       {/* Automated Calculations Panel */}
       {projectId && (calculatedValues.length > 0 || skippedBySample.size > 0) && (
         <CalculatedResultsPanel calculatedValues={calculatedValues} skippedBySample={skippedBySample} samples={samples} />

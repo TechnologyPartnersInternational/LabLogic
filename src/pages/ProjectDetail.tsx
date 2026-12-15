@@ -1,3 +1,4 @@
+import { formatLabDate } from '@/lib/labDates';
 import { useState } from 'react';
 import { SampleMap } from '@/components/samples/SampleMap';
 import { useParams, Link } from 'react-router-dom';
@@ -135,7 +136,7 @@ export default function ProjectDetail() {
                   <p className="text-sm text-muted-foreground">Sample Collection Date</p>
                   <p className="font-medium flex items-center gap-2">
                     <Calendar className="w-4 h-4 text-muted-foreground" />
-                    {new Date(project.sample_collection_date).toLocaleDateString()}
+                    {formatLabDate(project.sample_collection_date)}
                   </p>
                 </div>
               )}
@@ -145,7 +146,7 @@ export default function ProjectDetail() {
                   <p className="text-sm text-muted-foreground">Sample Receipt Date</p>
                   <p className="font-medium flex items-center gap-2">
                     <Calendar className="w-4 h-4 text-muted-foreground" />
-                    {new Date(project.sample_receipt_date).toLocaleDateString()}
+                    {formatLabDate(project.sample_receipt_date)}
                   </p>
                 </div>
               )}
@@ -239,7 +240,7 @@ export default function ProjectDetail() {
                         )}
                       </TableCell>
                       <TableCell className="text-sm">
-                        {new Date(sample.collection_date).toLocaleDateString()}
+                        {formatLabDate(sample.collection_date)}
                         {sample.collection_time && (
                           <span className="text-muted-foreground ml-1">
                             {sample.collection_time}
