@@ -1,4 +1,5 @@
 import { formatLabTimestamp } from '@/lib/labDates';
+import { flagResolutionLabel } from '@/lib/recordedValidationFlags';
 import { useState, useMemo } from 'react';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
@@ -397,9 +398,11 @@ export function ReviewGrid({
                                   <p className="font-medium">Recorded result validation flags</p>
                                   {!e ? <p>Evidence unavailable.</p> : e.flag_count===0 ? <p>No recorded flags (not validation clearance).</p> : <>
                                     {e.flags.map(f=><div key={f.id} className="border-b pb-1 last:border-0">
-                                      <p className="font-medium">{f.severity} · {f.code} · {f.resolved===true?'Resolved':'Open'}</p>
+                                      <p className="font-medium">{f.severity} · {f.code} · {flagResolutionLabel(f,result.updated_at)}</p>
                                       <p>{f.message}</p>
                                       {f.reason&&<p>Recorded reason: {f.reason}</p>}
+                                      {f.resolved_at&&<p>Recorded resolution: {formatLabTimestamp(f.resolved_at)} · {f.resolved_by_name??f.resolved_by??'Name not recorded'}</p>}
+                                      {f.resolved_result_updated_at&&<p>Acknowledged revision: {formatLabTimestamp(f.resolved_result_updated_at)}</p>}
                                     </div>)}
                                     {e.flag_count>e.flags.length&&<p>Showing latest {e.flags.length} of {e.flag_count} records; review the remaining history separately.</p>}
                                   </>}

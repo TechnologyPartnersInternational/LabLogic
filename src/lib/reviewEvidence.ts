@@ -3,7 +3,8 @@ import { validateContextualResults, type ContextValidationRow } from './contextu
 import type { RuleConfigs } from './contextualLabCalculations';
 import type { ValidationRuleConfig, ValidationResult } from './scientificValidation';
 
-type StoredFlag = { id:string; code:string; message:string; severity:string; resolved:boolean|null; reason:string|null; created_at:string };
+import type { FlagResolution } from './recordedValidationFlags';
+type StoredFlag = FlagResolution & { id:string; code:string; message:string; severity:string; created_at:string };
 type ProofInput = { result_id:string; parameter:string|null; value:string|null; unit:string|null; approved_at:string|null };
 type ReviewProof = { id:string; rule_id:string; formula_version:string; calculated_at:string; output_value:string; output_unit:string; inputs:ProofInput[] };
 export type ReviewEvidence = { result_id:string; result_updated_at:string; analyst_name:string|null; flag_count:number; flags:StoredFlag[]; proof:ReviewProof|null };
@@ -17,7 +18,7 @@ export function parseReviewEvidence(value:unknown):ReviewEvidence {
     !Number.isSafeInteger(value.flag_count) || value.flag_count<0 || !Array.isArray(value.flags) ||
     value.flags.length!==Math.min(value.flag_count,20) ||
     !value.flags.every(f=>object(f) && string(f.id) && string(f.code) && string(f.message) && string(f.severity) &&
-      (f.resolved===null || typeof f.resolved==='boolean') && nullableString(f.reason) && string(f.created_at))) {
+      (f.resolved===null || typeof f.resolved==='boolean') && nullableString(f.reason) && string(f.created_at) && nullableString(f.resolved_by) && nullableString(f.resolved_at) && nullableString(f.resolved_by_name) && nullableString(f.resolved_result_updated_at))) {
     throw new Error('Invalid review evidence');
   }
   const p=value.proof;

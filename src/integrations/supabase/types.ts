@@ -1314,6 +1314,8 @@ export type Database = {
           resolved: boolean | null
           resolved_at: string | null
           resolved_by: string | null
+          resolved_by_name: string | null
+          resolved_result_updated_at: string | null
           result_id: string
           severity: string
         }
@@ -1329,6 +1331,8 @@ export type Database = {
           resolved?: boolean | null
           resolved_at?: string | null
           resolved_by?: string | null
+          resolved_by_name?: string | null
+          resolved_result_updated_at?: string | null
           result_id: string
           severity: string
         }
@@ -1343,6 +1347,8 @@ export type Database = {
           resolved?: boolean | null
           resolved_at?: string | null
           resolved_by?: string | null
+          resolved_by_name?: string | null
+          resolved_result_updated_at?: string | null
           result_id?: string
           severity?: string
         }
@@ -1548,6 +1554,14 @@ export type Database = {
       result_feedback_history_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _result_id: string; _expected_updated_at: string; _before_created_at?: string; _before_id?: string }
         Returns: { id: string; organization_id: string; result_id: string; result_updated_at: string; created_at: string; event_kind: string; actor_id: string | null; actor_name: string | null; actor_source: string; from_status: string; to_status: string; reason: string | null; analyst_note: string | null }[]
+      }
+      read_recorded_validation_flags_for_actor: {
+        Args: { _expected_actor:string; _expected_lab:string; _after?:string|null }
+        Returns: { id:string; actor_id:string; organization_id:string; project_id:string; project_code:string; sample_name:string; parameter_name:string; result_id:string; result_updated_at:string; code:string; message:string; severity:string; created_at:string; resolved:boolean|null; reason:string|null; resolved_by:string|null; resolved_at:string|null; resolved_by_name:string|null; resolved_result_updated_at:string|null; can_acknowledge:boolean }[]
+      }
+      acknowledge_recorded_validation_flag_for_actor: {
+        Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _flag_id:string; _expected_result_updated_at:string; _reason:string }
+        Returns: string
       }
       review_result_evidence_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _result_ids: string[] }

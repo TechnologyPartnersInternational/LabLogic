@@ -57,7 +57,7 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   state.evidenceRpc.mockReset();state.evidenceRpc.mockImplementation(async(_name:string,args:{_result_ids:string[]})=>({
     data:state.rows.filter(r=>args._result_ids.includes(String(r.id))).map(r=>({
       result_id:r.id,result_updated_at:r.updated_at,analyst_name:'Synthetic Analyst',flag_count:r.id==='pending'?1:0,
-      flags:r.id==='pending'?[{id:'flag',code:'SYN',message:'Synthetic advisory record',severity:'warning',resolved:false,reason:null,created_at:updated}]:[],
+      flags:r.id==='pending'?[{id:'flag',code:'SYN',message:'Synthetic advisory record',severity:'warning',resolved:false,reason:null,created_at:updated,resolved_by:null,resolved_at:null,resolved_by_name:null,resolved_result_updated_at:null}]:[],
       proof:r.is_calculated?{id:r.calculation_provenance_id,rule_id:'CALC_TH',formula_version:'hardness-v1',calculated_at:updated,output_value:'174.3',output_unit:'mg/L as CaCO3',inputs:[{result_id:'ca',parameter:'Calcium',value:'50',unit:'mg/L',approved_at:approved}]}:null,
     })),error:null,
   }));
