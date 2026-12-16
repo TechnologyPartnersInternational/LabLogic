@@ -73,4 +73,54 @@ SELECT count(*) FROM public.results r JOIN public.result_approval_snapshots a
  AND (a.analytical_value->>'canonical_value')::numeric=r.canonical_value;
 SQL
 )" = 3
+    verify_entry_release_and_certificate
+  }
+
+  verify_entry_release_and_certificate() {
+    local release_body issue retrieval digest number archive
+    number=COA-F4800000000040008000000000000005
+    release_body=$(jq -nc --arg a "$pilot_admin_id" --arg l "$pilot_lab" --arg p "$entry_project" '{_expected_actor:$a,_expected_lab:$l,_project_id:$p,_release_notes:"Synthetic authenticated release"}')
+    # Bind the actual QA identity: approval alone is not release permission.
+    request "$pilot_qa_token" rest/v1/rpc/release_project_for_actor "$(jq --arg a "$pilot_qa_id" '._expected_actor=$a' <<<"$release_body")" 403
+    request "$pilot_admin_token" rest/v1/rpc/release_project_for_actor "$(jq --arg a "$pilot_qa_id" '._expected_actor=$a' <<<"$release_body")" 403
+    request "$pilot_admin_token" rest/v1/rpc/release_project_for_actor "$release_body" 204
+    curl "${H[@]}" --fail -H "Authorization: Bearer $pilot_admin_token" "$api/rest/v1/projects?select=id,status,released_by,released_at,release_notes,results_issued_date&id=eq.$entry_project" | jq -e --arg p "$entry_project" --arg a "$pilot_admin_id" 'length==1 and (.[0] | .id==$p and .status=="completed" and .released_by==$a and .release_notes=="Synthetic authenticated release" and (.released_at|type)=="string" and (.results_issued_date|type)=="string")' >/dev/null
+    curl "${H[@]}" --fail -H "Authorization: Bearer $pilot_qa_token" "$api/rest/v1/samples?select=id,status&id=eq.$entry_sample" | jq -e --arg s "$entry_sample" '.==[{id:$s,status:"released"}]' >/dev/null
+    issue=$(jq -nc --arg p "$entry_project" --arg a "$pilot_qa_id" --arg l "$pilot_lab" '{projectId:$p,includeCalculated:false,confirmAuthorization:true,expectedActor:$a,expectedLab:$l}')
+    request "$pilot_reader_token" functions/v1/issue-certificate "$(jq --arg a "$pilot_reader_id" '.expectedActor=$a' <<<"$issue")" 409
+    request "$pilot_qa_token" functions/v1/issue-certificate "$issue" 200
+    jq -e --arg n "$number" '.number==$n and .version==1' "$work/response.json" >/dev/null
+    retrieval=$(jq -nc --arg p "$entry_project" --arg a "$pilot_qa_id" --arg l "$pilot_lab" '{_project_id:$p,_expected_actor:$a,_expected_lab:$l,_version:1}')
+    request "$pilot_qa_token" rest/v1/rpc/get_issued_certificate_for_actor "$retrieval" 200
+    jq -er --arg n "$number" 'fromjson | select(.number==$n and .version==1 and .issuer_name=="CI Pilot QA") | .pdf_base64' "$work/response.json" | base64 --decode > "$work/entry.pdf"
+    digest=$(sha256sum "$work/entry.pdf" | cut -d ' ' -f 1)
+    jq -e --arg d "$digest" 'fromjson | .pdf_sha256==$d' "$work/response.json" >/dev/null
+    pdftotext "$work/entry.pdf" "$work/entry.txt"
+    grep -Fq 'Number of samples: 1' "$work/entry.txt"
+    grep -Fq 'Authenticated QA issuance authorization: CI Pilot QA' "$work/entry.txt"
+    awk -v approver='CI Pilot QA' -f scripts/verify-three-department-certificate.awk "$work/entry.txt"
+    request "$pilot_reader_token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq --arg a "$pilot_reader_id" '._expected_actor=$a' <<<"$retrieval")" 200
+    jq -er --arg n "$number" --arg d "$digest" 'fromjson | select(.number==$n and .version==1 and .pdf_sha256==$d) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/entry-reader.pdf"
+    cmp "$work/entry.pdf" "$work/entry-reader.pdf"
+    request "$admin_token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq --arg a "$other_id" --arg l "$other_lab" '._expected_actor=$a | ._expected_lab=$l' <<<"$retrieval")" 403
+    request "$pilot_qa_token" functions/v1/issue-certificate "$issue" 409
+    archive=$(jq -nc --arg p "$entry_project" '{_project_id:$p}')
+    request "$pilot_qa_token" rest/v1/rpc/export_released_project_records "$archive" 403
+    request "$pilot_admin_token" rest/v1/rpc/export_released_project_records "$archive" 200
+    jq -er 'fromjson' "$work/response.json" > "$work/entry-archive.json"
+    jq -e --arg p "$entry_project" --arg l "$pilot_lab" --arg a "$pilot_admin_id" --arg q "$pilot_qa_id" --arg r "$pilot_reader_id" --arg n "$number" --arg d "$digest" '
+      .organization_id==$l and .exported_by==$a and (.project | .id==$p and .released_by==$a and .status=="completed")
+      and (.samples|length)==1 and (.samples[0].status=="released")
+      and (.issued_certificate | .certificate_number==$n and .version==1 and .pdf_sha256==$d and .issued_by==$q)
+      and ([.results[] | {id,canonical_value,is_calculated}]|sort_by(.id))==[
+        {id:"f4800000-0000-4000-8000-000000000060",canonical_value:40,is_calculated:false},
+        {id:"f4800000-0000-4000-8000-000000000061",canonical_value:0.5,is_calculated:false},
+        {id:"f4800000-0000-4000-8000-000000000062",canonical_value:12,is_calculated:false}]
+      and all(.results[]; .status=="approved" and .approved_by==$q and .reviewed_by==$r and .entered_by!=$q and .entered_by!=$r)
+      and (.approval_snapshots|length)==3
+      and (. as $archive | all(.results[]; . as $row | any($archive.approval_snapshots[]; .result_id==$row.id and .approved_by==$q and .approved_at==$row.approved_at and .analytical_value.canonical_value==$row.canonical_value)))
+    ' "$work/entry-archive.json" >/dev/null
+    jq -er '.issued_certificate.pdf_base64' "$work/entry-archive.json" | base64 --decode > "$work/entry-archive.pdf"
+    cmp "$work/entry.pdf" "$work/entry-archive.pdf"
+    printf 'Authenticated entry project: actual release, QA issuance, exact approved values, independent reader, and archive verified.\n'
   }

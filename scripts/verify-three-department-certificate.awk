@@ -1,5 +1,6 @@
 # Require each result block to preserve the parameter/value/method/approver association.
 BEGIN {
+  if (approver=="") approver="Synthetic QA"
   expected["Calcium (Ca) - measured"]="Result: 40.0 mg/L"
   expected["Iron (Fe) - measured"]="Result: 0.5 mg/L"
   expected["Total coliform (TC) - measured"]="Result: 12 CFU/100mL"
@@ -19,7 +20,7 @@ BEGIN {
     state=3; next
   }
   if (/^Approved by:/) {
-    if (state!=3 || $0 !~ /^Approved by: Synthetic QA \| /) bad=1
+    if (state!=3 || index($0,"Approved by: " approver " | ")!=1) bad=1
     state=0; approvals++; next
   }
 }
