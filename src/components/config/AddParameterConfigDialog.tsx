@@ -35,12 +35,14 @@ import { validateParameterConfig } from '@/lib/parameterConfigValidation';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import { ChemicalFormula } from '@/components/ui/chemical-formula';
-import { matrices, matrixValues, MatrixType } from '@/constants/matrices';
+import { matrixCodePattern, type MatrixType } from '@/constants/matrices';
+import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
+import type { StarterProfile } from '@/constants/matrixCatalogue';
 
 const configSchema = z.object({
   parameter_id: z.string().uuid('Please select a parameter'),
   method_id: z.string().uuid('Please select a method'),
-  matrix: z.enum([...matrixValues, 'water'] as [MatrixType, ...MatrixType[]]),
+  matrix: z.string().regex(matrixCodePattern),
   canonical_unit: z.string(),
   mdl: z.string(),
   loq: z.string(),
@@ -61,24 +63,34 @@ interface AddParameterConfigDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   preselectedParameterId?: string;
+  preselectedMatrix?: MatrixType;
   configuration?: ParameterConfigWithRelations | null;
+  starter?: StarterProfile;
 }
 
 export function AddParameterConfigDialog({ 
   open, 
   onOpenChange,
   preselectedParameterId,
+  preselectedMatrix,
   configuration,
+  starter,
 }: AddParameterConfigDialogProps) {
+  const registry=useMatrixRegistry();
+  const {matrices,defaultMatrix}=registry;
+  const initialMatrix=preselectedMatrix && matrices.some(m=>m.value===preselectedMatrix) ? preselectedMatrix : defaultMatrix;
   const { data: parameters = [] } = useParameters();
   const { data: methods = [] } = useMethods();
+  const starterMethod = methods.find(m => m.code === starter?.methodCode && !m.description?.startsWith('Setup reference only.'));
+  const suggestedMethodId = starterMethod?.id ?? '';
+  const suggestedUnit = starter?.unit ?? '';
   const createConfig = useCreateParameterConfig();
   const updateConfig = useUpdateParameterConfig();
   
   const form = useForm<ConfigFormData>({
     resolver: zodResolver(configSchema),
     defaultValues: {
-      parameter_id: '', method_id: '', matrix: 'surface_water', canonical_unit: '',
+      parameter_id: '', method_id: '', matrix: defaultMatrix, canonical_unit: '',
       mdl: '', loq: '', min_value: '', max_value: '', decimal_places: '2', report_below_mdl_as: '<MDL',
     },
   });
@@ -87,23 +99,24 @@ export function AddParameterConfigDialog({
     if (!open) return;
     reset({
       parameter_id: configuration?.parameter_id ?? preselectedParameterId ?? '',
-      method_id: configuration?.method_id ?? '',
-      matrix: configuration?.matrix ?? 'surface_water',
-      canonical_unit: configuration?.canonical_unit ?? '',
-      mdl: configuration ? String(configuration.mdl) : '',
-      loq: configuration ? String(configuration.loq) : '',
+      method_id: configuration?.method_id ?? suggestedMethodId,
+      matrix: configuration?.matrix ?? initialMatrix,
+      canonical_unit: configuration?.canonical_unit ?? suggestedUnit,
+      mdl: configuration ? String(configuration.mdl) : starter?.resultType === 'presence_absence' ? '0' : '',
+      loq: configuration ? String(configuration.loq) : starter?.resultType === 'presence_absence' ? '0' : '',
       min_value: configuration?.min_value == null ? '' : String(configuration.min_value),
       max_value: configuration?.max_value == null ? '' : String(configuration.max_value),
-      decimal_places: String(configuration?.decimal_places ?? 2),
+      decimal_places: String(configuration?.decimal_places ?? (starter?.resultType === 'presence_absence' ? 0 : 2)),
       report_below_mdl_as: configuration?.report_below_mdl_as === 'ND' ? 'ND' : configuration?.report_below_mdl_as === 'value' ? 'value' : '<MDL',
     });
-  }, [open, configuration, preselectedParameterId, reset]);
+  }, [open, configuration, preselectedParameterId, initialMatrix, suggestedMethodId, suggestedUnit, starter?.resultType, reset]);
 
   const onSubmit = async (data: ConfigFormData) => {
     const parsed = validateParameterConfig(data);
     if (!parsed.ok) return;
     try {
-      if (!configuration && (!parameters.some(p => p.id === data.parameter_id) || !methods.some(m => m.id === data.method_id) || data.matrix === 'water')) {
+      if (!registry.ready || (!configuration && !matrices.some(m=>m.value===data.matrix))) {toast.error('Verify the registered matrix before saving.'); return;}
+      if (!configuration && (!parameters.some(p => p.id === data.parameter_id) || !methods.some(m => m.id === data.method_id && !m.description?.startsWith('Setup reference only.')) || data.matrix === 'water')) {
         toast.error('Choose an available parameter, method and specific matrix.');
         return;
       }
@@ -132,6 +145,11 @@ export function AddParameterConfigDialog({
           </DialogDescription>
         </DialogHeader>
         
+        {starter && <div className="rounded-md border bg-muted/40 p-3 text-sm space-y-1">
+          <p className="font-medium">Starter reference: {starter.methodCode} · {starter.unit}</p>
+          <p className="text-muted-foreground">{starter.basis}</p>
+          {!starterMethod && <p className="text-muted-foreground">Select a validated laboratory method or add one in the Methods Library. Setup-only references cannot be used as active tests.</p>}
+        </div>}
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -141,7 +159,7 @@ export function AddParameterConfigDialog({
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Parameter</FormLabel>
-                    <Select disabled={!!configuration} onValueChange={field.onChange} value={field.value}>
+                    <Select disabled={!!configuration || !!starter} onValueChange={field.onChange} value={field.value}>
                       <FormControl>
                         <SelectTrigger>
                           <SelectValue placeholder="Select parameter" />
@@ -206,7 +224,7 @@ export function AddParameterConfigDialog({
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Matrix</FormLabel>
-                    <Select disabled={!!configuration} onValueChange={field.onChange} value={field.value}>
+                    <Select disabled={!!configuration || !!starter} onValueChange={field.onChange} value={field.value}>
                       <FormControl>
                         <SelectTrigger>
                           <SelectValue placeholder="Select matrix" />
@@ -352,7 +370,7 @@ export function AddParameterConfigDialog({
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={createConfig.isPending || updateConfig.isPending}>
+              <Button type="submit" disabled={!registry.ready || createConfig.isPending || updateConfig.isPending}>
                 {(createConfig.isPending || updateConfig.isPending) && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                 {configuration ? 'Save configuration' : 'Create configuration'}
               </Button>

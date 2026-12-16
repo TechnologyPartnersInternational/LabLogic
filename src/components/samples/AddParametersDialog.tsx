@@ -1,4 +1,7 @@
 import { useState, useMemo } from 'react';
+import { Link } from 'react-router-dom';
+import { matrixLabel } from '@/constants/matrices';
+import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import {
   Dialog,
   DialogContent,
@@ -34,6 +37,7 @@ interface AddParametersDialogProps {
 }
 
 export function AddParametersDialog({ projectId, samples, children }: AddParametersDialogProps) {
+  const {labels:matrixLabels}=useMatrixRegistry();
   const [open, setOpen] = useState(false);
   const [selectedSamples, setSelectedSamples] = useState<string[]>([]);
   const [selectedParams, setSelectedParams] = useState<string[]>([]);
@@ -67,13 +71,13 @@ export function AddParametersDialog({ projectId, samples, children }: AddParamet
   // Filter configs by selected matrices
   const availableConfigs = useMemo(() => {
     if (selectedMatrices.size === 0) return [];
-    return (parameterConfigs || []).filter((c) => selectedMatrices.has(c.matrix));
+    return (parameterConfigs || []).filter((c) => selectedMatrices.has(c.matrix) && c.parameter && c.method);
   }, [parameterConfigs, selectedMatrices]);
 
   // Group configs by analyte group
   const groupedConfigs = useMemo(() => {
     return availableConfigs.reduce((acc, config) => {
-      const group = `${config.matrix} — ${config.parameter?.analyte_group || 'Other'}`;
+      const group = `${matrixLabels[config.matrix] ?? matrixLabel(config.matrix)} — ${config.parameter?.analyte_group || 'Other'}`;
       if (!acc[group]) acc[group] = [];
       acc[group].push(config);
       return acc;
@@ -267,10 +271,10 @@ export function AddParametersDialog({ projectId, samples, children }: AddParamet
               )}
             </div>
 
-            {Object.keys(groupedConfigs).length === 0 ? (
+            {configsQuery.isError ? <div role="alert" className="text-sm text-destructive space-y-2"><p>Unable to load laboratory test configurations.</p><Button variant="outline" onClick={() => configsQuery.refetch()}>Retry loading tests</Button></div> : !configsQuery.isSuccess || configsQuery.isFetching ? <p role="status" className="text-sm text-muted-foreground">Loading test configurations…</p> : Object.keys(groupedConfigs).length === 0 ? (
               <div className="flex items-center gap-2 p-4 text-sm text-muted-foreground border rounded-lg">
                 <AlertCircle className="h-4 w-4" />
-                No parameter configurations found for the selected matrix(es).
+                No complete test configurations found for the selected matrices. <Link to="/config/parameters" target="_blank" rel="noopener" className="underline">Open Parameter Library</Link><Button variant="outline" size="sm" onClick={() => configsQuery.refetch()}>Refresh tests</Button>
               </div>
             ) : (
               <ScrollArea className="flex-1 max-h-[350px] border rounded-lg">
@@ -306,7 +310,7 @@ export function AddParametersDialog({ projectId, samples, children }: AddParamet
                                 htmlFor={`add-param-${config.id}`}
                                 className="text-xs cursor-pointer text-muted-foreground"
                               >
-                                {config.parameter?.abbreviation || config.parameter?.name}
+                                {config.parameter?.name} ({config.parameter?.abbreviation}) · {config.method?.code} · {config.canonical_unit}
                               </Label>
                             </div>
                           ))}

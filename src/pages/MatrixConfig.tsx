@@ -7,33 +7,25 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Loader2, Plus, X, Save } from 'lucide-react';
 import { useMatrixDepths, MatrixDepthsConfig } from '@/hooks/useMatrixDepths';
-import { matrices } from '@/constants/matrices';
+import { matrixCodePattern } from '@/constants/matrices';
+import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
+import { useAuth } from '@/hooks/useAuth';
+import { toast } from 'sonner';
+import { errorMessage } from '@/lib/errorMessage';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 export default function MatrixConfig() {
+  const registry=useMatrixRegistry();
+  const {matrices,defaultMatrix}=registry;
+  const {isAdmin}=useAuth();
+  const [newMatrixOpen,setNewMatrixOpen]=useState(false);
   const { data: matrixDepths, isLoading, isError, updateConfig } = useMatrixDepths();
   const [config, setConfig] = useState<MatrixDepthsConfig>({});
   const [newDepthName, setNewDepthName] = useState('');
-  const [activeTab, setActiveTab] = useState<string>('surface_water');
+  const [activeTab, setActiveTab] = useState<string>(defaultMatrix);
 
-  // Load initial config
-  useEffect(() => {
-    if (matrixDepths) {
-      // Default to empty arrays for matrices that might not be in the map
-      const initialConfig: MatrixDepthsConfig = { ...matrixDepths };
-      matrices.forEach((m) => {
-        if (!initialConfig[m.value]) {
-          initialConfig[m.value] = [];
-        }
-      });
-      setConfig(initialConfig);
-    } else {
-      const initialConfig: MatrixDepthsConfig = {};
-      matrices.forEach((m) => {
-        initialConfig[m.value] = [];
-      });
-      setConfig(initialConfig);
-    }
-  }, [matrixDepths]);
+  useEffect(()=>{setConfig(matrixDepths??{});},[matrixDepths]);
+  useEffect(()=>{if(!matrices.some(m=>m.value===activeTab))setActiveTab(defaultMatrix);},[activeTab,defaultMatrix,matrices]);
 
   const handleAddDepth = (matrix: string) => {
     const trimmedVal = newDepthName.trim();
@@ -66,8 +58,9 @@ export default function MatrixConfig() {
     await updateConfig.mutateAsync(config);
   };
 
+  if (registry.error) return <p role="alert" className="text-destructive">Matrix registry unavailable. <Button variant="link" onClick={()=>registry.refresh()}>Retry</Button></p>;
   if (isError) return <p role="alert" className="text-destructive">Matrix depth configuration is unavailable. Reload before editing.</p>;
-  if (isLoading) {
+  if (isLoading || !registry.ready) {
     return (
       <div className="flex items-center justify-center p-8">
         <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
@@ -79,21 +72,22 @@ export default function MatrixConfig() {
     <div className="lab-workspace">
       <div className="flex flex-wrap gap-3 items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Matrix Depths Configuration</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Matrix Registry</h1>
           <p className="text-muted-foreground">
-            Configure default depth values available during sample registration for each matrix.
+            Manage laboratory matrices and optional depth values for sample registration.
           </p>
         </div>
-        <Button onClick={handleSave} disabled={updateConfig.isPending}>
+        <div className="flex flex-wrap gap-2">{isAdmin && <Button variant="outline" onClick={()=>setNewMatrixOpen(true)}><Plus className="w-4 h-4 mr-2"/>Add Matrix</Button>}<Button onClick={handleSave} disabled={updateConfig.isPending}>
           {updateConfig.isPending ? (
             <Loader2 className="w-4 h-4 mr-2 animate-spin" />
           ) : (
             <Save className="w-4 h-4 mr-2" />
           )}
           Save Changes
-        </Button>
+        </Button></div>
       </div>
 
+      {newMatrixOpen && <CreateMatrixDialog onClose={()=>setNewMatrixOpen(false)} onCreated={code=>setActiveTab(code)}/>}
       <MetricStrip label="Matrix depth options (including unsaved edits)" metrics={[
         {label:'Matrix types', value:matrices.length},
         {label:'Matrix types with depths', value:matrices.filter(m=>config[m.value]?.length).length},
@@ -108,7 +102,7 @@ export default function MatrixConfig() {
         </CardHeader>
         <CardContent>
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-            <TabsList className="workspace-tabs flex w-full mb-3">
+            <TabsList className="workspace-tabs flex w-full mb-3 overflow-x-auto justify-start">
               {matrices.map((m) => (
                 <TabsTrigger key={m.value} value={m.value} className="shrink-0">
                   {m.label}
@@ -168,4 +162,24 @@ export default function MatrixConfig() {
       </Card>
     </div>
   );
+}
+
+function CreateMatrixDialog({onClose,onCreated}:{onClose:()=>void;onCreated:(code:string)=>void}){
+  const registry=useMatrixRegistry();
+  const [label,setLabel]=useState('');
+  const [code,setCode]=useState('');
+  const [saving,setSaving]=useState(false);
+  const changeLabel=(value:string)=>{setLabel(value);setCode(value.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,64));};
+  const save=async()=>{
+    if(saving||!registry.ready||!matrixCodePattern.test(code)||label.trim().length<2)return;
+    setSaving(true);
+    try{const added=await registry.create(code,label);onCreated(added);toast.success('Matrix added to this laboratory.');onClose();}
+    catch(e){toast.error(errorMessage(e,'Matrix could not be created.'));}
+    finally{setSaving(false);}
+  };
+  return <Dialog open onOpenChange={open=>{if(!open&&!saving)onClose();}}><DialogContent>
+    <DialogHeader><DialogTitle>Add laboratory matrix</DialogTitle><DialogDescription>New matrices are private to your laboratory. The unique code is permanent so historical samples and results remain traceable.</DialogDescription></DialogHeader>
+    <div className="space-y-2"><Label htmlFor="matrix-label">Matrix name</Label><Input id="matrix-label" value={label} maxLength={100} onChange={e=>changeLabel(e.target.value)} placeholder="e.g. Hydraulic Fluid"/><Label htmlFor="matrix-code">Matrix code</Label><Input id="matrix-code" value={code} maxLength={64} onChange={e=>setCode(e.target.value)} placeholder="hydraulic_fluid"/></div>
+    <div className="flex justify-end gap-2"><Button variant="outline" disabled={saving} onClick={onClose}>Cancel</Button><Button disabled={saving||!registry.ready||label.trim().length<2||!matrixCodePattern.test(code)||['all','custom','water'].includes(code)} onClick={()=>void save()}>{saving?'Creating…':'Create matrix'}</Button></div>
+  </DialogContent></Dialog>;
 }

@@ -2,7 +2,8 @@ import { formatLabDate } from '@/lib/labDates';
 import { useState } from 'react';
 import { SampleMap } from '@/components/samples/SampleMap';
 import { useParams, Link } from 'react-router-dom';
-import { matrixLabels } from '@/constants/matrices';
+import { matrixLabel } from '@/constants/matrices';
+import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import { useProject, useProjectSamples } from '@/hooks/useProjects';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -58,6 +59,7 @@ const sampleStatusIcons: Record<string, React.ElementType> = {
 
 
 export default function ProjectDetail() {
+  const {labels:matrixLabels}=useMatrixRegistry();
   const [mapOpen, setMapOpen] = useState(false);
   const { id } = useParams<{ id: string }>();
   const { data: project, isLoading: projectLoading, error } = useProject(id || '');
@@ -230,7 +232,7 @@ export default function ProjectDetail() {
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline">
-                          {matrixLabels[sample.matrix] || sample.matrix}
+                          {matrixLabels[sample.matrix] || matrixLabel(sample.matrix)}
                         </Badge>
                       </TableCell>
                       <TableCell className="text-muted-foreground">

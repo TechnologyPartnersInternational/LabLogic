@@ -2,7 +2,8 @@ import { WorkspaceHeading, MetricStrip, RegisterHeader, CountProgress } from '@/
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { formatLabDate } from '@/lib/labDates';
 import { useEffect, useState } from 'react';
-import { matrixLabels } from '@/constants/matrices';
+import { matrixLabel } from '@/constants/matrices';
+import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { useSamples } from '@/hooks/useSamples';
@@ -36,6 +37,7 @@ import { BlankQcDialog } from '@/components/samples/BlankQcDialog';
 import type { Sample } from '@/hooks/useSamples';
 
 export default function Samples() {
+  const {labels:matrixLabels}=useMatrixRegistry();
   const [searchParams] = useSearchParams();
   const urlQuery = searchParams.get('q') ?? '';
   const [searchQuery, setSearchQuery] = useState(urlQuery);
@@ -116,7 +118,7 @@ export default function Samples() {
             </Select>
             <Select value={matrixFilter} onValueChange={setMatrixFilter}>
               <SelectTrigger aria-label="Matrix" className="w-[140px]"><SelectValue/></SelectTrigger>
-              <SelectContent><SelectItem value="all">All matrices</SelectItem>{matrixOptions.map(matrix => <SelectItem value={matrix} key={matrix}>{matrixLabels[matrix] || matrix}</SelectItem>)}</SelectContent>
+              <SelectContent><SelectItem value="all">All matrices</SelectItem>{matrixOptions.map(matrix => <SelectItem value={matrix} key={matrix}>{matrixLabels[matrix] || matrixLabel(matrix)}</SelectItem>)}</SelectContent>
             </Select>
             <Select value={qcFilter} onValueChange={setQcFilter}>
               <SelectTrigger aria-label="QC type" className="w-[132px]"><SelectValue/></SelectTrigger>
@@ -231,7 +233,7 @@ function SampleTableRow({ sample, allSamples, statusStyles, statusIcons, matrixL
         </Link>
       </TableCell>
       <TableCell>
-        <span className="font-medium">{matrixLabels[sample.matrix] || sample.matrix}</span>
+        <span className="font-medium">{matrixLabels[sample.matrix] || matrixLabel(sample.matrix)}</span>
         <span className="workspace-secondary">{sample.location || '—'}{sample.depth ? ` · ${sample.depth}` : ''}</span>
       </TableCell>
       <TableCell className="whitespace-nowrap">{formatLabDate(sample.collection_date)}{sample.collection_time && <span className="workspace-secondary">{sample.collection_time}</span>}</TableCell>
@@ -250,7 +252,7 @@ function SampleTableRow({ sample, allSamples, statusStyles, statusIcons, matrixL
         <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}><DialogContent>
           <DialogHeader><DialogTitle>{sample.sample_id}</DialogTitle><DialogDescription>{sample.field_id || 'No field ID'} · {sample.status.replace('_', ' ')}</DialogDescription></DialogHeader>
           <dl className="grid grid-cols-2 gap-3 text-sm">
-            {Object.entries({Project: sample.project?.code ?? '—', Matrix: matrixLabels[sample.matrix] || sample.matrix, Station: sample.location || '—', Depth: sample.depth || '—', Collected: formatLabDate(sample.collection_date), 'Sample type': sample.sample_type}).map(([label,value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd>{value}</dd></div>)}
+            {Object.entries({Project: sample.project?.code ?? '—', Matrix: matrixLabels[sample.matrix] || matrixLabel(sample.matrix), Station: sample.location || '—', Depth: sample.depth || '—', Collected: formatLabDate(sample.collection_date), 'Sample type': sample.sample_type}).map(([label,value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd>{value}</dd></div>)}
             <div><dt className="text-muted-foreground">Results entered</dt><dd>{resultProgress('entered')}</dd></div><div><dt className="text-muted-foreground">Approved</dt><dd>{resultProgress('approved')}</dd></div>
           </dl>
           <div className="flex justify-end gap-2"><Button variant="outline" asChild><Link to={`/projects/${sample.project_id}`}>View project</Link></Button><Button asChild><Link to={`/results?sample=${sample.id}`}>Open results</Link></Button></div>
