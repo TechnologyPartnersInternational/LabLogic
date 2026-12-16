@@ -51,10 +51,10 @@ SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT is(jsonb_array_length(public.department_analysis_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000007')->'samples'),3,'Supervisor sees three assigned samples');
 SELECT is((SELECT x->>'state' FROM jsonb_array_elements(public.department_analysis_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000007')->'samples') x WHERE x->>'lab_id'='WF-LEGACY'),'underway_unrecorded','Historical work not backdated');
-SELECT throws_ok($q$SELECT public.start_department_analysis_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000007',ARRAY['f6000000-0000-4000-8000-000000000011']::uuid[])$q$,'40001',NULL,'Partial or stale selection refused');
+SELECT throws_ok($q$SELECT public.start_department_analysis_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000007',ARRAY['f6000000-0000-4000-8000-000000000011']::uuid[])$q$,'PT409',NULL,'Partial or stale selection refused');
 SELECT throws_ok($q$SELECT public.start_department_analysis_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000008',ARRAY['f6000000-0000-4000-8000-000000000041']::uuid[])$q$,'42501',NULL,'Supervisor outside department denied');
 SELECT lives_ok($q$SELECT public.start_department_analysis_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000007',ARRAY['f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000042']::uuid[])$q$,'Department A starts exact eligible set');
-SELECT throws_ok($q$SELECT public.start_department_analysis_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000007',ARRAY['f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000042']::uuid[])$q$,'40001',NULL,'Duplicate start cannot replace date');
+SELECT throws_ok($q$SELECT public.start_department_analysis_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000007',ARRAY['f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000042']::uuid[])$q$,'PT409',NULL,'Duplicate start cannot replace date');
 RESET ROLE;
 SELECT is((SELECT count(*) FROM public.samples WHERE project_id='f6000000-0000-4000-8000-000000000010' AND department_analysis_starts ? 'f6000000-0000-4000-8000-000000000007'),2::bigint,'Only A assignments marked');
 SELECT is((SELECT count(*) FROM public.samples WHERE id IN ('f6000000-0000-4000-8000-000000000041','f6000000-0000-4000-8000-000000000043') AND status='received' AND department_analysis_starts='{}'),2::bigint,'B-only and unassigned samples unchanged');
@@ -97,3 +97,4 @@ SELECT ok(EXISTS(SELECT 1 FROM jsonb_array_elements(public.export_released_proje
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;
+

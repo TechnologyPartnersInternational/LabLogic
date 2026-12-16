@@ -51,7 +51,7 @@ SELECT throws_ok($$
  SELECT public.register_samples_with_tests('f2400000-0000-4000-8000-000000000003','f2400000-0000-4000-8000-000000000001','f2400000-0000-4000-8000-000000000006',
  '[{"project_id":"f2400000-0000-4000-8000-000000000006","sample_id":"SYN-REG-001","field_id":"W3","matrix":"surface_water","collection_date":"2026-01-01"}]',
  ARRAY['f2400000-0000-4000-8000-000000000009']::uuid[])
-$$,'40001',NULL,'Existing sample ID cannot be reused');
+$$,'PT409',NULL,'Existing sample ID cannot be reused');
 SELECT throws_ok($$
  SELECT public.register_samples_with_tests('f2400000-0000-4000-8000-000000000003','f2400000-0000-4000-8000-000000000002','f2400000-0000-4000-8000-000000000006','[]',ARRAY[]::uuid[])
 $$,'42501',NULL,'Wrong laboratory identity rejected');
@@ -66,3 +66,4 @@ $$,'42501',NULL,'QA-only cannot register tests or samples via this route');
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;
+

@@ -17,10 +17,20 @@ const databaseMessages: Record<string, string> = {
   'PGRST302': 'Your session may have expired. Sign in again and retry.',
   'PGRST116': 'The record is unavailable or has changed. Refresh the page and try again.',
   '40001': 'The record changed while you were working. Refresh and try again.',
+  'PT409': 'The record changed while you were working. Refresh and try again.',
   '40P01': 'Another operation is using this record. Wait briefly and try again.',
   '57014': 'The request timed out. Refresh and check whether it completed before retrying.',
   'P0001': 'This operation is not allowed in the current record state. Check the entered values and workflow status.',
 };
+
+// Deterministic stale-record conflicts use PostgREST HTTP 409/PT409 to
+// avoid a server retry loop. Keep 40001 recognized for genuine serialization
+// failures and older deployments. Neither case should retry a write silently.
+export function isConflictError(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const code = (value as { code?: unknown }).code;
+  return code === 'PT409' || code === '40001';
+}
 
 export function errorMessage(value: unknown, fallback: string): string {
   if (!value || typeof value !== 'object') return fallback;
@@ -43,4 +53,5 @@ export function errorMessage(value: unknown, fallback: string): string {
   if (/SQLSTATE|violates .*constraint|syntax error at or near|PostgREST|invalid input syntax|relation .* does not exist/i.test(message)) return fallback;
   return message;
 }
+
 

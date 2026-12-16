@@ -4,6 +4,7 @@ import { Database } from '@/integrations/supabase/types';
 import { useAuth } from '@/hooks/useAuth';
 import { readReportPages } from '@/lib/reportIntegrity';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
+import { isConflictError } from '@/lib/errorMessage';
 
 type ResultInsert = Database['public']['Tables']['results']['Insert'];
 type ResultUpdate = Database['public']['Tables']['results']['Update'];
@@ -246,7 +247,7 @@ export function useSaveDraftResults(projectId: string) {
         _project_id: projectId, _updates: payload,
       });
       if (error) {
-        if (error.code === '40001') throw new Error('A result changed or is no longer editable. Reload and review before saving again.');
+        if (isConflictError(error)) throw new Error('A result changed or is no longer editable. Reload and review before saving again.');
         throw error;
       }
       if (data !== updates.length) throw new Error('Save acknowledgement is incomplete. Verify stored values before retrying.');
@@ -283,3 +284,4 @@ export function useSubmitDraftResults(projectId:string,departmentId:string) {
     },
   });
 }
+

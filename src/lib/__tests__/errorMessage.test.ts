@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { errorMessage } from '../errorMessage';
+import { errorMessage, isConflictError } from '../errorMessage';
 
 describe('user-facing operation errors', () => {
   it('keeps intentional native application errors', () => {
@@ -13,11 +13,19 @@ describe('user-facing operation errors', () => {
     ['42501', 'permission'],
     ['PGRST301', 'Sign in again'],
     ['40001', 'Refresh'],
+    ['PT409', 'Refresh'],
   ])('maps database error %s without leaking the message or details', (code, expected) => {
     const error = { code, message: 'raw SQL record client_name=Sensitive', details: 'secret detail', hint: 'private hint' };
     const result = errorMessage(error, 'fallback');
     expect(result).toContain(expected);
     expect(result).not.toMatch(/Sensitive|secret|private|SQL/);
+  });
+
+  it('identifies deterministic and genuine serialization conflicts without misclassifying denial or timeout', () => {
+    expect(isConflictError({code:'PT409'})).toBe(true);
+    expect(isConflictError({code:'40001'})).toBe(true);
+    for (const failure of [{code:'42501'}, {code:'PGRST003'}, {code:'54000'}, {code:'23505'}, {status:409}, null, undefined])
+      expect(isConflictError(failure)).toBe(false);
   });
 
   it('handles native database failures and network failures safely', () => {
@@ -34,4 +42,5 @@ describe('user-facing operation errors', () => {
     }
   });
 });
+
 

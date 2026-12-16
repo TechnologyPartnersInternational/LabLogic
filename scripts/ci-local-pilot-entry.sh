@@ -38,8 +38,8 @@
   entry_conflict() {
     local session=$1 endpoint=$2 payload=$3
     conflict_code=$(curl "${H[@]}" -H "Authorization: Bearer $session" -o "$work/response.json" -w '%{http_code}' "$api/$endpoint" --data "$payload")
-    if ! [[ "$conflict_code" =~ ^[45][0-9][0-9]$ ]] || ! jq -e '.code=="40001"' "$work/response.json" >/dev/null; then
-      printf 'Synthetic optimistic conflict assertion failed for %s: expected HTTP 4xx/5xx with SQLSTATE 40001, got HTTP %s, code %s\n' "$endpoint" "$conflict_code" "$(redacted_http_error_code "$work/response.json")" >&2
+    if [ "$conflict_code" != 409 ] || ! jq -e '.code=="PT409"' "$work/response.json" >/dev/null; then
+      printf 'Synthetic optimistic conflict assertion failed for %s: expected HTTP 409 with SQLSTATE PT409, got HTTP %s, code %s\n' "$endpoint" "$conflict_code" "$(redacted_http_error_code "$work/response.json")" >&2
       return 1
     fi
   }
@@ -170,4 +170,5 @@ SQL
     cmp "$work/entry.pdf" "$work/entry-archive.pdf"
     printf 'Authenticated entry project: actual release, QA issuance, exact approved values, independent reader, and archive verified.\n'
   }
+
 
