@@ -49,7 +49,15 @@ const defaultLabSectionToAnalyteGroups: Record<string, string[]> = {
   microbiology: ['Microbiology'],
 };
 
-export function BulkUploadDialog({ projectId, projectCode, labSection, departmentId, labLabel, analyteGroups: analyteGroupsProp }: BulkUploadDialogProps) {
+export function BulkUploadDialog(props:BulkUploadDialogProps) {
+  const {user,profile,roles,loading}=useAuth();
+  const org=!loading&&profile?.id===user?.id?profile?.organization_id:null;
+  const key=JSON.stringify([user?.id,org,props.projectId,props.departmentId??null,props.labSection,
+    [...(props.analyteGroups??[])].sort(),roles.map(r=>JSON.stringify([r.role,r.department_id,r.lab_section])).sort()]);
+  if(!org)return <Button variant="outline" disabled><Upload className="w-4 h-4 mr-2"/>Bulk Upload</Button>;
+  return <BulkUploadSession key={key} {...props}/>;
+}
+function BulkUploadSession({ projectId, projectCode, labSection, departmentId, labLabel, analyteGroups: analyteGroupsProp }: BulkUploadDialogProps) {
   const [open, setOpen] = useState(false);
   const [uploadedData, setUploadedData] = useState<BulkPreviewRow[] | null>(null);
   const [page, setPage] = useState(0);

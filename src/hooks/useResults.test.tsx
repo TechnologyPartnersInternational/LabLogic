@@ -23,7 +23,8 @@ describe('actual atomic draft mutation (#27/#28)',()=>{
     state.rpc.mockResolvedValue({data:2,error:null});
     const {result}=mount();
     await act(async()=>{expect(await result.current.mutateAsync(updates)).toBe(2);});
-    expect(state.rpc).toHaveBeenCalledExactlyOnceWith('save_draft_results_for_actor',{
+    expect(state.rpc).toHaveBeenCalledTimes(1);
+    expect(state.rpc).toHaveBeenCalledWith('save_draft_results_for_actor',{
       _expected_actor:'analyst',_expected_lab:'lab',_project_id:'project',
       _updates:updates.map(({id,expectedUpdatedAt,...patch})=>({id,expectedUpdatedAt,patch})),
     });

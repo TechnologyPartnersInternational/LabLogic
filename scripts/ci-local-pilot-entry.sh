@@ -67,11 +67,22 @@
     entry_conflict "$token" rest/v1/rpc/save_draft_results_for_actor "$(jq --arg id "$wrong_result" --arg rev "$wrong_revision" '._updates += [ (._updates[0] | .id=$id | .expectedUpdatedAt=$rev) ]' <<<"$entry_payload")"
     # A rejected mixed batch must not alter the own row or its version.
     test "$(entry_read "$token" "id=eq.$entry_result" | jq -cS .)" = "$(jq -cS . <<<"$entry_rows")"
+    # Independent sign-ins for the same analyst simulate two workstations
+    # opening the same draft before either saves. The second must never
+    # silently overwrite the first, even when its proposed number differs.
+    local competing_token competing_rows competing_payload
+    competing_token=$(login "$email" "$password")
+    verify_pilot_session "$competing_token" "$actor" "$pilot_lab" "$role" "$(jq -nc --arg d "$dept" '[$d]')"
+    competing_rows=$(entry_read "$competing_token" "id=eq.$entry_result")
+    test "$(jq -cS . <<<"$competing_rows")" = "$(jq -cS . <<<"$entry_rows")"
+    competing_payload=$(jq '._updates[0].patch.entered_value="99" | ._updates[0].patch.canonical_value=99' <<<"$entry_payload")
     request "$token" rest/v1/rpc/save_draft_results_for_actor "$entry_payload" 200
     jq -e '.==1' "$work/response.json" >/dev/null
-    printf 'Checking stale draft-save revision denial for %s.\n' "$role"
+    printf 'Checking independent-session stale draft-save denial for %s.\n' "$role"
+    entry_conflict "$competing_token" rest/v1/rpc/save_draft_results_for_actor "$competing_payload"
     entry_conflict "$token" rest/v1/rpc/save_draft_results_for_actor "$entry_payload"
     entry_rows=$(entry_read "$token" "id=eq.$entry_result")
+    test "$(entry_read "$competing_token" "id=eq.$entry_result" | jq -cS .)" = "$(jq -cS . <<<"$entry_rows")"
     entry_item=$(jq -ce --arg id "$entry_result" --arg a "$actor" --arg v "$entry_value" --arg u "$unit" --arg rev "$entry_revision" 'select(length==1 and (.[0] | .id==$id and .entered_by==$a and .status=="draft" and .entered_value==$v and .canonical_value==($v|tonumber) and .canonical_unit==$u and .updated_at!=$rev)) | .[0] | {id,expectedUpdatedAt:.updated_at}' <<<"$entry_rows")
     entry_payload=$(jq -nc --arg a "$actor" --arg l "$pilot_lab" --arg p "$entry_project" --arg d "$dept" --argjson item "$entry_item" '{_expected_actor:$a,_expected_lab:$l,_project_id:$p,_department_id:$d,_items:[$item]}')
     printf 'Checking stale draft-submission revision denial for %s.\n' "$role"

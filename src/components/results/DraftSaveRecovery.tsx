@@ -34,7 +34,7 @@ export function DraftSaveRecovery({attempts,refresh,onResume}:{
       <div className="overflow-auto max-h-80"><table aria-label="Save outcome comparison" className="w-full text-left">
         <thead><tr>{['Result','Field','Proposed','Fresh stored value','Revision'].map(label=><th key={label} scope="col" className="p-2">{label}</th>)}</tr></thead>
         <tbody>{rows.slice(page*50,(page+1)*50).flatMap(row=>row.fields.map(field=><tr key={row.id+':'+field.key} className="border-t">
-          <td className="p-2">{row.label}</td><td className="p-2">{field.key.replaceAll('_',' ')}</td>
+          <td className="p-2">{row.label}</td><td className="p-2">{field.key.replace(/_/g,' ')}</td>
           <td className="p-2 whitespace-pre-wrap break-words">{display(field.proposed)}</td>
           <td className="p-2 whitespace-pre-wrap break-words">{display(field.stored)}</td>
           <td className="p-2">{row.unchanged?'Unchanged':row.visible?'Changed or locked':'Unavailable'}</td>
