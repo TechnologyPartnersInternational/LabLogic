@@ -3,7 +3,8 @@ import { bulkCellAction, bulkPreviewStillCurrent, bulkPreviewPage, type BulkPrev
 import { isReservedCalculationTarget } from './PersistHardnessPanel';
 import { canEditMeasuredDraft } from '@/lib/analystNoteAccess';
 import { entryConfigRevision } from '@/lib/entryConfigRevision';
-import { draftSaveErrorMessage } from '@/lib/draftSaveError';
+import { draftSaveErrorMessage, UNCONFIRMED_DRAFT_SAVE } from '@/lib/draftSaveError';
+import { DraftSaveRecovery } from './DraftSaveRecovery';
 import { parseResultEntry } from '@/lib/resultEntryParser';
 import { matchesDepartment } from '@/lib/accessPolicy';
 import { analyticalGridIssue } from '@/lib/analyticalReadScope';
@@ -53,6 +54,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
   const [uploadedData, setUploadedData] = useState<BulkPreviewRow[] | null>(null);
   const [page, setPage] = useState(0);
   const [parseErrors, setParseErrors] = useState<string[]>([]);
+  const [recovery,setRecovery]=useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -107,6 +109,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     previewScope.current = null;
     setUploadedData(null);
     setParseErrors([]);
+    setRecovery(false);
     setIsParsing(false);
     setOpen(false);
     return () => { operation.current++; };
@@ -252,7 +255,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
 
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (!file || saving.current) return;
+    if (!file || saving.current || recovery) return;
     const startedScope = scopeKey;
     const ticket = ++operation.current;
     const current = () => activeScope.current === startedScope && operation.current === ticket;
@@ -408,7 +411,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
   };
 
   const handleUploadResults = async () => {
-    if (!uploadedData || !user || parseErrors.length || dataUnavailable || isUploading || isParsing || saving.current) return;
+    if (!uploadedData || !user || recovery || parseErrors.length || dataUnavailable || isUploading || isParsing || saving.current) return;
     if (!previewScope.current || !bulkScopeMatches(expectedScopeRows(),previewScope.current)) {
       setUploadedData(null); setParseErrors(['Parameter settings changed since preview. Download and fill a fresh template.']); return;
     }
@@ -456,7 +459,9 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
       }
     } catch (error) {
       if (!current()) return;
-      toast.error(draftSaveErrorMessage(error));
+      const message=draftSaveErrorMessage(error);
+      if(message===UNCONFIRMED_DRAFT_SAVE)setRecovery(true);
+      toast.error(message);
     } finally {
       saving.current = false;
       setIsUploading(false);
@@ -472,6 +477,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     setOpen(false);
     setUploadedData(null);
     setParseErrors([]);
+    setRecovery(false);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -532,7 +538,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
                 aria-label="Completed bulk results workbook"
                 accept={UPLOAD_RULES.bulkUpload.accept}
                 onChange={handleFileUpload}
-                disabled={dataUnavailable || isUploading || isParsing}
+                disabled={dataUnavailable || isUploading || isParsing || recovery}
                 className="cursor-pointer"
               />
               <p className="text-xs text-muted-foreground mt-2">
@@ -557,7 +563,14 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
           )}
 
           {/* Preview */}
-          {uploadedData && uploadedCount > 0 && (
+          {recovery&&uploadedData&&<DraftSaveRecovery key={scopeKey} attempts={uploadedData.map(row=>({label:row.sampleLabel+' / '+row.parameter+' / '+row.method,patch:row.patch}))} refresh={async()=>{
+            const started=scopeKey;
+            const ticket=operation.current;
+            const response=await resultsQuery.refetch();
+            if(activeScope.current!==started||operation.current!==ticket||!response.isSuccess||!response.data)throw new Error('Read unavailable');
+            return response.data;
+          }} onResume={()=>setRecovery(false)}/>}
+          {uploadedData && uploadedCount > 0 && !recovery && (
             <div className="space-y-3">
             <Alert className="border-success/50 bg-success/10">
               <CheckCircle className="h-4 w-4 text-success" />
@@ -599,7 +612,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
           </Button>
           <Button 
             onClick={handleUploadResults} 
-            disabled={!uploadedData || uploadedCount === 0 || isUploading || isParsing || isDisabled || parseErrors.length > 0}
+            disabled={!uploadedData || uploadedCount === 0 || isUploading || isParsing || isDisabled || recovery || parseErrors.length > 0}
           >
             {isUploading ? (
               <Loader2 className="w-4 h-4 mr-2 animate-spin" />

@@ -123,6 +123,13 @@ describe('real XLSX bulk import with revision-bound preview (#28)',()=>{
     await screen.findByText(/Row 3: sample record ID/);
     expect(save()).toBeDisabled();
   });
+  it('retains an uncertain upload and blocks blind resubmission',async()=>{
+    state.save.mockRejectedValueOnce(new Error('lost response'));
+    mount();await upload(await workbook(25));await screen.findByRole('table',{name:'Bulk import preview'});
+    fireEvent.click(save());await screen.findByText('Save outcome not confirmed');
+    expect(save()).toBeDisabled();expect(input()).toBeDisabled();
+    expect(state.save).toHaveBeenCalledTimes(1);
+  });
   it('refuses another project workbook and oversized files before offering save',async()=>{
     mount();await upload(await workbook(25,undefined,'other-project'));
     await screen.findByText(/belongs to another project/);

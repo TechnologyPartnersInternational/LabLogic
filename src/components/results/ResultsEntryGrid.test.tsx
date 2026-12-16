@@ -75,6 +75,8 @@ describe('manual analytical entry transaction (#27)',()=>{
     fireEvent.click(save());
     await waitFor(()=>expect(state.errorToast).toHaveBeenCalledWith(UNCONFIRMED_DRAFT_SAVE));
     expect(cell()).toHaveValue('25');expect(state.successToast).not.toHaveBeenCalled();
+    expect(screen.getByText('Save outcome not confirmed')).toBeInTheDocument();
+    expect(save()).toBeDisabled();expect(cell()).toBeDisabled();
   });
   it('locks input and Save All while an acknowledgement is outstanding',async()=>{
     let finish:()=>void=()=>{};
