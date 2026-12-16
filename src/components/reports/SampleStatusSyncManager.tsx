@@ -4,6 +4,8 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { isCurrentReportQuery, isCurrentReportUpdate, reportReadScope } from '@/lib/reportRefreshScope';
 
+let subscriptionSequence = 0;
+
 /** #8/#36: refresh reporting reads only. Database transactions derive sample
  * completion; never attempt to write statuses from a visible subset of rows.
  */
@@ -24,7 +26,7 @@ export function ReportLiveRefresh() {
         if (active) void queryClient.invalidateQueries({predicate: query => isCurrentReportQuery(query.queryKey, scope)});
       }, 150);
     };
-    const channel = supabase.channel(`report-read-${orgId}-${userId}-${roleKey}`);
+    const channel = supabase.channel(`report-read-${orgId}-${userId}-${roleKey}-${++subscriptionSequence}`);
     // Only INSERT/UPDATE are subscribed: delete events cannot be reliably
     // tenant-filtered. Active report queries also poll to cover deletes,
     // missed events, and environments without the relevant publication.

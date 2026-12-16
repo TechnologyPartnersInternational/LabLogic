@@ -55,4 +55,12 @@ describe('Reports read-only subscription (#8/#36)',()=>{
     tick();expect(mock.client.invalidateQueries).toHaveBeenCalledTimes(1);
     view.unmount();expect(mock.remove).toHaveBeenCalledWith(subscriptions[1]);
   });
+  it('does not reuse a topic during asynchronous cleanup and remount',()=>{
+    const first=render(<ReportLiveRefresh/>);
+    first.unmount();
+    const second=render(<ReportLiveRefresh/>);
+    expect(mock.channel.mock.calls[0][0]).not.toBe(mock.channel.mock.calls[1][0]);
+    second.unmount();
+    expect(mock.remove).toHaveBeenCalledTimes(2);
+  });
 });
