@@ -18,6 +18,7 @@
     entry_conflict "$pilot_qa_token" "$reopen_rpc" "$(jq '._expected_approved_at="2000-01-01T00:00:00Z"' <<<"$payload")"
     test "$(entry_read "$pilot_qa_token" "id=eq.$entry_fe" | jq -cS .)" = "$(jq -cS . <<<"$row")"
     request "$pilot_qa_token" "$reopen_rpc" "$payload" 204
+    verify_entry_readiness 1 0 0 3 2 false false
     entry_conflict "$pilot_qa_token" "$reopen_rpc" "$payload"
     row=$(curl "${H[@]}" --fail -H "Authorization: Bearer $analyst_session" "$api/rest/v1/results?select=id,updated_at,status,entered_by,reviewed_by,approved_by,approved_at,reviewed_at,canonical_value,revision_number,previous_value,revision_reason&id=eq.$entry_fe")
     rev=$(jq -er --arg a "$analyst_id" --arg old "$rev" --arg why "$correction_reason" 'select(length==1 and (.[0] | .status=="draft" and .entered_by==$a and .canonical_value==0.4 and .reviewed_by==null and .reviewed_at==null and .approved_by==null and .approved_at==null and .revision_number==1 and .previous_value=="0.4" and .revision_reason==$why and .updated_at!=$old)) | .[0].updated_at' <<<"$row")

@@ -11,6 +11,7 @@
   request "$admin_token" rest/v1/projects "$setup_project" 403
   request "$pilot_admin_token" rest/v1/projects "$setup_project" 201
   curl "${H[@]}" --fail -H "Authorization: Bearer $pilot_admin_token" "$api/rest/v1/projects?select=id,status,created_by,organization_id&id=eq.$entry_project" | jq -e --arg p "$entry_project" --arg l "$pilot_lab" --arg a "$pilot_admin_id" '.==[{id:$p,status:"active",created_by:$a,organization_id:$l}]' >/dev/null
+  verify_entry_readiness 0 0 0 0 0 false false
   setup_registration=$(jq -nc --arg p "$entry_project" --arg l "$pilot_lab" --arg a "$pilot_admin_id" --arg date "$collection_date" '{_expected_actor:$a,_expected_lab:$l,_project_id:$p,_samples:[{project_id:$p,sample_id:"SYN-HTTP-001",field_id:"SYN-FIELD-1",matrix:"surface_water",collection_date:$date,sample_type:"grab",container_count:1}],_config_ids:["f4700000-0000-4000-8000-000000000050","f4700000-0000-4000-8000-000000000051","f4700000-0000-4000-8000-000000000052"]}')
   request "$pilot_qa_token" rest/v1/rpc/register_samples_with_tests "$(jq --arg a "$pilot_qa_id" '._expected_actor=$a' <<<"$setup_registration")" 403
   request "$admin_token" rest/v1/rpc/register_samples_with_tests "$(jq --arg a "$other_id" --arg l "$other_lab" '._expected_actor=$a | ._expected_lab=$l' <<<"$setup_registration")" 403
@@ -34,4 +35,5 @@
   for entry_result in "$entry_ca" "$entry_fe" "$entry_tc"; do
     [[ "$entry_result" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]
   done
+  verify_entry_readiness 1 0 0 3 0 false false
   printf 'Authenticated project creation and atomic matrix-specific sample registration verified.\n'

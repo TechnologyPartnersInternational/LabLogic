@@ -1,3 +1,32 @@
+  # #36/#38/#47: verify the exact reporting RPC over authenticated HTTP, not
+  # only the SQL predicate or the browser's mocked release register.
+  verify_entry_readiness() {
+    local total=$1 complete=$2 released=$3 results=$4 approved=$5 all=$6 ready=$7
+    local session identity readiness_body
+    for identity in admin qa supervisor; do
+      case "$identity" in
+        admin) session=$pilot_admin_token; identity=$pilot_admin_id ;;
+        qa) session=$pilot_qa_token; identity=$pilot_qa_id ;;
+        supervisor) session=$pilot_reader_token; identity=$pilot_reader_id ;;
+      esac
+      readiness_body=$(jq -nc --arg a "$identity" --arg l "$pilot_lab" --arg p "$entry_project" '{_expected_actor:$a,_expected_lab:$l,_project_id:$p}')
+      request "$session" rest/v1/rpc/get_project_release_readiness_for_actor "$readiness_body" 200
+      jq -e --arg a "$identity" --arg l "$pilot_lab" --arg p "$entry_project" \
+        --argjson t "$total" --argjson c "$complete" --argjson r "$released" --argjson n "$results" \
+        --argjson v "$approved" --argjson all "$all" --argjson ready "$ready" '
+        .=={actor_id:$a,organization_id:$l,project_id:$p,total_samples:$t,completed_samples:$c,
+          released_samples:$r,total_results:$n,approved_results:$v,all_approved:$all,is_ready_for_release:$ready}
+      ' "$work/response.json" >/dev/null
+    done
+  }
+  verify_entry_readiness_denials() {
+    local readiness_body
+    readiness_body=$(jq -nc --arg a "$pilot_admin_id" --arg l "$pilot_lab" --arg p "$entry_project" '{_expected_actor:$a,_expected_lab:$l,_project_id:$p}')
+    request "$pilot_admin_token" rest/v1/rpc/get_project_release_readiness_for_actor "$(jq --arg a "$pilot_qa_id" '._expected_actor=$a' <<<"$readiness_body")" 403
+    request "$pilot_admin_token" rest/v1/rpc/get_project_release_readiness_for_actor "$(jq --arg l "$other_lab" '._expected_lab=$l' <<<"$readiness_body")" 403
+    request "$admin_token" rest/v1/rpc/get_project_release_readiness_for_actor "$(jq --arg a "$other_id" --arg l "$other_lab" '._expected_actor=$a | ._expected_lab=$l' <<<"$readiness_body")" 403
+    request "$token" rest/v1/rpc/get_project_release_readiness_for_actor "$(jq --arg a "$actor" '._expected_actor=$a' <<<"$readiness_body")" 403
+  }
   # Register the real synthetic sample and tests through authenticated routes.
   source scripts/ci-local-pilot-register.sh
   source scripts/ci-local-pilot-return.sh
@@ -45,7 +74,11 @@
     request "$token" rest/v1/rpc/submit_draft_results_for_actor "$entry_payload" 200
     jq -e '.==1' "$work/response.json" >/dev/null
     entry_read "$token" "id=eq.$entry_result" | jq -e --arg a "$actor" 'length==1 and (.[0] | .status=="pending_review" and .entered_by==$a and .reviewed_by==null and .approved_by==null)' >/dev/null
-    if [ "$role" = wet_chemistry_analyst ]; then verify_entry_return_loop; fi
+    if [ "$role" = wet_chemistry_analyst ]; then
+      verify_entry_readiness_denials
+      verify_entry_return_loop
+      verify_entry_readiness 1 0 0 3 0 false false
+    fi
   }
   verify_entry_review() {
     local stage=$1 session=$2 reviewer=$3 next_status=$4 forbidden_session=$5 forbidden_actor=$6
@@ -58,7 +91,9 @@
     entry_read "$session" 'id=not.is.null' | jq -e --arg s "$next_status" --arg a "$reviewer" 'length==3 and all(.[]; .status==$s and (if $s=="reviewed" then .reviewed_by==$a and .approved_by==null else .approved_by==$a and .reviewed_by!=$a and .entered_by!=$a end))' >/dev/null
   }
   verify_entry_completed() {
+    verify_entry_readiness 1 1 0 3 3 true true
     verify_entry_approved_correction
+    verify_entry_readiness 1 1 0 3 3 true true
     verify_entry_workflow_notifications
     curl "${H[@]}" --fail -H "Authorization: Bearer $pilot_qa_token" "$api/rest/v1/samples?select=id,status&id=eq.$entry_sample" | jq -e --arg id "$entry_sample" '.==[{id:$id,status:"completed"}]' >/dev/null
     test "$("${db[@]}" psql "${psql_args[@]}" -v s="$entry_sample" -v q="$pilot_qa_id" -v r="$pilot_reader_id" <<'SQL'
@@ -80,6 +115,9 @@ SQL
     request "$pilot_qa_token" rest/v1/rpc/release_project_for_actor "$(jq --arg a "$pilot_qa_id" '._expected_actor=$a' <<<"$release_body")" 403
     request "$pilot_admin_token" rest/v1/rpc/release_project_for_actor "$(jq --arg a "$pilot_qa_id" '._expected_actor=$a' <<<"$release_body")" 403
     request "$pilot_admin_token" rest/v1/rpc/release_project_for_actor "$release_body" 204
+    verify_entry_readiness 1 1 1 3 3 true false
+    request "$pilot_admin_token" rest/v1/rpc/release_project_for_actor "$release_body" 400
+    verify_entry_readiness 1 1 1 3 3 true false
     curl "${H[@]}" --fail -H "Authorization: Bearer $pilot_admin_token" "$api/rest/v1/projects?select=id,status,released_by,released_at,release_notes,results_issued_date&id=eq.$entry_project" | jq -e --arg p "$entry_project" --arg a "$pilot_admin_id" 'length==1 and (.[0] | .id==$p and .status=="completed" and .released_by==$a and .release_notes=="Synthetic authenticated release" and (.released_at|type)=="string" and (.results_issued_date|type)=="string")' >/dev/null
     curl "${H[@]}" --fail -H "Authorization: Bearer $pilot_qa_token" "$api/rest/v1/samples?select=id,status&id=eq.$entry_sample" | jq -e --arg s "$entry_sample" '.==[{id:$s,status:"released"}]' >/dev/null
     issue=$(jq -nc --arg p "$entry_project" --arg a "$pilot_qa_id" --arg l "$pilot_lab" '{projectId:$p,includeCalculated:false,confirmAuthorization:true,expectedActor:$a,expectedLab:$l}')
