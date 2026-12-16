@@ -89,9 +89,19 @@ WITH project AS (
   'audit',(SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM entry_audit a)
  ) AS evidence
  WHERE (SELECT count(*) FROM entry_project)=1 AND (SELECT count(*) FROM entry_sample)=1
- AND (SELECT count(*) FROM entry_results)=3 AND (SELECT count(*) FROM entry_approvals)=3
+ AND (SELECT count(*) FROM entry_results)=3 AND (SELECT count(*) FROM entry_approvals)=4
  AND (SELECT count(*) FROM entry_certificate)=1 AND (SELECT count(*) FROM entry_roles)=8
  AND (SELECT count(DISTINCT user_id) FROM entry_roles)=6
+ AND (SELECT count(*) FROM entry_approvals a JOIN entry_results r ON r.id=a.result_id
+  WHERE r.parameter_config_id='f4700000-0000-4000-8000-000000000051'
+  AND a.approved_by=r.approved_by AND a.approved_at<r.approved_at
+  AND (a.analytical_value->>'canonical_value')::numeric=0.4)=1
+ AND (SELECT count(*) FROM entry_audit a JOIN entry_results r ON r.id=a.entity_id
+  WHERE r.parameter_config_id='f4700000-0000-4000-8000-000000000051'
+  AND a.user_id=r.approved_by AND a.previous_value->>'status'='approved'
+  AND a.new_value->>'status'='draft'
+  AND a.new_value->>'revision_reason'='Synthetic approved iron transcription correction'
+  AND (a.previous_value->>'canonical_value')::numeric=0.4)=1
  AND (SELECT count(*) FROM entry_roles u JOIN entry_project p ON p.released_by=u.user_id
  WHERE u.role='admin' AND u.email='ci-pilot-archive-admin@lablogic.test' AND u.department_id IS NULL)=1
  AND (SELECT count(*) FROM entry_roles u JOIN entry_certificate c ON c.issued_by=u.user_id

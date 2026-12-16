@@ -1,8 +1,9 @@
   # Register the real synthetic sample and tests through authenticated routes.
   source scripts/ci-local-pilot-register.sh
   source scripts/ci-local-pilot-return.sh
+  source scripts/ci-local-pilot-correction.sh
   entry_read() {
-    curl "${H[@]}" --fail -H "Authorization: Bearer $1" "$api/rest/v1/results?select=id,updated_at,status,entered_by,reviewed_by,approved_by,entered_value,canonical_value,canonical_unit&sample_id=eq.$entry_sample&$2&order=id"
+    curl "${H[@]}" --fail -H "Authorization: Bearer $1" "$api/rest/v1/results?select=id,updated_at,status,entered_by,reviewed_by,approved_by,approved_at,entered_value,canonical_value,canonical_unit&sample_id=eq.$entry_sample&$2&order=id"
   }
   entry_conflict() {
     local session=$1 endpoint=$2 payload=$3
@@ -13,7 +14,7 @@
   verify_entry_as_analyst() {
     case "$role" in
       wet_chemistry_analyst) entry_result="$entry_ca"; wrong_result="$entry_fe"; entry_value=38 ;;
-      instrumentation_analyst) entry_result="$entry_fe"; wrong_result="$entry_tc"; entry_value=0.5 ;;
+      instrumentation_analyst) entry_result="$entry_fe"; wrong_result="$entry_tc"; entry_value=0.4 ;;
       microbiology_analyst) entry_result="$entry_tc"; wrong_result="$entry_ca"; entry_value=12 ;;
       *) return 1 ;;
     esac
@@ -56,6 +57,7 @@
     entry_read "$session" 'id=not.is.null' | jq -e --arg s "$next_status" --arg a "$reviewer" 'length==3 and all(.[]; .status==$s and (if $s=="reviewed" then .reviewed_by==$a and .approved_by==null else .approved_by==$a and .reviewed_by!=$a and .entered_by!=$a end))' >/dev/null
   }
   verify_entry_completed() {
+    verify_entry_approved_correction
     curl "${H[@]}" --fail -H "Authorization: Bearer $pilot_qa_token" "$api/rest/v1/samples?select=id,status&id=eq.$entry_sample" | jq -e --arg id "$entry_sample" '.==[{id:$id,status:"completed"}]' >/dev/null
     test "$("${db[@]}" psql "${psql_args[@]}" -v s="$entry_sample" -v q="$pilot_qa_id" -v r="$pilot_reader_id" <<'SQL'
 SELECT count(*) FROM public.results r JOIN public.result_approval_snapshots a
@@ -69,7 +71,7 @@ SQL
   }
 
   verify_entry_release_and_certificate() {
-    local release_body issue retrieval digest number archive
+    local release_body issue retrieval digest number archive correction_row correction_body
     number=COA-F4800000000040008000000000000005
     release_body=$(jq -nc --arg a "$pilot_admin_id" --arg l "$pilot_lab" --arg p "$entry_project" '{_expected_actor:$a,_expected_lab:$l,_project_id:$p,_release_notes:"Synthetic authenticated release"}')
     # Bind the actual QA identity: approval alone is not release permission.
@@ -96,6 +98,11 @@ SQL
     cmp "$work/entry.pdf" "$work/entry-reader.pdf"
     request "$admin_token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq --arg a "$other_id" --arg l "$other_lab" '._expected_actor=$a | ._expected_lab=$l' <<<"$retrieval")" 403
     request "$pilot_qa_token" functions/v1/issue-certificate "$issue" 409
+    # After issuance even the authorized QA cannot reopen an analytical result.
+    correction_row=$(entry_read "$pilot_qa_token" "id=eq.$entry_fe")
+    correction_body=$(jq -ce --arg a "$pilot_qa_id" --arg l "$pilot_lab" --arg p "$entry_project" 'select(length==1 and .[0].status=="approved" and .[0].canonical_value==0.5) | .[0] | {_expected_actor:$a,_expected_lab:$l,_project_id:$p,_result_id:.id,_expected_updated_at:.updated_at,_expected_approved_at:.approved_at,_reason:"Synthetic post-issuance change must be refused"}' <<<"$correction_row")
+    request "$pilot_qa_token" rest/v1/rpc/reopen_approval_for_actor "$correction_body" 403
+    test "$(entry_read "$pilot_qa_token" "id=eq.$entry_fe" | jq -cS .)" = "$(jq -cS . <<<"$correction_row")"
     archive=$(jq -nc --arg p "$entry_project" '{_project_id:$p}')
     request "$pilot_qa_token" rest/v1/rpc/export_released_project_records "$archive" 403
     request "$pilot_admin_token" rest/v1/rpc/export_released_project_records "$archive" 200
@@ -109,7 +116,9 @@ SQL
         {id:$fe,parameter_config_id:"f4700000-0000-4000-8000-000000000051",canonical_value:0.5,is_calculated:false},
         {id:$tc,parameter_config_id:"f4700000-0000-4000-8000-000000000052",canonical_value:12,is_calculated:false}]
       and all(.results[]; .status=="approved" and .approved_by==$q and .reviewed_by==$r and .entered_by!=$q and .entered_by!=$r)
-      and (.approval_snapshots|length)==3
+      and (.approval_snapshots|length)==4
+      and ([.approval_snapshots[] | select(.result_id==$fe) | .analytical_value.canonical_value]|sort)==[0.4,0.5]
+      and ([.audit_events[] | select(.entity_id==$fe and .user_id==$q and .previous_value.status=="approved" and .new_value.status=="draft" and .new_value.revision_reason=="Synthetic approved iron transcription correction" and .previous_value.canonical_value==0.4)]|length)==1
       and (. as $archive | all(.results[]; . as $row | any($archive.approval_snapshots[]; .result_id==$row.id and .approved_by==$q and .approved_at==$row.approved_at and .analytical_value.canonical_value==$row.canonical_value)))
     ' "$work/entry-archive.json" >/dev/null
     jq -er '.issued_certificate.pdf_base64' "$work/entry-archive.json" | base64 --decode > "$work/entry-archive.pdf"
