@@ -94,7 +94,7 @@ BEGIN
        'sampling_type',s.sample_type,'collection_time',s.collection_time,
        'container_types',s.container_type,'container_count',s.container_count
      ) ELSE '{}'::jsonb END || CASE WHEN metadata_version='2'::jsonb THEN jsonb_build_object(
-       'sample_condition',s.sample_condition,'preservation_type',s.preservation_type
+       'sample_record_id',s.id,'sample_condition',s.sample_condition,'preservation_type',s.preservation_type
      ) ELSE '{}'::jsonb END ORDER BY s.sample_id,s.id,r.id)
      FROM public.samples s JOIN public.results r ON r.sample_id=s.id
      JOIN public.result_approval_snapshots a ON a.result_id=r.id AND a.approved_at=r.approved_at

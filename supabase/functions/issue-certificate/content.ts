@@ -1,5 +1,6 @@
 // Server-side renderer. No user-supplied PDF, HTML, images or remote fonts.
 import { recordedConditions } from "./conditions.ts";
+import { countCertificateSampleRecords } from "./sampleIdentity.ts";
 
 type Obj = Record<string, unknown>;
 function obj(value: unknown): Obj {
@@ -88,8 +89,8 @@ export function certificateLines(source: unknown): string[] {
   if (m.report_metadata_version !== undefined && !extended) throw new Error("Invalid reporting metadata version");
   if (extended) {
     countText(m.sample_count,false);
-    const samples = new Set(m.results.map(item => required(obj(item).sample_id)));
-    if (samples.size !== m.sample_count) throw new Error("Certificate sample count mismatch");
+    const sampleCount = conditions ? countCertificateSampleRecords(m.results) : new Set(m.results.map(item => required(obj(item).sample_id))).size;
+    if (sampleCount !== m.sample_count) throw new Error("Certificate sample count mismatch");
   }
   const amended=m.version>1;
   if (amended && (m.amends_version!==m.version-1 || m.original_certificate_number!==m.certificate_number ||

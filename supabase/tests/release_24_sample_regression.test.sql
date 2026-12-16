@@ -104,5 +104,9 @@ SELECT is(jsonb_array_length(public.export_released_project_records('f4900000-00
 SELECT is((SELECT canonical_value FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.project_id='f4900000-0000-4000-8000-000000000010' AND s.sample_id='SYN-24-001'),1.4::numeric,'Corrected analytical value retained');
 SELECT throws_ok($q$SELECT public.release_project_for_actor(auth.uid(),public.get_my_org_id(),'f4900000-0000-4000-8000-000000000010','Repeat')$q$,'23514',NULL,'Duplicate release refused');
 RESET ROLE;
+-- Trusted isolated SQL fixture inspects the authoritative server source, not a browser-supplied manifest.
+SELECT ok((SELECT count(*)=24 AND count(DISTINCT v->>'sample_record_id')=24 AND bool_and(v->>'sample_record_id'=r.sample_id::text)
+ FROM jsonb_array_elements(public.certificate_source('f4900000-0000-4000-8000-000000000005','f4900000-0000-4000-8000-000000000010',true)::jsonb->'results') v
+ JOIN public.results r ON r.id=(v->>'result_id')::uuid),'Issued source preserves all 24 actual sample record identities');
 SELECT * FROM finish();
 ROLLBACK;
