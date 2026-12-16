@@ -1,11 +1,12 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ReportLiveRefresh } from './SampleStatusSyncManager';
+import { ReportLiveRefresh, SampleStatusSyncManager } from './SampleStatusSyncManager';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
 type Handler=(p:{new:unknown})=>void;
 type Filter={event:string;schema:string;table:string;filter:string};
 type Subscription={events:{filter:Filter;callback:Handler}[];status?:(s:string)=>void;on:(t:string,f:Filter,c:Handler)=>Subscription;subscribe:(c:(s:string)=>void)=>Subscription};
 const mock=vi.hoisted(()=>({
-  auth:{user:{id:'actor'},profile:{id:'actor',organization_id:'lab-a'},roles:[{role:'qa_officer',department_id:null as string|null}],loading:false},
+  auth:{user:{id:'actor'},profile:{id:'actor',organization_id:'lab-a'},roles:[{role:'qa_officer',department_id:null as string|null,lab_section:null as string|null}],loading:false},
   channel:vi.fn(),remove:vi.fn(),client:{invalidateQueries:vi.fn()},
 }));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>mock.auth}));
@@ -15,7 +16,7 @@ describe('Reports read-only subscription (#8/#36)',()=>{
   let subscriptions:Subscription[];
   beforeEach(()=>{
     vi.useFakeTimers();subscriptions=[];
-    mock.auth={user:{id:'actor'},profile:{id:'actor',organization_id:'lab-a'},roles:[{role:'qa_officer',department_id:null}],loading:false};
+    mock.auth={user:{id:'actor'},profile:{id:'actor',organization_id:'lab-a'},roles:[{role:'qa_officer',department_id:null,lab_section:null}],loading:false};
     mock.channel.mockReset().mockImplementation(()=>{
       const ch:Subscription={events:[],on(_t,filter,callback){this.events.push({filter,callback});return this;},subscribe(callback){this.status=callback;return this;}};
       subscriptions.push(ch);return ch;
@@ -62,5 +63,45 @@ describe('Reports read-only subscription (#8/#36)',()=>{
     expect(mock.channel.mock.calls[0][0]).not.toBe(mock.channel.mock.calls[1][0]);
     second.unmount();
     expect(mock.remove).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes only the current dashboard identity, including analyst-only accounts, without status writes',()=>{
+    mock.auth.roles=[{role:'wet_chemistry_analyst',department_id:'wet',lab_section:null}];
+    render(<SampleStatusSyncManager/>);
+    const ch=subscriptions[0];
+    expect(ch.events).toHaveLength(8);
+    expect(new Set(ch.events.map(e=>e.filter.table))).toEqual(new Set(['results','samples','projects','validation_errors']));
+    expect(ch.events.every(e=>e.filter.filter==='organization_id=eq.lab-a')).toBe(true);
+    ch.events[0].callback({new:{organization_id:'lab-b'}});
+    tick();expect(mock.client.invalidateQueries).not.toHaveBeenCalled();
+    ch.events[0].callback({new:{organization_id:'lab-a'}});
+    tick();expect(mock.client.invalidateQueries).toHaveBeenCalledTimes(1);
+    const predicate=mock.client.invalidateQueries.mock.calls[0][0].predicate as (q:{queryKey:readonly unknown[]})=>boolean;
+    const {key}=analyticalReadScope('actor',mock.auth.profile,mock.auth.roles,false);
+    for(const prefix of ['dashboard-workflow-control','dashboard-exact-counts','dashboard-persisted-alert-count','projects','samples']){
+      expect(predicate({queryKey:[prefix,...key]})).toBe(true);
+      expect(predicate({queryKey:[prefix,'other',key[1],key[2]]})).toBe(false);
+      expect(predicate({queryKey:[prefix,key[0],'lab-b',key[2]]})).toBe(false);
+      expect(predicate({queryKey:[prefix,key[0],key[1],'other-role']})).toBe(false);
+    }
+    expect(predicate({queryKey:['lab-activity-results','2026-12-16',...key]})).toBe(true);
+    expect(predicate({queryKey:['today-summary',...key,'2026-12-16']})).toBe(true);
+    expect(predicate({queryKey:['results','sample','s',...key]})).toBe(true);
+    expect(predicate({queryKey:['project-report','p','lab-a','actor','qa_officer:']})).toBe(false);
+  });
+  it('refreshes the visible dashboard after a missed event and cancels its fallback on unmount',()=>{
+    const visibility=vi.spyOn(document,'visibilityState','get').mockReturnValue('visible');
+    try {
+      const view=render(<SampleStatusSyncManager/>);
+      act(()=>{vi.advanceTimersByTime(60_150);});
+      expect(mock.client.invalidateQueries).toHaveBeenCalledTimes(1);
+      visibility.mockReturnValue('hidden');
+      act(()=>{vi.advanceTimersByTime(60_150);});
+      expect(mock.client.invalidateQueries).toHaveBeenCalledTimes(1);
+      visibility.mockReturnValue('visible');
+      view.unmount();
+      act(()=>{vi.advanceTimersByTime(60_150);});
+      expect(mock.client.invalidateQueries).toHaveBeenCalledTimes(1);
+    } finally { visibility.mockRestore(); }
   });
 });
