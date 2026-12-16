@@ -66,4 +66,3 @@ $$,'42501',NULL,'QA-only cannot register tests or samples via this route');
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;
-

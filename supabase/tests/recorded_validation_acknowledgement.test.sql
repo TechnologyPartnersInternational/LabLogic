@@ -133,4 +133,3 @@ SELECT ok(NOT has_function_privilege('anon','public.acknowledge_recorded_validat
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;
-

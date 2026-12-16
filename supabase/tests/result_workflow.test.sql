@@ -157,4 +157,3 @@ RESET ROLE;
 
 SELECT * FROM finish();
 ROLLBACK;
-

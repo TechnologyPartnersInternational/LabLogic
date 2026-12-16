@@ -23,4 +23,3 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f5500000-0000-4000-8000-000000000002"
 SELECT throws_ok($$SELECT public.update_calculation_rule_for_actor('f5500000-0000-4000-8000-000000000002','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005',(SELECT updated_at FROM public.calculation_rule_configs WHERE id='f5500000-0000-4000-8000-000000000005'),true,'{"persist_authorized":1}',false,'{}')$$,'42501',NULL,'QA cannot change calculation authorization');
 SELECT * FROM finish();
 ROLLBACK;
-

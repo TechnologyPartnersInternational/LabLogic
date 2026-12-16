@@ -72,4 +72,3 @@ SELECT ok(NOT has_function_privilege('anon','public.result_feedback_history_for_
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;
-

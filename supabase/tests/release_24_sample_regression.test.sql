@@ -110,4 +110,3 @@ SELECT ok((SELECT count(*)=24 AND count(DISTINCT v->>'sample_record_id')=24 AND 
  JOIN public.results r ON r.id=(v->>'result_id')::uuid),'Issued source preserves all 24 actual sample record identities');
 SELECT * FROM finish();
 ROLLBACK;
-

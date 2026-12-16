@@ -316,4 +316,3 @@ RESET ROLE;
 SET LOCAL "request.jwt.claims" TO '{}';
 SELECT * FROM finish();
 ROLLBACK;
-

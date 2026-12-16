@@ -48,4 +48,3 @@ RESET ROLE;
 SELECT ok(EXISTS(SELECT 1 FROM public.audit_logs WHERE entity_type='results' AND entity_id='f6000000-0000-4000-8000-000000000015' AND user_id='f6000000-0000-4000-8000-000000000003' AND new_value->>'analyst_notes'='Pre-submission comment'),'Audit retains authenticated note change');
 SELECT * FROM finish();
 ROLLBACK;
-

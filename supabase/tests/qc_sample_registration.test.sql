@@ -107,4 +107,3 @@ SELECT is((SELECT qc_pair_reason FROM public.samples WHERE sample_id='QC-DUP'),'
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;
-

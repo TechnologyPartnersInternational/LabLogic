@@ -97,4 +97,3 @@ SELECT ok(EXISTS(SELECT 1 FROM jsonb_array_elements(public.export_released_proje
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;
-

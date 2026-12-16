@@ -21,4 +21,3 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f5500000-0000-4000-8000-000000000002"
 SELECT throws_ok($$SELECT public.update_validation_rule_for_actor('f5500000-0000-4000-8000-000000000002','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005',(SELECT updated_at FROM public.validation_rule_configs WHERE id='f5500000-0000-4000-8000-000000000005'),true,'{"ratio_min":1}',false,'{"ratio_min":0.5}')$$,'42501',NULL,'QA cannot change validation authorization');
 SELECT * FROM finish();
 ROLLBACK;
-
