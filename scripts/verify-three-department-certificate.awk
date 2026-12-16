@@ -1,7 +1,9 @@
 # Require each result block to preserve the parameter/value/method/approver association.
 BEGIN {
   if (approver=="") approver="Synthetic QA"
-  expected["Calcium (Ca) - measured"]="Result: 40.0 mg/L"
+  # SQL fixture records 40.0; HTTP entry records 40. Preserve each entered representation.
+  if (calcium_display=="") calcium_display="40.0"
+  expected["Calcium (Ca) - measured"]="Result: " calcium_display " mg/L"
   expected["Iron (Fe) - measured"]="Result: 0.5 mg/L"
   expected["Total coliform (TC) - measured"]="Result: 12 CFU/100mL"
 }
@@ -12,7 +14,10 @@ BEGIN {
     label=$0; state=1; next
   }
   if (/^Result:/) {
-    if (state!=1 || $0!=expected[label]) bad=1
+    if (state!=1 || $0!=expected[label]) {
+      printf "Synthetic certificate result mismatch for %s at line %d\n", label, NR > "/dev/stderr"
+      bad=1
+    }
     state=2; values++; next
   }
   if (/^MDL:/) {
