@@ -4,7 +4,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import type { Project } from '@/hooks/useProjects';
 import { formatLabDate } from '@/lib/labDates';
 import { errorMessage } from '@/lib/errorMessage';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useAuth } from '@/hooks/useAuth';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { useProjects, useDeleteProject } from '@/hooks/useProjects';
@@ -36,6 +37,8 @@ import { toast } from 'sonner';
 
 export default function Projects() {
   const navigate = useNavigate();
+  const { isAdmin, user, profile } = useAuth();
+  const deleteScope = `${user?.id ?? ''}:${profile?.organization_id ?? ''}`;
   const [searchParams] = useSearchParams();
   const urlQuery = searchParams.get('q') ?? '';
   const [searchQuery, setSearchQuery] = useState(urlQuery);
@@ -44,7 +47,9 @@ export default function Projects() {
   const samplesQuery = useSamples();
   const [page, setPage] = useState(0);
   useEffect(() => setSearchQuery(urlQuery), [urlQuery]);
-  const [projectToDelete, setProjectToDelete] = useState<{ id: string; code: string } | null>(null);
+  const [projectToDelete, setProjectToDelete] = useState<{ id: string; code: string; scope: string } | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteLock = useRef(false);
   const { data: projects, isLoading, error } = useProjects();
   const deleteProject = useDeleteProject();
 
@@ -72,15 +77,27 @@ export default function Projects() {
   const visibleProjects = filteredProjects.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   useEffect(() => setPage(0), [searchQuery, statusFilter]);
 
+  const selectedProject = projects?.find(project => project.id === projectToDelete?.id);
+  const deletionBlocked = !projectToDelete ? null
+    : !isAdmin || projectToDelete.scope !== deleteScope ? 'Administrator access is required.'
+    : !selectedProject ? 'Project is no longer available. Refresh the register.'
+    : selectedProject.status === 'completed' || selectedProject.results_issued_date ? 'Completed or issued projects cannot be deleted.'
+    : samplesQuery.isLoading || samplesQuery.isError || !samplesQuery.data ? 'Sample records are unavailable. Refresh before deleting a project.'
+    : (progressByProject.get(selectedProject.id)?.total ?? 0) > 0 ? 'This project has associated samples and cannot be deleted.'
+    : null;
+
   const handleDeleteProject = async () => {
-    if (!projectToDelete) return;
-    
+    if (!projectToDelete || deletionBlocked || deleteLock.current) return;
+    deleteLock.current = true;
+    setDeleteError(null);
     try {
       await deleteProject.mutateAsync(projectToDelete.id);
       toast.success(`Project ${projectToDelete.code} deleted successfully`);
       setProjectToDelete(null);
     } catch (err: unknown) {
-      toast.error(errorMessage(err, 'Failed to delete project'));
+      setDeleteError(errorMessage(err, 'Failed to delete project'));
+    } finally {
+      deleteLock.current = false;
     }
   };
 
@@ -171,14 +188,14 @@ export default function Projects() {
                             </Link>
                           </Button>
                           <Button variant="ghost" size="icon" aria-label={`Quick view ${project.code}`} onClick={() => setQuickProject(project)}><ChevronRight className="w-4 h-4" /></Button>
-                          <Button 
-                            variant="ghost" 
+                          {isAdmin && <Button
+                            variant="ghost"
                             size="icon"
                             aria-label={`Delete project ${project.code}`} className="text-destructive hover:text-destructive hover:bg-destructive/10"
-                            onClick={() => setProjectToDelete({ id: project.id, code: project.code })}
+                            onClick={() => { setDeleteError(null); setProjectToDelete({ id: project.id, code: project.code, scope: deleteScope }); }}
                           >
                             <Trash2 className="w-4 h-4" />
-                          </Button>
+                          </Button>}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -214,21 +231,21 @@ export default function Projects() {
       </Dialog>
 
       {/* Delete Confirmation Dialog */}
-      <AlertDialog open={!!projectToDelete} onOpenChange={(open) => !open && setProjectToDelete(null)}>
+      <AlertDialog open={!!projectToDelete && isAdmin && projectToDelete.scope === deleteScope} onOpenChange={(open) => { if (!open && !deleteLock.current) setProjectToDelete(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Project</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete project <strong>{projectToDelete?.code}</strong>? 
-              This will also delete all associated samples and results. This action cannot be undone.
+              {deletionBlocked || <>Permanently delete empty project <strong>{projectToDelete?.code}</strong>? Projects with associated records cannot be deleted. This action cannot be undone.</>}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {deleteError && <p role="alert" className="text-sm text-destructive">{deleteError}</p>}
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction 
-              onClick={handleDeleteProject}
+            <AlertDialogCancel disabled={deleteProject.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(event) => { event.preventDefault(); void handleDeleteProject(); }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={deleteProject.isPending}
+              disabled={deleteProject.isPending || !!deletionBlocked}
             >
               {deleteProject.isPending ? 'Deleting...' : 'Delete'}
             </AlertDialogAction>

@@ -35,7 +35,7 @@ SELECT is(public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),
 SELECT ok((SELECT entered_by=auth.uid() AND entered_value='25.00' AND canonical_value=25 AND updated_at<>'2000-01-01T00:00:00Z'::timestamptz FROM public.results WHERE id='f6100000-0000-4000-8000-000000000015'),'Claim records exact precision and new revision');
 DO $capture$ BEGIN
  PERFORM set_config('lablogic.test_claimed_revision',(SELECT updated_at FROM public.results WHERE id='f6100000-0000-4000-8000-000000000015')::text,true);
-END $capture$;
+END; $capture$;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000006","role":"authenticated"}';
 SELECT throws_ok($q$SELECT public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object('id','f6100000-0000-4000-8000-000000000015','expectedUpdatedAt','2000-01-01T00:00:00Z','patch',jsonb_build_object('entered_value','99','canonical_value',99,'entered_unit','mg/L','canonical_unit','mg/L','qualifier',NULL,'is_below_mdl',false))))$q$,'PT409',NULL,'A second assigned analyst cannot overwrite the claimed draft using the originally observed version');
 SELECT throws_ok($q$SELECT public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object('id','f6100000-0000-4000-8000-000000000015','expectedUpdatedAt',current_setting('lablogic.test_claimed_revision'),'patch',jsonb_build_object('entered_value','99','canonical_value',99,'entered_unit','mg/L','canonical_unit','mg/L','qualifier',NULL,'is_below_mdl',false))))$q$,'PT409',NULL,'Knowing the current version does not authorize rewriting a colleague’s measured draft');

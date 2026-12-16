@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within, cleanup } from '@testing-library/react';
+import { fireEvent, render, screen, within, cleanup, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -17,7 +17,7 @@ const fixture = vi.hoisted(() => {
     { id: 's2', project_id: 'p1', project: projects[0], sample_id: 'S-002', field_id: 'ST-02', status: 'released', matrix: 'seawater', sample_type: 'DUP', collection_date: '2026-12-11' },
     { id: 's3', project_id: 'p2', project: projects[1], sample_id: 'S-003', field_id: 'ST-03', status: 'completed', matrix: 'sediment', sample_type: 'grab', collection_date: '2026-12-09' },
   ];
-  return { projects, samples, samplesError: false, mutateAsync: vi.fn() };
+  return { projects, samples, samplesError: false, isAdmin: true, mutateAsync: vi.fn() };
 });
 vi.mock('@/hooks/useProjects', () => ({
   useProjects: () => ({data:fixture.projects,isLoading:false,isError:false}),
@@ -28,7 +28,7 @@ vi.mock('@/hooks/useResults', () => ({useResultsBySample: (id:string) => ({data:
 vi.mock('@/components/samples/RegisterSamplesDialog', () => ({RegisterSamplesDialog: ({children}:{children:React.ReactNode})=>children}));
 vi.mock('@/components/samples/QcPairDialog', () => ({QcPairDialog:()=> <span>QC pairing</span>}));
 vi.mock('@/components/samples/BlankQcDialog', () => ({BlankQcDialog:()=>null}));
-vi.mock('@/hooks/useAuth', () => ({useAuth:()=>({isAdmin:true,isLabSupervisor:false,isQaOfficer:false,user:null,profile:null,roles:[],loading:false})}));
+vi.mock('@/hooks/useAuth', () => ({useAuth:()=>({isAdmin:fixture.isAdmin,isLabSupervisor:false,isQaOfficer:false,user:null,profile:null,roles:[],loading:false})}));
 vi.mock('@/hooks/useReportData', () => ({useReleasableProjects:()=>({data:fixture.projects.map((p,i)=>({...p,completedSamples:i?1:0,totalSamples:1,isReadyForRelease:!!i,isFullyReleased:false})),isLoading:false,isError:false})}));
 vi.mock('@/components/reports/COAExportDialog',()=>({COAExportDialog:()=> <button>Export certificate</button>}));
 vi.mock('@/components/reports/ReleaseProjectDialog',()=>({ReleaseProjectDialog:()=> <button>Release project</button>}));
@@ -46,7 +46,7 @@ const renderPage = (page: React.ReactNode, initialEntry='/')=> {
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[initialEntry]}>{page}</MemoryRouter></QueryClientProvider>);
 };
 afterEach(cleanup);
-beforeEach(()=>{fixture.samplesError=false;fixture.mutateAsync.mockReset();});
+beforeEach(()=>{fixture.samplesError=false;fixture.isAdmin=true;fixture.projects.splice(2);fixture.mutateAsync.mockReset();});
 describe('Unified workspace registers',()=>{
   it('filters actual projects and distinguishes sample completion from project status',()=>{
     renderPage(<Projects/>);
@@ -64,6 +64,49 @@ describe('Unified workspace registers',()=>{
     fixture.samplesError=true;
     renderPage(<Projects/>);
     expect(within(screen.getByRole('table')).getAllByText('Unavailable')).toHaveLength(2);
+  });
+  it('refuses deletion of projects with samples and completed projects',()=>{
+    renderPage(<Projects/>);
+    fireEvent.click(screen.getByRole('button',{name:'Delete project LL-001'}));
+    expect(screen.getByText('This project has associated samples and cannot be deleted.')).toBeInTheDocument();
+    expect(screen.getByRole('button',{name:'Delete',exact:true})).toBeDisabled();
+    fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+    fireEvent.click(screen.getByRole('button',{name:'Delete project LL-002'}));
+    expect(screen.getByText('Completed or issued projects cannot be deleted.')).toBeInTheDocument();
+    expect(fixture.mutateAsync).not.toHaveBeenCalled();
+  });
+  it('does not offer deletion to non-administrators',()=>{
+    fixture.isAdmin=false;
+    renderPage(<Projects/>);
+    expect(screen.queryByRole('button',{name:'Delete project LL-001'})).not.toBeInTheDocument();
+  });
+  it('blocks deletion when the sample register is unavailable',()=>{
+    fixture.samplesError=true;
+    renderPage(<Projects/>);
+    fireEvent.click(screen.getByRole('button',{name:'Delete project LL-001'}));
+    expect(screen.getByText(/Sample records are unavailable/)).toBeInTheDocument();
+    expect(screen.getByRole('button',{name:'Delete',exact:true})).toBeDisabled();
+  });
+  it('requires confirmation and retains the dialog if the database refuses deletion',async()=>{
+    fixture.projects.push({...fixture.projects[0],id:'p3',code:'LL-003',title:'Empty project'});
+    fixture.mutateAsync.mockRejectedValueOnce(new Error('This project has associated records and cannot be deleted.'));
+    renderPage(<Projects/>);
+    fireEvent.click(screen.getByRole('button',{name:'Delete project LL-003'}));
+    expect(fixture.mutateAsync).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:'Delete',exact:true}));
+    await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('This project has associated records and cannot be deleted.'));
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+    expect(fixture.mutateAsync).toHaveBeenCalledWith('p3');
+  });
+  it('closes confirmation after a successful empty project deletion',async()=>{
+    fixture.projects.push({...fixture.projects[0],id:'p3',code:'LL-003',title:'Empty project'});
+    fixture.mutateAsync.mockResolvedValueOnce(undefined);
+    renderPage(<Projects/>);
+    fireEvent.click(screen.getByRole('button',{name:'Delete project LL-003'}));
+    fireEvent.click(screen.getByRole('button',{name:'Delete',exact:true}));
+    await waitFor(()=>expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(fixture.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(fixture.mutateAsync).toHaveBeenCalledWith('p3');
   });
   it('supports project shortcuts and distinguishes entered results from approved results',()=>{
     renderPage(<Samples/>,'/samples?project=p1');
