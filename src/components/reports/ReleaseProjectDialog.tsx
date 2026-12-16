@@ -76,7 +76,7 @@ function ReleaseProjectDialogContent({
         setOpen(false);setReleaseNotes('');}
     },
     onError: () => {
-      if(active.current)toast.error('Project release was not confirmed. Verify the current session and analytical approvals before retrying.');
+      if(active.current)toast.error('Project release was not confirmed. Verify the current session, named user profile and analytical approval evidence before retrying.');
     },
     onSettled:()=>{running.current=false;},
   });
@@ -130,7 +130,7 @@ function ReleaseProjectDialogContent({
                 ) : (
                   <Badge variant="destructive" className="gap-1">
                     <AlertTriangle className="w-3 h-3" />
-                    No ({reportData.summary.pendingResults} pending)
+                    No{reportData.summary.pendingResults > 0 ? ` (${reportData.summary.pendingResults} pending)` : ' — incomplete approval evidence'}
                   </Badge>
                 )}
               </div>
@@ -151,7 +151,7 @@ function ReleaseProjectDialogContent({
             {!reportData.summary.allApproved && (
               <div className="p-3 rounded-md bg-amber-500/10 border border-amber-500/30 text-sm text-amber-700 dark:text-amber-400">
                 <AlertTriangle className="w-4 h-4 inline mr-2" />
-                Every sample must have nonblank approved results before release.
+                Every sample must have complete, independently approved results with current approval evidence before release.
               </div>
             )}
 

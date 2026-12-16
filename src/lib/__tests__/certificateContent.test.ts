@@ -63,10 +63,39 @@ describe('permanent certificate content',()=>{
    expect(atob(renderCertificateWith(extended,doc))).toContain('Sampling type: grab');
    expect(certificateLines(source).join('\n')).not.toContain('Sampled by:');
    expect(()=>certificateLines({...extended,sample_count:2})).toThrow();
-   expect(()=>certificateLines({...extended,report_metadata_version:2})).toThrow();
+   expect(()=>certificateLines({...extended,report_metadata_version:3})).toThrow();
    const missing={...extended,sampler_name:null,sampler_company:' ',results:extended.results.map(r=>({...r,container_types:null,container_count:null,collection_time:null}))};
    expect(certificateLines(missing).join('\n')).toContain('Sampled by: Not recorded | Company: Not recorded');
    expect(certificateLines(missing).join('\n')).toContain('Containers: Not recorded | Count: Not recorded');
+ });
+ it('renders version-2 recorded condition evidence in the actual PDF, without altering legacy report content',()=>{
+   const extended={...source,report_metadata_version:2,sample_count:1,results:source.results.map(r=>({...r,
+      sample_record_id:'11111111-1111-4111-8111-111111111111',sample_condition:{plastic:'intact',glass:'seal_broken'},preservation_type:'Ice (4 C)'}))};
+   const text=certificateLines(extended).join('\n');
+   expect(text).toContain('Sample condition: glass: seal_broken; plastic: intact');
+   expect(text).toContain('Preservation: Ice (4 C)');
+   const doc=new jsPDF({unit:'mm',format:'a4',compress:false});
+   expect(atob(renderCertificateWith(extended,doc))).toContain('Sample condition: glass: seal_broken; plastic: intact');
+   expect(certificateLines({...extended,report_metadata_version:1}).join('\n')).not.toContain('Sample condition:');
+   expect(certificateLines({...extended,results:extended.results.map(r=>({...r,sample_condition:null,preservation_type:null}))}).join('\n')).toContain('Sample condition: Not recorded');
+   expect(certificateLines({...extended,results:extended.results.map(r=>({...r,sample_condition:'leaking'}))}).join('\n')).toContain('Sample condition: leaking');
+   expect(()=>certificateLines({...extended,results:extended.results.map(r=>({...r,sample_condition:{glass:true}}))})).toThrow();
+   expect(()=>certificateLines({...extended,results:source.results})).toThrow();
+ });
+ it('counts distinct sample records with repeated laboratory IDs at different depths and renders both',()=>{
+   const a={...source.results[0],sample_record_id:'11111111-1111-4111-8111-111111111111',sample_id:'SYN-DEPTH',matrix:'sediment',depth:'0-10 cm',sample_condition:null,preservation_type:null};
+   const b={...source.results[1],sample_record_id:'22222222-2222-4222-8222-222222222222',sample_id:'SYN-DEPTH',matrix:'sediment',depth:'10-20 cm',sample_condition:null,preservation_type:null};
+   const manifest={...source,report_metadata_version:2,sample_count:2,results:[a,b]};
+   const lines=certificateLines(manifest).join('\n');
+   expect(lines).toContain('Number of samples: 2');
+   expect(lines).toContain('Depth: 0-10 cm');
+   expect(lines).toContain('Depth: 10-20 cm');
+   const raw=atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   expect(raw).toContain('Depth: 0-10 cm');
+   expect(raw).toContain('Depth: 10-20 cm');
+   expect(()=>certificateLines({...manifest,sample_count:1})).toThrow('Certificate sample count mismatch');
+   expect(()=>certificateLines({...manifest,results:[a,{...b,sample_record_id:a.sample_record_id}]})).toThrow('Conflicting certificate sample evidence');
+   expect(()=>certificateLines({...manifest,results:[a,{...b,sample_record_id:undefined}]})).toThrow('Missing stable certificate sample identity');
  });
  it('rejects duplicate or unsupported evidence rather than silently corrupting it',()=>{
    expect(()=>certificateLines({...source,results:[sample,sample]})).toThrow();

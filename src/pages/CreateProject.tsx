@@ -39,6 +39,7 @@ import { useCreateProject } from '@/hooks/useProjects';
 import { toast } from 'sonner';
 import { isDuplicateKeyError } from '@/lib/supabaseErrors';
 import { projectDateIssue } from '@/lib/projectIntegrity';
+import { hasClientNameMatch } from '@/lib/clientNameMatch';
 import { Loader2, Plus, Zap, ClipboardList } from 'lucide-react';
 
 const quickProjectSchema = z.object({
@@ -103,7 +104,7 @@ export default function CreateProject() {
   const [mode, setMode] = useState<'quick' | 'full'>('quick');
   const [showNewClient, setShowNewClient] = useState(false);
   
-  const { data: clients = [], isLoading: clientsLoading } = useClients();
+  const { data: clients = [], isLoading: clientsLoading, isError: clientsError } = useClients();
   const createProject = useCreateProject();
   const createClient = useCreateClient();
 
@@ -201,6 +202,8 @@ export default function CreateProject() {
     }
   };
 
+  const duplicateClientName = !clientsError && hasClientNameMatch(clientForm.watch('name'), clients);
+
   const onSubmitClient = async (data: NewClientFormData) => {
     try {
       const client = await createClient.mutateAsync({
@@ -210,7 +213,11 @@ export default function CreateProject() {
         phone: data.phone || null,
         address: data.address || null,
       });
-      toast.success('Client created successfully');
+      if (!clientsError && hasClientNameMatch(data.name, clients)) {
+        toast.warning('Client saved. Another client with the same company name already exists in this laboratory.');
+      } else {
+        toast.success('Client created successfully');
+      }
       
       // Set the new client in both forms
       quickForm.setValue('client_id', client.id);
@@ -710,6 +717,8 @@ export default function CreateProject() {
                     <FormControl>
                       <Input placeholder="e.g., Shell Nigeria Ltd" {...field} />
                     </FormControl>
+                    {duplicateClientName && <FormDescription role="status" className="text-amber-700 dark:text-amber-300">A client with this company name already exists. You may still save a separate client if intended.</FormDescription>}
+                    {clientsError && <FormDescription role="status" className="text-amber-700 dark:text-amber-300">Existing clients could not be loaded. Duplicate names cannot be checked.</FormDescription>}
                     <FormMessage />
                   </FormItem>
                 )}
@@ -792,3 +801,4 @@ export default function CreateProject() {
     </>
   );
 }
+

@@ -1,6 +1,8 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
+import { notificationSummary, NOTIFICATION_WINDOW } from '@/lib/notificationSummary';
+import { toast } from 'sonner';
 
 export interface Notification {
   id: string;
@@ -27,31 +29,42 @@ export function useNotifications() {
   const requireScope = () => { if (!user?.id || !orgId) throw new Error('Laboratory login required'); return { userId: user.id, orgId }; };
   const queryClient = useQueryClient();
 
-  const { data: notifications = [], isLoading, refetch } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['notifications', orgId, user?.id],
     queryFn: async () => {
-      if (!user?.id || !orgId) return [];
+      if (!user?.id || !orgId) return notificationSummary<Notification>([], 0, 0);
       
-      const { data, error } = await supabase
+      const [recent, unread] = await Promise.all([supabase
         .from('notifications')
         .select(`
           *,
           source_user:profiles!notifications_source_user_id_fkey(full_name, email)
-        `)
+        `, { count: 'exact' })
         .eq('organization_id', orgId)
         .eq('user_id', user.id)
         .eq('dismissed', false)
         .order('created_at', { ascending: false })
-        .limit(50);
-      
-      if (error) throw error;
-      return (data || []) as Notification[];
+        .order('id', { ascending: false })
+        .limit(NOTIFICATION_WINDOW),
+        supabase.from('notifications').select('id', { count: 'exact', head: true })
+          .eq('organization_id', orgId).eq('user_id', user.id)
+          .eq('dismissed', false).eq('read', false),
+      ]);
+      if (recent.error) throw recent.error;
+      if (unread.error) throw unread.error;
+      return notificationSummary(recent.data as Notification[] | null, recent.count, unread.count);
     },
     enabled: !!orgId && !!user?.id,
     refetchInterval: 30000, // Refetch every 30 seconds
   });
 
-  const unreadCount = notifications.filter(n => !n.read).length;
+  // Separate exact reads are not a transaction; reject inconsistent responses.
+  // Never display stale data as a successful empty or current inbox after an error.
+  const summary = orgId && !isError ? data : undefined;
+  const notifications = summary?.notifications ?? [];
+  const unreadCount = summary?.unreadCount ?? 0;
+  const totalCount = summary?.totalCount ?? 0;
+  const onMutationError = () => toast.error('Notification update failed. Please retry.');
 
   const markAsRead = useMutation({
     mutationFn: async (notificationId: string) => {
@@ -63,8 +76,9 @@ export function useNotifications() {
       
       if (error) throw error;
     },
+    onError: onMutationError,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      queryClient.invalidateQueries({ queryKey: ['notifications', orgId, user?.id] });
     },
   });
 
@@ -76,12 +90,13 @@ export function useNotifications() {
         .from('notifications')
         .update({ read: true })
         .eq('organization_id', scope.orgId).eq('user_id', scope.userId)
-        .eq('read', false);
+        .eq('read', false).eq('dismissed', false);
       
       if (error) throw error;
     },
+    onError: onMutationError,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      queryClient.invalidateQueries({ queryKey: ['notifications', orgId, user?.id] });
     },
   });
 
@@ -95,8 +110,9 @@ export function useNotifications() {
       
       if (error) throw error;
     },
+    onError: onMutationError,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      queryClient.invalidateQueries({ queryKey: ['notifications', orgId, user?.id] });
     },
   });
 
@@ -112,15 +128,18 @@ export function useNotifications() {
       
       if (error) throw error;
     },
+    onError: onMutationError,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      queryClient.invalidateQueries({ queryKey: ['notifications', orgId, user?.id] });
     },
   });
 
   return {
     notifications,
     unreadCount,
+    totalCount,
     isLoading,
+    isError,
     refetch,
     markAsRead: markAsRead.mutate,
     markAllAsRead: markAllAsRead.mutate,

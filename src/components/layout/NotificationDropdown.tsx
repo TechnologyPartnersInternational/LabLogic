@@ -1,4 +1,4 @@
-import { Bell, X, Check, CheckCheck, Trash2, AlertTriangle, Info, CheckCircle2, XCircle } from 'lucide-react';
+import { Bell, X, CheckCheck, Trash2, AlertTriangle, Info, CheckCircle2, XCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { canAccessRoute } from '@/lib/accessPolicy';
@@ -31,12 +31,12 @@ function getNotificationIcon(type: string) {
 function NotificationItem({ 
   notification, 
   onDismiss, 
-  onMarkAsRead,
+
   onClick 
 }: { 
   notification: Notification;
   onDismiss: (id: string) => void;
-  onMarkAsRead: (id: string) => void;
+
   onClick: (notification: Notification) => void;
 }) {
   const handleClick = (e: React.MouseEvent) => {
@@ -76,6 +76,7 @@ function NotificationItem({
               size="icon"
               className="h-5 w-5 flex-shrink-0 opacity-60 hover:opacity-100"
               onClick={handleDismiss}
+              aria-label="Dismiss notification"
             >
               <X className="h-3 w-3" />
             </Button>
@@ -111,7 +112,10 @@ export function NotificationDropdown() {
   const { 
     notifications, 
     unreadCount, 
+    totalCount,
     isLoading,
+    isError,
+    refetch,
     markAsRead,
     markAllAsRead,
     dismissNotification,
@@ -134,7 +138,7 @@ export function NotificationDropdown() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="relative">
+        <Button variant="ghost" size="icon" className="relative" aria-label={isError ? "Notifications unavailable" : isLoading ? "Loading notifications" : `Notifications (${unreadCount} unread)`}>
           <Bell className="w-5 h-5" />
           {unreadCount > 0 && (
             <Badge className="absolute -top-1 -right-1 h-5 w-5 flex items-center justify-center p-0 text-xs bg-destructive">
@@ -158,7 +162,7 @@ export function NotificationDropdown() {
                 Mark all read
               </Button>
             )}
-            {notifications.length > 0 && (
+            {totalCount > 0 && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -172,10 +176,17 @@ export function NotificationDropdown() {
           </div>
         </div>
         <Separator />
+        {totalCount > notifications.length && (
+          <p className="px-4 py-2 text-xs text-muted-foreground">Showing {notifications.length} newest of {totalCount} notifications. Mark all read and Clear all apply to every active notification.</p>
+        )}
         <ScrollArea className="max-h-[400px]">
           {isLoading ? (
             <div className="p-4 text-center text-sm text-muted-foreground">
               Loading notifications...
+            </div>
+          ) : isError ? (
+            <div className="p-4 text-center text-sm" role="alert">
+              Notifications unavailable. <Button variant="ghost" size="sm" onClick={() => void refetch()}>Retry</Button>
             </div>
           ) : notifications.length === 0 ? (
             <div className="p-8 text-center">
@@ -194,7 +205,6 @@ export function NotificationDropdown() {
                   key={notification.id}
                   notification={notification}
                   onDismiss={dismissNotification}
-                  onMarkAsRead={markAsRead}
                   onClick={handleNotificationClick}
                 />
               ))}

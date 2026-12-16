@@ -1,0 +1,87 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import ExcelJS from 'exceljs';
+import { buildCOAWorkbook } from './coaExcelBuilder';
+import { buildCOAPdf } from './coaPdfBuilder';
+import { workingCopyCSV } from './workingCopyTables';
+import type { ProjectReportData, ApprovedResultData } from '@/hooks/useReportData';
+
+const samples: ProjectReportData['samples'] = [
+  {id:'a',sample_id:'SYN-001',field_id:'F1',matrix:'surface_water',depth:'1 m',location:'Synthetic',collection_date:'2026-12-01',status:'completed'},
+  {id:'b',sample_id:'SYN-001',field_id:'F1',matrix:'soil',depth:'2 m',location:'Synthetic',collection_date:'2026-12-01',status:'completed'},
+  {id:'c',sample_id:'SYN-001',field_id:'F1',matrix:'surface_water',depth:'3 m',location:'Synthetic',collection_date:'2026-12-01',status:'completed'},
+];
+const row=(i:number, value:string, method:string, unit:string, mdl:number):ApprovedResultData=>({
+  id:'r'+i,sample_id:samples[i].id,sample_name:samples[i].sample_id,field_id:samples[i].field_id,
+  matrix:samples[i].matrix,depth:samples[i].depth,collection_date:samples[i].collection_date,location:samples[i].location,
+  entered_value:value,report_value:value,canonical_value:Number(value),canonical_unit:unit,is_below_mdl:false,
+  parameter_name:'Calcium',parameter_abbr:'Ca',lab_section:'wet_chemistry',analyte_group:'Cations',
+  mdl,loq:0.5,method_code:method,approved_at:'2026-12-02T12:00:00Z',approved_by:'qa',approval_metadata_source:'snapshot',
+});
+const data:ProjectReportData={
+  project:{id:'synthetic-project',code:'SYN-P',title:'Synthetic matrix comparison',location:'Synthetic',
+    sample_collection_date:'2026-12-01',sample_receipt_date:'2026-12-01',analysis_start_date:'2026-12-01',
+    analysis_end_date:'2026-12-02',results_issued_date:null,regulatory_program:null,tat:null},
+  client:{name:'Synthetic client',address:null,contact_name:null,email:null},samples,
+  results:[row(0,'41.25','SYN-WATER-A','mg/L',0.1),row(1,'82.75','SYN-SOIL','mg/kg',0.2),
+    row(2,'63.50','SYN-WATER-B','mg/L',0.3)],
+  summary:{totalSamples:3,approvedResults:3,pendingResults:0,allApproved:true},
+};
+const options={includeMethodInfo:true,includeMDLs:true,groupByLabSection:true};
+describe('actual working-copy renderers retain matrix and revision evidence',()=>{
+  afterEach(()=>vi.unstubAllGlobals());
+  it('round-trips Excel sheets with distinct depth results, units and methods below the data',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async()=>{throw new Error('No logo in synthetic fixture')}));
+    const workbook=await buildCOAWorkbook(data,options);
+    const restored=new ExcelJS.Workbook();
+    await restored.xlsx.load(await workbook.xlsx.writeBuffer());
+    expect(restored.worksheets).toHaveLength(3);
+    const water=restored.worksheets.find(s=>s.name.includes('surface_water'))!;
+    const soil=restored.worksheets.find(s=>s.name.includes('soil'))!;
+    expect(water.getCell('C4').value).toBe('1 m');
+    expect(water.getCell('C5').value).toBe('3 m');
+    expect(water.getCell('D4').value).toBe('41.25');
+    expect(water.getCell('E5').value).toBe('63.50');
+    expect(water.getCell('D5').value ?? '').toBe('');
+    expect(water.getCell('E4').value ?? '').toBe('');
+    expect(water.getCell('C9').value).toBe('Unit:');
+    expect(water.getCell('D9').value).toBe('mg/L');
+    expect(water.getCell('D10').value).toBe('0.1');
+    expect(water.getCell('E10').value).toBe('0.3');
+    expect(water.getCell('D12').value).toBe('SYN-WATER-A');
+    expect(water.getCell('E12').value).toBe('SYN-WATER-B');
+    expect(soil.getCell('C4').value).toBe('2 m');
+    expect(soil.getCell('D4').value).toBe('82.75');
+    expect(soil.getCell('D8').value).toBe('mg/kg');
+    expect(soil.getCell('D11').value).toBe('SYN-SOIL');
+  });
+  it('labels every historical artifact as unverified, current-catalogue and not issued',async()=>{
+    const historical:ProjectReportData={...data,summary:{...data.summary,allApproved:false,legacyWorkingCopy:true}};
+    vi.stubGlobal('fetch',vi.fn(async()=>{throw new Error('No logo in synthetic fixture')}));
+    const workbook=await buildCOAWorkbook(historical,options);
+    const restored=new ExcelJS.Workbook();
+    await restored.xlsx.load(await workbook.xlsx.writeBuffer());
+    for(const sheet of restored.worksheets){
+      const text=JSON.stringify(sheet.getSheetValues());
+      expect(text).toContain('UNVERIFIED LEGACY WORKING COPY');
+      expect(text).toContain('NOT ISSUED');
+    }
+    const raw=(await buildCOAPdf(historical,options)).output();
+    expect(raw).toContain('UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED');
+    const csv=workingCopyCSV(historical.samples,historical.results,{...options,projectCode:'SYN-P',legacyWorkingCopy:true});
+    expect(csv.split('\n').slice(1).every(row=>row.startsWith('UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED'))).toBe(true);
+  });
+  it('renders PDF with all three values and matrix-specific metadata following each result',async()=>{
+    const pdf=await buildCOAPdf(data,options);
+    const raw=pdf.output();
+    expect(raw.startsWith('%PDF-')).toBe(true);
+    for(const [value,method] of [['41.25','SYN-WATER-A'],['63.50','SYN-WATER-B'],['82.75','SYN-SOIL']]){
+      const valueIndex=raw.indexOf('('+value+') Tj');
+      const mi=raw.indexOf('('+method+') Tj');
+      expect(valueIndex).toBeGreaterThanOrEqual(0);
+      expect(mi).toBeGreaterThan(valueIndex);
+    }
+    expect(raw).toContain('(mg/kg) Tj');
+    expect(raw).toContain('(mg/L) Tj');
+    expect(raw).toContain('ANALYTICAL WORKING COPY');
+  });
+});

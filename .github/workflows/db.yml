@@ -63,6 +63,11 @@ jobs:
       - name: Run database tests
         run: supabase test db
 
+      - name: Verify hydroxide settings upgrade for existing laboratories
+        env:
+          CI: 'true'
+        run: bash scripts/ci-local-hydroxide-backfill.sh
+
       - name: Register a laboratory and sign in
         run: |
           set -euo pipefail

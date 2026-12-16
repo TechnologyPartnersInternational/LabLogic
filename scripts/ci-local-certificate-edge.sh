@@ -2,8 +2,8 @@
 # Exercise the real edge function against only the disposable CI stack.
 set -Eeuo pipefail
 set +x
-# Fail closed and report only the line, never expanded shell commands or tokens.
-trap 'rc=$?; printf "Local certificate verification failed at line %s (exit %s)\n" "$LINENO" "$rc" >&2; exit "$rc"' ERR
+# Fail closed: report source file, function and line but never expanded commands or tokens.
+trap 'rc=$?; printf "Local certificate verification failed at %s:%s (%s, exit %s)\n" "${BASH_SOURCE[0]##*/}" "$LINENO" "${FUNCNAME[0]:-main}" "$rc" >&2; exit "$rc"' ERR
 umask 077
 test "${CI:-}" = true
 test "${GITHUB_ACTIONS:-}" = true
@@ -44,8 +44,32 @@ INSERT INTO public.user_roles(user_id,role,organization_id)
 COMMIT;
 SQL
 test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.user_roles WHERE user_id='$qa_id' AND organization_id='$lab' AND role='qa_officer'")" = 1
+# Only emit an error classification, never the raw body, request, token or credentials.
+redacted_http_error_code() {
+  local code
+  code=$(jq -r 'if type=="object" then (.code // .error_code // empty) else empty end' "$1" 2>/dev/null || true)
+  if [[ "$code" =~ ^([A-Z0-9]{5}|[A-Z]{5}[0-9]{3}|[a-z_]{3,40})$ ]]; then
+    printf '%s' "$code"
+  else
+    printf 'unclassified'
+  fi
+}
 login() {
-  curl "${H[@]}" --fail "$api/auth/v1/token?grant_type=password" --data "$(jq -nc --arg e "$1" --arg p "$2" '{email:$e,password:$p}')" | jq -er '.access_token'
+  local response http token
+  response=$(mktemp "$work/login.XXXXXX")
+  http=$(curl "${H[@]}" --output "$response" --write-out '%{http_code}' "$api/auth/v1/token?grant_type=password" --data "$(jq -nc --arg e "$1" --arg p "$2" '{email:$e,password:$p}')")
+  if [ "$http" != 200 ]; then
+    printf 'Synthetic sign-in failed: HTTP %s, code %s\n' "$http" "$(redacted_http_error_code "$response")" >&2
+    rm -f "$response"
+    return 1
+  fi
+  if ! token=$(jq -er '.access_token | select(type=="string" and length>0)' "$response"); then
+    printf 'Synthetic sign-in returned HTTP 200 without an access token\n' >&2
+    rm -f "$response"
+    return 1
+  fi
+  rm -f "$response"
+  printf '%s\n' "$token"
 }
 qa_token=$(login "$qa_email" "$password")
 admin_token=$(login "$TEST_EMAIL" "$TEST_PASSWORD")
@@ -108,7 +132,7 @@ request() {
   local token=$1 path=$2 body=$3 expected=$4 got
   got=$(curl "${H[@]}" -H "Authorization: Bearer $token" --output "$work/response.json" --write-out '%{http_code}' "$api/$path" --data "$body")
   if [ "$got" != "$expected" ]; then
-    printf 'Local certificate endpoint: expected HTTP %s, got %s\n' "$expected" "$got" >&2
+    printf 'Local certificate endpoint %s: expected HTTP %s, got %s, code %s\n' "${path%%\?*}" "$expected" "$got" "$(redacted_http_error_code "$work/response.json")" >&2
     case "$got" in 502|503|504) diagnose_edge ;; esac
     return 1
   fi
@@ -134,6 +158,8 @@ grep -Fq 'Number of samples: 1' "$work/text.txt"
 grep -Fq 'Sampled by: Synthetic Sampler | Company: Synthetic Sampling Co' "$work/text.txt"
 grep -Fq 'Sampling type: grab | Time: 09:15:00' "$work/text.txt"
 grep -Fq 'Containers: Glass, Plastic | Count: 2' "$work/text.txt"
+grep -Fq 'Sample condition: glass: seal_broken; plastic: intact' "$work/text.txt"
+grep -Fq 'Preservation: Ice (4 C)' "$work/text.txt"
 grep -Fq 'Result: 174.3 mg/L as CaCO3' "$work/text.txt"
 grep -Fq 'Result: 150 mg/L as CaCO3' "$work/text.txt"
 grep -Fiq 'Total Hardness (TH) - calculated' "$work/text.txt"
@@ -194,6 +220,8 @@ grep -Fq 'AMENDED CERTIFICATE - supersedes version 1' "$work/amended.txt"
 grep -Fq 'Correct reporting scope' "$work/amended.txt"
 grep -Fq 'Sampled by: Synthetic Sampler | Company: Synthetic Sampling Co' "$work/amended.txt"
 grep -Fq 'Containers: Glass, Plastic | Count: 2' "$work/amended.txt"
+grep -Fq 'Sample condition: glass: seal_broken; plastic: intact' "$work/amended.txt"
+grep -Fq 'Preservation: Ice (4 C)' "$work/amended.txt"
 grep -Fq 'Result: 150 mg/L as CaCO3' "$work/amended.txt"
 grep -Eq "$original_limits" "$work/amended.txt"
 if grep -Fq 'HARD-M-CI-V2' "$work/amended.txt"; then exit 1; fi
@@ -216,6 +244,8 @@ jq -e --arg number "$number" '.number==$number and .version==3' "$work/response.
 request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$version_body" 200
 jq -er 'fromjson | select(.version==3 and .include_calculated==true) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/third.pdf"
 pdftotext "$work/third.pdf" "$work/third.txt"
+grep -Fq 'Sample condition: glass: seal_broken; plastic: intact' "$work/third.txt"
+grep -Fq 'Preservation: Ice (4 C)' "$work/third.txt"
 grep -Fq 'AMENDED CERTIFICATE - supersedes version 2' "$work/third.txt"
 grep -Fq 'Result: 174.3 mg/L as CaCO3' "$work/third.txt"
 grep -Fq 'Result: 150 mg/L as CaCO3' "$work/third.txt"
@@ -386,3 +416,7 @@ request "$reader_token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq --arg
 request "$reader_token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq '._expected_lab="f3300000-0000-4000-8000-000000000099"' <<<"$reader_body")" 403
 request "$admin_token" rest/v1/rpc/get_issued_certificate_for_actor "$reader_body" 403
 echo 'Local browser retrieval RPC: supervisor-only original, amended and latest PDF bytes/digest, actor binding and wrong-lab denial verified.'
+
+# Exercise one complete synthetic report spanning all three departments.
+source scripts/ci-local-three-department-certificate.sh
+

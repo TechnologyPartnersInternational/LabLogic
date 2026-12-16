@@ -19,6 +19,7 @@ INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organi
 INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES ('f6000000-0000-4000-8000-000000000012','WF-M','Method','EPA','f6000000-0000-4000-8000-000000000001');
 INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id) VALUES ('f6000000-0000-4000-8000-000000000013','Workflow parameter','WF-P','wet_chemistry','Physico-Chemical','f6000000-0000-4000-8000-000000000007','f6000000-0000-4000-8000-000000000001');
 INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,organization_id) VALUES ('f6000000-0000-4000-8000-000000000014','f6000000-0000-4000-8000-000000000013','water','f6000000-0000-4000-8000-000000000012','mg/L',0.1,0.5,'f6000000-0000-4000-8000-000000000001');
+UPDATE public.profiles SET full_name='Synthetic Release Officer' WHERE id='f6000000-0000-4000-8000-000000000002';
 UPDATE public.profiles SET full_name='Synthetic QA Approver' WHERE id='f6000000-0000-4000-8000-000000000005';
 -- #8: second lab administrator and an unrelated department supervisor.
 INSERT INTO auth.users(id,email) VALUES ('f6000000-0000-4000-8000-000000000022','external@workflow.test');
@@ -43,12 +44,12 @@ SELECT is(public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb
   'patch',jsonb_build_object('analyst_notes','batch note')))),1,'Assigned analyst saves draft atomically');
 SELECT throws_ok($$SELECT public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
   'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt','2000-01-01T00:00:00Z',
-  'patch',jsonb_build_object('analyst_notes','stale'))))$$,'40001',NULL,'Stale editor rejected');
+  'patch',jsonb_build_object('analyst_notes','stale'))))$$,'PT409',NULL,'Stale editor rejected');
 SELECT throws_ok($$SELECT public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
   'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),
   'patch',jsonb_build_object('analyst_notes','must roll back')),jsonb_build_object(
   'id','ffffffff-ffff-4fff-8fff-ffffffffffff','expectedUpdatedAt','2000-01-01T00:00:00Z',
-  'patch',jsonb_build_object('analyst_notes','missing'))))$$,'40001',NULL,'Missing second result rolls back first update');
+  'patch',jsonb_build_object('analyst_notes','missing'))))$$,'PT409',NULL,'Missing second result rolls back first update');
 SELECT is((SELECT analyst_notes FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'batch note','Earlier update was rolled back');
 SELECT throws_ok($$SELECT public.save_draft_results('f6000000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object(
   'id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),
@@ -65,9 +66,9 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002"
 SELECT is_empty($$UPDATE public.results SET status='approved' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Admin alone cannot bypass review');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT throws_ok($$UPDATE public.results SET status='reviewed',entered_value='900' WHERE id='f6000000-0000-4000-8000-000000000015'$$,'42501',NULL,'Supervisor cannot change value during review');
-SELECT throws_ok($batch$SELECT public.transition_review_results('f6000000-0000-4000-8000-000000000010','pending_review','reject',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'reason','test rejection'),jsonb_build_object('id','ffffffff-ffff-4fff-8fff-ffffffffffff','expectedUpdatedAt','2000-01-01T00:00:00Z','reason','missing')))$batch$,'40001',NULL,'Review batch rolls back when another row is missing');
+SELECT throws_ok($batch$SELECT public.transition_review_results('f6000000-0000-4000-8000-000000000010','pending_review','reject',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'reason','test rejection'),jsonb_build_object('id','ffffffff-ffff-4fff-8fff-ffffffffffff','expectedUpdatedAt','2000-01-01T00:00:00Z','reason','missing')))$batch$,'PT409',NULL,'Review batch rolls back when another row is missing');
 SELECT is((SELECT status::text FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'pending_review','Rejected row unchanged after rollback');
-SELECT throws_ok($batch$SELECT public.transition_review_results('f6000000-0000-4000-8000-000000000010','pending_review','approve',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt','2000-01-01T00:00:00Z')))$batch$,'40001',NULL,'Stale review version refused');
+SELECT throws_ok($batch$SELECT public.transition_review_results('f6000000-0000-4000-8000-000000000010','pending_review','approve',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt','2000-01-01T00:00:00Z')))$batch$,'PT409',NULL,'Stale review version refused');
 SELECT ok(NOT has_function_privilege('anon','public.transition_review_results(uuid,public.result_status,text,jsonb)','EXECUTE'),'Anonymous review batch forbidden');
 SELECT isnt_empty($$UPDATE public.results SET status='reviewed',reviewed_by='f6000000-0000-4000-8000-000000000005' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Assigned supervisor reviews');
 SELECT is((SELECT reviewed_by FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'f6000000-0000-4000-8000-000000000004'::uuid,'Database stamps actual reviewer');
@@ -126,7 +127,7 @@ SELECT throws_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
 SELECT is_empty($$UPDATE public.results SET status='draft',revision_reason='bypass' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'QA cannot directly reopen approval');
 SELECT throws_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),(SELECT approved_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'   ')$$,'22023',NULL,'Blank reason refused');
-SELECT throws_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015','2000-01-01T00:00:00Z','2000-01-01T00:00:00Z','Stale correction')$$,'40001',NULL,'Stale approval refused');
+SELECT throws_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015','2000-01-01T00:00:00Z','2000-01-01T00:00:00Z','Stale correction')$$,'PT409',NULL,'Stale approval refused');
 SELECT lives_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),(SELECT approved_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Incorrect transcription')$$,'QA returns approved measurement to original analyst');
 SELECT is((SELECT status::text FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'draft','Approval is now a draft');
 SELECT is((SELECT revision_number FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),1,'Revision number incremented');
@@ -134,7 +135,7 @@ SELECT is((SELECT previous_value FROM public.results WHERE id='f6000000-0000-400
 SELECT is((SELECT revision_reason FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Incorrect transcription','Correction reason persisted');
 SELECT ok((SELECT approved_by IS NULL AND approved_at IS NULL AND reviewed_by IS NULL AND reviewed_at IS NULL FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Current authorization cleared');
 SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),1::bigint,'Prior approval snapshot retained');
-SELECT throws_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015',now(),now(),'Repeat')$$,'40001',NULL,'Draft cannot be reopened twice');
+SELECT throws_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015',now(),now(),'Repeat')$$,'PT409',NULL,'Draft cannot be reopened twice');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT isnt_empty($$UPDATE public.results SET entered_value='1.5',canonical_value=1.5 WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Original analyst corrects measurement');
 SELECT isnt_empty($$UPDATE public.results SET status='pending_review' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Analyst resubmits correction');

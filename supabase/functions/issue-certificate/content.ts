@@ -1,4 +1,6 @@
 // Server-side renderer. No user-supplied PDF, HTML, images or remote fonts.
+import { recordedConditions } from "./conditions.ts";
+import { countCertificateSampleRecords } from "./sampleIdentity.ts";
 
 type Obj = Record<string, unknown>;
 function obj(value: unknown): Obj {
@@ -82,12 +84,13 @@ export function certificateLines(source: unknown): string[] {
   const m = obj(source);
   if (m.schema_version !== 1 || typeof m.version !== "number" || !Number.isInteger(m.version) || m.version<1 || m.version>1000 || typeof m.include_calculated !== "boolean" ||
       !Array.isArray(m.results) || !m.results.length) throw new Error("Invalid certificate manifest");
-  const extended=m.report_metadata_version===1;
+  const conditions=m.report_metadata_version===2;
+  const extended=m.report_metadata_version===1 || conditions;
   if (m.report_metadata_version !== undefined && !extended) throw new Error("Invalid reporting metadata version");
   if (extended) {
     countText(m.sample_count,false);
-    const samples = new Set(m.results.map(item => required(obj(item).sample_id)));
-    if (samples.size !== m.sample_count) throw new Error("Certificate sample count mismatch");
+    const sampleCount = conditions ? countCertificateSampleRecords(m.results) : new Set(m.results.map(item => required(obj(item).sample_id))).size;
+    if (sampleCount !== m.sample_count) throw new Error("Certificate sample count mismatch");
   }
   const amended=m.version>1;
   if (amended && (m.amends_version!==m.version-1 || m.original_certificate_number!==m.certificate_number ||
@@ -123,6 +126,8 @@ export function certificateLines(source: unknown): string[] {
     if (ids.has(id)) throw new Error("Duplicate result");
     ids.add(id);
     if (typeof v.is_calculated !== "boolean" || (!m.include_calculated && v.is_calculated)) throw new Error("Invalid result basis for certificate scope");
+    if (conditions && (!Object.prototype.hasOwnProperty.call(r,"sample_condition") || !Object.prototype.hasOwnProperty.call(r,"preservation_type")))
+      throw new Error("Missing recorded sample condition evidence");
     const mdl = required(md.mdl_text), loq = required(md.loq_text);
     if (!numeric.test(mdl) || !numeric.test(loq) || !finite(mdl) || !finite(loq)) throw new Error("Invalid analytical limits");
     if (Number(mdl)<0 || Number(loq)<Number(mdl)) throw new Error("Invalid analytical limits");
@@ -134,6 +139,8 @@ export function certificateLines(source: unknown): string[] {
         "Sampling type: " + recordedText(r.sampling_type) + " | Time: " + recordedText(r.collection_time),
         "Containers: " + recordedContainers(r.container_types) + " | Count: " + (r.container_count == null ? "Not recorded" : countText(r.container_count,true))
       ] : []),
+      ...(conditions ? ["Sample condition: " + recordedConditions(r.sample_condition),
+        "Preservation: " + recordedText(r.preservation_type)] : []),
       required(md.parameter_name) + " (" + required(md.parameter_abbr) + ") - " + (v.is_calculated ? "calculated" : "measured"),
       "Result: " + reportValue(v,md) + " " + required(v.canonical_unit),
       "MDL: " + mdl + " | LOQ: " + loq + " | Method: " + required(md.method_code),

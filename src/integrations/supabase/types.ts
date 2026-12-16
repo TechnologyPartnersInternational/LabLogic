@@ -1793,6 +1793,10 @@ export type Database = {
         Args: { _expected_actor: string; _expected_lab: string; _entity_type?: string | null; _entity_id?: string | null; _before_created_at?: string | null; _before_id?: string | null }
         Returns: { id: string; organization_id: string; created_at: string; entity_type: string; entity_id: string; action: string; user_id: string | null; actor_source: string; actor_name: string | null; reason: string | null; previous_text: string | null; new_text: string | null }[]
       }
+      get_project_release_readiness_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string }
+        Returns: Json
+      }
       release_project_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _release_notes?: string }
         Returns: undefined

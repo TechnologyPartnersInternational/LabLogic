@@ -4,7 +4,7 @@ import autoTable from 'jspdf-autotable';
 import type { ProjectReportData, ApprovedResultData } from '@/hooks/useReportData';
 import type { LabSettings } from '@/hooks/useLabSettings';
 import { matrixLabel } from '@/constants/matrices';
-import { assertCertificateMatrix } from './certificateIntegrity';
+import { workingCopyTables } from './workingCopyTables';
 
 // Replace unicode subscripts/superscripts with ASCII so jsPDF's built-in
 // Helvetica renders cleanly (no missing glyph boxes).
@@ -123,7 +123,7 @@ function drawHeader(
   doc.text('Not an issued certificate', pageW - 14, 17, { align: 'right' });
 }
 
-function drawFooter(doc: jsPDF, pageW: number, pageH: number, opts: COAPdfOptions) {
+function drawFooter(doc: jsPDF, pageW: number, pageH: number, opts: COAPdfOptions, legacyWorkingCopy: boolean) {
   const totalPages = doc.getNumberOfPages();
   const lab = sanitize(getSetting(opts.labSettings, 'lab_name', opts.organization?.name || ''));
   for (let i = 1; i <= totalPages; i++) {
@@ -134,7 +134,7 @@ function drawFooter(doc: jsPDF, pageW: number, pageH: number, opts: COAPdfOption
     doc.setFontSize(7.5);
     doc.setTextColor(...COLORS.muted);
     doc.setFont('helvetica', 'normal');
-    doc.text(`${lab} | WORKING COPY - NOT ISSUED`, 14, pageH - 9);
+    doc.text(legacyWorkingCopy ? 'UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED' : `${lab} | WORKING COPY - NOT ISSUED`, 14, pageH - 9);
     doc.text(`Page ${i} of ${totalPages}`, pageW - 14, pageH - 9, { align: 'right' });
     // small disclaimer on page 1 footer area only
     if (i === 1) {
@@ -175,6 +175,13 @@ function drawCoverPage(
   doc.text(`Project Code: ${sanitize(data.project.code)}`, 14, y);
 
   y += 10;
+
+  if (data.summary.legacyWorkingCopy) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.text('Unverified historical working copy - approval-time metadata missing; current catalogue used.', 14, y);
+    y += 8;
+  }
 
   // Two-column info boxes (Client | Project Info)
   const colW = (pageW - 28 - 6) / 2;
@@ -299,6 +306,7 @@ function drawCoverPage(
 
 interface ParamMeta {
   abbr: string;
+  name: string;
   unit: string;
   mdl: number;
   loq: number;
@@ -312,6 +320,7 @@ function buildParameterMatrix(results: ApprovedResultData[]) {
     if (!paramMap.has(r.parameter_abbr)) {
       paramMap.set(r.parameter_abbr, {
         abbr: r.parameter_abbr,
+        name: r.parameter_name,
         unit: r.canonical_unit || '',
         mdl: r.mdl,
         loq: r.loq,
@@ -323,8 +332,8 @@ function buildParameterMatrix(results: ApprovedResultData[]) {
   // Pivot results by sample
   const bySample = new Map<string, Map<string, ApprovedResultData>>();
   for (const r of results) {
-    if (!bySample.has(r.sample_name)) bySample.set(r.sample_name, new Map());
-    bySample.get(r.sample_name)!.set(r.parameter_abbr, r);
+    if (!bySample.has(r.sample_id)) bySample.set(r.sample_id, new Map());
+    bySample.get(r.sample_id)!.set(r.parameter_abbr, r);
   }
   return { paramMap, bySample };
 }
@@ -359,29 +368,28 @@ function drawResultsTable(
   doc.text(title, 14, startY);
   startY += 2;
 
-  // Build header rows
-  const head: string[][] = [
-    ['Lab ID', 'Field ID', 'Matrix', ...params.map(p => sanitize(p.abbr))],
-    ['', '', 'Unit', ...params.map(p => sanitize(p.unit))],
+  const head = [['Lab ID', 'Field ID', 'Matrix', 'Depth', ...params.map(p => sanitize(p.abbr))]];
+  const foot = [
+    ['', '', '', 'Parameter', ...params.map(p => sanitize(p.name))],
+    ['', '', '', 'Department', ...params.map(p => sanitize(p.lab_section))],
+    ['', '', '', 'Unit', ...params.map(p => sanitize(p.unit))],
   ];
   if (opts.includeMDLs) {
-    head.push(['', '', 'MDL', ...params.map(p => String(p.mdl))]);
-    head.push(['', '', 'LOQ', ...params.map(p => String(p.loq))]);
+    foot.push(['', '', '', 'MDL', ...params.map(p => String(p.mdl))]);
+    foot.push(['', '', '', 'LOQ', ...params.map(p => String(p.loq))]);
   }
-  if (opts.includeMethodInfo) {
-    head.push(['', '', 'Method', ...params.map(p => sanitize(p.method))]);
-  }
+  if (opts.includeMethodInfo) foot.push(['', '', '', 'Method', ...params.map(p => sanitize(p.method))]);
 
   // Body
-  const sampleNames = new Set(Array.from(bySample.keys()));
-  const orderedSamples = samples.filter(s => sampleNames.has(s.sample_id));
+  const orderedSamples = samples.filter(s => params.some(p => bySample.get(s.id)?.has(p.abbr)));
   const body = orderedSamples.map(s => {
     const row: string[] = [
       sanitize(s.sample_id),
       sanitize(s.field_id || ''),
       sanitize(matrixLabel(s.matrix)),
+      sanitize(s.depth || ''),
     ];
-    const sampleRes = bySample.get(s.sample_id);
+    const sampleRes = bySample.get(s.id);
     for (const p of params) {
       const r = sampleRes?.get(p.abbr);
       row.push(r ? formatValue(r) : '-');
@@ -393,6 +401,9 @@ function drawResultsTable(
     startY: startY + 2,
     head,
     body,
+    foot,
+    showFoot: 'lastPage',
+    footStyles: { fillColor: COLORS.light, textColor: COLORS.text, fontSize: 7, fontStyle: 'normal', halign: 'center' },
     theme: 'grid',
     headStyles: {
       fillColor: COLORS.primary, textColor: COLORS.white,
@@ -406,6 +417,7 @@ function drawResultsTable(
       0: { halign: 'left', fontStyle: 'bold', cellWidth: 26 },
       1: { halign: 'left', cellWidth: 22 },
       2: { halign: 'left', cellWidth: 22 },
+      3: { halign: 'left', cellWidth: 17 },
     },
     margin: { left: 8, right: 8, top: HEADER_RESERVE, bottom: FOOTER_RESERVE },
     didDrawPage: (data) => {
@@ -477,7 +489,7 @@ export async function buildCOAPdf(
   data: ProjectReportData,
   opts: COAPdfOptions
 ): Promise<jsPDF> {
-  assertCertificateMatrix(data.samples, data.results);
+  const tables = workingCopyTables(data.samples, data.results);
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
@@ -492,49 +504,31 @@ export async function buildCOAPdf(
   drawHeader(doc, opts, logo, pageW);
   drawCoverPage(doc, data, opts, pageW, pageH);
 
-  // Results pages — drawResultsTable will add a new page automatically when needed
-  const { paramMap, bySample } = buildParameterMatrix(data.results);
-
-  if (opts.groupByLabSection) {
-    // Group by lab_section
+  // Each matrix has its own method/limit metadata and depth-specific rows.
+  for (const table of tables) {
+    const { paramMap, bySample } = buildParameterMatrix(table.results);
     const sections = new Map<string, ParamMeta[]>();
     for (const meta of paramMap.values()) {
-      const key = meta.lab_section || 'General';
-      if (!sections.has(key)) sections.set(key, []);
-      sections.get(key)!.push(meta);
+      const section = opts.groupByLabSection ? meta.lab_section : 'All results';
+      if (!sections.has(section)) sections.set(section, []);
+      sections.get(section)!.push(meta);
     }
-    const sortedSections = Array.from(sections.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-    let first = true;
-    for (const [section, params] of sortedSections) {
-      if (params.length === 0) continue;
-      // Filter bySample to just these params (table already does this naturally)
-      const title = `Analytical Results: ${section.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}`;
-      // chunk wide tables: max 10 params per table
+    for (const [section, params] of sections) {
+      const title = sanitize('Analytical Results: ' + table.matrix + ' - ' + section);
       const chunks: ParamMeta[][] = [];
       for (let i = 0; i < params.length; i += 10) chunks.push(params.slice(i, i + 10));
       chunks.forEach((chunk, idx) => {
-        const t = chunks.length > 1 ? `${title} (Part ${idx + 1} of ${chunks.length})` : title;
-        drawResultsTable(doc, t, chunk, data.samples, bySample, opts, pageW, logo);
-        first = false;
+        const t = chunks.length > 1 ? title + ' (Part ' + (idx+1) + ' of ' + chunks.length + ')' : title;
+        drawResultsTable(doc,t,chunk,table.samples,bySample,opts,pageW,logo);
       });
     }
-  } else {
-    const allParams = Array.from(paramMap.values()).sort((a, b) => a.abbr.localeCompare(b.abbr));
-    const chunks: ParamMeta[][] = [];
-    for (let i = 0; i < allParams.length; i += 10) chunks.push(allParams.slice(i, i + 10));
-    chunks.forEach((chunk, idx) => {
-      const t = chunks.length > 1
-        ? `Analytical Results (Part ${idx + 1} of ${chunks.length})`
-        : 'Analytical Results';
-      drawResultsTable(doc, t, chunk, data.samples, bySample, opts, pageW, logo);
-    });
   }
 
   // Signature & notes
   drawSignatureBlock(doc, pageW, data);
 
   // Footer (with page numbers) — drawn last so totalPages is final
-  drawFooter(doc, pageW, pageH, opts);
+  drawFooter(doc, pageW, pageH, opts, data.summary.legacyWorkingCopy === true);
 
   return doc;
 }

@@ -55,7 +55,7 @@ SELECT ok(EXISTS(SELECT 1 FROM feedback_events WHERE event_kind='rejected' AND r
 SELECT ok(EXISTS(SELECT 1 FROM feedback_events WHERE event_kind='note_saved' AND analyst_note='First response' AND actor_id='f6000000-0000-4000-8000-000000000003'),'Original note survives the later reply');
 SELECT ok(EXISTS(SELECT 1 FROM feedback_events WHERE event_kind='rejected' AND reason='QA: confirm repeat' AND actor_id='f6000000-0000-4000-8000-000000000005'),'QA reason retained separately');
 SELECT ok(EXISTS(SELECT 1 FROM feedback_events WHERE event_kind='resubmitted' AND analyst_note='Second response'),'Second response present at resubmission');
-SELECT throws_ok($q$SELECT * FROM public.result_feedback_history_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015','2000-01-01T00:00:00Z')$q$,'40001',NULL,'Stale result revision refused');
+SELECT throws_ok($q$SELECT * FROM public.result_feedback_history_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015','2000-01-01T00:00:00Z')$q$,'PT409',NULL,'Stale result revision refused');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM feedback_events),6::bigint,'Assigned supervisor-only sees same history');
 SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','pending_review','approve',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015')))),1,'approve selected version through browser RPC');
