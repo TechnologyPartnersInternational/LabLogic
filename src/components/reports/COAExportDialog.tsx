@@ -64,6 +64,7 @@ function SessionCOAExport({projectId, projectCode, actorId, orgId, grant}: COAEx
   const [isExporting, setIsExporting] = useState(false);
 
   const { data: reportData, isLoading, isFetching, error, refetch } = useProjectReportData(projectId);
+  const canExport = reportData?.summary.allApproved === true || reportData?.summary.legacyWorkingCopy === true;
   const { refetch: refetchSettings } = useLabSettings();
   const { organization } = useOrganization();
   const active = useRef(false);
@@ -72,7 +73,7 @@ function SessionCOAExport({projectId, projectCode, actorId, orgId, grant}: COAEx
 
   const handleExport = async () => {
     if (!active.current || running.current || organization?.id !== orgId || !reportData ||
-        !reportData.summary.allApproved || error || isFetching) return;
+        !canExport || error || isFetching) return;
     running.current = true;
     setIsExporting(true);
     let fileName = '';
@@ -97,7 +98,7 @@ function SessionCOAExport({projectId, projectCode, actorId, orgId, grant}: COAEx
               .select('id,name,accreditation,logo_url').eq('id',orgId).single(),
           ]);
           const fresh = refreshed.data;
-          if (refreshed.isError || fresh?.project.id !== projectId || !fresh.summary.allApproved)
+          if (refreshed.isError || fresh?.project.id !== projectId || (!fresh.summary.allApproved && fresh.summary.legacyWorkingCopy !== true))
             throw new Error('Approved report data could not be verified; retry before exporting.');
           if (refreshedSettings.isError || !refreshedSettings.data || currentOrg.error || currentOrg.data?.id !== orgId)
             throw new Error('Laboratory branding could not be verified.');
@@ -121,7 +122,7 @@ function SessionCOAExport({projectId, projectCode, actorId, orgId, grant}: COAEx
             return pdf.output('blob');
           }
           fileName = prefix + '_' + sanitizedCode + '_' + dateStr + '.csv';
-          return new Blob([workingCopyCSV(fresh.samples, fresh.results, {projectCode:fresh.project.code,includeMethodInfo,includeMDLs})],
+          return new Blob([workingCopyCSV(fresh.samples, fresh.results, {projectCode:fresh.project.code,includeMethodInfo,includeMDLs,legacyWorkingCopy:fresh.summary.legacyWorkingCopy})],
             {type:'text/csv;charset=utf-8;'});
         },
       });
@@ -181,6 +182,8 @@ function SessionCOAExport({projectId, projectCode, actorId, orgId, grant}: COAEx
                     <CheckCircle className="w-3 h-3" />
                     All Approved
                   </Badge>
+                ) : reportData.summary.legacyWorkingCopy ? (
+                  <Badge variant="secondary" className="gap-1">Unverified historical working copy</Badge>
                 ) : (
                   <Badge variant="secondary" className="gap-1">
                     <AlertTriangle className="w-3 h-3" />
@@ -198,12 +201,12 @@ function SessionCOAExport({projectId, projectCode, actorId, orgId, grant}: COAEx
               </div>
             </div>
 
-            {!reportData.summary.allApproved && (
-              <p role="alert" className="text-sm text-destructive">Every sample must have nonblank approved results before export.</p>
+            {!canExport && (
+              <p role="alert" className="text-sm text-destructive">Complete current approval evidence is required. For historical records that cannot be verified, retrieve the stored certificate or authorized archive instead.</p>
             )}
 
             {reportData.results.some(r => r.approval_metadata_source !== 'snapshot') && (
-              <p role="alert" className="text-sm text-amber-700">Some historical approvals have no approval-time metadata snapshot. Their working copy uses current configuration and is not a verified historical report.</p>
+              <p role="alert" className="text-sm text-amber-700">Some historical approvals have no approval-time metadata snapshot. A permitted legacy working copy uses current configuration and is not a verified historical report or issued certificate.</p>
             )}
 
             {/* Export Options */}
@@ -266,7 +269,7 @@ function SessionCOAExport({projectId, projectCode, actorId, orgId, grant}: COAEx
               </Button>
               <Button
                 onClick={handleExport}
-                disabled={!orgId || organization?.id !== orgId || !reportData.summary.allApproved || isFetching || !!error || isExporting}
+                disabled={!orgId || organization?.id !== orgId || !canExport || isFetching || !!error || isExporting}
                 className="gap-2"
               >
                 {isExporting ? (

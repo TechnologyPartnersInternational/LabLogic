@@ -78,7 +78,7 @@ export async function buildCOAWorkbook(
       const safeHeading = [...heading].map(ch => ':\\/?*[]'.includes(ch) ? ' ' : ch).join('');
       const tabName = (++sheetIndex + ' ' + safeHeading).substring(0,31).trim().replace(/'+$/, '');
       createResultsSheet(workbook, tabName, heading, reportData.project.title,
-        sectionResults, table.samples, options);
+        sectionResults, table.samples, options, reportData.summary.legacyWorkingCopy === true);
     }
   }
 
@@ -160,11 +160,22 @@ async function createCoverSheet(workbook: ExcelJS.Workbook, reportData: ProjectR
   // COA Title
   const titleRow = sheet.getRow(row);
   sheet.mergeCells(`A${row}:B${row}`);
-  titleRow.getCell(1).value = 'ANALYTICAL WORKING COPY - NOT ISSUED';
-  titleRow.getCell(1).font = { bold: true, size: 22, color: { argb: COLORS.darkBlue } };
+  titleRow.getCell(1).value = reportData.summary.legacyWorkingCopy
+    ? 'UNVERIFIED LEGACY WORKING COPY - NOT ISSUED' : 'ANALYTICAL WORKING COPY - NOT ISSUED';
+  titleRow.getCell(1).font = { bold: true, size: reportData.summary.legacyWorkingCopy ? 15 : 22, color: { argb: COLORS.darkBlue } };
   titleRow.getCell(1).alignment = { horizontal: 'center' };
   titleRow.height = 35;
   row++;
+
+  if (reportData.summary.legacyWorkingCopy) {
+    sheet.mergeCells(`A${row}:B${row}`);
+    const warning = sheet.getCell(`A${row}`);
+    warning.value = 'Approval-time metadata missing. Current catalogue used. Not an issued certificate.';
+    warning.alignment = { wrapText: true, horizontal: 'center' };
+    warning.font = { italic: true, size: 11 };
+    sheet.getRow(row).height = 30;
+    row++;
+  }
 
   // Project title subtitle
   const subtitleRow = sheet.getRow(row);
@@ -270,7 +281,8 @@ function createResultsSheet(
   projectTitle: string,
   results: ResultInfo[],
   samples: SampleInfo[],
-  options: { includeMethodInfo: boolean; includeMDLs: boolean }
+  options: { includeMethodInfo: boolean; includeMDLs: boolean },
+  legacyWorkingCopy: boolean
 ) {
   const sheet = workbook.addWorksheet(sheetName, {
     properties: { tabColor: { argb: COLORS.mediumBlue } },
@@ -311,11 +323,11 @@ function createResultsSheet(
   // Title row
   sheet.mergeCells(row, 1, row, totalCols);
   const titleCell = sheet.getCell(row, 1);
-  titleCell.value = `WORKING COPY - ${sectionName} Results for ${projectTitle}`;
+  titleCell.value = `${legacyWorkingCopy ? 'UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED' : 'WORKING COPY'} - ${sectionName} Results for ${projectTitle}`;
   titleCell.font = { bold: true, size: 16, color: { argb: COLORS.darkBlue } };
-  titleCell.alignment = { horizontal: 'center' };
+  titleCell.alignment = { horizontal: 'center', wrapText: legacyWorkingCopy };
   titleCell.border = { bottom: thickBorder };
-  sheet.getRow(row).height = 28;
+  sheet.getRow(row).height = legacyWorkingCopy ? 48 : 28;
   row += 2;
 
   // Header row (parameters)

@@ -10,7 +10,7 @@ const state=vi.hoisted(()=>{
     parameter_name:'Calcium',lab_section:'wet_chemistry',canonical_unit:'mg/L',
     mdl:0.1,loq:0.5,method_code:'SYN',report_value:'40',approval_metadata_source:'snapshot'};
   const report={project:{id:'project',code:'SYN',results_issued_date:null},samples:[sample],
-    results:[result],summary:{allApproved:true,totalSamples:1,approvedResults:1,pendingResults:0}};
+    results:[result],summary:{allApproved:true,totalSamples:1,approvedResults:1,pendingResults:0,legacyWorkingCopy:false}};
   return {roles,organization,report,auth:{user:{id:'reader'},profile:{id:'reader',organization_id:'lab'},
     roles,loading:false,isAdmin:false,isLabSupervisor:true,isQaOfficer:false},
     grants:[...roles],refetch:vi.fn(),settings:vi.fn(),getUser:vi.fn(),from:vi.fn(),writeBuffer:vi.fn(),notify:vi.fn()};
@@ -87,6 +87,31 @@ describe('authenticated analytical working-copy delivery',()=>{
     view.rerender(<COAExportDialog projectId="project" projectCode="SYN"/>);
     await act(async()=>resolve(new ArrayBuffer(8)));
     expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+  });
+  it('allows a clearly labelled historical working copy without enabling a new release',async()=>{
+    const original=state.report;
+    state.report={...original,summary:{...original.summary,allApproved:false,legacyWorkingCopy:true}};
+    state.refetch.mockResolvedValue({data:state.report,isError:false});
+    try {
+      start();
+      expect(screen.getByText('Unverified historical working copy')).toBeInTheDocument();
+      await waitFor(()=>expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1));
+    } finally {state.report=original;}
+  });
+  it('keeps incomplete new work blocked and refuses a historical copy whose evidence changes',async()=>{
+    const original=state.report;
+    try {
+      state.report={...original,summary:{...original.summary,allApproved:false,legacyWorkingCopy:false}};
+      start();
+      expect(screen.getByRole('button',{name:'Export Report'})).toBeDisabled();
+      expect(state.refetch).not.toHaveBeenCalled();
+      cleanup();
+      state.report={...original,summary:{...original.summary,allApproved:false,legacyWorkingCopy:true}};
+      state.refetch.mockResolvedValueOnce({data:state.report,isError:false}).mockResolvedValueOnce({data:original,isError:false});
+      start();
+      await waitFor(()=>expect(state.notify).toHaveBeenCalled());
+      expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+    } finally {state.report=original;}
   });
   it('does not expose export to an analyst-only session',()=>{
     state.auth={...state.auth,isLabSupervisor:false,roles:[{role:'wet_chemistry_analyst',department_id:'wet',lab_section:'wet_chemistry'}]};

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import ExcelJS from 'exceljs';
 import { buildCOAWorkbook } from './coaExcelBuilder';
 import { buildCOAPdf } from './coaPdfBuilder';
+import { workingCopyCSV } from './workingCopyTables';
 import type { ProjectReportData, ApprovedResultData } from '@/hooks/useReportData';
 
 const samples: ProjectReportData['samples'] = [
@@ -52,6 +53,22 @@ describe('actual working-copy renderers retain matrix and revision evidence',()=
     expect(soil.getCell('D4').value).toBe('82.75');
     expect(soil.getCell('D8').value).toBe('mg/kg');
     expect(soil.getCell('D11').value).toBe('SYN-SOIL');
+  });
+  it('labels every historical artifact as unverified, current-catalogue and not issued',async()=>{
+    const historical:ProjectReportData={...data,summary:{...data.summary,allApproved:false,legacyWorkingCopy:true}};
+    vi.stubGlobal('fetch',vi.fn(async()=>{throw new Error('No logo in synthetic fixture')}));
+    const workbook=await buildCOAWorkbook(historical,options);
+    const restored=new ExcelJS.Workbook();
+    await restored.xlsx.load(await workbook.xlsx.writeBuffer());
+    for(const sheet of restored.worksheets){
+      const text=JSON.stringify(sheet.getSheetValues());
+      expect(text).toContain('UNVERIFIED LEGACY WORKING COPY');
+      expect(text).toContain('NOT ISSUED');
+    }
+    const raw=(await buildCOAPdf(historical,options)).output();
+    expect(raw).toContain('UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED');
+    const csv=workingCopyCSV(historical.samples,historical.results,{...options,projectCode:'SYN-P',legacyWorkingCopy:true});
+    expect(csv.split('\n').slice(1).every(row=>row.startsWith('UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED'))).toBe(true);
   });
   it('renders PDF with all three values and matrix-specific metadata following each result',async()=>{
     const pdf=await buildCOAPdf(data,options);

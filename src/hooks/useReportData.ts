@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { reportReadScope } from '@/lib/reportRefreshScope';
-import { readReportPages, summarizeReport } from '@/lib/reportIntegrity';
+import { readReportPages, summarizeReport, legacyWorkingCopyAllowed } from '@/lib/reportIntegrity';
 import { readReleaseEvidence } from '@/lib/releaseEvidence';
 import { assertReportUnit, formatReportValue } from '@/lib/reportValue';
 import { readApprovalSnapshot } from '@/lib/approvalSnapshot';
@@ -82,6 +82,8 @@ export interface ProjectReportData {
     approvedResults: number;
     pendingResults: number;
     allApproved: boolean;
+    /** Read-only recovery for fully released legacy measured records. Not release eligibility. */
+    legacyWorkingCopy?: boolean;
   };
 }
 
@@ -97,7 +99,7 @@ export function useProjectReportData(projectId: string) {
       const { data: project, error: projectError } = await supabase
         .from('projects')
         .select(`
-          id, code, title, location, 
+          id, code, title, location, status, released_at,
           sample_collection_date, sample_receipt_date, 
           analysis_start_date, analysis_end_date, results_issued_date, released_by_name,
           regulatory_program, tat,
@@ -169,6 +171,7 @@ export function useProjectReportData(projectId: string) {
           parameter_config_id,
           approval_snapshots:result_approval_snapshots(result_id, organization_id, sample_id, approved_at, approved_by, approver_name, metadata, analytical_value),
           parameter_config:parameter_configs(
+            matrix,
             mdl,
             loq,
             canonical_unit,
@@ -242,7 +245,8 @@ export function useProjectReportData(projectId: string) {
       if (results.length !== evidence.totalResults || visible.approvedResults !== evidence.approvedResults)
         throw new Error('Complete project results unavailable or changed; retry');
       const summary = { totalSamples: evidence.totalSamples, approvedResults: evidence.approvedResults,
-        pendingResults: evidence.pendingResults, allApproved: evidence.allApproved && visible.allApproved };
+        pendingResults: evidence.pendingResults, allApproved: evidence.allApproved && visible.allApproved,
+        legacyWorkingCopy: legacyWorkingCopyAllowed(project, evidence, samples, results) };
 
       return {
         project: {

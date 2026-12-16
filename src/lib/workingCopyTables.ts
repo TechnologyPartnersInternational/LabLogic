@@ -64,14 +64,14 @@ export function workingCopyTables<S extends WorkingSample, R extends WorkingResu
 
 /** Plain CSV is deliberately one row per result: no merged cells, shared metadata,
  * or ambiguous matrix/department columns. It is visibly a non-issued working copy. */
-export function workingCopyCSV<S extends WorkingSample, R extends WorkingResult>(samples: readonly S[], results: readonly R[], options: {projectCode:string;includeMethodInfo:boolean;includeMDLs:boolean}) {
+export function workingCopyCSV<S extends WorkingSample, R extends WorkingResult>(samples: readonly S[], results: readonly R[], options: {projectCode:string;includeMethodInfo:boolean;includeMDLs:boolean;legacyWorkingCopy?:boolean}) {
   workingCopyTables(samples, results); // same fail-closed identity and metadata checks
   const byId = new Map(samples.map(s=>[s.id,s]));
   const rows = [['Document status','Project','Sample ID','Field ID','Matrix','Depth','Sample record ID','Department','Parameter','Parameter name','Result','Unit',
     ...(options.includeMDLs?['MDL','LOQ']:[]),...(options.includeMethodInfo?['Method']:[])]];
   for (const r of results) {
     const s = byId.get(r.sample_id)!;
-    rows.push(['ANALYTICAL WORKING COPY - NOT ISSUED',options.projectCode,s.sample_id,s.field_id??'',s.matrix,s.depth??'',s.id,r.lab_section,r.parameter_abbr,r.parameter_name,r.report_value,r.canonical_unit??'',
+    rows.push([options.legacyWorkingCopy ? 'UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED' : 'ANALYTICAL WORKING COPY - NOT ISSUED',options.projectCode,s.sample_id,s.field_id??'',s.matrix,s.depth??'',s.id,r.lab_section,r.parameter_abbr,r.parameter_name,r.report_value,r.canonical_unit??'',
       ...(options.includeMDLs?[String(r.mdl),String(r.loq)]:[]),...(options.includeMethodInfo?[r.method_code]:[])]);
   }
   return rows.map(row=>row.map(escapeReportCSVCell).join(',')).join('\n');

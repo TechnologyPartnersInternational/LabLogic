@@ -58,3 +58,30 @@ export function escapeReportCSVCell(value: string): string {
   const safe = !numeric && (/^\s*[=+\-@]/.test(value) || /^[\t\r\n]/.test(value)) ? "'" + value : value;
   return /[,"\r\n]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe;
 }
+
+/** A previously released measured-only legacy project may be copied for records
+ * recovery, never re-released or represented as an issued certificate. */
+export function legacyWorkingCopyAllowed(
+  project: {status:string; released_at?:string|null; results_issued_date?:string|null},
+  evidence: {totalSamples:number; releasedSamples:number; totalResults:number; approvedResults:number; isReadyForRelease:boolean; allApproved:boolean},
+  samples: readonly {id:string; matrix:string; status:string}[],
+  results: readonly {id:string; sample_id:string; status:string; entered_value:string|null; is_calculated:boolean|null;
+    calculation_provenance_id:string|null; approval_snapshots:readonly unknown[]|null; parameter_config:{matrix:string}|null}[],
+): boolean {
+  if (project.status !== 'completed' || !(project.released_at || project.results_issued_date) ||
+      evidence.isReadyForRelease || evidence.allApproved || !samples.length || !results.length ||
+      evidence.totalSamples !== samples.length || evidence.releasedSamples !== samples.length ||
+      evidence.totalResults !== results.length || evidence.approvedResults !== results.length) return false;
+  const bySample = new Map(samples.map(s => [s.id,s]));
+  if (bySample.size !== samples.length || samples.some(s => !s.id || !s.matrix || s.status !== 'released')) return false;
+  const covered = new Set<string>(), resultIds = new Set<string>();
+  for (const r of results) {
+    const sample = bySample.get(r.sample_id);
+    if (!r.id || resultIds.has(r.id) || !sample || r.status !== 'approved' || !r.entered_value?.trim() ||
+        r.is_calculated !== false || r.calculation_provenance_id !== null ||
+        !Array.isArray(r.approval_snapshots) || r.approval_snapshots.length !== 0 ||
+        r.parameter_config?.matrix !== sample.matrix) return false;
+    resultIds.add(r.id); covered.add(sample.id);
+  }
+  return covered.size === samples.length;
+}

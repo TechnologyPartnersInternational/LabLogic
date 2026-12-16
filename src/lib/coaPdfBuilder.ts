@@ -123,7 +123,7 @@ function drawHeader(
   doc.text('Not an issued certificate', pageW - 14, 17, { align: 'right' });
 }
 
-function drawFooter(doc: jsPDF, pageW: number, pageH: number, opts: COAPdfOptions) {
+function drawFooter(doc: jsPDF, pageW: number, pageH: number, opts: COAPdfOptions, legacyWorkingCopy: boolean) {
   const totalPages = doc.getNumberOfPages();
   const lab = sanitize(getSetting(opts.labSettings, 'lab_name', opts.organization?.name || ''));
   for (let i = 1; i <= totalPages; i++) {
@@ -134,7 +134,7 @@ function drawFooter(doc: jsPDF, pageW: number, pageH: number, opts: COAPdfOption
     doc.setFontSize(7.5);
     doc.setTextColor(...COLORS.muted);
     doc.setFont('helvetica', 'normal');
-    doc.text(`${lab} | WORKING COPY - NOT ISSUED`, 14, pageH - 9);
+    doc.text(legacyWorkingCopy ? 'UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED' : `${lab} | WORKING COPY - NOT ISSUED`, 14, pageH - 9);
     doc.text(`Page ${i} of ${totalPages}`, pageW - 14, pageH - 9, { align: 'right' });
     // small disclaimer on page 1 footer area only
     if (i === 1) {
@@ -175,6 +175,13 @@ function drawCoverPage(
   doc.text(`Project Code: ${sanitize(data.project.code)}`, 14, y);
 
   y += 10;
+
+  if (data.summary.legacyWorkingCopy) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.text('Unverified historical working copy - approval-time metadata missing; current catalogue used.', 14, y);
+    y += 8;
+  }
 
   // Two-column info boxes (Client | Project Info)
   const colW = (pageW - 28 - 6) / 2;
@@ -521,7 +528,7 @@ export async function buildCOAPdf(
   drawSignatureBlock(doc, pageW, data);
 
   // Footer (with page numbers) — drawn last so totalPages is final
-  drawFooter(doc, pageW, pageH, opts);
+  drawFooter(doc, pageW, pageH, opts, data.summary.legacyWorkingCopy === true);
 
   return doc;
 }
