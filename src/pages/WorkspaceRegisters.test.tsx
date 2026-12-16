@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Projects from './Projects';
 import Samples from './Samples';
 import Reports from './Reports';
@@ -27,7 +28,7 @@ vi.mock('@/hooks/useResults', () => ({useResultsBySample: (id:string) => ({data:
 vi.mock('@/components/samples/RegisterSamplesDialog', () => ({RegisterSamplesDialog: ({children}:{children:React.ReactNode})=>children}));
 vi.mock('@/components/samples/QcPairDialog', () => ({QcPairDialog:()=> <span>QC pairing</span>}));
 vi.mock('@/components/samples/BlankQcDialog', () => ({BlankQcDialog:()=>null}));
-vi.mock('@/hooks/useAuth', () => ({useAuth:()=>({isAdmin:true,isLabSupervisor:false,isQaOfficer:false})}));
+vi.mock('@/hooks/useAuth', () => ({useAuth:()=>({isAdmin:true,isLabSupervisor:false,isQaOfficer:false,user:null,profile:null,roles:[],loading:false})}));
 vi.mock('@/hooks/useReportData', () => ({useReleasableProjects:()=>({data:fixture.projects.map((p,i)=>({...p,completedSamples:i?1:0,totalSamples:1,isReadyForRelease:!!i,isFullyReleased:false})),isLoading:false,isError:false})}));
 vi.mock('@/components/reports/COAExportDialog',()=>({COAExportDialog:()=> <button>Export certificate</button>}));
 vi.mock('@/components/reports/ReleaseProjectDialog',()=>({ReleaseProjectDialog:()=> <button>Release project</button>}));
@@ -40,7 +41,10 @@ vi.mock('@/hooks/useDepartments',()=>({
   useUpdateDepartment:()=>({mutateAsync:fixture.mutateAsync,isPending:false}),
 }));
 vi.mock('@/components/config/LabTemplateSelector',()=>({LabTemplateSelector:()=>null}));
-const renderPage = (page: React.ReactNode, initialEntry='/')=>render(<MemoryRouter initialEntries={[initialEntry]}>{page}</MemoryRouter>);
+const renderPage = (page: React.ReactNode, initialEntry='/')=> {
+  const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
+  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[initialEntry]}>{page}</MemoryRouter></QueryClientProvider>);
+};
 afterEach(cleanup);
 beforeEach(()=>{fixture.samplesError=false;fixture.mutateAsync.mockReset();});
 describe('Unified workspace registers',()=>{

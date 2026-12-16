@@ -38,8 +38,10 @@
   entry_conflict() {
     local session=$1 endpoint=$2 payload=$3
     conflict_code=$(curl "${H[@]}" -H "Authorization: Bearer $session" -o "$work/response.json" -w '%{http_code}' "$api/$endpoint" --data "$payload")
-    [[ "$conflict_code" =~ ^[45][0-9][0-9]$ ]]
-    jq -e '.code=="40001"' "$work/response.json" >/dev/null
+    if ! [[ "$conflict_code" =~ ^[45][0-9][0-9]$ ]] || ! jq -e '.code=="40001"' "$work/response.json" >/dev/null; then
+      printf 'Synthetic optimistic conflict assertion failed for %s: expected HTTP 4xx/5xx with SQLSTATE 40001, got HTTP %s, code %s\n' "$endpoint" "$conflict_code" "$(redacted_http_error_code "$work/response.json")" >&2
+      return 1
+    fi
   }
   verify_entry_as_analyst() {
     case "$role" in
@@ -61,15 +63,18 @@
     # Exact current revision, not an artificial stale token, for the unauthorized row.
     wrong_revision=$("${db[@]}" psql "${psql_args[@]}" -c "SELECT updated_at::text FROM public.results WHERE id='$wrong_result'")
     test -n "$wrong_revision"
+    printf 'Checking mixed-department atomic draft denial for %s.\n' "$role"
     entry_conflict "$token" rest/v1/rpc/save_draft_results_for_actor "$(jq --arg id "$wrong_result" --arg rev "$wrong_revision" '._updates += [ (._updates[0] | .id=$id | .expectedUpdatedAt=$rev) ]' <<<"$entry_payload")"
     # A rejected mixed batch must not alter the own row or its version.
     test "$(entry_read "$token" "id=eq.$entry_result" | jq -cS .)" = "$(jq -cS . <<<"$entry_rows")"
     request "$token" rest/v1/rpc/save_draft_results_for_actor "$entry_payload" 200
     jq -e '.==1' "$work/response.json" >/dev/null
+    printf 'Checking stale draft-save revision denial for %s.\n' "$role"
     entry_conflict "$token" rest/v1/rpc/save_draft_results_for_actor "$entry_payload"
     entry_rows=$(entry_read "$token" "id=eq.$entry_result")
     entry_item=$(jq -ce --arg id "$entry_result" --arg a "$actor" --arg v "$entry_value" --arg u "$unit" --arg rev "$entry_revision" 'select(length==1 and (.[0] | .id==$id and .entered_by==$a and .status=="draft" and .entered_value==$v and .canonical_value==($v|tonumber) and .canonical_unit==$u and .updated_at!=$rev)) | .[0] | {id,expectedUpdatedAt:.updated_at}' <<<"$entry_rows")
     entry_payload=$(jq -nc --arg a "$actor" --arg l "$pilot_lab" --arg p "$entry_project" --arg d "$dept" --argjson item "$entry_item" '{_expected_actor:$a,_expected_lab:$l,_project_id:$p,_department_id:$d,_items:[$item]}')
+    printf 'Checking stale draft-submission revision denial for %s.\n' "$role"
     entry_conflict "$token" rest/v1/rpc/submit_draft_results_for_actor "$(jq --arg rev "$entry_revision" '._items[0].expectedUpdatedAt=$rev' <<<"$entry_payload")"
     request "$token" rest/v1/rpc/submit_draft_results_for_actor "$entry_payload" 200
     jq -e '.==1' "$work/response.json" >/dev/null
@@ -165,3 +170,4 @@ SQL
     cmp "$work/entry.pdf" "$work/entry-archive.pdf"
     printf 'Authenticated entry project: actual release, QA issuance, exact approved values, independent reader, and archive verified.\n'
   }
+

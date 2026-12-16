@@ -28,6 +28,7 @@
       cfg="f4700000-0000-4000-8000-000000000$cfg"
       email="ci-pilot-$role@lablogic.test"
     fi
+    printf 'Creating synthetic %s session and verifying assigned role.\n' "$role"
     actor=$(curl "${H[@]}" --fail "$api/auth/v1/signup" --data "$(jq -nc --arg e "$email" --arg p "$password" '{email:$e,password:$p,data:{full_name:"CI Pilot Analyst"}}')" | jq -er '.user.id // .id')
     [[ "$actor" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]
     "${db[@]}" psql "${psql_args[@]}" -v a="$actor" -v e="$email" -v lab="$actor_lab" -v role="$role" -v dept="$dept" <<'SQL' >/dev/null
@@ -39,6 +40,7 @@ INSERT INTO public.user_roles(user_id,role,organization_id,department_id)
  WHERE p.id=:'a'::uuid AND p.organization_id=:'lab'::uuid AND d.id=:'dept'::uuid;
 COMMIT;
 SQL
+    printf 'Synthetic %s signup and role assignment completed; authenticating.\n' "$role"
     token=$(login "$email" "$password")
     verify_pilot_session "$token" "$actor" "$actor_lab" "$role" "$(jq -nc --arg d "$dept" '[$d]')"
     order_body=$(jq -nc --arg a "$actor" --arg l "$actor_lab" --arg p "$pilot_project" --arg d "$dept" '{_expected_actor:$a,_expected_lab:$l,_project_id:$p,_department_id:$d}')
@@ -61,6 +63,7 @@ SQL
     done
     request "$token" rest/v1/rpc/department_work_order_for_actor "$(jq --arg a "$pilot_admin_id" '._expected_actor=$a' <<<"$order_body")" 403
     request "$token" rest/v1/rpc/department_analysis_for_actor "$order_body" 403
+    printf 'Synthetic %s authenticated role and work-order checks passed; exercising result entry.\n' "$role"
     verify_entry_as_analyst
   done
   verify_entry_review pending_review "$pilot_reader_token" "$pilot_reader_id" reviewed "$pilot_qa_token" "$pilot_qa_id"
@@ -68,3 +71,4 @@ SQL
   verify_entry_completed
   printf 'Authenticated three-department draft entry, submission, independent review and QA approval verified.\n'
   printf 'Real pilot sign-ins in two laboratories: exact role hydration, own department work order, other department, cross-laboratory and supervisor-only route refusal verified.\n'
+
