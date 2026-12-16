@@ -2,6 +2,7 @@
   source scripts/ci-local-pilot-register.sh
   source scripts/ci-local-pilot-return.sh
   source scripts/ci-local-pilot-correction.sh
+  source scripts/ci-local-pilot-workflow-notifications.sh
   entry_read() {
     curl "${H[@]}" --fail -H "Authorization: Bearer $1" "$api/rest/v1/results?select=id,updated_at,status,entered_by,reviewed_by,approved_by,approved_at,entered_value,canonical_value,canonical_unit&sample_id=eq.$entry_sample&$2&order=id"
   }
@@ -58,6 +59,7 @@
   }
   verify_entry_completed() {
     verify_entry_approved_correction
+    verify_entry_workflow_notifications
     curl "${H[@]}" --fail -H "Authorization: Bearer $pilot_qa_token" "$api/rest/v1/samples?select=id,status&id=eq.$entry_sample" | jq -e --arg id "$entry_sample" '.==[{id:$id,status:"completed"}]' >/dev/null
     test "$("${db[@]}" psql "${psql_args[@]}" -v s="$entry_sample" -v q="$pilot_qa_id" -v r="$pilot_reader_id" <<'SQL'
 SELECT count(*) FROM public.results r JOIN public.result_approval_snapshots a
