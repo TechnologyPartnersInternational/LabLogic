@@ -3,7 +3,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { ProjectReportData, ApprovedResultData } from '@/hooks/useReportData';
 import type { LabSettings } from '@/hooks/useLabSettings';
-import { matrixLabels } from '@/constants/matrices';
+import { matrixLabel } from '@/constants/matrices';
 import { workingCopyTables } from './workingCopyTables';
 
 // Replace unicode subscripts/superscripts with ASCII so jsPDF's built-in
@@ -282,7 +282,7 @@ function drawCoverPage(
   const sampleRows = data.samples.map(s => [
     sanitize(s.sample_id),
     sanitize(s.field_id || '-'),
-    matrixLabels[s.matrix] || sanitize(s.matrix),
+    sanitize(matrixLabel(s.matrix)),
     sanitize(s.location || '-'),
     sanitize(s.depth || '-'),
     formatDate(s.collection_date),
@@ -386,7 +386,7 @@ function drawResultsTable(
     const row: string[] = [
       sanitize(s.sample_id),
       sanitize(s.field_id || ''),
-      matrixLabels[s.matrix] || sanitize(s.matrix),
+      sanitize(matrixLabel(s.matrix)),
       sanitize(s.depth || ''),
     ];
     const sampleRes = bySample.get(s.id);

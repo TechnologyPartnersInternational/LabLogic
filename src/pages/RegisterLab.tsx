@@ -97,7 +97,7 @@ export default function RegisterLab() {
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
 
   // Step 3
-  const [selectedSuite, setSelectedSuite] = useState<string | null>(null);
+  const [selectedSuites, setSelectedSuites] = useState<string[]>([]);
 
   const handleLabNameChange = (val: string) => {
     setLabName(val);
@@ -154,7 +154,7 @@ export default function RegisterLab() {
   };
 
   const handleSubmit = async () => {
-    if (!selectedSuite) {
+    if (!selectedSuites.length) {
       setError("Please select a laboratory suite");
       return;
     }
@@ -179,15 +179,15 @@ export default function RegisterLab() {
       }
 
       // 2. Register organization via RPC
-      const template = labTemplates.find((t) => t.id === selectedSuite);
+      const templates = labTemplates.filter(t => selectedSuites.includes(t.id));
+      const departments = [...new Map(templates.flatMap(t => t.departments).map(d => [d.slug,d])).values()];
       const { data: orgId, error: rpcErr } = await supabase.rpc(
-        "register_organization",
+        "register_organization_with_packs",
         {
           _user_id: userId,
           _org_name: labName.trim(),
           _org_slug: slug,
-          _industry_suite: selectedSuite,
-          _accreditation: template?.standard || undefined,
+          _packs: selectedSuites,
         },
       );
       if (rpcErr) throw rpcErr;
@@ -197,8 +197,8 @@ export default function RegisterLab() {
       }
 
       // 3. Seed departments from the template
-      if (template && orgId) {
-        const deptRows = template.departments.map((dept, i) => ({
+      if (departments.length && orgId) {
+        const deptRows = departments.map((dept, i) => ({
           name: dept.name,
           slug: dept.slug,
           icon: dept.icon,
@@ -215,7 +215,7 @@ export default function RegisterLab() {
         // Seed lab_type setting
         const { error: settingErr } = await supabase.from("lab_settings").insert({
           setting_key: "lab_type",
-          setting_value: selectedSuite,
+          setting_value: selectedSuites[0],
           organization_id: orgId,
         });
         if (settingErr) {
@@ -290,14 +290,14 @@ export default function RegisterLab() {
                 ? "Your Details"
                 : step === 2
                   ? "Lab Details"
-                  : "Select Lab Suite"}
+                  : "Choose Starter Packs"}
             </CardTitle>
             <CardDescription>
               {step === 1
                 ? "Create your administrator account"
                 : step === 2
                   ? "Set up your laboratory identity"
-                  : "Choose your industry specialization"}
+                  : "Select one or more industries. You can install additional packs later."}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -438,14 +438,15 @@ export default function RegisterLab() {
 
             {step === 3 && (
               <div className="space-y-4">
-                <div className="grid gap-3">
+                <div className="grid gap-3 max-h-[55vh] overflow-y-auto pr-1">
                   {labTemplates.map((t) => (
                     <button
                       key={t.id}
                       type="button"
-                      onClick={() => setSelectedSuite(t.id)}
+                      aria-pressed={selectedSuites.includes(t.id)}
+                      onClick={() => setSelectedSuites(prev => prev.includes(t.id) ? prev.filter(id => id !== t.id) : [...prev,t.id])}
                       className={`w-full text-left p-4 rounded-lg border-2 transition-colors ${
-                        selectedSuite === t.id
+                        selectedSuites.includes(t.id)
                           ? "border-primary bg-primary/5"
                           : "border-border hover:border-primary/40"
                       }`}
@@ -453,7 +454,7 @@ export default function RegisterLab() {
                       <div className="flex items-center justify-between mb-1">
                         <span className="font-medium text-sm">{t.name}</span>
                         <Badge variant="secondary" className="text-xs">
-                          {t.standard}
+                          {selectedSuites.includes(t.id) ? "Selected" : "Select"}
                         </Badge>
                       </div>
                       <p className="text-xs text-muted-foreground">
@@ -484,7 +485,7 @@ export default function RegisterLab() {
                   <Button
                     className="flex-1"
                     onClick={handleSubmit}
-                    disabled={isSubmitting || !selectedSuite}
+                    disabled={isSubmitting || !selectedSuites.length}
                   >
                     {isSubmitting ? (
                       <>

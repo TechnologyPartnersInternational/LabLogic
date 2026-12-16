@@ -505,7 +505,7 @@ export type Database = {
           decimal_places: number
           id: string
           loq: number
-          matrix: Database["public"]["Enums"]["matrix_type"]
+          matrix: string
           max_value: number | null
           mdl: number
           method_id: string
@@ -523,7 +523,7 @@ export type Database = {
           decimal_places?: number
           id?: string
           loq: number
-          matrix: Database["public"]["Enums"]["matrix_type"]
+          matrix: string
           max_value?: number | null
           mdl: number
           method_id: string
@@ -540,7 +540,7 @@ export type Database = {
           decimal_places?: number
           id?: string
           loq?: number
-          matrix?: Database["public"]["Enums"]["matrix_type"]
+          matrix?: string
           max_value?: number | null
           mdl?: number
           method_id?: string
@@ -1054,7 +1054,7 @@ export type Database = {
           field_id: string | null
           id: string
           location: string | null
-          matrix: Database["public"]["Enums"]["matrix_type"]
+          matrix: string
           organization_id: string | null
           preservation_type: string | null
           project_id: string
@@ -1081,7 +1081,7 @@ export type Database = {
           field_id?: string | null
           id?: string
           location?: string | null
-          matrix: Database["public"]["Enums"]["matrix_type"]
+          matrix: string
           organization_id?: string | null
           preservation_type?: string | null
           project_id: string
@@ -1107,7 +1107,7 @@ export type Database = {
           field_id?: string | null
           id?: string
           location?: string | null
-          matrix?: Database["public"]["Enums"]["matrix_type"]
+          matrix?: string
           organization_id?: string | null
           preservation_type?: string | null
           project_id?: string
@@ -1145,6 +1145,159 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      lab_matrices: {
+        Row: {
+          organization_id: string
+          code: string
+          label: string
+        }
+        ComputedFields: never
+        Insert: {
+          organization_id: string
+          code: string
+          label: string
+        }
+        Update: {
+          organization_id?: string
+          code?: string
+          label?: string
+        }
+        Relationships: []
+      }
+      lab_starter_packs: {
+        Row: {
+          organization_id: string
+          pack_id: string
+          installed_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          organization_id: string
+          pack_id: string
+          installed_at?: string
+        }
+        Update: {
+          organization_id?: string
+          pack_id?: string
+          installed_at?: string
+        }
+        Relationships: []
+      }
+      starter_packs: {
+        Row: {
+          id: string
+          name: string
+          description: string
+        }
+        ComputedFields: never
+        Insert: {
+          id: string
+          name: string
+          description: string
+        }
+        Update: {
+          id?: string
+          name?: string
+          description?: string
+        }
+        Relationships: []
+      }
+      starter_pack_matrices: {
+        Row: {
+          pack_id: string
+          code: string
+          label: string
+        }
+        ComputedFields: never
+        Insert: {
+          pack_id: string
+          code: string
+          label: string
+        }
+        Update: {
+          pack_id?: string
+          code?: string
+          label?: string
+        }
+        Relationships: []
+      }
+      industry_starter_profiles: {
+        Row: {
+          pack_id: string
+          matrix: string
+          parameter_name: string
+          abbreviation: string
+          lab_section: Database["public"]["Enums"]["lab_section"]
+          analyte_group: string
+          result_type: Database["public"]["Enums"]["result_type"]
+          method_code: string
+          method_name: string
+          method_organization: string
+          method_description: string
+          reporting_unit: string
+          reporting_basis: string
+        }
+        ComputedFields: never
+        Insert: {
+          pack_id: string
+          matrix: string
+          parameter_name: string
+          abbreviation: string
+          lab_section: Database["public"]["Enums"]["lab_section"]
+          analyte_group: string
+          result_type: Database["public"]["Enums"]["result_type"]
+          method_code: string
+          method_name: string
+          method_organization: string
+          method_description: string
+          reporting_unit: string
+          reporting_basis: string
+        }
+        Update: {
+          pack_id?: string
+          matrix?: string
+          parameter_name?: string
+          abbreviation?: string
+          lab_section?: Database["public"]["Enums"]["lab_section"]
+          analyte_group?: string
+          result_type?: Database["public"]["Enums"]["result_type"]
+          method_code?: string
+          method_name?: string
+          method_organization?: string
+          method_description?: string
+          reporting_unit?: string
+          reporting_basis?: string
+        }
+        Relationships: []
+      }
+      starter_matrix_profiles: {
+        Row: {
+          matrix: string
+          parameter_name: string
+          lab_section: Database["public"]["Enums"]["lab_section"]
+          method_code: string
+          reporting_unit: string
+          reporting_basis: string
+        }
+        ComputedFields: never
+        Insert: {
+          matrix: string
+          parameter_name: string
+          lab_section: Database["public"]["Enums"]["lab_section"]
+          method_code: string
+          reporting_unit: string
+          reporting_basis: string
+        }
+        Update: {
+          matrix?: string
+          parameter_name?: string
+          lab_section?: Database["public"]["Enums"]["lab_section"]
+          method_code?: string
+          reporting_unit?: string
+          reporting_basis?: string
+        }
+        Relationships: []
       }
       test_package_parameters: {
         Row: {
@@ -1197,7 +1350,7 @@ export type Database = {
           description: string | null
           id: string
           lab_section: Database["public"]["Enums"]["lab_section"]
-          matrices: Database["public"]["Enums"]["matrix_type"][]
+          matrices: string[]
           name: string
           organization_id: string | null
         }
@@ -1208,7 +1361,7 @@ export type Database = {
           description?: string | null
           id?: string
           lab_section: Database["public"]["Enums"]["lab_section"]
-          matrices: Database["public"]["Enums"]["matrix_type"][]
+          matrices: string[]
           name: string
           organization_id?: string | null
         }
@@ -1218,7 +1371,7 @@ export type Database = {
           description?: string | null
           id?: string
           lab_section?: Database["public"]["Enums"]["lab_section"]
-          matrices?: Database["public"]["Enums"]["matrix_type"][]
+          matrices?: string[]
           name?: string
           organization_id?: string | null
         }
@@ -1461,6 +1614,39 @@ export type Database = {
         Args: { _expected_actor: string; _expected_lab: string; _sample_id: string }
         Returns: { parameter_config_id: string; parameter_name: string; unit: string | null; native_value: number | null; duplicate_value: number | null; rpd_percent: number | null; assessment: string }[]
       }
+      restore_starter_catalogue: {
+        Args: { _expected_actor: string; _expected_lab: string }
+        Returns: Json
+      }
+      create_lab_matrix: {
+        Args: { _expected_actor: string; _expected_lab: string; _code: string; _label: string }
+        Returns: string
+      }
+      install_lab_starter_packs: {
+        Args: { _expected_actor: string; _expected_lab: string; _packs: string[] }
+        Returns: Json
+      }
+      get_lab_matrix_catalogue: {
+        Args: { _expected_actor: string; _expected_lab: string }
+        Returns: Json
+      }
+      register_organization_with_packs: {
+        Args: { _user_id: string; _org_name: string; _org_slug: string; _packs: string[] }
+        Returns: string
+      }
+      configure_starter_matrix_tests: {
+        Args: {
+          _expected_actor: string
+          _expected_lab: string
+          _matrix: string
+          _configs: Json
+        }
+        Returns: number
+      }
+      create_parameter_with_matrices: {
+        Args: { _expected_actor: string; _expected_lab: string; _parameter: Json; _configs: Json }
+        Returns: string
+      }
       register_samples_with_tests: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _samples: Json; _config_ids: string[] }
         Returns: number
@@ -1653,6 +1839,7 @@ export type Database = {
         | "borehole_water"
         | "vegetation"
         | "fish"
+        | "seawater"
       result_status:
         | "draft"
         | "pending_review"
@@ -1811,6 +1998,7 @@ export const Constants = {
         "borehole_water",
         "vegetation",
         "fish",
+        "seawater",
       ],
       result_status: [
         "draft",

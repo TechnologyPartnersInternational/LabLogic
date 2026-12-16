@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import { useNavigate } from 'react-router-dom';
 import { labTemplates, type LabTemplate } from '@/data/labTemplates';
 import { useReplaceWithTemplate } from '@/hooks/useDepartments';
@@ -81,6 +82,7 @@ const FEATURES = [
 
 export default function LabSetupWizard() {
   const navigate = useNavigate();
+  const registry = useMatrixRegistry();
   const replaceWithTemplate = useReplaceWithTemplate();
   const upsertSetting = useUpsertLabSetting();
 
@@ -113,11 +115,11 @@ export default function LabSetupWizard() {
     setIsApplying(true);
 
     try {
+      await registry.install([selectedTemplate.id]);
       await replaceWithTemplate.mutateAsync(selectedTemplate.departments);
 
       await upsertSetting.mutateAsync({ key: 'lab_type', value: selectedTemplate.id });
       await upsertSetting.mutateAsync({ key: 'lab_tagline', value: labTagline || selectedTemplate.name });
-      await upsertSetting.mutateAsync({ key: 'lab_accreditation', value: selectedTemplate.standard });
       if (labAddress) await upsertSetting.mutateAsync({ key: 'lab_address', value: labAddress });
       if (labPhone) await upsertSetting.mutateAsync({ key: 'lab_phone', value: labPhone });
       if (labEmail) await upsertSetting.mutateAsync({ key: 'lab_email', value: labEmail });
@@ -469,7 +471,7 @@ export default function LabSetupWizard() {
                         <p className="font-medium text-foreground">{labTagline || selectedTemplate.name}</p>
                       </div>
                       <div>
-                        <span className="text-muted-foreground">Accreditation</span>
+                        <span className="text-muted-foreground">Method reference</span>
                         <p className="font-medium text-foreground">{selectedTemplate.standard}</p>
                       </div>
                       {labAddress && (
@@ -508,7 +510,7 @@ export default function LabSetupWizard() {
                   <ul className="space-y-2">
                     {[
                       'Your departments and analyte groups will be created',
-                      'Lab settings and accreditation info will be saved',
+                      'Lab settings will be saved; accreditation must be configured separately',
                       'You\'ll be redirected to your dashboard',
                       'You can invite team members and start creating projects',
                     ].map((item) => (
