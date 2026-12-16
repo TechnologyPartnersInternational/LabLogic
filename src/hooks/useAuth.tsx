@@ -98,6 +98,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const activeUserId = useRef<string | null>(null);
   const revision = useRef(0);
+  const hydrating = useRef(false);
   const mounted = useRef(false);
   const profile = identity && identity.userId === user?.id ? identity.profile : null;
   const roles = identity && identity.userId === user?.id && profile?.organization_id ? identity.roles : [];
@@ -150,7 +151,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Fail closed on unexpected network or hydration failures.
       if (isCurrent()) setIdentity(null);
     } finally {
-      if (isCurrent()) setLoading(false);
+      if (isCurrent()) {
+        hydrating.current = false;
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -160,6 +164,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let receivedEvent = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
+    // Existing sessions must periodically re-read role assignments (including revocations)
+    // instead of relying on roles cached at sign-in. A background refresh never
+    // supersedes initial hydration; database authorization remains authoritative.
+    const queueBackgroundRefresh = () => {
+      const id = activeUserId.current;
+      if (!subscribed || !id || hydrating.current) return;
+      hydrating.current = true;
+      const ticket = ++revision.current;
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(() => { void hydrate(id, ticket); }, 0);
+    };
+
+    const refreshVisible = () => {
+      if (document.visibilityState !== 'hidden') queueBackgroundRefresh();
+    };
+    const refreshInterval = setInterval(refreshVisible, 60_000);
+    window.addEventListener('focus', queueBackgroundRefresh);
+    document.addEventListener('visibilitychange', refreshVisible);
+
     const applySession = (event: string, nextSession: Session | null) => {
       if (!subscribed) return;
       const nextId = nextSession?.user.id ?? null;
@@ -167,12 +190,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSession(nextSession);
       setUser(nextSession?.user ?? null);
       // A same-user refresh must not cancel hydration already in flight.
-      if (event === 'TOKEN_REFRESHED' && nextId && !changed) return;
+      if (event === 'TOKEN_REFRESHED' && nextId && !changed) {
+        queueBackgroundRefresh();
+        return;
+      }
       activeUserId.current = nextId;
       const ticket = ++revision.current;
       if (timer !== undefined) clearTimeout(timer);
       setIdentity(null);
       setLoading(Boolean(nextId));
+      hydrating.current = Boolean(nextId);
       if (!nextId) return;
       // Do not issue another Supabase request inside its auth callback lock.
       timer = setTimeout(() => { void hydrate(nextId, ticket); }, 0);
@@ -194,8 +221,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       subscribed = false;
       mounted.current = false;
       activeUserId.current = null;
+      hydrating.current = false;
       ++revision.current;
       if (timer !== undefined) clearTimeout(timer);
+      clearInterval(refreshInterval);
+      window.removeEventListener('focus', queueBackgroundRefresh);
+      document.removeEventListener('visibilitychange', refreshVisible);
       subscription.unsubscribe();
     };
   }, [hydrate]);
@@ -231,6 +262,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // An old sign-out completion must not clear a newer signed-in identity.
     if (mounted.current && activeUserId.current === leavingId && revision.current === ticket) {
       activeUserId.current = null;
+      hydrating.current = false;
       ++revision.current;
       setSession(null);
       setUser(null);
@@ -243,6 +275,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const id = activeUserId.current;
     if (!id || id !== user?.id || !mounted.current) return;
     const ticket = ++revision.current;
+    hydrating.current = true;
     setIdentity(null);
     setLoading(true);
     await hydrate(id, ticket);
@@ -284,3 +317,4 @@ export function useAuth() {
   }
   return context;
 }
+

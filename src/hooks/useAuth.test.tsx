@@ -112,4 +112,36 @@ describe('session hydration identity isolation (#9, #16)', () => {
     expect(screen.getByTestId('profile')).toHaveTextContent('new');
     expect(screen.getByTestId('loading')).toHaveTextContent('false');
   });
+
+  it('refreshes revoked roles when a same-user token renews', async () => {
+    let assigned = [role('lab-new','qa_officer')];
+    mock.from.mockImplementation((table: string) => ({
+      select: () => ({eq: (_column: string, id: string) => table === 'profiles'
+        ? {maybeSingle: async () => profile(id,'lab-new')} : Promise.resolve({data:assigned,error:null})}),
+    }));
+    start(); emit('SIGNED_IN','new');
+    await waitFor(() => expect(screen.getByTestId('qa')).toHaveTextContent('true'));
+    assigned = [];
+    emit('TOKEN_REFRESHED','new');
+    await waitFor(() => expect(screen.getByTestId('qa')).toHaveTextContent('false'));
+    expect(screen.getByTestId('user')).toHaveTextContent('new');
+    expect(screen.getByTestId('profile')).toHaveTextContent('new');
+    expect(screen.getByTestId('loading')).toHaveTextContent('false');
+  });
+
+  it('refreshes role assignments on returning to the application', async () => {
+    let assigned = [role('lab-new','admin')];
+    mock.from.mockImplementation((table: string) => ({
+      select: () => ({eq: (_column: string, id: string) => table === 'profiles'
+        ? {maybeSingle: async () => profile(id,'lab-new')} : Promise.resolve({data:assigned,error:null})}),
+    }));
+    start(); emit('SIGNED_IN','new');
+    await waitFor(() => expect(screen.getByTestId('admin')).toHaveTextContent('true'));
+    assigned = [role('lab-new','qa_officer')];
+    act(() => window.dispatchEvent(new Event('focus')));
+    await waitFor(() => expect(screen.getByTestId('qa')).toHaveTextContent('true'));
+    expect(screen.getByTestId('admin')).toHaveTextContent('false');
+    expect(screen.getByTestId('loading')).toHaveTextContent('false');
+  });
 });
+

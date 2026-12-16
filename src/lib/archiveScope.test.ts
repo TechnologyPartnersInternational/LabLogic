@@ -122,6 +122,7 @@ describe('complete archive contents and certificate integrity',()=>{
     const collections=Object.fromEntries(['clients','projects','samples','results','departments','parameters','parameter_configs',
       'methods','test_packages','test_package_parameters','calculation_rule_configs','validation_rule_configs',
       'validation_errors','compliance_documents','user_roles','result_calculation_provenance','profiles','lab_settings',
+    'lab_matrices','lab_starter_packs',
       'approval_snapshots','audit_events','issued_certificates','certificate_amendments'].map(k=>[k,[]]));
     const payload={...lab,...collections,organization:{id:'lab'},coverage:{full_database_backup:false},
       projects:[{id:'p',organization_id:'lab'}],issued_certificates:[certificate]};
@@ -139,6 +140,7 @@ describe('laboratory-wide archive analytical links',()=>{
   const collections=Object.fromEntries(['clients','projects','samples','results','departments','parameters','parameter_configs',
     'methods','test_packages','test_package_parameters','calculation_rule_configs','validation_rule_configs',
     'validation_errors','compliance_documents','user_roles','result_calculation_provenance','profiles','lab_settings',
+    'lab_matrices','lab_starter_packs',
     'approval_snapshots','audit_events','issued_certificates','certificate_amendments'].map(k=>[k,[]]));
   const p={id:'p',organization_id:'lab'},s={id:'s',organization_id:'lab',project_id:'p'},
     s2={...s,id:'s2'},r={id:'r',organization_id:'lab',sample_id:'s',calculation_provenance_id:'proof',is_calculated:true,canonical_value:149.3,entered_value:'149.3',canonical_unit:'mg/L',entered_unit:'mg/L'},
@@ -153,6 +155,20 @@ describe('laboratory-wide archive analytical links',()=>{
     audit_events:[{organization_id:'lab',entity_type:'samples',entity_id:'previously-deleted'}]};
   it('accepts internally consistent analytical records and retained historical audit targets',async()=>{
     await expect(verifyArchiveContents(JSON.stringify(complete),'actor','lab')).resolves.toBeUndefined();
+  });
+  it('requires complete tenant matrix and installed-pack collections and unique identities',async()=>{
+    const matrix={organization_id:'lab',code:'hydraulic_fluid',label:'Hydraulic Fluid'};
+    const pack={organization_id:'lab',pack_id:'petrochemical',installed_at:'2026-12-16T14:00:00.123456+00:00'};
+    const payload={...complete,lab_matrices:[matrix],lab_starter_packs:[pack]};
+    await expect(verifyArchiveContents(JSON.stringify(payload),'actor','lab')).resolves.toBeUndefined();
+    for(const patch of [
+      {lab_matrices:undefined},{lab_starter_packs:undefined},
+      {lab_matrices:[matrix,matrix]},{lab_starter_packs:[pack,pack]},
+      {lab_matrices:[{...matrix,organization_id:'other'}]},
+      {lab_starter_packs:[{...pack,organization_id:'other'}]},
+      {lab_matrices:[{...matrix,code:'all'}]},{lab_matrices:[{...matrix,label:''}]},
+      {lab_starter_packs:[{...pack,installed_at:'invalid'}]},
+    ]) await expect(verifyArchiveContents(JSON.stringify({...payload,...patch}),'actor','lab')).rejects.toThrow();
   });
   it('rejects same-tenant orphaned, duplicated and mismatched records rather than exporting a broken archive',async()=>{
     for(const patch of [
@@ -235,3 +251,4 @@ describe('laboratory-wide archive analytical links',()=>{
   });
 
 });
+

@@ -218,6 +218,7 @@ const projectCollections = ['samples','results','approval_snapshots','calculatio
 const labCollections = ['clients','projects','samples','results','departments','parameters','parameter_configs',
   'methods','test_packages','test_package_parameters','calculation_rule_configs','validation_rule_configs',
   'validation_errors','compliance_documents','user_roles','result_calculation_provenance','profiles','lab_settings',
+  'lab_matrices','lab_starter_packs',
   'approval_snapshots','audit_events'] as const;
 
 /** Validate the complete single-read archive without rewriting server JSON or numeric literals.
@@ -255,6 +256,27 @@ export async function verifyArchiveContents(text: string, actor: string, lab: st
   } else {
     if (!record(value.organization) || value.organization.id !== lab)
       throw new Error('Archive laboratory record changed');
+    // These registries have tenant-scoped text primary keys. Reject malformed
+    // or duplicate identities rather than accepting ambiguous configuration.
+    const matrixCodes = new Set<string>();
+    for (const matrix of rows('lab_matrices')) {
+      const code = matrix.code;
+      if (typeof code !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/.test(code) ||
+          code === 'all' || code === 'custom' || matrixCodes.has(code) ||
+          typeof matrix.label !== 'string' || matrix.label.trim().length < 2 ||
+          matrix.label.trim().length > 100)
+        throw new Error('Archive matrix registry identity changed');
+      matrixCodes.add(code);
+    }
+    const packIds = new Set<string>();
+    for (const pack of rows('lab_starter_packs')) {
+      const id = pack.pack_id;
+      if (typeof id !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/.test(id) ||
+          packIds.has(id) || typeof pack.installed_at !== 'string' ||
+          !Number.isFinite(Date.parse(pack.installed_at)))
+        throw new Error('Archive installed starter pack identity changed');
+      packIds.add(id);
+    }
     checkLaboratoryLinks(rows('projects'), rows('samples'), rows('results'),
       rows('approval_snapshots'), rows('result_calculation_provenance'), rows('validation_errors'),tokens);
   }
@@ -293,3 +315,4 @@ export async function verifyArchiveContents(text: string, actor: string, lab: st
     }
   }
 }
+

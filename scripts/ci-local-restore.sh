@@ -71,17 +71,31 @@ if grep -Eq '^[[:space:]]*(not ok|Bail out!)' "$tap"; then
   echo 'Synthetic validation fixture failed; refusing to run restore rehearsal.' >&2
   exit 1
 fi
+# Persist the custom matrix and selected starter packs for actual restore parity.
+registry_fixture=supabase/tests/archive_matrix_registry.test.sql
+test "$(head -n 1 "$registry_fixture")" = 'BEGIN;'
+test "$(tail -n 1 "$registry_fixture")" = 'ROLLBACK;'
+test "$(grep -c '^ROLLBACK;$' "$registry_fixture")" = 1
+{ printf '%s\n' 'SET search_path TO public, extensions;'; sed '$s/^ROLLBACK;$/COMMIT;/' "$registry_fixture"; } |
+  "${db[@]}" psql "${psql_args[@]}" -d "$source_db" > "$tap"
+grep -Eq '^[[:space:]]*1\.\.[1-9][0-9]*' "$tap"
+if grep -Eq '^[[:space:]]*(not ok|Bail out!)' "$tap"; then
+  echo 'Synthetic matrix archive fixture failed; refusing to run restore rehearsal.' >&2
+  exit 1
+fi
 if [ "$edge" = 1 ]; then
   # The helper fails closed: no dump/restore on incomplete HTTP evidence.
   bash scripts/ci-local-certificate-edge.sh
 fi
 read_evidence() {
-  local analytical validation pilot
+  local analytical validation pilot registry
   analytical=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-evidence.sql) || return 1
   test -n "$analytical" || return 1
   validation=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-validation.sql) || return 1
   test -n "$validation" || return 1
-  printf '%s\n%s\n' "$analytical" "$validation"
+  registry=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-matrix-registry.sql) || return 1
+  test -n "$registry" || return 1
+  printf '%s\n%s\n%s\n' "$analytical" "$validation" "$registry"
   if [ "$edge" = 1 ]; then
     pilot=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-three-department.sql) || return 1
     test -n "$pilot" || return 1
@@ -110,5 +124,7 @@ if [ "$edge" = 1 ]; then
 else
   echo 'Local logical restore: released synthetic project, current and historical analytical approvals, calculation provenance and exact stored synthetic certificate PDF bytes/manifest matched; scratch database removed.'
 fi
+echo 'Tenant matrix registry and installed starter-pack identities and timestamps matched.'
 echo 'Recorded validation flags, accountable acknowledgement and audit history matched.'
 echo 'Hosted backup scheduling, ownership/grants and external object storage binary recovery remain unverified.'
+

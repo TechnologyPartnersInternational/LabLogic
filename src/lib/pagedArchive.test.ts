@@ -27,6 +27,23 @@ describe('bounded archive',()=>{
  expect(validateArchivePage(JSON.stringify(snapshot),{...e,collection:'approval_snapshots'}).count).toBe(1);
  expect(()=>validateArchivePage(JSON.stringify({...snapshot,records:[{key:'r/2026-12-13 12:00:00.123457+00',record:snapshot.records[0].record}]}),{...e,collection:'approval_snapshots'})).toThrow();
  });
+ it('validates tenant registry and installed-pack identities and pagination',()=>{
+   for(const [collection,keys,field,extra] of [
+      ['lab_matrices',['diesel','hydraulic_fluid','soil'],'code',{label:'Test Matrix'}],
+      ['lab_starter_packs',['agricultural','environmental','petrochemical'],'pack_id',{installed_at:'2026-12-16T14:00:00.123456+00:00'}],
+   ] as const){
+     const context={...e,collection};
+     const records=keys.map(key=>({key,record:{[field]:key,organization_id:'lab',...extra}}));
+     const page={...first,collection,records:records.slice(0,2),next_cursor:keys[1]};
+     expect(validateArchivePage(JSON.stringify(page),context)).toEqual({total:3,count:2,next:keys[1]});
+     expect(validateArchivePage(JSON.stringify({...page,after:keys[1],records:records.slice(2),has_more:false,next_cursor:null}),
+       {...context,after:keys[1],total:3,downloaded:2})).toEqual({total:3,count:1,next:null});
+     for(const record of [
+       {...records[0],record:{...records[0].record,organization_id:'other'}},
+       {...records[0],record:{...records[0].record,[field]:'wrong_key'}},
+     ]) expect(()=>validateArchivePage(JSON.stringify({...page,records:[record,records[1]]}),context)).toThrow();
+   }
+ });
  it('handles empty collections and scoped organization rows',()=>{
  expect(validateArchivePage(JSON.stringify({...first,total_count:0,records:[],has_more:false,next_cursor:null}),e)).toEqual({total:0,count:0,next:null});
  const org={...first,collection:'organizations',total_count:1,has_more:false,next_cursor:null,records:[{key:'lab',record:{id:'lab'}}]};
@@ -34,3 +51,4 @@ describe('bounded archive',()=>{
  expect(()=>validateArchivePage(JSON.stringify({...org,records:[{key:'other',record:{id:'other'}}]}),{...e,collection:'organizations'})).toThrow();
  });
 });
+

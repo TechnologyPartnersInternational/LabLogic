@@ -4,6 +4,7 @@ import { Database } from '@/integrations/supabase/types';
 import { useAuth } from '@/hooks/useAuth';
 import { readReportPages } from '@/lib/reportIntegrity';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
+import { useCommercialScope, requireCommercialIdentity } from '@/hooks/useCommercialScope';
 
 type ParameterConfig = Database['public']['Tables']['parameter_configs']['Row'];
 type ParameterConfigInsert = Database['public']['Tables']['parameter_configs']['Insert'];
@@ -33,42 +34,36 @@ export function useParameterConfigs() {
 }
 
 export function useParameterConfigsByParameter(parameterId: string | null) {
-  const { profile } = useAuth();
-  const orgId = profile?.organization_id;
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
-    queryKey: ['parameter_configs', orgId, 'by_parameter', parameterId],
+    queryKey: ['parameter_configs', scope.orgId, ...scope.key, 'by_parameter', parameterId],
     queryFn: async () => {
-      if (!parameterId) return [];
-      
-      const { data, error } = await supabase
+      if (!parameterId || !scope.orgId) throw new Error('Laboratory and parameter access are required.');
+      const data = await readReportPages((from, to) => supabase
         .from('parameter_configs')
-        .select(`
-          *,
-          parameter:parameters(*),
-          method:methods(*)
-        `)
-        .eq('organization_id', orgId!)
-        .eq('parameter_id', parameterId);
-      
-      if (error) throw error;
+        .select('*, parameter:parameters(*), method:methods(*)', { count: 'exact' })
+        .eq('organization_id', scope.orgId!)
+        .eq('parameter_id', parameterId)
+        .order('created_at').order('id').range(from, to));
       return data as ParameterConfigWithRelations[];
     },
-    enabled: !!parameterId && !!orgId,
+    enabled: !!parameterId && scope.enabled,
   });
 }
 
 export function useCreateParameterConfig() {
   const queryClient = useQueryClient();
-  const { profile } = useAuth();
+  const scope = useCommercialScope();
   
   return useMutation({
     mutationFn: async (config: ParameterConfigInsert) => {
-      const orgId = profile?.organization_id;
-      if (!orgId) throw new Error('Select a laboratory first.');
+      const { orgId } = await requireCommercialIdentity(scope);
       const { data: existing, error: lookupError } = await supabase.from('parameter_configs')
         .select('id').eq('organization_id', orgId).eq('parameter_id', config.parameter_id).eq('matrix', config.matrix).limit(1);
       if (lookupError) throw lookupError;
       if (existing?.length) throw new Error('A configuration already exists for this parameter and matrix. Review the existing method before creating another.');
+      await requireCommercialIdentity(scope);
       const { data, error } = await supabase
         .from('parameter_configs')
         .insert({ ...config, organization_id: orgId })
@@ -86,15 +81,16 @@ export function useCreateParameterConfig() {
 
 export function useUpdateParameterConfig() {
   const queryClient = useQueryClient();
-  const { profile } = useAuth();
+  const scope = useCommercialScope();
   
   return useMutation({
     mutationFn: async ({ id, ...updates }: { id: string } & ParameterConfigUpdate) => {
-      if (!profile?.organization_id) throw new Error('Select a laboratory first.');
+      const { orgId } = await requireCommercialIdentity(scope);
+      delete updates.organization_id;
       const { data, error } = await supabase
         .from('parameter_configs')
         .update(updates)
-        .eq('organization_id', profile.organization_id)
+        .eq('organization_id', orgId)
         .eq('id', id)
         .select()
         .single();
@@ -110,15 +106,20 @@ export function useUpdateParameterConfig() {
 
 export function useDeleteParameterConfig() {
   const queryClient = useQueryClient();
+  const scope = useCommercialScope();
   
   return useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase
+      const { orgId } = await requireCommercialIdentity(scope);
+      const { data, error } = await supabase
         .from('parameter_configs')
         .delete()
-        .eq('id', id);
+        .eq('organization_id', orgId)
+        .eq('id', id)
+        .select('id');
       
       if (error) throw error;
+      if (data?.length !== 1) throw new Error('Configuration was not deleted. Check laboratory access and dependencies.');
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['parameter_configs'] });

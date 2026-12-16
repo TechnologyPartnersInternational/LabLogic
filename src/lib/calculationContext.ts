@@ -32,8 +32,11 @@ const eq: Record<string,number> = {Ca:20.04,Mg:12.15,Na:22.99,K:39.10,Cl:35.45,S
 const nitrogen = new Set(['TKN','TN','Org-N','NO3-N','NO2-N','NH3-N']);
 const carbonateBasis = new Set(['Alkalinity','Total Hardness','Ca Hardness','Mg Hardness']);
 export const canonicalUnit = (key: string) => key==='EC'?'µS/cm':key==='Temperature'?'°C':key==='pH'?'pH':nitrogen.has(key)?'mg/L as N':carbonateBasis.has(key)?'mg/L as CaCO₃':key==='Salinity'?'g/kg':'mg/L';
+function parameterKeys(row: ContextRow): string[] {
+  return Object.keys(aliases).filter(key => aliases[key].some(a => [row.abbreviation,row.parameterName].some(s=>label(a)===label(s))));
+}
 export function parameterKey(row: ContextRow): string | undefined {
-  const hits = Object.keys(aliases).filter(key => aliases[key].some(a => [row.abbreviation,row.parameterName].some(s=>label(a)===label(s))));
+  const hits = parameterKeys(row);
   return hits.length===1?hits[0]:undefined;
 }
 function nutrientForm(s: string, key: string): string | undefined {
@@ -88,12 +91,18 @@ export function prepareInputs(rows: ContextRow[]) {
   const invalid = new Set<string>();
   const seen = new Set<string>();
   for (const row of rows) {
-    const key=parameterKey(row);
-    if (!key||row.source!=='measured'||(row.value===null&&!row.censored)) continue;
-    const v=normalizeValue(row,key);
-    if (seen.has(key)||v===null) { invalid.add(key); delete values[key]; delete raw[key]; }
-    else { values[key]=v; raw[key]=row; }
-    seen.add(key);
+    if (row.source!=='measured'||(row.value===null&&!row.censored)) continue;
+    const hits=parameterKeys(row);
+    // A contradictory name/abbreviation can refer to several analytes.
+    // Do not silently ignore it, then compute from a different matching row.
+    // Invalidate every candidate, regardless of its position in the input.
+    for (const key of hits) {
+      const v=normalizeValue(row,key);
+      if (hits.length!==1||seen.has(key)||invalid.has(key)||v===null) {
+        invalid.add(key); delete values[key]; delete raw[key];
+      } else { values[key]=v; raw[key]=row; }
+      seen.add(key);
+    }
   }
   return {values,raw,invalid};
 }
