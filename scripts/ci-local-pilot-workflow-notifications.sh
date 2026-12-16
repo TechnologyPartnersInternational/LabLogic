@@ -27,7 +27,10 @@ verify_entry_workflow_notifications() {
        {title:"Result Approved",source_user_id:$q,type:"success",link:"/results",count:$m}]
       + (if $role=="wet_chemistry_analyst" then
           [{title:"Result returned for correction",source_user_id:$r,type:"error",link:"/results",count:1},
-           {title:"Result returned for correction",source_user_id:$q,type:"error",link:"/results",count:1}] else [] end)')
+           {title:"Result returned for correction",source_user_id:$q,type:"error",link:"/results",count:1}]
+        elif $role=="instrumentation_analyst" then
+          [{title:"Result returned for correction",source_user_id:$q,type:"error",link:"/results",count:1}]
+        else [] end)')
     check_entry_notice "$analyst_session" "$analyst_id" "$result_id" "$expected"
   done
   # Check recipient isolation through real foreign-laboratory sessions AND the
