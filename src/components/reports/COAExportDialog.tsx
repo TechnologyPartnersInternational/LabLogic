@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import { useProjectReportData } from '@/hooks/useReportData';
 import { useLabSettings } from '@/hooks/useLabSettings';
 import { useOrganization } from '@/hooks/useOrganization';
-import { buildCOAWorkbook, downloadWorkbook } from '@/lib/coaExcelBuilder';
-import { buildCOAPdf, downloadPdf } from '@/lib/coaPdfBuilder';
+import { buildCOAWorkbook } from '@/lib/coaExcelBuilder';
+import { buildCOAPdf } from '@/lib/coaPdfBuilder';
+import { assertWorkingCopyGrant, prepareWorkingCopy, workingCopyRoleKey } from '@/lib/workingCopyDelivery';
 import {
   Dialog,
   DialogContent,
@@ -44,7 +45,18 @@ interface COAExportDialogProps {
 
 type ExportFormat = 'excel' | 'pdf' | 'csv';
 
-export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps) {
+export function COAExportDialog(props: COAExportDialogProps) {
+  const {user, profile, roles, loading, isAdmin, isLabSupervisor, isQaOfficer} = useAuth();
+  const orgId = !loading && profile?.id === user?.id ? profile?.organization_id : null;
+  if (!orgId || !user || !(isAdmin || isLabSupervisor || isQaOfficer)) return null;
+  const grant = workingCopyRoleKey(roles);
+  return <SessionCOAExport key={JSON.stringify([user.id,orgId,props.projectId,grant])}
+    {...props} actorId={user.id} orgId={orgId} grant={grant}/>;
+}
+
+function SessionCOAExport({projectId, projectCode, actorId, orgId, grant}: COAExportDialogProps & {
+  actorId: string; orgId: string; grant: string;
+}) {
   const [open, setOpen] = useState(false);
   const [format, setFormat] = useState<ExportFormat>('excel');
   const [includeMethodInfo, setIncludeMethodInfo] = useState(true);
@@ -55,91 +67,86 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
   const { data: reportData, isLoading, isFetching, error, refetch } = useProjectReportData(projectId);
   const { refetch: refetchSettings } = useLabSettings();
   const { organization } = useOrganization();
-  const { user, profile } = useAuth();
-  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
+  const active = useRef(false);
+  const running = useRef(false);
+  useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
 
   const handleExport = async () => {
-    if (!orgId || !user?.id || organization?.id !== orgId || !reportData || !reportData.summary.allApproved || error || isFetching) {
-      toast.error('Export requires complete, approved results for every sample.');
-      return;
-    }
-
+    if (!active.current || running.current || organization?.id !== orgId || !reportData ||
+        !reportData.summary.allApproved || error || isFetching) return;
+    running.current = true;
     setIsExporting(true);
-    const actorId = user.id;
+    let fileName = '';
     const assertSession = async () => {
-      const session = await supabase.auth.getSession();
-      if (session.error || session.data.session?.user.id !== actorId) throw new Error('Session changed');
-      const { data, error: profileError } = await supabase.from('profiles')
-        .select('organization_id').eq('id', actorId).single();
-      if (profileError || data?.organization_id !== orgId) throw new Error('Laboratory changed');
+      const session = await supabase.auth.getUser();
+      if (session.error || session.data.user?.id !== actorId || !active.current) throw new Error('Report session changed');
+      const profile = await supabase.from('profiles').select('organization_id').eq('id', actorId).single();
+      if (profile.error || profile.data?.organization_id !== orgId || !active.current) throw new Error('Report laboratory changed');
+      const current = await supabase.from('user_roles').select('role,department_id,lab_section', {count:'exact'})
+        .eq('user_id', actorId).eq('organization_id', orgId);
+      if (current.error || !current.data || current.count !== current.data.length || !active.current)
+        throw new Error('Report access could not be verified');
+      assertWorkingCopyGrant(grant, current.data);
     };
-    const sanitizedCode = projectCode.replace(/[^a-zA-Z0-9-_]/g, '_');
     try {
-      const [refreshed, refreshedSettings] = await Promise.all([refetch(), refetchSettings()]);
-      const fresh = refreshed.data;
-      if (refreshedSettings.isError || !refreshedSettings.data) throw new Error('Laboratory branding could not be verified.');
-      const labSettings = { ...refreshedSettings.data, lab_name: refreshedSettings.data.lab_name || organization.name };
-      await assertSession();
-      if (refreshed.isError || !fresh?.summary.allApproved) {
-        throw new Error('Approved report data could not be verified; retry before exporting.');
-      }
-      assertCertificateMatrix(fresh.samples, fresh.results);
-      const dateStr = fresh.project.results_issued_date || 'unreleased';
-      const legacy = fresh.results.some(r => r.approval_metadata_source !== 'snapshot');
-      const prefix = legacy ? 'UNVERIFIED_LEGACY_WORKING_COPY' : 'WORKING_COPY';
-      if (format === 'excel') {
-        const workbook = await buildCOAWorkbook(fresh, {
-          includeMethodInfo,
-          includeMDLs,
-          groupByLabSection,
-          labSettings,
-        });
-        const fileName = `${prefix}_${sanitizedCode}_${dateStr}.xlsx`;
-        await assertSession();
-        await downloadWorkbook(workbook, fileName);
-        toast.success(`Report exported: ${fileName}`);
-      } else if (format === 'pdf') {
-        const pdf = await buildCOAPdf(fresh, {
-          includeMethodInfo,
-          includeMDLs,
-          groupByLabSection,
-          organization,
-          labSettings,
-        });
-        const fileName = `${prefix}_${sanitizedCode}_${dateStr}.pdf`;
-        await assertSession();
-        downloadPdf(pdf, fileName);
-        toast.success(`Report exported: ${fileName}`);
-      } else {
-        const csv = createCSVContent(
-          fresh.results,
-          fresh.samples,
-          includeMethodInfo,
-          includeMDLs
-        );
-        await assertSession();
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
+      const blob = await prepareWorkingCopy({
+        active: () => active.current,
+        authorize: assertSession,
+        read: async () => {
+          const [refreshed, refreshedSettings, currentOrg] = await Promise.all([
+            refetch(), refetchSettings(), supabase.from('organizations')
+              .select('id,name,accreditation,logo_url').eq('id',orgId).single(),
+          ]);
+          const fresh = refreshed.data;
+          if (refreshed.isError || fresh?.project.id !== projectId || !fresh.summary.allApproved)
+            throw new Error('Approved report data could not be verified; retry before exporting.');
+          if (refreshedSettings.isError || !refreshedSettings.data || currentOrg.error || currentOrg.data?.id !== orgId)
+            throw new Error('Laboratory branding could not be verified.');
+          const labSettings = {...refreshedSettings.data, lab_name: refreshedSettings.data.lab_name || currentOrg.data.name};
+          return {fresh, labSettings, organization: currentOrg.data};
+        },
+        build: async ({fresh, labSettings, organization}) => {
+          assertCertificateMatrix(fresh.samples, fresh.results);
+          const dateStr = fresh.project.results_issued_date || 'unreleased';
+          const prefix = fresh.results.some(r => r.approval_metadata_source !== 'snapshot')
+            ? 'UNVERIFIED_LEGACY_WORKING_COPY' : 'WORKING_COPY';
+          const sanitizedCode = fresh.project.code.replace(/[^a-zA-Z0-9-_]/g, '_');
+          const exportOptions = {includeMethodInfo, includeMDLs, groupByLabSection, labSettings};
+          if (format === 'excel') {
+            const workbook = await buildCOAWorkbook(fresh, exportOptions);
+            fileName = prefix + '_' + sanitizedCode + '_' + dateStr + '.xlsx';
+            return new Blob([await workbook.xlsx.writeBuffer()], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+          }
+          if (format === 'pdf') {
+            const pdf = await buildCOAPdf(fresh, {...exportOptions, organization});
+            fileName = prefix + '_' + sanitizedCode + '_' + dateStr + '.pdf';
+            return pdf.output('blob');
+          }
+          fileName = prefix + '_' + sanitizedCode + '_' + dateStr + '.csv';
+          return new Blob([createCSVContent(fresh.results, fresh.samples, includeMethodInfo, includeMDLs)],
+            {type:'text/csv;charset=utf-8;'});
+        },
+      });
+      // The asynchronous builder and final fresh authorization have completed.
+      if (!active.current) return;
+      const revoke = URL.revokeObjectURL.bind(URL);
+      const url = URL.createObjectURL(blob);
+      try {
         const link = document.createElement('a');
-        link.href = url;
-        const fileName = `${prefix}_${sanitizedCode}_${dateStr}.csv`;
-        link.download = fileName;
-        link.click();
-        URL.revokeObjectURL(url);
-        toast.success(`Report exported: ${fileName}`);
-      }
-
+        link.href = url; link.download = fileName; link.click();
+      } finally { setTimeout(() => revoke(url), 1000); }
+      toast.success('Analytical working copy exported.');
       setOpen(false);
-    } catch (err) {
-      console.error('Export error:', err);
-      toast.error(err instanceof Error ? err.message : 'Failed to export report');
+    } catch {
+      if (active.current) toast.error('Export not completed. Verify your access and refresh the report before retrying.');
     } finally {
-      setIsExporting(false);
+      running.current = false;
+      if (active.current) setIsExporting(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={v => { if (!running.current) setOpen(v); }}>
       <DialogTrigger asChild>
         <Button variant="outline" className="gap-2">
           <FileSpreadsheet className="w-4 h-4" />
@@ -256,7 +263,7 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
 
             {/* Actions */}
             <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setOpen(false)}>
+              <Button variant="outline" disabled={isExporting} onClick={() => { if (!running.current) setOpen(false); }}>
                 Cancel
               </Button>
               <Button
