@@ -130,7 +130,7 @@ function ReleaseProjectDialogContent({
                 ) : (
                   <Badge variant="destructive" className="gap-1">
                     <AlertTriangle className="w-3 h-3" />
-                    No ({reportData.summary.pendingResults} pending)
+                    No{reportData.summary.pendingResults > 0 ? ` (${reportData.summary.pendingResults} pending)` : ' — incomplete approval evidence'}
                   </Badge>
                 )}
               </div>

@@ -3,10 +3,20 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { reportReadScope } from '@/lib/reportRefreshScope';
 import { readReportPages, summarizeReport } from '@/lib/reportIntegrity';
-import { summarizeReleaseReadiness, type ReleaseResult } from '@/lib/releaseReadiness';
+import { readReleaseEvidence } from '@/lib/releaseEvidence';
 import { assertReportUnit, formatReportValue } from '@/lib/reportValue';
 import { readApprovalSnapshot } from '@/lib/approvalSnapshot';
 import { workingCopyParameterLabel } from '@/lib/workingCopyParameterLabel';
+
+async function loadReleaseEvidence(projectId: string, actor: string, lab: string) {
+  const { data, error } = await supabase.rpc('get_project_release_readiness_for_actor', {
+    _expected_actor: actor, _expected_lab: lab, _project_id: projectId,
+  });
+  if (error) throw error;
+  if (!data || typeof data !== 'object' || Array.isArray(data) || data.actor_id !== actor ||
+      data.organization_id !== lab || data.project_id !== projectId) throw new Error('Release readiness identity changed');
+  return readReleaseEvidence(data);
+}
 
 export interface ApprovedResultData {
   id: string;
@@ -81,7 +91,7 @@ export function useProjectReportData(projectId: string) {
   return useQuery({
     queryKey: ['project-report', projectId, orgId, userId, roleKey],
     queryFn: async (): Promise<ProjectReportData | null> => {
-      if (!projectId || !orgId || !enabled) return null;
+      if (!projectId || !orgId || !userId || !enabled) return null;
 
       // Fetch project with client info
       const { data: project, error: projectError } = await supabase
@@ -98,6 +108,7 @@ export function useProjectReportData(projectId: string) {
         .single();
 
       if (projectError) throw projectError;
+      const evidence = await loadReleaseEvidence(projectId, userId, orgId);
 
       // Fetch samples
       const samples = await readReportPages((from, to) => supabase
@@ -109,6 +120,7 @@ export function useProjectReportData(projectId: string) {
         .range(from, to));
 
       const sampleIds = samples?.map(s => s.id) || [];
+      if (sampleIds.length !== evidence.totalSamples) throw new Error('Complete project samples unavailable; retry');
       if (sampleIds.length === 0) {
         return {
           project: {
@@ -226,7 +238,11 @@ export function useProjectReportData(projectId: string) {
           };
         });
 
-      const summary = summarizeReport(samples, results);
+      const visible = summarizeReport(samples, results);
+      if (results.length !== evidence.totalResults || visible.approvedResults !== evidence.approvedResults)
+        throw new Error('Complete project results unavailable or changed; retry');
+      const summary = { totalSamples: evidence.totalSamples, approvedResults: evidence.approvedResults,
+        pendingResults: evidence.pendingResults, allApproved: evidence.allApproved && visible.allApproved };
 
       return {
         project: {
@@ -263,7 +279,7 @@ export function useReleasableProjects() {
     enabled,
     refetchInterval: enabled ? 30000 : false,
     queryFn: async () => {
-      if (!orgId || !enabled) throw new Error('Laboratory reporting access required');
+      if (!orgId || !userId || !enabled) throw new Error('Laboratory reporting access required');
       const projects = await readReportPages((from, to) => supabase
         .from('projects')
         .select('id, code, title, status, results_issued_date, client:clients(name)', { count: 'exact' })
@@ -272,24 +288,8 @@ export function useReleasableProjects() {
         .order('code').order('id').range(from, to));
       const projectsWithStatus = [];
       for (const project of projects) {
-        const samples = await readReportPages((from, to) => supabase
-          .from('samples').select('id, status', { count: 'exact' })
-          .eq('organization_id', orgId).eq('project_id', project.id)
-          .order('id').range(from, to));
-        const ids = samples.map(s => s.id);
-        const loadChunk = (chunk: string[]): Promise<(ReleaseResult & { id: string })[]> => readReportPages<ReleaseResult & { id: string }>((from, to) => supabase
-          .from('results').select('id, sample_id, status, entered_value', { count: 'exact' })
-          .eq('organization_id', orgId).in('sample_id', chunk)
-          .order('id').range(from, to));
-        const results: Awaited<ReturnType<typeof loadChunk>> = [];
-        for (let i = 0; i < ids.length; i += 50) {
-          results.push(...await loadChunk(ids.slice(i, i + 50)));
-        }
-        const readiness = summarizeReleaseReadiness(samples, results);
-        projectsWithStatus.push({
-          ...project, ...readiness,
-          isReadyForRelease: readiness.isReadyForRelease && !project.results_issued_date,
-        });
+        const readiness = await loadReleaseEvidence(project.id, userId, orgId);
+        projectsWithStatus.push({ ...project, ...readiness });
       }
       return projectsWithStatus;
     },

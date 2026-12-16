@@ -179,7 +179,7 @@ export function COAExportDialog({ projectId, projectCode }: COAExportDialogProps
                 ) : (
                   <Badge variant="secondary" className="gap-1">
                     <AlertTriangle className="w-3 h-3" />
-                    Incomplete ({reportData.summary.pendingResults} pending)
+                    Incomplete{reportData.summary.pendingResults > 0 ? ` (${reportData.summary.pendingResults} pending)` : ' — approval evidence incomplete'}
                   </Badge>
                 )}
               </div>
