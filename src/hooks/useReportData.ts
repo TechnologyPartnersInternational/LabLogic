@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
+import { reportReadScope } from '@/lib/reportRefreshScope';
 import { readReportPages, summarizeReport } from '@/lib/reportIntegrity';
 import { summarizeReleaseReadiness, type ReleaseResult } from '@/lib/releaseReadiness';
 import { assertReportUnit, formatReportValue } from '@/lib/reportValue';
@@ -75,13 +76,12 @@ export interface ProjectReportData {
 }
 
 export function useProjectReportData(projectId: string) {
-  const { user, profile, roles } = useAuth();
-  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
-  const roleKey = roles.map(r => `${r.role}:${r.department_id ?? ''}`).sort().join('|');
+  const { user, profile, roles, loading } = useAuth();
+  const { orgId, userId, roleKey, enabled } = reportReadScope(user?.id, profile, roles, loading);
   return useQuery({
-    queryKey: ['project-report', projectId, orgId, user?.id, roleKey],
+    queryKey: ['project-report', projectId, orgId, userId, roleKey],
     queryFn: async (): Promise<ProjectReportData | null> => {
-      if (!projectId || !orgId || !user?.id) return null;
+      if (!projectId || !orgId || !enabled) return null;
 
       // Fetch project with client info
       const { data: project, error: projectError } = await supabase
@@ -249,21 +249,21 @@ export function useProjectReportData(projectId: string) {
         summary,
       };
     },
-    enabled: !!projectId && !!orgId && !!user?.id,
+    enabled: !!projectId && enabled,
+    refetchInterval: enabled && projectId ? 30000 : false,
   });
 }
 
 // Active projects, with readiness derived from all visible analytical rows.
 export function useReleasableProjects() {
-  const { user, profile, roles, isAdmin, isLabSupervisor, isQaOfficer } = useAuth();
-  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
-  const roleKey = roles.map(r => `${r.role}:${r.department_id ?? ''}`).sort().join('|');
-  const canRead = isAdmin || isLabSupervisor || isQaOfficer;
+  const { user, profile, roles, loading } = useAuth();
+  const { orgId, userId, roleKey, enabled } = reportReadScope(user?.id, profile, roles, loading);
   return useQuery({
-    queryKey: ['releasable-projects', orgId, user?.id, roleKey],
-    enabled: !!orgId && !!user?.id && canRead,
+    queryKey: ['releasable-projects', orgId, userId, roleKey],
+    enabled,
+    refetchInterval: enabled ? 30000 : false,
     queryFn: async () => {
-      if (!orgId || !user?.id || !canRead) throw new Error('Laboratory reporting access required');
+      if (!orgId || !enabled) throw new Error('Laboratory reporting access required');
       const projects = await readReportPages((from, to) => supabase
         .from('projects')
         .select('id, code, title, status, results_issued_date, client:clients(name)', { count: 'exact' })

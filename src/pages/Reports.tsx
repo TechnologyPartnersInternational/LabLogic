@@ -6,6 +6,7 @@ import { canReleaseFromReports } from '@/lib/accessPolicy';
 import { useReleasableProjects } from '@/hooks/useReportData';
 import { COAExportDialog } from '@/components/reports/COAExportDialog';
 import { ReleaseProjectDialog } from '@/components/reports/ReleaseProjectDialog';
+import { ReportLiveRefresh } from '@/components/reports/SampleStatusSyncManager';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -71,6 +72,7 @@ export default function Reports() {
 
   return (
     <>
+      <ReportLiveRefresh />
       <div className="lab-workspace">
         <WorkspaceHeading title="Reports & Release" description="Review project readiness and issue certificates through the existing release process."/>
         {!canRelease && <p className="text-sm text-muted-foreground">QA reporting view. Release and draft certificate export are restricted to existing release roles.</p>}

@@ -1,0 +1,58 @@
+import { act, cleanup, render } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ReportLiveRefresh } from './SampleStatusSyncManager';
+type Handler=(p:{new:unknown})=>void;
+type Filter={event:string;schema:string;table:string;filter:string};
+type Subscription={events:{filter:Filter;callback:Handler}[];status?:(s:string)=>void;on:(t:string,f:Filter,c:Handler)=>Subscription;subscribe:(c:(s:string)=>void)=>Subscription};
+const mock=vi.hoisted(()=>({
+  auth:{user:{id:'actor'},profile:{id:'actor',organization_id:'lab-a'},roles:[{role:'qa_officer',department_id:null as string|null}],loading:false},
+  channel:vi.fn(),remove:vi.fn(),client:{invalidateQueries:vi.fn()},
+}));
+vi.mock('@/hooks/useAuth',()=>({useAuth:()=>mock.auth}));
+vi.mock('@/integrations/supabase/client',()=>({supabase:{channel:mock.channel,removeChannel:mock.remove}}));
+vi.mock('@tanstack/react-query',()=>({useQueryClient:()=>mock.client}));
+describe('Reports read-only subscription (#8/#36)',()=>{
+  let subscriptions:Subscription[];
+  beforeEach(()=>{
+    vi.useFakeTimers();subscriptions=[];
+    mock.auth={user:{id:'actor'},profile:{id:'actor',organization_id:'lab-a'},roles:[{role:'qa_officer',department_id:null}],loading:false};
+    mock.channel.mockReset().mockImplementation(()=>{
+      const ch:Subscription={events:[],on(_t,filter,callback){this.events.push({filter,callback});return this;},subscribe(callback){this.status=callback;return this;}};
+      subscriptions.push(ch);return ch;
+    });
+    mock.remove.mockReset().mockResolvedValue('ok');
+    mock.client.invalidateQueries.mockReset().mockResolvedValue(undefined);
+  });
+  afterEach(()=>{cleanup();vi.useRealTimers();});
+  const tick=()=>act(()=>{vi.advanceTimersByTime(150);});
+  it('filters events and coalesces current-scope reads without writes',()=>{
+    render(<ReportLiveRefresh/>);
+    const ch=subscriptions[0];
+    expect(ch.events).toHaveLength(6);
+    expect(ch.events.every(e=>e.filter.filter==='organization_id=eq.lab-a'&&['INSERT','UPDATE'].includes(e.filter.event))).toBe(true);
+    expect(new Set(ch.events.map(e=>e.filter.table))).toEqual(new Set(['results','samples','projects']));
+    for(const e of ch.events){e.callback({new:{organization_id:'lab-b'}});e.callback({new:{}});}
+    tick();expect(mock.client.invalidateQueries).not.toHaveBeenCalled();
+    ch.status?.('SUBSCRIBED');for(const e of ch.events)e.callback({new:{organization_id:'lab-a'}});
+    tick();expect(mock.client.invalidateQueries).toHaveBeenCalledTimes(1);
+    const predicate=mock.client.invalidateQueries.mock.calls[0][0].predicate as (q:{queryKey:readonly unknown[]})=>boolean;
+    expect(predicate({queryKey:['releasable-projects','lab-a','actor','qa_officer:']})).toBe(true);
+    expect(predicate({queryKey:['project-report','p','lab-a','actor','qa_officer:']})).toBe(true);
+    expect(predicate({queryKey:['releasable-projects','lab-b','actor','qa_officer:']})).toBe(false);
+    expect(predicate({queryKey:['releasable-projects','lab-a','other','qa_officer:']})).toBe(false);
+    expect(predicate({queryKey:['releasable-projects','lab-a','actor','admin:']})).toBe(false);
+  });
+  it('cancels queued and late callbacks on scope changes',()=>{
+    mock.auth.loading=true;const view=render(<ReportLiveRefresh/>);expect(subscriptions).toHaveLength(0);
+    mock.auth.loading=false;view.rerender(<ReportLiveRefresh/>);
+    const old=subscriptions[0];old.status?.('SUBSCRIBED');
+    mock.auth={...mock.auth,user:{id:'other'},profile:{id:'other',organization_id:'lab-b'}};
+    view.rerender(<ReportLiveRefresh/>);expect(mock.remove).toHaveBeenCalledWith(old);
+    old.status?.('SUBSCRIBED');old.events[0].callback({new:{organization_id:'lab-a'}});
+    tick();expect(mock.client.invalidateQueries).not.toHaveBeenCalled();
+    expect(subscriptions[1].events.every(e=>e.filter.filter==='organization_id=eq.lab-b')).toBe(true);
+    subscriptions[1].events[0].callback({new:{organization_id:'lab-b'}});
+    tick();expect(mock.client.invalidateQueries).toHaveBeenCalledTimes(1);
+    view.unmount();expect(mock.remove).toHaveBeenCalledWith(subscriptions[1]);
+  });
+});
