@@ -125,7 +125,7 @@ export function certificateLines(source: unknown): string[] {
     if (ids.has(id)) throw new Error("Duplicate result");
     ids.add(id);
     if (typeof v.is_calculated !== "boolean" || (!m.include_calculated && v.is_calculated)) throw new Error("Invalid result basis for certificate scope");
-    if (conditions && (!Object.hasOwn(r,"sample_condition") || !Object.hasOwn(r,"preservation_type")))
+    if (conditions && (!Object.prototype.hasOwnProperty.call(r,"sample_condition") || !Object.prototype.hasOwnProperty.call(r,"preservation_type")))
       throw new Error("Missing recorded sample condition evidence");
     const mdl = required(md.mdl_text), loq = required(md.loq_text);
     if (!numeric.test(mdl) || !numeric.test(loq) || !finite(mdl) || !finite(loq)) throw new Error("Invalid analytical limits");
