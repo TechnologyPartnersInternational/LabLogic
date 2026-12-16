@@ -35,8 +35,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { escapeReportCSVCell } from '@/lib/reportIntegrity';
-import { assertCertificateMatrix } from '@/lib/certificateIntegrity';
+import { workingCopyCSV } from '@/lib/workingCopyTables';
 
 interface COAExportDialogProps {
   projectId: string;
@@ -106,7 +105,6 @@ function SessionCOAExport({projectId, projectCode, actorId, orgId, grant}: COAEx
           return {fresh, labSettings, organization: currentOrg.data};
         },
         build: async ({fresh, labSettings, organization}) => {
-          assertCertificateMatrix(fresh.samples, fresh.results);
           const dateStr = fresh.project.results_issued_date || 'unreleased';
           const prefix = fresh.results.some(r => r.approval_metadata_source !== 'snapshot')
             ? 'UNVERIFIED_LEGACY_WORKING_COPY' : 'WORKING_COPY';
@@ -123,7 +121,7 @@ function SessionCOAExport({projectId, projectCode, actorId, orgId, grant}: COAEx
             return pdf.output('blob');
           }
           fileName = prefix + '_' + sanitizedCode + '_' + dateStr + '.csv';
-          return new Blob([createCSVContent(fresh.results, fresh.samples, includeMethodInfo, includeMDLs)],
+          return new Blob([workingCopyCSV(fresh.samples, fresh.results, {projectCode:fresh.project.code,includeMethodInfo,includeMDLs})],
             {type:'text/csv;charset=utf-8;'});
         },
       });
@@ -219,7 +217,7 @@ function SessionCOAExport({projectId, projectCode, actorId, orgId, grant}: COAEx
                   <SelectContent>
                     <SelectItem value="excel">Excel (.xlsx) - Styled</SelectItem>
                     <SelectItem value="pdf">PDF (.pdf) - Working copy</SelectItem>
-                    <SelectItem value="csv">CSV (.csv) - Plain</SelectItem>
+                    <SelectItem value="csv">CSV (.csv) - One row per result</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -255,7 +253,7 @@ function SessionCOAExport({projectId, projectCode, actorId, orgId, grant}: COAEx
                     disabled={format === 'csv'}
                   />
                   <Label htmlFor="groupByLabSection" className="font-normal">
-                    Separate sheets by lab section (Excel only)
+                    Separate by laboratory section (Excel/PDF)
                   </Label>
                 </div>
               </div>
@@ -284,108 +282,4 @@ function SessionCOAExport({projectId, projectCode, actorId, orgId, grant}: COAEx
       </DialogContent>
     </Dialog>
   );
-}
-
-// Simple matrix builder for CSV export
-interface SampleInfo {
-  id: string;
-  sample_id: string;
-  field_id: string | null;
-  matrix: string;
-  depth: string | null;
-}
-
-interface ResultInfo {
-  sample_name: string;
-  parameter_abbr: string;
-  report_value: string;
-  canonical_unit: string | null;
-  mdl: number;
-  loq: number;
-  method_code: string;
-}
-
-function createCSVContent(
-  results: ResultInfo[],
-  samples: SampleInfo[],
-  includeMethodInfo: boolean,
-  includeMDLs: boolean
-): string {
-  const parameterSet = new Map<string, { unit: string; mdl: number; loq: number; method: string }>();
-  for (const r of results) {
-    if (!parameterSet.has(r.parameter_abbr)) {
-      parameterSet.set(r.parameter_abbr, {
-        unit: r.canonical_unit || '',
-        mdl: r.mdl,
-        loq: r.loq,
-        method: r.method_code,
-      });
-    }
-  }
-  const parameters = Array.from(parameterSet.keys());
-  const paramMetadata = Array.from(parameterSet.values());
-
-  const sampleIdsWithResults = new Set(results.map(r => r.sample_name));
-  const orderedSamples = samples.filter(s => sampleIdsWithResults.has(s.sample_id));
-
-  const resultMap = new Map<string, Map<string, ResultInfo>>();
-  for (const r of results) {
-    if (!resultMap.has(r.sample_name)) {
-      resultMap.set(r.sample_name, new Map());
-    }
-    resultMap.get(r.sample_name)!.set(r.parameter_abbr, r);
-  }
-
-  const rows: string[][] = [];
-
-  const headerRow = ['Sample ID', 'Field ID', 'Depth', ...parameters];
-  rows.push(headerRow);
-
-  const unitsRow = ['', '', 'Unit:', ...paramMetadata.map(p => p.unit)];
-  rows.push(unitsRow);
-
-  if (includeMDLs) {
-    rows.push(['', '', 'MDL:', ...paramMetadata.map(p => p.mdl.toString())]);
-    rows.push(['', '', 'LOQ:', ...paramMetadata.map(p => p.loq.toString())]);
-  }
-
-  if (includeMethodInfo) {
-    rows.push(['', '', 'Method:', ...paramMetadata.map(p => p.method)]);
-  }
-
-  rows.push(Array(headerRow.length).fill(''));
-
-  let prevSampleId = '';
-  let prevFieldId = '';
-
-  for (const sample of orderedSamples) {
-    const sampleResults = resultMap.get(sample.sample_id);
-    
-    // Check if this row shares the exact same Sample ID and Field ID as the previous row
-    const isVisuallyGrouped = sample.sample_id === prevSampleId && sample.field_id === prevFieldId;
-
-    // Apply grouping logic to the CSV (leave cell blank if grouped, else print the ID)
-    const displaySampleId = isVisuallyGrouped ? '' : sample.sample_id;
-    const displayFieldId = isVisuallyGrouped ? '' : (sample.field_id || '');
-
-    const row = [displaySampleId, displayFieldId, sample.depth || ''];
-
-    for (const param of parameters) {
-      const result = sampleResults?.get(param);
-      if (result) {
-        row.push(result.report_value);
-      } else {
-        row.push('');
-      }
-    }
-
-    rows.push(row);
-
-    // Update trackers for the next iteration
-    prevSampleId = sample.sample_id;
-    prevFieldId = sample.field_id || '';
-  }
-
-  // Convert to CSV string
-  return rows.map(row => row.map(cell => escapeReportCSVCell(cell)).join(',')).join('\n');
 }

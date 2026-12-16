@@ -6,7 +6,7 @@ const state=vi.hoisted(()=>{
   const roles=[{role:'lab_supervisor',department_id:'wet',lab_section:'wet_chemistry'}];
   const organization={id:'lab',name:'Synthetic Laboratory',logo_url:null,accreditation:null};
   const sample={id:'sample',sample_id:'SYN-1',field_id:'F1',matrix:'surface_water',depth:null};
-  const result={id:'result',sample_id:'sample',sample_name:'SYN-1',parameter_abbr:'Ca',
+  const result={id:'result',sample_id:'sample',sample_name:'SYN-1',matrix:'surface_water',parameter_abbr:'Ca',
     parameter_name:'Calcium',lab_section:'wet_chemistry',canonical_unit:'mg/L',
     mdl:0.1,loq:0.5,method_code:'SYN',report_value:'40',approval_metadata_source:'snapshot'};
   const report={project:{id:'project',code:'SYN',results_issued_date:null},samples:[sample],
