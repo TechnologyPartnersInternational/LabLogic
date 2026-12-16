@@ -63,10 +63,24 @@ describe('permanent certificate content',()=>{
    expect(atob(renderCertificateWith(extended,doc))).toContain('Sampling type: grab');
    expect(certificateLines(source).join('\n')).not.toContain('Sampled by:');
    expect(()=>certificateLines({...extended,sample_count:2})).toThrow();
-   expect(()=>certificateLines({...extended,report_metadata_version:2})).toThrow();
+   expect(()=>certificateLines({...extended,report_metadata_version:3})).toThrow();
    const missing={...extended,sampler_name:null,sampler_company:' ',results:extended.results.map(r=>({...r,container_types:null,container_count:null,collection_time:null}))};
    expect(certificateLines(missing).join('\n')).toContain('Sampled by: Not recorded | Company: Not recorded');
    expect(certificateLines(missing).join('\n')).toContain('Containers: Not recorded | Count: Not recorded');
+ });
+ it('renders version-2 recorded condition evidence in the actual PDF, without altering legacy report content',()=>{
+   const extended={...source,report_metadata_version:2,sample_count:1,results:source.results.map(r=>({...r,
+      sample_condition:{plastic:'intact',glass:'seal_broken'},preservation_type:'Ice (4 C)'}))};
+   const text=certificateLines(extended).join('\n');
+   expect(text).toContain('Sample condition: glass: seal_broken; plastic: intact');
+   expect(text).toContain('Preservation: Ice (4 C)');
+   const doc=new jsPDF({unit:'mm',format:'a4',compress:false});
+   expect(atob(renderCertificateWith(extended,doc))).toContain('Sample condition: glass: seal_broken; plastic: intact');
+   expect(certificateLines({...extended,report_metadata_version:1}).join('\n')).not.toContain('Sample condition:');
+   expect(certificateLines({...extended,results:extended.results.map(r=>({...r,sample_condition:null,preservation_type:null}))}).join('\n')).toContain('Sample condition: Not recorded');
+   expect(certificateLines({...extended,results:extended.results.map(r=>({...r,sample_condition:'leaking'}))}).join('\n')).toContain('Sample condition: leaking');
+   expect(()=>certificateLines({...extended,results:extended.results.map(r=>({...r,sample_condition:{glass:true}}))})).toThrow();
+   expect(()=>certificateLines({...extended,results:source.results})).toThrow();
  });
  it('rejects duplicate or unsupported evidence rather than silently corrupting it',()=>{
    expect(()=>certificateLines({...source,results:[sample,sample]})).toThrow();
