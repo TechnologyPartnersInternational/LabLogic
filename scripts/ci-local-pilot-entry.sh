@@ -1,5 +1,6 @@
   # Register the real synthetic sample and tests through authenticated routes.
   source scripts/ci-local-pilot-register.sh
+  source scripts/ci-local-pilot-return.sh
   entry_read() {
     curl "${H[@]}" --fail -H "Authorization: Bearer $1" "$api/rest/v1/results?select=id,updated_at,status,entered_by,reviewed_by,approved_by,entered_value,canonical_value,canonical_unit&sample_id=eq.$entry_sample&$2&order=id"
   }
@@ -11,7 +12,7 @@
   }
   verify_entry_as_analyst() {
     case "$role" in
-      wet_chemistry_analyst) entry_result="$entry_ca"; wrong_result="$entry_fe"; entry_value=40.0 ;;
+      wet_chemistry_analyst) entry_result="$entry_ca"; wrong_result="$entry_fe"; entry_value=38 ;;
       instrumentation_analyst) entry_result="$entry_fe"; wrong_result="$entry_tc"; entry_value=0.5 ;;
       microbiology_analyst) entry_result="$entry_tc"; wrong_result="$entry_ca"; entry_value=12 ;;
       *) return 1 ;;
@@ -42,6 +43,7 @@
     request "$token" rest/v1/rpc/submit_draft_results_for_actor "$entry_payload" 200
     jq -e '.==1' "$work/response.json" >/dev/null
     entry_read "$token" "id=eq.$entry_result" | jq -e --arg a "$actor" 'length==1 and (.[0] | .status=="pending_review" and .entered_by==$a and .reviewed_by==null and .approved_by==null)' >/dev/null
+    if [ "$role" = wet_chemistry_analyst ]; then verify_entry_return_loop; fi
   }
   verify_entry_review() {
     local stage=$1 session=$2 reviewer=$3 next_status=$4 forbidden_session=$5 forbidden_actor=$6
