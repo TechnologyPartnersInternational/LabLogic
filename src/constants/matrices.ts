@@ -4,6 +4,7 @@ export type MatrixType = Database['public']['Enums']['matrix_type'];
 
 export const matrices: { value: MatrixType; label: string }[] = [
   { value: 'surface_water', label: 'Surface Water' },
+  { value: 'seawater', label: 'Seawater' },
   { value: 'groundwater', label: 'Groundwater' },
   { value: 'stormwater', label: 'Stormwater' },
   { value: 'borehole_water', label: 'Borehole Water' },

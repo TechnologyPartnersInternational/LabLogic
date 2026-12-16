@@ -41,3 +41,23 @@ export function useCreateParameterWithMatrices() {
     },
   });
 }
+
+export function useConfigureStarterMatrixTests() {
+  const scope = useCommercialScope();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({matrix, configs}: {
+      matrix: Database['public']['Enums']['matrix_type'];
+      configs: Omit<Database['public']['Tables']['parameter_configs']['Insert'], 'matrix'>[];
+    }) => {
+      const { userId, orgId } = await requireCommercialIdentity(scope);
+      const { data, error } = await supabase.rpc('configure_starter_matrix_tests', {
+        _expected_actor: userId, _expected_lab: orgId, _matrix: matrix, _configs: configs as Json,
+      });
+      if (error) throw error;
+      if (data !== configs.length) throw new Error('Unable to verify the configured test count. Refresh before retrying.');
+      return data;
+    },
+    onSuccess: async () => { await client.invalidateQueries({ queryKey: ['parameter_configs'] }); },
+  });
+}

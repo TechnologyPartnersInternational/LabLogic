@@ -100,7 +100,7 @@ export function AddParameterDialog({ open, onOpenChange, preselectedMatrix }: Ad
   const selectedMatrices = form.watch('configs').map(c => c.matrix);
 
   const onSubmit = async ({configs, ...parameter}: ParameterFormData) => {
-    if (!methods.isSuccess || methods.isFetching || !configs.every(c => methods.data.some(m => m.id === c.method_id))) {
+    if (!methods.isSuccess || methods.isFetching || !configs.every(c => methods.data.some(m => m.id === c.method_id && !m.description?.startsWith('Setup reference only.')))) {
       toast.error('Verify the laboratory methods before saving.');
       return;
     }
@@ -258,7 +258,7 @@ export function AddParameterDialog({ open, onOpenChange, preselectedMatrix }: Ad
                 <div className="flex justify-end">{fields.length > 1 && <Button type="button" size="icon" variant="ghost" aria-label={`Remove matrix ${index+1}`} onClick={() => remove(index)}><Trash2 className="w-4 h-4" /></Button>}</div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <FormField control={form.control} name={`configs.${index}.matrix`} render={({field}) => <FormItem><FormLabel>Matrix</FormLabel><FormControl><select className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm" {...field}>{matrices.map(m => <option key={m.value} value={m.value} disabled={m.value!==field.value && selectedMatrices.includes(m.value)}>{m.label}</option>)}</select></FormControl><FormMessage/></FormItem>}/>
-                  <FormField control={form.control} name={`configs.${index}.method_id`} render={({field}) => <FormItem><FormLabel>Analytical method</FormLabel><FormControl><select className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm" {...field}><option value="">Select method</option>{methods.data?.map(m => <option key={m.id} value={m.id}>{m.code} — {m.name}</option>)}</select></FormControl><FormMessage/></FormItem>}/>
+                  <FormField control={form.control} name={`configs.${index}.method_id`} render={({field}) => <FormItem><FormLabel>Analytical method</FormLabel><FormControl><select className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm" {...field}><option value="">Select method</option>{methods.data?.filter(m => !m.description?.startsWith('Setup reference only.')).map(m => <option key={m.id} value={m.id}>{m.code} — {m.name}</option>)}</select></FormControl><FormMessage/></FormItem>}/>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {([

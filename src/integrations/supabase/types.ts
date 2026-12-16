@@ -1146,6 +1146,34 @@ export type Database = {
           },
         ]
       }
+      starter_matrix_profiles: {
+        Row: {
+          matrix: Database["public"]["Enums"]["matrix_type"]
+          parameter_name: string
+          lab_section: Database["public"]["Enums"]["lab_section"]
+          method_code: string
+          reporting_unit: string
+          reporting_basis: string
+        }
+        ComputedFields: never
+        Insert: {
+          matrix: Database["public"]["Enums"]["matrix_type"]
+          parameter_name: string
+          lab_section: Database["public"]["Enums"]["lab_section"]
+          method_code: string
+          reporting_unit: string
+          reporting_basis: string
+        }
+        Update: {
+          matrix?: Database["public"]["Enums"]["matrix_type"]
+          parameter_name?: string
+          lab_section?: Database["public"]["Enums"]["lab_section"]
+          method_code?: string
+          reporting_unit?: string
+          reporting_basis?: string
+        }
+        Relationships: []
+      }
       test_package_parameters: {
         Row: {
           id: string
@@ -1465,6 +1493,15 @@ export type Database = {
         Args: { _expected_actor: string; _expected_lab: string }
         Returns: Json
       }
+      configure_starter_matrix_tests: {
+        Args: {
+          _expected_actor: string
+          _expected_lab: string
+          _matrix: Database["public"]["Enums"]["matrix_type"]
+          _configs: Json
+        }
+        Returns: number
+      }
       create_parameter_with_matrices: {
         Args: { _expected_actor: string; _expected_lab: string; _parameter: Json; _configs: Json }
         Returns: string
@@ -1657,6 +1694,7 @@ export type Database = {
         | "borehole_water"
         | "vegetation"
         | "fish"
+        | "seawater"
       result_status:
         | "draft"
         | "pending_review"
@@ -1815,6 +1853,7 @@ export const Constants = {
         "borehole_water",
         "vegetation",
         "fish",
+        "seawater",
       ],
       result_status: [
         "draft",

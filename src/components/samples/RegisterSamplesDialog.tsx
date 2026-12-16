@@ -760,8 +760,8 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
               {configsVerified && missingMatrices.length > 0 && (
                 <div role="alert" className="border rounded-lg p-3 text-sm space-y-2">
                   <p className="font-medium">No complete test configurations for {missingMatrices.map(m => matrixLabels[m] ?? m).join(', ')}.</p>
-                  <p className="text-muted-foreground">An administrator can load the starter catalogue or configure the missing matrices in the Parameter Library. Open it in a new tab to keep these samples.</p>
-                  <div className="flex flex-wrap gap-2"><Button asChild type="button" variant="outline"><Link to="/config/parameters" target="_blank" rel="noopener">Open Parameter Library</Link></Button><Button type="button" variant="outline" onClick={() => configsQuery.refetch()}>Refresh tests</Button></div>
+                  <p className="text-muted-foreground">An administrator can load the environmental starter catalogue and configure the missing matrices in the Parameter Library. Reference profiles require approved methods and reporting limits before assignment. Open it in a new tab to keep these samples.</p>
+                  <div className="flex flex-wrap gap-2"><Button asChild type="button" variant="outline"><Link to={missingMatrices.length === 1 ? `/config/parameters?matrix=${missingMatrices[0]}` : "/config/parameters"} target="_blank" rel="noopener">Open Parameter Library</Link></Button><Button type="button" variant="outline" onClick={() => configsQuery.refetch()}>Refresh tests</Button></div>
                 </div>
               )}
               {configsVerified && Object.keys(groupedConfigs).length > 0 && (
