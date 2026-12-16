@@ -29,9 +29,9 @@ describe('notification query scope and bulk actions', () => {
     client = new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
   });
   afterEach(() => { cleanup(); client.clear(); });
-  function setup(action: 'read' | 'dismiss' | 'none' = 'none', failed = false) {
+  function setup(action: 'read' | 'dismiss' | 'none' = 'none', failed = false, exactUnread = 1150) {
     const recent = query({data:Array.from({length:50},(_,id)=>({id:String(id),read:true})), count:1200, error:null});
-    const unread = query({data:null,count:failed ? null : 1150,error:failed ? new Error('count unavailable') : null});
+    const unread = query({data:null,count:failed ? null : exactUnread,error:failed ? new Error('count unavailable') : null});
     const mutation = query({data:null,count:null,error:null});
     const afterRecent = query({data:action === 'dismiss' ? [] : Array.from({length:50},(_,id)=>({id:String(id),read:true})),count:action === 'dismiss' ? 0 : 1200,error:null});
     const afterUnread = query({data:null,count:0,error:null});
@@ -79,5 +79,12 @@ describe('notification query scope and bulk actions', () => {
     const {result} = setup('none', true);
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(result.current.notifications).toEqual([]);
+  });
+  it('rejects inconsistent exact counts rather than displaying an impossible inbox', async () => {
+    const {result} = setup('none', false, 1190);
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.notifications).toEqual([]);
+    expect(result.current.totalCount).toBe(0);
+    expect(result.current.unreadCount).toBe(0);
   });
 });

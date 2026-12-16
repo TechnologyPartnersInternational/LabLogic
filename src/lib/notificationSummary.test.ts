@@ -21,6 +21,10 @@ describe('notification window and exact counts (#8 DASH-06)', () => {
     expect(() => notificationSummary(newest, 50, -1)).toThrow();
     expect(() => notificationSummary(newest, 50, 0.1)).toThrow();
     expect(() => notificationSummary([{read:false}], 1, 0)).toThrow();
+    expect(() => notificationSummary([{read:true}], 1, 1)).toThrow();
+    expect(() => notificationSummary(newest, 1200, 1190)).toThrow();
+    expect(notificationSummary(newest, 1200, 1150).unreadCount).toBe(1150);
+    expect(() => notificationSummary([{read: null}] as unknown as {read:boolean}[], 1, 0)).toThrow();
     expect(() => notificationSummary([], 1, 0)).toThrow();
     expect(() => notificationSummary(newest, Infinity, 0)).toThrow();
     expect(() => notificationSummary(newest, 50, NaN)).toThrow();
