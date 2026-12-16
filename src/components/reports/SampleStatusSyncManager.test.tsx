@@ -89,6 +89,16 @@ describe('Reports read-only subscription (#8/#36)',()=>{
     expect(predicate({queryKey:['results','sample','s',...key]})).toBe(true);
     expect(predicate({queryKey:['project-report','p','lab-a','actor','qa_officer:']})).toBe(false);
   });
+  it('refreshes the shared release register for reporting roles only',()=>{
+    render(<SampleStatusSyncManager/>);
+    subscriptions[0].events[0].callback({new:{organization_id:'lab-a'}});
+    tick();
+    const predicate=mock.client.invalidateQueries.mock.calls[0][0].predicate as (q:{queryKey:readonly unknown[]})=>boolean;
+    expect(predicate({queryKey:['releasable-projects','lab-a','actor','qa_officer:']})).toBe(true);
+    expect(predicate({queryKey:['releasable-projects','lab-b','actor','qa_officer:']})).toBe(false);
+    expect(predicate({queryKey:['releasable-projects','lab-a','other','qa_officer:']})).toBe(false);
+    expect(predicate({queryKey:['releasable-projects','lab-a','actor','admin:']})).toBe(false);
+  });
   it('refreshes the visible dashboard after a missed event and cancels its fallback on unmount',()=>{
     const visibility=vi.spyOn(document,'visibilityState','get').mockReturnValue('visible');
     try {

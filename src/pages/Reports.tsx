@@ -4,6 +4,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { canReleaseFromReports } from '@/lib/accessPolicy';
 
 import { useReleasableProjects } from '@/hooks/useReportData';
+import { partitionReleaseProjects } from '@/lib/releaseRegister';
 import { COAExportDialog } from '@/components/reports/COAExportDialog';
 import { ReleaseProjectDialog } from '@/components/reports/ReleaseProjectDialog';
 import { ReportLiveRefresh } from '@/components/reports/SampleStatusSyncManager';
@@ -49,26 +50,16 @@ export default function Reports() {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'ready' | 'pending'>('all');
   const { data, isLoading, isError, refetch } = useReleasableProjects();
-  const projects = isError ? undefined : data;
-
-  // Filter projects based on tab and search
-  const filteredProjects = projects?.filter(p => {
-    const matchesSearch = 
-      p.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.client?.name?.toLowerCase().includes(searchTerm.toLowerCase());
-
-    if (statusFilter === 'ready') {
-      return matchesSearch && p.isReadyForRelease && !p.isFullyReleased;
-    }
-    if (statusFilter === 'pending') {
-      return matchesSearch && !p.isReadyForRelease && !p.isFullyReleased;
-    }
-    return matchesSearch && !p.isFullyReleased;
-  });
-
-  const readyCount = projects?.filter(p => p.isReadyForRelease && !p.isFullyReleased).length || 0;
-  const pendingCount = projects?.filter(p => !p.isReadyForRelease && !p.isFullyReleased).length || 0;
+  const register = partitionReleaseProjects(isError ? undefined : data);
+  const selectedProjects = register?.[statusFilter];
+  const search = searchTerm.toLowerCase();
+  const filteredProjects = selectedProjects?.filter(p =>
+    p.code.toLowerCase().includes(search) ||
+    p.title.toLowerCase().includes(search) ||
+    p.client?.name?.toLowerCase().includes(search)
+  );
+  const readyCount = register?.ready.length ?? 0;
+  const pendingCount = register?.pending.length ?? 0;
 
   return (
     <>

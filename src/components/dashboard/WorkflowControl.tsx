@@ -4,6 +4,8 @@ import { Link } from 'react-router-dom';
 import { useDashboardCounts } from '@/hooks/useDashboardCounts';
 import { useDashboardScope } from '@/hooks/useDashboardScope';
 import { useProjects } from '@/hooks/useProjects';
+import { useReleasableProjects } from '@/hooks/useReportData';
+import { partitionReleaseProjects } from '@/lib/releaseRegister';
 import { useWorkflowControl, useRecordedAlertCount } from '@/hooks/useWorkflowControl';
 import { countAgedPendingSamples, summarizeProjectWork, summarizeWorkflowDepartments, workflowLabels, workflowStages, type WorkflowFilter, type WorkflowStage } from '@/lib/workflowControl';
 import { formatLabDate } from '@/lib/labDates';
@@ -48,6 +50,9 @@ export function WorkflowControl() {
   const detail = useWorkflowControl();
   const alerts = useRecordedAlertCount();
   const projects = useProjects();
+  const release = useReleasableProjects();
+  const showReports = scope.canVisit('/reports');
+  const releaseRegister = partitionReleaseProjects(scope.enabled && showReports && !release.isError ? release.data : undefined);
   const [filter, setFilter] = useState<WorkflowFilter>('all');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
@@ -105,6 +110,7 @@ export function WorkflowControl() {
           <div><dt>Active projects</dt><dd>{formatCount(stats?.activeProjects)}</dd></div>
           <div><dt>Pending samples</dt><dd>{formatCount(stats?.pendingSamples)}</dd></div>
           <div><dt>Completed samples</dt><dd>{formatCount(stats?.completedSamples)}</dd></div>
+          {showReports && <div><dt><Link to="/reports">Projects ready for release</Link></dt><dd>{formatCount(releaseRegister?.ready.length)}</dd></div>}
         </dl>
       </div>
       <div className="wfc-metrics" style={{ '--metric-count': 1 + Number(showValidation) + Number(showReview) } as React.CSSProperties}>
@@ -113,6 +119,7 @@ export function WorkflowControl() {
         {showReview && <Metric label="Review & QA" value={stats && stats.pending_review + stats.reviewed} context="Awaiting approval" color="wfc-teal" to="/review" />}
       </div>
     </section>
+    {showReports && release.isError && <RetryNotice message="Release readiness unavailable." retry={() => void release.refetch()} />}
     {counts.isError && <RetryNotice message="Workflow counts unavailable." retry={() => void counts.refetch()} />}
     {showValidation && alerts.isError && <RetryNotice message="Recorded alert count unavailable." retry={() => void alerts.refetch()} />}
     <section aria-label="Approval pipeline" className="wfc-card">

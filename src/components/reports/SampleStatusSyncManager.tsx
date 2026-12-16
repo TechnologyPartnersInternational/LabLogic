@@ -21,21 +21,24 @@ function ScopedLiveRefresh({view}: {view: 'reports' | 'dashboard'}) {
   const queryClient = useQueryClient();
   const { user, profile, roles, loading } = useAuth();
   const analytical = analyticalReadScope(user?.id, profile, roles, loading);
+  const reporting = reportReadScope(user?.id, profile, roles, loading);
   const {orgId, userId, roleKey, enabled} = view === 'reports'
-    ? reportReadScope(user?.id, profile, roles, loading)
+    ? reporting
     : {orgId: analytical.orgId, userId: user?.id, roleKey: analytical.key[2], enabled: analytical.enabled};
 
   useEffect(() => {
     if (!enabled || !orgId || !userId) return;
     const scope = {orgId, userId, roleKey, enabled};
-    const matches = view === 'reports' ? isCurrentReportQuery : isCurrentDashboardQuery;
+    const matches = (key: readonly unknown[]) => view === 'reports'
+      ? isCurrentReportQuery(key, scope)
+      : isCurrentDashboardQuery(key, scope) || isCurrentReportQuery(key, reporting);
     let active = true;
     let pending: ReturnType<typeof setTimeout> | undefined;
     const refresh = () => {
       if (!active || pending !== undefined) return;
       pending = setTimeout(() => {
         pending = undefined;
-        if (active) void queryClient.invalidateQueries({predicate: query => matches(query.queryKey, scope)});
+        if (active) void queryClient.invalidateQueries({predicate: query => matches(query.queryKey)});
       }, 150);
     };
     const channel = supabase.channel(`${view}-read-${orgId}-${userId}-${roleKey}-${++subscriptionSequence}`);
@@ -60,6 +63,6 @@ function ScopedLiveRefresh({view}: {view: 'reports' | 'dashboard'}) {
       if (fallback !== undefined) clearInterval(fallback);
       void supabase.removeChannel(channel);
     };
-  }, [queryClient, orgId, userId, roleKey, enabled, view]);
+  }, [queryClient, orgId, userId, roleKey, enabled, view, reporting.orgId, reporting.userId, reporting.roleKey, reporting.enabled]);
   return null;
 }

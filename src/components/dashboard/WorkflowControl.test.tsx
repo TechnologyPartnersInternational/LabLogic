@@ -9,11 +9,13 @@ const mocks = vi.hoisted(() => ({
   detail: vi.fn(),
   projects: vi.fn(),
   alerts: vi.fn(),
+  release: vi.fn(),
 }));
 vi.mock('@/hooks/useDashboardScope', () => ({ useDashboardScope: () => ({ enabled: true, canVisit: mocks.canVisit }) }));
 vi.mock('@/hooks/useDashboardCounts', () => ({ useDashboardCounts: mocks.counts }));
 vi.mock('@/hooks/useWorkflowControl', () => ({ useWorkflowControl: mocks.detail, useRecordedAlertCount: mocks.alerts }));
 vi.mock('@/hooks/useProjects', () => ({ useProjects: mocks.projects }));
+vi.mock('@/hooks/useReportData', () => ({ useReleasableProjects: mocks.release }));
 vi.mock('./UrgentActionsList', () => ({ UrgentActionsList: () => <div>Requires attention</div> }));
 
 const queryResult = (data: unknown) => ({ data, isError: false, isPending: false, refetch: vi.fn() });
@@ -36,6 +38,7 @@ describe('WorkflowControl', () => {
       departments: [],
     }));
     mocks.alerts.mockReturnValue(queryResult(2));
+    mocks.release.mockReturnValue(queryResult([{id:'mixed',totalSamples:24,completedSamples:12,isReadyForRelease:false,isFullyReleased:false}]));
   });
 
   it('filters active projects by pipeline stage and search, with no fabricated result status', () => {
@@ -51,6 +54,24 @@ describe('WorkflowControl', () => {
     fireEvent.change(within(work).getByRole('textbox', { name: 'Search active projects' }), { target: { value: 'sediment' } });
     expect(within(work).getByRole('link', { name: 'Sediment' })).toHaveAttribute('href', '/projects/p2');
     expect(within(work).queryByText('Groundwater')).not.toBeInTheDocument();
+  });
+
+  it('counts projects ready for release from the Reports register, not completed samples', () => {
+    const view = mount();
+    const totals = screen.getByRole('region', { name: 'Current workflow totals' });
+    const readyCount = () => within(totals).getByRole('link', {name:'Projects ready for release'}).closest('div')?.querySelector('dd');
+    expect(readyCount()).toHaveTextContent(/^0$/);
+    mocks.release.mockReturnValue(queryResult([{id:'mixed',totalSamples:24,completedSamples:24,isReadyForRelease:true,isFullyReleased:false}]));
+    view.rerender(<MemoryRouter><WorkflowControl /></MemoryRouter>);
+    expect(readyCount()).toHaveTextContent(/^1$/);
+    mocks.release.mockReturnValue({...queryResult([{id:'mixed',isReadyForRelease:true,isFullyReleased:false}]),isError:true});
+    view.rerender(<MemoryRouter><WorkflowControl /></MemoryRouter>);
+    expect(readyCount()).toHaveTextContent('—');
+    expect(screen.getByText('Release readiness unavailable.')).toBeInTheDocument();
+    mocks.canVisit.mockImplementation(path => path !== '/reports');
+    view.rerender(<MemoryRouter><WorkflowControl /></MemoryRouter>);
+    expect(within(totals).queryByRole('link',{name:'Projects ready for release'})).not.toBeInTheDocument();
+    expect(screen.queryByText('Release readiness unavailable.')).not.toBeInTheDocument();
   });
 
   it('paginates active work and resets when a stage is selected', () => {
