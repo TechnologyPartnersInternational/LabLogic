@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { matrixLabels } from '@/constants/matrices';
+import { matrixLabel } from '@/constants/matrices';
+import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import {
   Dialog,
   DialogContent,
@@ -36,6 +37,7 @@ interface AddParametersDialogProps {
 }
 
 export function AddParametersDialog({ projectId, samples, children }: AddParametersDialogProps) {
+  const {labels:matrixLabels}=useMatrixRegistry();
   const [open, setOpen] = useState(false);
   const [selectedSamples, setSelectedSamples] = useState<string[]>([]);
   const [selectedParams, setSelectedParams] = useState<string[]>([]);
@@ -75,7 +77,7 @@ export function AddParametersDialog({ projectId, samples, children }: AddParamet
   // Group configs by analyte group
   const groupedConfigs = useMemo(() => {
     return availableConfigs.reduce((acc, config) => {
-      const group = `${matrixLabels[config.matrix] ?? config.matrix} — ${config.parameter?.analyte_group || 'Other'}`;
+      const group = `${matrixLabels[config.matrix] ?? matrixLabel(config.matrix)} — ${config.parameter?.analyte_group || 'Other'}`;
       if (!acc[group]) acc[group] = [];
       acc[group].push(config);
       return acc;

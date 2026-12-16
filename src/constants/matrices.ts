@@ -1,6 +1,7 @@
-import { Database } from '@/integrations/supabase/types';
+import industry from '@/data/industryStarterPacks.json';
 
-export type MatrixType = Database['public']['Enums']['matrix_type'];
+export type MatrixType = string;
+export const matrixCodePattern = /^[a-z][a-z0-9_]{1,63}$/;
 
 export const matrices: { value: MatrixType; label: string }[] = [
   { value: 'surface_water', label: 'Surface Water' },
@@ -18,8 +19,7 @@ export const matrices: { value: MatrixType; label: string }[] = [
 ];
 
 export const matrixLabels: Record<string, string> = Object.fromEntries(
-  matrices.map((m) => [m.value, m.label])
+  [...matrices.map((m) => [m.value, m.label]), ...industry.packs.flatMap(p=>p.matrices.map(m=>[m.code,m.label])), ['water','Water (legacy)']]
 );
 
-/** All matrix enum values for zod validation */
-export const matrixValues = matrices.map((m) => m.value) as [MatrixType, ...MatrixType[]];
+export const matrixLabel = (code: string) => matrixLabels[code] ?? code.replace(/_/g,' ').replace(/\b\w/g, c => c.toUpperCase());

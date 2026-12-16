@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route } from "react-router-dom";
 import { AuthProvider } from "@/hooks/useAuth";
 import { OrganizationProvider } from "@/hooks/useOrganization";
+import { MatrixRegistryProvider } from "@/hooks/useMatrixRegistry";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { MainLayout } from "@/components/layout/MainLayout";
 import { SetupGuard } from "@/components/auth/SetupGuard";
@@ -109,6 +110,7 @@ const App = () => (
   <QueryClientProvider client={queryClient}>
     <AuthProvider>
       <OrganizationProvider>
+        <MatrixRegistryProvider>
         <TooltipProvider>
           <Toaster />
           <Sonner />
@@ -116,6 +118,7 @@ const App = () => (
             <RouterProvider router={router} />
           </Suspense>
         </TooltipProvider>
+        </MatrixRegistryProvider>
       </OrganizationProvider>
     </AuthProvider>
   </QueryClientProvider>

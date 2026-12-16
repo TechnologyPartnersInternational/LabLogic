@@ -35,13 +35,14 @@ import { validateParameterConfig } from '@/lib/parameterConfigValidation';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import { ChemicalFormula } from '@/components/ui/chemical-formula';
-import { matrices, matrixValues, MatrixType } from '@/constants/matrices';
+import { matrixCodePattern, type MatrixType } from '@/constants/matrices';
+import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import type { StarterProfile } from '@/constants/matrixCatalogue';
 
 const configSchema = z.object({
   parameter_id: z.string().uuid('Please select a parameter'),
   method_id: z.string().uuid('Please select a method'),
-  matrix: z.enum([...matrixValues, 'water'] as [MatrixType, ...MatrixType[]]),
+  matrix: z.string().regex(matrixCodePattern),
   canonical_unit: z.string(),
   mdl: z.string(),
   loq: z.string(),
@@ -75,6 +76,9 @@ export function AddParameterConfigDialog({
   configuration,
   starter,
 }: AddParameterConfigDialogProps) {
+  const registry=useMatrixRegistry();
+  const {matrices,defaultMatrix}=registry;
+  const initialMatrix=preselectedMatrix && matrices.some(m=>m.value===preselectedMatrix) ? preselectedMatrix : defaultMatrix;
   const { data: parameters = [] } = useParameters();
   const { data: methods = [] } = useMethods();
   const starterMethod = methods.find(m => m.code === starter?.methodCode && !m.description?.startsWith('Setup reference only.'));
@@ -86,7 +90,7 @@ export function AddParameterConfigDialog({
   const form = useForm<ConfigFormData>({
     resolver: zodResolver(configSchema),
     defaultValues: {
-      parameter_id: '', method_id: '', matrix: 'surface_water', canonical_unit: '',
+      parameter_id: '', method_id: '', matrix: defaultMatrix, canonical_unit: '',
       mdl: '', loq: '', min_value: '', max_value: '', decimal_places: '2', report_below_mdl_as: '<MDL',
     },
   });
@@ -96,21 +100,22 @@ export function AddParameterConfigDialog({
     reset({
       parameter_id: configuration?.parameter_id ?? preselectedParameterId ?? '',
       method_id: configuration?.method_id ?? suggestedMethodId,
-      matrix: configuration?.matrix ?? preselectedMatrix ?? 'surface_water',
+      matrix: configuration?.matrix ?? initialMatrix,
       canonical_unit: configuration?.canonical_unit ?? suggestedUnit,
-      mdl: configuration ? String(configuration.mdl) : '',
-      loq: configuration ? String(configuration.loq) : '',
+      mdl: configuration ? String(configuration.mdl) : starter?.resultType === 'presence_absence' ? '0' : '',
+      loq: configuration ? String(configuration.loq) : starter?.resultType === 'presence_absence' ? '0' : '',
       min_value: configuration?.min_value == null ? '' : String(configuration.min_value),
       max_value: configuration?.max_value == null ? '' : String(configuration.max_value),
-      decimal_places: String(configuration?.decimal_places ?? 2),
+      decimal_places: String(configuration?.decimal_places ?? (starter?.resultType === 'presence_absence' ? 0 : 2)),
       report_below_mdl_as: configuration?.report_below_mdl_as === 'ND' ? 'ND' : configuration?.report_below_mdl_as === 'value' ? 'value' : '<MDL',
     });
-  }, [open, configuration, preselectedParameterId, preselectedMatrix, suggestedMethodId, suggestedUnit, reset]);
+  }, [open, configuration, preselectedParameterId, initialMatrix, suggestedMethodId, suggestedUnit, starter?.resultType, reset]);
 
   const onSubmit = async (data: ConfigFormData) => {
     const parsed = validateParameterConfig(data);
     if (!parsed.ok) return;
     try {
+      if (!registry.ready || (!configuration && !matrices.some(m=>m.value===data.matrix))) {toast.error('Verify the registered matrix before saving.'); return;}
       if (!configuration && (!parameters.some(p => p.id === data.parameter_id) || !methods.some(m => m.id === data.method_id && !m.description?.startsWith('Setup reference only.')) || data.matrix === 'water')) {
         toast.error('Choose an available parameter, method and specific matrix.');
         return;
@@ -365,7 +370,7 @@ export function AddParameterConfigDialog({
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={createConfig.isPending || updateConfig.isPending}>
+              <Button type="submit" disabled={!registry.ready || createConfig.isPending || updateConfig.isPending}>
                 {(createConfig.isPending || updateConfig.isPending) && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                 {configuration ? 'Save configuration' : 'Create configuration'}
               </Button>

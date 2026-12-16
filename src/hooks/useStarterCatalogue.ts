@@ -18,7 +18,7 @@ export function useRestoreStarterCatalogue() {
       return { configurations: data.configurations, methods: data.methods, parameters: data.parameters };
     },
     onSuccess: async () => {
-      await Promise.all(['parameters', 'methods', 'parameter_configs'].map(key => client.invalidateQueries({ queryKey: [key] })));
+      await Promise.all(['parameters', 'methods', 'parameter_configs', 'matrix-catalogue'].map(key => client.invalidateQueries({ queryKey: [key] })));
     },
   });
 }
@@ -47,7 +47,7 @@ export function useConfigureStarterMatrixTests() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async ({matrix, configs}: {
-      matrix: Database['public']['Enums']['matrix_type'];
+      matrix: string;
       configs: Omit<Database['public']['Tables']['parameter_configs']['Insert'], 'matrix'>[];
     }) => {
       const { userId, orgId } = await requireCommercialIdentity(scope);

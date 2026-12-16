@@ -8,7 +8,8 @@ import { useMethods } from '@/hooks/useMethods';
 import { useConfigureStarterMatrixTests } from '@/hooks/useStarterCatalogue';
 import { validateParameterConfig, type ConfigFields } from '@/lib/parameterConfigValidation';
 import { type StarterProfile } from '@/constants/matrixCatalogue';
-import { matrixLabels, type MatrixType } from '@/constants/matrices';
+import { type MatrixType } from '@/constants/matrices';
+import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import { errorMessage } from '@/lib/errorMessage';
 import { toast } from 'sonner';
 
@@ -17,6 +18,7 @@ type Draft = ConfigFields & { method_id: string };
 type Props = { matrix: MatrixType; tests: StarterTestRow[]; onClose: () => void };
 
 export function ConfigureStarterTestsDialog({ matrix, tests, onClose }: Props) {
+  const {label}=useMatrixRegistry();
   const methods = useMethods();
   const configure = useConfigureStarterMatrixTests();
   const validMethods = (methods.data ?? []).filter(m => !m.description?.startsWith('Setup reference only.'));
@@ -30,7 +32,7 @@ export function ConfigureStarterTestsDialog({ matrix, tests, onClose }: Props) {
       if (!selected) delete next[test.parameterId];
       else next[test.parameterId] = {
         method_id: validMethods.find(m => m.code === test.methodCode)?.id ?? '',
-        canonical_unit: test.unit, mdl: '', loq: '', decimal_places: '2', min_value: '', max_value: '',
+        canonical_unit: test.unit, mdl: test.resultType === 'presence_absence' ? '0' : '', loq: test.resultType === 'presence_absence' ? '0' : '', decimal_places: test.resultType === 'presence_absence' ? '0' : '2', min_value: '', max_value: '',
       };
       return next;
     });
@@ -54,15 +56,15 @@ export function ConfigureStarterTestsDialog({ matrix, tests, onClose }: Props) {
     if (Object.keys(invalid).length || !configs.length) return;
     try {
       const added = await configure.mutateAsync({matrix, configs});
-      toast.success(`Configured ${added} ${matrixLabels[matrix]} tests.`);
+      toast.success(`Configured ${added} ${label(matrix)} tests.`);
       onClose();
     } catch (error) { toast.error(errorMessage(error,'Unable to save starter tests. No partial batch was saved; refresh before retrying.')); }
   };
   return <Dialog open onOpenChange={open => {if (!open && !configure.isPending) onClose();}}>
     <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
       <DialogHeader>
-        <DialogTitle>Configure {matrixLabels[matrix]} starter tests</DialogTitle>
-        <DialogDescription>Select tests, confirm the reference method and reporting unit, and enter laboratory-specific MDL and LOQ for each. Existing configurations will not be overwritten.</DialogDescription>
+        <DialogTitle>Configure {label(matrix)} starter tests</DialogTitle>
+        <DialogDescription>Select tests, confirm the reference method and reporting unit, and enter laboratory-specific MDL and LOQ for each. Existing configurations will not be overwritten. For qualitative presence/absence tests, numeric limits are not applicable (stored as zero); define the validated test portion.</DialogDescription>
       </DialogHeader>
       <p className="text-sm text-muted-foreground">Setup-only references require a validated method from the <Link className="underline text-primary" to="/config/methods" target="_blank" rel="noopener">Methods Library</Link>. <Button type="button" variant="link" className="h-auto p-0" onClick={() => methods.refetch()}>Refresh methods</Button>.</p>
       {methods.isError && <p role="alert" className="text-destructive text-sm">Unable to load methods. Refresh before selecting tests.</p>}
@@ -75,7 +77,7 @@ export function ConfigureStarterTestsDialog({ matrix, tests, onClose }: Props) {
               <td className="p-2"><label className="flex items-start gap-2"><Checkbox checked={!!draft} disabled={configure.isPending || !methods.isSuccess || methods.isFetching} onCheckedChange={value=>setSelected(test,value===true)}/><span className="font-medium">{test.parameterName}</span></label><p className="text-xs text-muted-foreground mt-1">{test.methodCode} · {test.unit}</p><p className="text-xs text-muted-foreground">{test.basis}</p>{errors[test.parameterId] && <p role="alert" className="text-xs text-destructive">{errors[test.parameterId]}</p>}</td>
               {draft ? <>
                 <td className="p-2"><select aria-label={test.parameterName+' method'} className="w-full rounded-md border bg-background h-10 px-2 text-sm" value={draft.method_id} disabled={configure.isPending} onChange={e=>update(test.parameterId,'method_id',e.target.value)}><option value="">Select method</option>{validMethods.map(m=><option key={m.id} value={m.id}>{m.code} — {m.name}</option>)}</select></td>
-                {(['canonical_unit','mdl','loq','decimal_places'] as const).map((field,i) => <td className="p-2" key={field}><Input aria-label={test.parameterName+' '+['unit','MDL','LOQ','decimals'][i]} value={draft[field]} disabled={configure.isPending} onChange={e=>update(test.parameterId,field,e.target.value)} inputMode={i?'decimal':'text'}/></td>)}
+                {(['canonical_unit','mdl','loq','decimal_places'] as const).map((field,i) => <td className="p-2" key={field}><Input aria-label={test.parameterName+' '+['unit','MDL','LOQ','decimals'][i]} value={draft[field]} disabled={configure.isPending || (test.resultType==='presence_absence' && (field==='mdl' || field==='loq'))} onChange={e=>update(test.parameterId,field,e.target.value)} inputMode={i?'decimal':'text'}/></td>)}
               </> : <td colSpan={5} className="p-2 text-muted-foreground text-xs">Select to configure</td>}
             </tr>;
           })}</tbody>

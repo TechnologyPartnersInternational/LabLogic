@@ -30,7 +30,8 @@ import {
 } from '@/components/ui/select';
 import { useCreateParameterWithMatrices } from '@/hooks/useStarterCatalogue';
 import { useMethods } from '@/hooks/useMethods';
-import { matrices, matrixValues, type MatrixType } from '@/constants/matrices';
+import { matrixCodePattern, type MatrixType } from '@/constants/matrices';
+import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import { validateParameterConfig } from '@/lib/parameterConfigValidation';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -38,7 +39,7 @@ import { Loader2, Plus, Trash2 } from 'lucide-react';
 import { ChemicalFormula } from '@/components/ui/chemical-formula';
 
 const matrixConfigSchema = z.object({
-  matrix: z.enum(matrixValues), method_id: z.string().uuid('Select a method'),
+  matrix: z.string().regex(matrixCodePattern).refine(m=>m!=='water','Select a specific matrix'), method_id: z.string().uuid('Select a method'),
   canonical_unit: z.string(), mdl: z.string(), loq: z.string(), min_value: z.string(), max_value: z.string(),
   decimal_places: z.string(), report_below_mdl_as: z.enum(['<MDL', 'ND', 'value']),
 }).superRefine((data, ctx) => {
@@ -55,7 +56,7 @@ const parameterSchema = z.object({
   analyte_group: z.string().min(1, 'Analyte group is required').max(50),
   result_type: z.enum(['numeric', 'presence_absence', 'mpn', 'cfu', 'text']),
   cas_number: z.string().max(50).optional(),
-  configs: z.array(matrixConfigSchema).min(1).max(matrices.length),
+  configs: z.array(matrixConfigSchema).min(1).max(100),
 }).superRefine(({configs}, ctx) => {
   const seen = new Set<string>();
   configs.forEach((config, i) => {
@@ -78,6 +79,9 @@ interface AddParameterDialogProps {
 export function AddParameterDialog({ open, onOpenChange, preselectedMatrix }: AddParameterDialogProps) {
   const createParameter = useCreateParameterWithMatrices();
   const methods = useMethods();
+  const registry=useMatrixRegistry();
+  const {matrices,defaultMatrix}=registry;
+  const initialMatrix=preselectedMatrix && matrices.some(m=>m.value===preselectedMatrix) ? preselectedMatrix : defaultMatrix;
   
   const form = useForm<ParameterFormData>({
     resolver: zodResolver(parameterSchema),
@@ -88,18 +92,19 @@ export function AddParameterDialog({ open, onOpenChange, preselectedMatrix }: Ad
       analyte_group: '',
       result_type: 'numeric',
       cas_number: '',
-      configs: [blankConfig(preselectedMatrix ?? 'surface_water')],
+      configs: [blankConfig(initialMatrix)],
     },
   });
 
   const { fields, append, remove } = useFieldArray({ control: form.control, name: 'configs' });
   const { reset } = form;
   useEffect(() => {
-    if (open) reset({name:'', abbreviation:'', lab_section:'wet_chemistry', analyte_group:'', result_type:'numeric', cas_number:'', configs:[blankConfig(preselectedMatrix ?? 'surface_water')]});
-  }, [open, preselectedMatrix, reset]);
+    if (open) reset({name:'', abbreviation:'', lab_section:'wet_chemistry', analyte_group:'', result_type:'numeric', cas_number:'', configs:[blankConfig(initialMatrix)]});
+  }, [open, initialMatrix, reset]);
   const selectedMatrices = form.watch('configs').map(c => c.matrix);
 
   const onSubmit = async ({configs, ...parameter}: ParameterFormData) => {
+    if (!registry.ready || !configs.every(c=>matrices.some(m=>m.value===c.matrix))) {toast.error('Verify each registered matrix before saving.'); return;}
     if (!methods.isSuccess || methods.isFetching || !configs.every(c => methods.data.some(m => m.id === c.method_id && !m.description?.startsWith('Setup reference only.')))) {
       toast.error('Verify the laboratory methods before saving.');
       return;
@@ -273,7 +278,7 @@ export function AddParameterDialog({ open, onOpenChange, preselectedMatrix }: Ad
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={createParameter.isPending || !methods.isSuccess || methods.isFetching || !methods.data?.length}>
+              <Button type="submit" disabled={!registry.ready || !matrices.length || createParameter.isPending || !methods.isSuccess || methods.isFetching || !methods.data?.length}>
                 {createParameter.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                 Create Parameter & Matrices
               </Button>

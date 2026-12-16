@@ -29,8 +29,9 @@ import { ChemicalFormula } from '@/components/ui/chemical-formula';
 import { AddParameterConfigDialog } from './AddParameterConfigDialog';
 import { ConfigureStarterTestsDialog } from './ConfigureStarterTestsDialog';
 import { Database } from '@/integrations/supabase/types';
-import { matrices, matrixLabels, type MatrixType } from '@/constants/matrices';
-import { starterForMatrix, starterForParameter } from '@/constants/matrixCatalogue';
+import { matrixLabel, type MatrixType } from '@/constants/matrices';
+import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
+import { StarterPacksDialog } from './StarterPacksDialog';
 import { useRestoreStarterCatalogue } from '@/hooks/useStarterCatalogue';
 import { useAuth } from '@/hooks/useAuth';
 import { toast } from 'sonner';
@@ -52,16 +53,19 @@ const categoryStyles: Record<string, string> = {
 };
 
 export function ParameterLibrary() {
+  const registry=useMatrixRegistry();
+  const {matrices,labels:matrixLabels,starterForMatrix,starterForParameter}=registry;
+  const [packsOpen,setPacksOpen]=useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [searchParams] = useSearchParams();
-  const initialMatrix = matrices.find(m => m.value === searchParams.get('matrix'))?.value ?? 'all';
+  const initialMatrix = searchParams.get('matrix') ?? 'all';
   const [matrixFilter, setMatrixFilter] = useState<MatrixType | 'all'>(initialMatrix);
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
   const {isAdmin} = useAuth();
   const restore = useRestoreStarterCatalogue();
-  const selectedMatrix = matrixFilter === 'all' ? undefined : matrixFilter;
+  const selectedMatrix = matrices.some(m=>m.value===matrixFilter) ? matrixFilter : undefined;
   const [addParamDialogOpen, setAddParamDialogOpen] = useState(false);
   const [editParamDialogOpen, setEditParamDialogOpen] = useState(false);
   const [addConfigDialogOpen, setAddConfigDialogOpen] = useState(false);
@@ -126,8 +130,9 @@ export function ParameterLibrary() {
     setEditParamDialogOpen(true);
   };
 
+  if (registry.error) return <p role="alert" className="text-destructive">Matrix registry unavailable. <Button variant="link" onClick={()=>registry.refresh()}>Retry</Button></p>;
   if (parametersError || configsError) return <p role="alert" className="text-destructive">Unable to load the parameter library. Refresh or check your laboratory access.</p>;
-  if (isLoading || configsLoading) {
+  if (!registry.ready || isLoading || configsLoading) {
     return (
       <div className="flex items-center justify-center h-64">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
@@ -146,7 +151,8 @@ export function ParameterLibrary() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {isAdmin && <Button variant="outline" onClick={() => setRestoreOpen(true)} disabled={restore.isPending}><Download className="w-4 h-4 mr-2" />Load Starter Catalogue</Button>}
+          {isAdmin && registry.hasProvider && <Button variant="outline" onClick={()=>setPacksOpen(true)}><Download className="w-4 h-4 mr-2"/>Starter Packs</Button>}
+          {isAdmin && (!registry.hasProvider || matrices.some(m=>m.value==='surface_water')) && <Button variant="outline" onClick={() => setRestoreOpen(true)} disabled={restore.isPending}><Download className="w-4 h-4 mr-2" />Load Starter Catalogue</Button>}
           <Button variant="outline" onClick={() => { setSelectedConfig(null); setSelectedParameterId(undefined); setAddConfigDialogOpen(true); }}>
             <Settings2 className="w-4 h-4 mr-2" />
             Add Configuration
@@ -164,16 +170,16 @@ export function ParameterLibrary() {
       ]}/>
       <section className="lab-section-card p-4 space-y-3" aria-label="Matrix catalogue coverage">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Matrix coverage</h2><span className="text-sm text-muted-foreground">{matrixCounts.filter(m => m.count > 0).length} of {matrices.length} matrices configured</span></div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2 max-h-56 overflow-y-auto pr-1">
           {matrixCounts.map(m => <button type="button" key={m.value} aria-pressed={matrixFilter===m.value} onClick={() => setMatrixFilter(matrixFilter===m.value?'all':m.value)} className={cn('border rounded-md text-left px-3 py-2 hover:bg-muted/50 transition-colors', matrixFilter===m.value && 'border-primary bg-muted')}><span className="text-xs font-medium block">{m.label}</span><span className="text-sm font-semibold">{m.count}</span> <span className="text-xs text-muted-foreground">configured</span><span className="text-xs text-muted-foreground block">{m.referenceCount} reference profiles</span></button>)}
         </div>
-        {configs.length === 0 && <p role="status" className="text-sm text-muted-foreground">Load the starter catalogue to add its parameter and method library across all matrices. Existing shipped tests include Surface Water, Wastewater, Soil and Sediment. Review analytical methods and limits against your laboratory SOPs.</p>}
+        {configs.length === 0 && <p role="status" className="text-sm text-muted-foreground">Install relevant starter packs and configure tests for your laboratory matrices. Review analytical methods, units and limits against your SOPs.</p>}
         {selectedMatrix && <div className="border-t pt-3 text-sm space-y-2">
           <div className="flex flex-wrap justify-between items-center gap-2"><p className="font-medium">{matrixLabels[selectedMatrix]} reference profiles</p>{isAdmin && configurableStarterTests.length > 0 && <Button size="sm" variant="outline" onClick={() => setBatchOpen(true)}>Configure starter tests ({configurableStarterTests.length})</Button>}</div>
           <p className="text-muted-foreground">Configured tests are assignable to samples. Reference profiles include suggested methods and reporting units, but require laboratory-approved configuration and limits before use.</p>
           {missingProfiles.length > 0 && <details className="text-muted-foreground">
             <summary className="cursor-pointer">{missingProfiles.length} reference parameters not yet loaded into this laboratory</summary>
-            <p className="mt-2">{missingProfiles.map(p => p.parameterName).join(', ')}. {isAdmin ? 'Load Starter Catalogue to import these definitions and methods.' : 'Ask your laboratory administrator to load the catalogue.'}</p>
+            <p className="mt-2">{missingProfiles.map(p => p.parameterName).join(', ')}. {isAdmin ? 'Load or repair the relevant starter pack to import missing definitions and methods.' : 'Ask your laboratory administrator to load the catalogue.'}</p>
           </details>}
         </div>}
       </section>
@@ -201,7 +207,7 @@ export function ParameterLibrary() {
           </SelectContent>
         </Select>
 
-        <Select value={matrixFilter} onValueChange={value => setMatrixFilter(value as MatrixType | 'all')}>
+        <Select value={selectedMatrix ?? 'all'} onValueChange={value => setMatrixFilter(value as MatrixType | 'all')}>
           <SelectTrigger aria-label="Matrix filter" className="w-[190px]"><SelectValue/></SelectTrigger>
           <SelectContent><SelectItem value="all">All matrices</SelectItem>{matrices.map(m => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent>
         </Select>
@@ -265,7 +271,7 @@ export function ParameterLibrary() {
                       {param.analyte_group}
                     </TableCell>
                     <TableCell>
-                      {config ? matrixLabels[config.matrix] ?? (config.matrix === 'water' ? 'Water (legacy)' : config.matrix) : selectedMatrix ? matrixLabels[selectedMatrix] : '—'}
+                      {config ? matrixLabels[config.matrix] ?? matrixLabel(config.matrix) : selectedMatrix ? matrixLabels[selectedMatrix] : '—'}
                       {!config && <p className="text-xs text-muted-foreground">{reference ? "Reference · not configured" : "Not configured"}</p>}
                       {ambiguous && <p className="text-xs text-amber-700 dark:text-amber-400">Multiple methods — QA review required</p>}
                     </TableCell>
@@ -311,6 +317,7 @@ export function ParameterLibrary() {
         <AlertDialogDescription>Import missing environmental parameters and reference methods for all twelve matrices, plus the existing shipped test configurations for Surface Water, Wastewater, Soil and Sediment. Existing laboratory settings will not be overwritten. Review methods, units and limits against your laboratory SOPs. Reference profiles require laboratory-approved limits before they can be assigned.</AlertDialogDescription></AlertDialogHeader>
         <AlertDialogFooter><AlertDialogCancel disabled={restore.isPending}>Cancel</AlertDialogCancel><AlertDialogAction disabled={restore.isPending} onClick={event => {event.preventDefault(); void restoreDefaults();}}>{restore.isPending ? 'Loading catalogue…' : 'Load missing starter tests'}</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
       </AlertDialog>
+      {packsOpen && <StarterPacksDialog onClose={()=>setPacksOpen(false)}/>}
       {batchOpen && selectedMatrix && <ConfigureStarterTestsDialog key={selectedMatrix} matrix={selectedMatrix} tests={configurableStarterTests} onClose={() => setBatchOpen(false)}/>}
       <AddParameterDialog open={addParamDialogOpen} onOpenChange={setAddParamDialogOpen} preselectedMatrix={selectedMatrix} />
       <EditParameterDialog 

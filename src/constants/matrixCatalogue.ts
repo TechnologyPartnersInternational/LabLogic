@@ -10,6 +10,7 @@ export type StarterProfile = {
   methodCode: string;
   unit: string;
   basis: string;
+  resultType?: Database['public']['Enums']['result_type'];
 };
 
 export const starterParameters = catalogue.parameters;
