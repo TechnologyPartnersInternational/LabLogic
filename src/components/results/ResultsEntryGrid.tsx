@@ -1,7 +1,9 @@
 import { MetricStrip } from '@/components/workspace/Workspace';
 import { matchesDepartment } from '@/lib/accessPolicy';
 import { analyticalGridIssue, analyticalReadScope } from '@/lib/analyticalReadScope';
-import { canEditAnalystNote } from '@/lib/analystNoteAccess';
+import { canEditAnalystNote, canEditMeasuredDraft } from '@/lib/analystNoteAccess';
+import { entryConfigRevision } from '@/lib/entryConfigRevision';
+import { draftSaveErrorMessage } from '@/lib/draftSaveError';
 import { AnalystNoteEditor } from './AnalystNoteEditor';
 import { useState, useMemo, useRef, useLayoutEffect } from 'react';
 import type { EntryActivity } from '@/lib/entryExitGuard';
@@ -72,7 +74,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
     return ()=>{active.current=false;onActivityChange({dirty:false,saving:false});};
   },[onActivityChange]);
   // Capture the version when the edit begins; a background refetch cannot silently rebase edits.
-  const editVersions = useRef(new Map<string, string>());
+  const editVersions = useRef(new Map<string, {resultVersion:string;configVersion:string}>());
   
   // Scientific validation on all project results
   const { validations, warningCount: sciWarningCount, readiness: validationReadiness } = useScientificValidation(allResults || [], undefined, samples, editedCells);
@@ -98,7 +100,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
         ? matchesDepartment({ department_id: resultDepartmentId, lab_section: resultLabSection }, departmentId, labSection)
         : resultLabSection === labSection;
         
-      return matchesSection && analyteGroups.includes(resultAnalyteGroup || '');
+      return matchesSection && analyteGroups.includes(resultAnalyteGroup || 'Other');
     });
     
     // Build map: sample_id -> parameter_config_id -> result
@@ -128,7 +130,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
         ? matchesDepartment({ department_id: resultDepartmentId, lab_section: resultLabSection }, departmentId, labSection)
         : resultLabSection === labSection;
         
-      if (matchesSection && analyteGroups.includes(resultAnalyteGroup || '')) {
+      if (matchesSection && analyteGroups.includes(resultAnalyteGroup || 'Other')) {
         configIds.add(result.parameter_config_id);
       }
     });
@@ -145,8 +147,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
   
   const handleCellChange = (sampleId: string, configId: string, value: string) => {
     const result = relevantResultsMap.get(sampleId)?.get(configId);
-    if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result) || saving || saveLock.current) return;
-    if (!editVersions.current.has(result.id)) editVersions.current.set(result.id, result.updated_at);
+    if (!result || !measuredEditable(result) || saving || saveLock.current || dataUnavailable || !captureEdit(result)) return;
     setEditedCells(prev => ({
       ...prev,
       [sampleId]: {
@@ -193,15 +194,30 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
   // Check if result is editable (only draft status can be edited by analysts)
   const isEditable = (sampleId: string, configId: string) => {
     const result = relevantResultsMap.get(sampleId)?.get(configId);
-    return result?.status === 'draft' && !result.is_calculated && !isReservedCalculationTarget(result);
+    return measuredEditable(result);
   };
+
+  const measuredEditable = (result:Result|undefined) => !!result && canEditMeasuredDraft(result,user?.id,roles) && !isReservedCalculationTarget(result);
+  function captureEdit(result:Result) {
+    const config=parameterConfigs?.find(c=>c.id===result.parameter_config_id);
+    if(!config?.parameter || !result.updated_at)return false;
+    if(!editVersions.current.has(result.id))editVersions.current.set(result.id,{
+      resultVersion:result.updated_at,configVersion:entryConfigRevision(config),
+    });
+    return true;
+  }
+  function currentEdit(result:Result) {
+    const original=editVersions.current.get(result.id);
+    const config=parameterConfigs?.find(c=>c.id===result.parameter_config_id);
+    return original && config?.parameter && original.resultVersion===result.updated_at &&
+      original.configVersion===entryConfigRevision(config) ? original.resultVersion : null;
+  }
 
   const noteEditable = (result:Result|undefined) => canEditAnalystNote(result,user?.id,roles)&&!!result&&!isReservedCalculationTarget(result);
 
   const handleAnalystResponseChange = (resultId: string, value: string) => {
     const result = allResults?.find(r => r.id === resultId);
-    if (!result || !noteEditable(result) || saving || saveLock.current) return;
-    if (!editVersions.current.has(resultId)) editVersions.current.set(resultId, result.updated_at);
+    if (!result || !noteEditable(result) || saving || saveLock.current || dataUnavailable || !captureEdit(result)) return;
     setAnalystResponses(prev => ({
       ...prev,
       [resultId]: value,
@@ -223,12 +239,14 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
         const result = getResult(sampleId, configId);
         const config = configs.get(configId);
         const label = (samples?.find(s => s.id === sampleId)?.sample_id || sampleId) + ' / ' + (config?.parameter?.abbreviation || configId);
-        if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result) || !config?.parameter) { errors.push(label + ': result is no longer editable or configuration is missing'); continue; }
+        if (!result || !measuredEditable(result) || !config?.parameter) { errors.push(label + ': result is no longer editable or configuration is missing'); continue; }
+        const expectedUpdatedAt=currentEdit(result);
+        if(!expectedUpdatedAt){errors.push(label + ': result or parameter configuration changed since editing began. Review the current record and discard/re-enter the unsaved edit.');continue;}
         const parsed = parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
         if (!parsed.ok) { errors.push(label + ': ' + ('error' in parsed ? parsed.error : 'Invalid value')); continue; }
         if (analystResponses[result.id]?.trim() && !noteEditable(result)) { errors.push(label + ': comment is no longer editable'); continue; }
         updates.push({
-          id:result.id, expectedUpdatedAt:editVersions.current.get(result.id) || '', entered_value:parsed.text,
+          id:result.id, expectedUpdatedAt, entered_value:parsed.text,
           entered_unit:parsed.text === null ? null : config.canonical_unit,
           canonical_unit:parsed.text === null ? null : config.canonical_unit,
           canonical_value:parsed.value, qualifier:parsed.qualifier, is_below_mdl:parsed.belowMdl,
@@ -241,7 +259,9 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
       if (addedResultIds.has(id) || !response.trim()) continue;
       const result = [...relevantResultsMap.values()].flatMap(m => [...m.values()]).find(r => r.id === id);
       if (!result || !noteEditable(result)) { errors.push('A comment refers to a result that is no longer editable by you.'); continue; }
-      updates.push({id,expectedUpdatedAt:editVersions.current.get(id) || '',analyst_notes:response});
+      const expectedUpdatedAt=currentEdit(result);
+      if(!expectedUpdatedAt){errors.push('A comment refers to a changed result or parameter configuration. Review the current record before re-entering the comment.');continue;}
+      updates.push({id,expectedUpdatedAt,analyst_notes:response});
     }
     if (errors.length) { setEntryErrors(errors); toast.error('Correct the listed results before saving. Nothing was submitted.'); return; }
     setEntryErrors([]);
@@ -261,7 +281,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
       setAnalystResponses({});
       editVersions.current.clear();
     } catch (error) {
-      if(active.current)toast.error(error instanceof Error ? error.message : 'Save not confirmed. Verify stored values before retrying; your edits have been retained.');
+      if(active.current)toast.error(draftSaveErrorMessage(error));
     } finally {
       saveLock.current=false;
       if(active.current)setSavingNow(false);

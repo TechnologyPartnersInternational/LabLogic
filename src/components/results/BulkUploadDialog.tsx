@@ -1,6 +1,9 @@
 import { useState, useRef, useEffect } from 'react';
 import { bulkCellAction, bulkPreviewStillCurrent, bulkPreviewPage, type BulkPreviewRow } from '@/lib/bulkPreview';
 import { isReservedCalculationTarget } from './PersistHardnessPanel';
+import { canEditMeasuredDraft } from '@/lib/analystNoteAccess';
+import { entryConfigRevision } from '@/lib/entryConfigRevision';
+import { draftSaveErrorMessage } from '@/lib/draftSaveError';
 import { parseResultEntry } from '@/lib/resultEntryParser';
 import { matchesDepartment } from '@/lib/accessPolicy';
 import { analyticalGridIssue } from '@/lib/analyticalReadScope';
@@ -75,16 +78,8 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     samplesQuery.isError || resultsQuery.isError || configsQuery.isError ||
     !!(allResults && parameterConfigs && analyticalGridIssue(allResults, new Set(parameterConfigs.map(c => c.id))));
   const updateResults = useSaveDraftResults(projectId);
-  const editable = (result: NonNullable<typeof allResults>[number] | undefined): boolean => {
-    const p = result?.parameter_config?.parameter;
-    return !!user && !!result && !!p && result.status === 'draft' && !result.is_calculated &&
-      !isReservedCalculationTarget(result) &&
-      (result.entered_by === user.id || (!result.entered_value?.trim() && result.canonical_value == null)) &&
-      roles.some(r => ['wet_chemistry_analyst','instrumentation_analyst','microbiology_analyst'].includes(r.role) &&
-        (p.department_id ? r.department_id === p.department_id :
-          r.department_id == null && (r.lab_section === p.lab_section ||
-            (!r.lab_section && r.role === p.lab_section + '_analyst'))));
-  };
+  const editable = (result: NonNullable<typeof allResults>[number] | undefined): boolean =>
+    !!result && canEditMeasuredDraft(result,user?.id,roles) && !isReservedCalculationTarget(result);
 
   // Get relevant configs for this lab section
   const getRelevantConfigs = () => {
@@ -96,7 +91,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     allResults.forEach((result) => {
       const resultLabSection = result.parameter_config?.parameter?.lab_section;
       const resultAnalyteGroup = result.parameter_config?.parameter?.analyte_group;
-      if ((departmentId ? matchesDepartment(result.parameter_config?.parameter || {}, departmentId, labSection) : resultLabSection === labSection) && analyteGroups.includes(resultAnalyteGroup || '')) {
+      if ((departmentId ? matchesDepartment(result.parameter_config?.parameter || {}, departmentId, labSection) : resultLabSection === labSection) && analyteGroups.includes(resultAnalyteGroup || 'Other')) {
         configIds.add(result.parameter_config_id);
       }
     });
@@ -105,11 +100,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
   };
 
   const expectedScopeRows = () => bulkScopeRows(organizationId ?? '', projectId, departmentKey,
-    getRelevantConfigs().map(c => ({ id: c.id, revision: JSON.stringify([
-      c.updated_at,c.parameter_id,c.matrix,c.method_id,c.canonical_unit,c.mdl,c.loq,c.min_value,c.max_value,
-      c.decimal_places,c.report_below_mdl_as,c.parameter?.result_type,c.parameter?.abbreviation,c.parameter?.name,
-      c.parameter?.department_id,c.parameter?.analyte_group,c.parameter?.lab_section,c.method?.code,c.method?.name,
-    ]) })));
+    getRelevantConfigs().map(c => ({ id: c.id, revision: entryConfigRevision(c) })));
   useEffect(() => {
     operation.current++;
     previewSamples.current.clear();
@@ -131,7 +122,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     allResults.forEach((result) => {
       const resultLabSection = result.parameter_config?.parameter?.lab_section;
       const resultAnalyteGroup = result.parameter_config?.parameter?.analyte_group;
-      if ((departmentId ? matchesDepartment(result.parameter_config?.parameter || {}, departmentId, labSection) : resultLabSection === labSection) && analyteGroups.includes(resultAnalyteGroup || '')) {
+      if ((departmentId ? matchesDepartment(result.parameter_config?.parameter || {}, departmentId, labSection) : resultLabSection === labSection) && analyteGroups.includes(resultAnalyteGroup || 'Other')) {
         sampleIds.add(result.sample_id);
       }
     });
@@ -465,8 +456,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
       }
     } catch (error) {
       if (!current()) return;
-      console.error('Error uploading results:', error);
-      toast.error(error instanceof Error ? error.message : 'Upload not confirmed. Verify stored values before retrying.');
+      toast.error(draftSaveErrorMessage(error));
     } finally {
       saving.current = false;
       setIsUploading(false);
