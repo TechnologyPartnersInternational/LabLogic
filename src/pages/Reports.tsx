@@ -116,9 +116,11 @@ export default function Reports() {
                       ) : (
                         <Badge variant="secondary" className="gap-1">
                           <Clock className="w-3 h-3" />
-                          Pending
+                          {project.totalResults > 0 && project.approvedResults === project.totalResults ? 'Approval evidence incomplete' : 'Pending'}
                         </Badge>
                       )}
+                      {!project.isReadyForRelease && project.totalResults > 0 && project.approvedResults === project.totalResults &&
+                        <p className="mt-1 text-xs text-muted-foreground">QA should verify current approval records and use controlled reapproval where required.</p>}
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center justify-end gap-2">

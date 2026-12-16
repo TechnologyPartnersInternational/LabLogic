@@ -27,6 +27,24 @@ WITH sample_evidence AS (
                  AND cp.result_id=r.id AND cp.organization_id=_lab AND cp.sample_id=r.sample_id
                  AND cp.output_value=r.canonical_value AND cp.output_value::text=r.entered_value
                  AND cp.output_unit=r.canonical_unit AND cp.output_unit=r.entered_unit)))
+             -- A status alone is insufficient. The exact current approval must
+             -- already be usable as certificate evidence before locking the project.
+             OR r.is_calculated IS NULL
+             OR NOT EXISTS (
+                SELECT 1 FROM public.result_approval_snapshots ap
+                WHERE ap.result_id=r.id AND ap.organization_id=_lab AND ap.sample_id=r.sample_id
+                  AND ap.approved_at=r.approved_at AND ap.approved_by=r.approved_by
+                  AND nullif(btrim(ap.approver_name),'') IS NOT NULL
+                  AND ap.analytical_value->>'revision_number' IS NOT DISTINCT FROM r.revision_number::text
+                  AND ap.analytical_value->>'canonical_unit' IS NOT DISTINCT FROM r.canonical_unit
+                  AND ap.analytical_value->>'entered_value' IS NOT DISTINCT FROM r.entered_value
+                  AND ap.analytical_value->>'entered_unit' IS NOT DISTINCT FROM r.entered_unit
+                  AND ap.analytical_value->'canonical_value' IS NOT DISTINCT FROM coalesce(to_jsonb(r.canonical_value),'null'::jsonb)
+                  AND ap.analytical_value->>'qualifier' IS NOT DISTINCT FROM r.qualifier
+                  AND ap.analytical_value->>'is_below_mdl' IS NOT DISTINCT FROM r.is_below_mdl::text
+                  AND ap.analytical_value->>'is_calculated' IS NOT DISTINCT FROM r.is_calculated::text
+                  AND (r.is_calculated IS NOT TRUE OR ap.analytical_value->>'calculation_provenance_id' IS NOT DISTINCT FROM r.calculation_provenance_id::text)
+             )
              OR r.entered_by IS NULL OR r.reviewed_by IS NULL OR r.reviewed_at IS NULL
              OR r.approved_by IS NULL OR r.approved_at IS NULL
              OR r.entered_by=r.reviewed_by OR r.entered_by=r.approved_by OR r.reviewed_by=r.approved_by
@@ -108,6 +126,9 @@ BEGIN
   END IF;
   SELECT nullif(btrim(p.full_name),'') INTO actor_name FROM public.profiles p
     WHERE p.id=actor AND p.organization_id=lab;
+  IF actor_name IS NULL THEN
+    RAISE EXCEPTION 'A named release officer is required before release' USING ERRCODE='23514';
+  END IF;
   released_time:=clock_timestamp();
   -- Both writes and the existing audit triggers participate in this transaction.
   UPDATE public.samples SET status='released'

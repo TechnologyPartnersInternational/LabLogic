@@ -4,6 +4,8 @@ SELECT no_plan();
 INSERT INTO auth.users(id,email) VALUES ('f3800000-0000-4000-8000-000000000002','admin@release.test'),('f3800000-0000-4000-8000-000000000003','analyst@release.test'),('f3800000-0000-4000-8000-000000000004','supervisor@release.test'),('f3800000-0000-4000-8000-000000000005','qa@release.test'),('f3800000-0000-4000-8000-000000000006','other@release.test');
 INSERT INTO public.organizations(id,name,slug) VALUES ('f3800000-0000-4000-8000-000000000001','Workflow Lab','release-test-lab');
 UPDATE public.profiles SET organization_id='f3800000-0000-4000-8000-000000000001' WHERE id IN ('f3800000-0000-4000-8000-000000000002','f3800000-0000-4000-8000-000000000003','f3800000-0000-4000-8000-000000000004','f3800000-0000-4000-8000-000000000005','f3800000-0000-4000-8000-000000000006');
+UPDATE public.profiles SET full_name=CASE id WHEN 'f3800000-0000-4000-8000-000000000002'::uuid THEN 'Synthetic Release Officer' WHEN 'f3800000-0000-4000-8000-000000000005'::uuid THEN 'Synthetic QA' ELSE 'Synthetic staff' END
+ WHERE organization_id='f3800000-0000-4000-8000-000000000001';
 INSERT INTO public.departments(id,name,slug,organization_id) VALUES ('f3800000-0000-4000-8000-000000000007','Custom A','custom-a','f3800000-0000-4000-8000-000000000001'),('f3800000-0000-4000-8000-000000000008','Custom B','custom-b','f3800000-0000-4000-8000-000000000001');
 INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES
  ('f3800000-0000-4000-8000-000000000002','admin',NULL,'f3800000-0000-4000-8000-000000000001'),
@@ -96,6 +98,47 @@ SELECT is((SELECT status FROM public.projects WHERE id='f3800000-0000-4000-8000-
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000005","role":"authenticated"}';
 SELECT throws_ok($q$SELECT public.release_project_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010')$q$,'42501',NULL,'Bound RPC does not elevate QA-only actor');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000002","role":"authenticated"}';
+-- Both legacy approvals lack a real approval snapshot. Do not release them
+-- merely because their status and separation-of-duties fields look complete.
+SELECT is((public.get_project_release_readiness_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010')->>'is_ready_for_release'),'false','Legacy approvals without snapshots are not release-ready');
+SELECT throws_ok($q$SELECT public.release_project_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010','Unverified legacy approval')$q$,'23514',NULL,'Legacy approval evidence missing: release refused');
+SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE organization_id=public.get_my_org_id()),0::bigint,'No historical approval snapshot is fabricated');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT lives_ok($q$SELECT public.reopen_approval_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010',r.id,r.updated_at,r.approved_at,'Legacy evidence requires new independent approval') FROM public.results r WHERE r.sample_id='f3800000-0000-4000-8000-000000000011'$q$,'QA reopens first legacy result');
+SELECT lives_ok($q$SELECT public.reopen_approval_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010',r.id,r.updated_at,r.approved_at,'Legacy evidence requires new independent approval') FROM public.results r WHERE r.sample_id='f3800000-0000-4000-8000-000000000016'$q$,'QA reopens second legacy result');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT is(public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010',
+ (SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at,'patch',jsonb_build_object('entered_value','1.2','canonical_value',1.2,'entered_unit','mg/L','canonical_unit','mg/L','is_below_mdl',false)) ORDER BY r.id) FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.project_id='f3800000-0000-4000-8000-000000000010')),2,'Analyst confirms both synthetic measurements');
+SELECT is(public.submit_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010','f3800000-0000-4000-8000-000000000007',(SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at) ORDER BY r.id) FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.project_id='f3800000-0000-4000-8000-000000000010')),2,'Submit recovered drafts');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010','pending_review','approve',(SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at) ORDER BY r.id) FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.project_id='f3800000-0000-4000-8000-000000000010')),2,'Independent supervisor review');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010','reviewed','approve',(SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at) ORDER BY r.id) FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.project_id='f3800000-0000-4000-8000-000000000010')),2,'Independent QA creates new approval evidence');
+SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE organization_id=public.get_my_org_id()),2::bigint,'Only real reapprovals created snapshots');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT is((public.get_project_release_readiness_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010')->>'is_ready_for_release'),'true','Reapproved results have release evidence');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+-- Rollback-only corruption fixture: mimic an inconsistent pre-existing record.
+-- No client or production data is touched; ordinary users cannot perform this write.
+UPDATE public.results SET entered_value='1.6',canonical_value=1.6 WHERE id='f3800000-0000-4000-8000-000000000015';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT is((public.get_project_release_readiness_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010')->>'is_ready_for_release'),'false','Changed analytical evidence invalidates readiness');
+SELECT throws_ok($q$SELECT public.release_project_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010','Stale snapshot')$q$,'23514',NULL,'Stale snapshot blocks irreversible release');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.results SET entered_value='1.2',canonical_value=1.2 WHERE id='f3800000-0000-4000-8000-000000000015';
+UPDATE public.profiles SET full_name='' WHERE id='f3800000-0000-4000-8000-000000000002';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT throws_ok($q$SELECT public.release_project_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010','Unnamed release')$q$,'23514','A named release officer is required before release','Unnamed release officer refused');
+SELECT is((SELECT status FROM public.projects WHERE id='f3800000-0000-4000-8000-000000000010'),'active','All refused releases leave project active');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.profiles SET full_name='Synthetic Release Officer' WHERE id='f3800000-0000-4000-8000-000000000002';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT lives_ok($q$SELECT public.release_project_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010','Synthetic release note')$q$,'Authorized bound release of complete project');
 SELECT is((SELECT status FROM public.projects WHERE id='f3800000-0000-4000-8000-000000000010'),'completed','Project completed');
 SELECT is((SELECT count(*) FROM public.samples WHERE project_id='f3800000-0000-4000-8000-000000000010' AND status='released'),2::bigint,'All samples released together');
@@ -111,7 +154,7 @@ SELECT ok(EXISTS (SELECT 1 FROM public.audit_logs WHERE entity_type='projects' A
 SELECT is((public.export_released_project_records('f3800000-0000-4000-8000-000000000010')::jsonb->'project'->>'id'),'f3800000-0000-4000-8000-000000000010','Archive retains released project identity');
 SELECT is(jsonb_array_length(public.export_released_project_records('f3800000-0000-4000-8000-000000000010')::jsonb->'samples'),2,'Archive includes all project samples');
 SELECT is(jsonb_array_length(public.export_released_project_records('f3800000-0000-4000-8000-000000000010')::jsonb->'results'),2,'Archive includes both approved results');
-SELECT is(jsonb_array_length(public.export_released_project_records('f3800000-0000-4000-8000-000000000010')::jsonb->'approval_snapshots'),0,'Legacy approvals are not fabricated');
+SELECT is(jsonb_array_length(public.export_released_project_records('f3800000-0000-4000-8000-000000000010')::jsonb->'approval_snapshots'),2,'Archive retains only the two real reapproval snapshots');
 SELECT ok(jsonb_array_length(public.export_released_project_records('f3800000-0000-4000-8000-000000000010')::jsonb->'audit_events')>0,'Archive includes retained audit events');
 SELECT is((public.export_released_project_records('f3800000-0000-4000-8000-000000000010')::jsonb->>'organization_id'),'f3800000-0000-4000-8000-000000000001','Archive belongs to requesting laboratory');
 SELECT is((public.export_released_project_records('f3800000-0000-4000-8000-000000000010')::jsonb->'coverage'->>'full_laboratory_backup'),'false','Archive explicitly not a full backup');
