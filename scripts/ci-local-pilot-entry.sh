@@ -1,21 +1,5 @@
-  # A separate, non-released synthetic project exercises the browser's actual
-  # save/submit/review RPCs with the signed-in role-only accounts above.
-  local entry_project=f4800000-0000-4000-8000-000000000005
-  local entry_sample=f4800000-0000-4000-8000-000000000006
-  local entry_result entry_revision entry_payload entry_item entry_value wrong_result wrong_revision conflict_code
-  local entry_rows review_items review_body
-  "${db[@]}" psql "${psql_args[@]}" <<'SQL' >/dev/null
-BEGIN;
-INSERT INTO public.projects(id,code,title,client_id,organization_id) VALUES
- ('f4800000-0000-4000-8000-000000000005','SYN-HTTP','Synthetic authenticated entry','f4700000-0000-4000-8000-000000000004','f4700000-0000-4000-8000-000000000001');
-INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id) VALUES
- ('f4800000-0000-4000-8000-000000000006','f4800000-0000-4000-8000-000000000005','SYN-HTTP-1','surface_water',current_date,'f4700000-0000-4000-8000-000000000001');
-INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl) VALUES
- ('f4800000-0000-4000-8000-000000000060','f4800000-0000-4000-8000-000000000006','f4700000-0000-4000-8000-000000000050','f4700000-0000-4000-8000-000000000002','f4700000-0000-4000-8000-000000000001','draft',NULL,NULL,NULL,NULL,false),
- ('f4800000-0000-4000-8000-000000000061','f4800000-0000-4000-8000-000000000006','f4700000-0000-4000-8000-000000000051','f4700000-0000-4000-8000-000000000002','f4700000-0000-4000-8000-000000000001','draft',NULL,NULL,NULL,NULL,false),
- ('f4800000-0000-4000-8000-000000000062','f4800000-0000-4000-8000-000000000006','f4700000-0000-4000-8000-000000000052','f4700000-0000-4000-8000-000000000002','f4700000-0000-4000-8000-000000000001','draft',NULL,NULL,NULL,NULL,false);
-COMMIT;
-SQL
+  # Register the real synthetic sample and tests through authenticated routes.
+  source scripts/ci-local-pilot-register.sh
   entry_read() {
     curl "${H[@]}" --fail -H "Authorization: Bearer $1" "$api/rest/v1/results?select=id,updated_at,status,entered_by,reviewed_by,approved_by,entered_value,canonical_value,canonical_unit&sample_id=eq.$entry_sample&$2&order=id"
   }
@@ -27,11 +11,17 @@ SQL
   }
   verify_entry_as_analyst() {
     case "$role" in
-      wet_chemistry_analyst) entry_result=f4800000-0000-4000-8000-000000000060; wrong_result=f4800000-0000-4000-8000-000000000061; entry_value=40.0 ;;
-      instrumentation_analyst) entry_result=f4800000-0000-4000-8000-000000000061; wrong_result=f4800000-0000-4000-8000-000000000062; entry_value=0.5 ;;
-      microbiology_analyst) entry_result=f4800000-0000-4000-8000-000000000062; wrong_result=f4800000-0000-4000-8000-000000000060; entry_value=12 ;;
+      wet_chemistry_analyst) entry_result="$entry_ca"; wrong_result="$entry_fe"; entry_value=40.0 ;;
+      instrumentation_analyst) entry_result="$entry_fe"; wrong_result="$entry_tc"; entry_value=0.5 ;;
+      microbiology_analyst) entry_result="$entry_tc"; wrong_result="$entry_ca"; entry_value=12 ;;
       *) return 1 ;;
     esac
+    request "$token" rest/v1/rpc/department_work_order_for_actor "$(jq --arg p "$entry_project" '._project_id=$p' <<<"$order_body")" 200
+    jq -e --arg p "$entry_project" --arg s "$entry_sample" --arg c "$cfg" --arg d "$dept" --arg a "$actor" --arg l "$pilot_lab" --arg n "$name" --arg u "$unit" '
+      .project_id==$p and .department_id==$d and .actor_id==$a and .organization_id==$l
+      and (.assignments|length)==1 and (.assignments[0] | .sample_id==$s and .config_id==$c and .parameter_name==$n and .unit==$u
+        and .method_code=="SYN-M" and .lab_id=="SYN-HTTP-001" and .field_id=="SYN-FIELD-1" and .matrix=="surface_water")
+    ' "$work/response.json" >/dev/null
     entry_rows=$(entry_read "$token" "id=eq.$entry_result")
     entry_revision=$(jq -er --arg id "$entry_result" 'select(length==1 and .[0].id==$id and .[0].status=="draft" and .[0].entered_value==null) | .[0].updated_at | select(type=="string" and length>0)' <<<"$entry_rows")
     entry_payload=$(jq -nc --arg a "$actor" --arg l "$pilot_lab" --arg p "$entry_project" --arg id "$entry_result" --arg rev "$entry_revision" --arg v "$entry_value" --arg u "$unit" '{_expected_actor:$a,_expected_lab:$l,_project_id:$p,_updates:[{id:$id,expectedUpdatedAt:$rev,patch:{entered_value:$v,canonical_value:($v|tonumber),entered_unit:$u,canonical_unit:$u,is_below_mdl:false}}]}')
@@ -108,14 +98,14 @@ SQL
     request "$pilot_qa_token" rest/v1/rpc/export_released_project_records "$archive" 403
     request "$pilot_admin_token" rest/v1/rpc/export_released_project_records "$archive" 200
     jq -er 'fromjson' "$work/response.json" > "$work/entry-archive.json"
-    jq -e --arg p "$entry_project" --arg l "$pilot_lab" --arg a "$pilot_admin_id" --arg q "$pilot_qa_id" --arg r "$pilot_reader_id" --arg n "$number" --arg d "$digest" '
-      .organization_id==$l and .exported_by==$a and (.project | .id==$p and .released_by==$a and .status=="completed")
-      and (.samples|length)==1 and (.samples[0].status=="released")
+    jq -e --arg p "$entry_project" --arg l "$pilot_lab" --arg a "$pilot_admin_id" --arg q "$pilot_qa_id" --arg r "$pilot_reader_id" --arg n "$number" --arg d "$digest" --arg s "$entry_sample" --arg ca "$entry_ca" --arg fe "$entry_fe" --arg tc "$entry_tc" '
+      .organization_id==$l and .exported_by==$a and (.project | .id==$p and .created_by==$a and .released_by==$a and .status=="completed")
+      and (.samples|length)==1 and (.samples[0] | .id==$s and .status=="released" and .created_by==$a and .sample_id=="SYN-HTTP-001" and .field_id=="SYN-FIELD-1" and .matrix=="surface_water")
       and (.issued_certificate | .certificate_number==$n and .version==1 and .pdf_sha256==$d and .issued_by==$q)
-      and ([.results[] | {id,canonical_value,is_calculated}]|sort_by(.id))==[
-        {id:"f4800000-0000-4000-8000-000000000060",canonical_value:40,is_calculated:false},
-        {id:"f4800000-0000-4000-8000-000000000061",canonical_value:0.5,is_calculated:false},
-        {id:"f4800000-0000-4000-8000-000000000062",canonical_value:12,is_calculated:false}]
+      and ([.results[] | {id,parameter_config_id,canonical_value,is_calculated}]|sort_by(.parameter_config_id))==[
+        {id:$ca,parameter_config_id:"f4700000-0000-4000-8000-000000000050",canonical_value:40,is_calculated:false},
+        {id:$fe,parameter_config_id:"f4700000-0000-4000-8000-000000000051",canonical_value:0.5,is_calculated:false},
+        {id:$tc,parameter_config_id:"f4700000-0000-4000-8000-000000000052",canonical_value:12,is_calculated:false}]
       and all(.results[]; .status=="approved" and .approved_by==$q and .reviewed_by==$r and .entered_by!=$q and .entered_by!=$r)
       and (.approval_snapshots|length)==3
       and (. as $archive | all(.results[]; . as $row | any($archive.approval_snapshots[]; .result_id==$row.id and .approved_by==$q and .approved_at==$row.approved_at and .analytical_value.canonical_value==$row.canonical_value)))

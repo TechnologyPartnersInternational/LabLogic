@@ -49,10 +49,11 @@ WITH project AS (
  SELECT p.* FROM public.projects p JOIN project pilot ON pilot.organization_id=p.organization_id
  WHERE p.id='f4800000-0000-4000-8000-000000000005' AND p.status='completed'
  AND p.released_at IS NOT NULL AND p.results_issued_date IS NOT NULL
- AND p.release_notes='Synthetic authenticated release'
+ AND p.release_notes='Synthetic authenticated release' AND p.created_by=p.released_by
 ), entry_sample AS (
  SELECT s.* FROM public.samples s JOIN entry_project p ON p.id=s.project_id AND p.organization_id=s.organization_id
- WHERE s.id='f4800000-0000-4000-8000-000000000006' AND s.status='released'
+ WHERE s.sample_id='SYN-HTTP-001' AND s.field_id='SYN-FIELD-1' AND s.matrix='surface_water'
+ AND s.created_by=p.created_by AND s.status='released'
 ), entry_results AS (
  SELECT r.* FROM public.results r JOIN entry_sample s ON s.id=r.sample_id AND s.organization_id=r.organization_id
 ), entry_approvals AS (
@@ -73,10 +74,10 @@ WITH project AS (
 ), entry_audit AS (
  SELECT a.* FROM public.audit_logs a JOIN entry_results r ON r.id=a.entity_id AND r.organization_id=a.organization_id
  WHERE a.entity_type='results' AND a.action='update'
-), entry_expected(id,value,role,department_id) AS (
- VALUES ('f4800000-0000-4000-8000-000000000060'::uuid,40.0::numeric,'wet_chemistry_analyst','f4700000-0000-4000-8000-000000000010'::uuid),
- ('f4800000-0000-4000-8000-000000000061'::uuid,0.5::numeric,'instrumentation_analyst','f4700000-0000-4000-8000-000000000011'::uuid),
- ('f4800000-0000-4000-8000-000000000062'::uuid,12::numeric,'microbiology_analyst','f4700000-0000-4000-8000-000000000012'::uuid)
+), entry_expected(config_id,value,role,department_id) AS (
+ VALUES ('f4700000-0000-4000-8000-000000000050'::uuid,40.0::numeric,'wet_chemistry_analyst','f4700000-0000-4000-8000-000000000010'::uuid),
+ ('f4700000-0000-4000-8000-000000000051'::uuid,0.5::numeric,'instrumentation_analyst','f4700000-0000-4000-8000-000000000011'::uuid),
+ ('f4700000-0000-4000-8000-000000000052'::uuid,12::numeric,'microbiology_analyst','f4700000-0000-4000-8000-000000000012'::uuid)
 ), entry_evidence AS (
  SELECT jsonb_build_object(
   'project',(SELECT to_jsonb(p) FROM entry_project p),
@@ -103,7 +104,7 @@ WITH project AS (
     JOIN entry_roles reviewer ON reviewer.user_id=r.reviewed_by AND reviewer.department_id=e.department_id AND reviewer.role='lab_supervisor'
     JOIN entry_roles qa ON qa.user_id=r.approved_by AND qa.role='qa_officer'
     JOIN entry_certificate c ON c.issued_by=qa.user_id
-    WHERE r.id=e.id AND r.status='approved' AND r.canonical_value=e.value AND NOT r.is_calculated
+    WHERE r.parameter_config_id=e.config_id AND r.status='approved' AND r.canonical_value=e.value AND NOT r.is_calculated
     AND r.entered_by<>r.reviewed_by AND r.entered_by<>r.approved_by AND r.reviewed_by<>r.approved_by
     AND (a.analytical_value->>'canonical_value')::numeric=e.value
     AND reviewer.email='ci-pilot-certificate-reader@lablogic.test'
@@ -113,7 +114,8 @@ WITH project AS (
     AND EXISTS (SELECT 1 FROM entry_audit h WHERE h.entity_id=r.id AND h.user_id=r.approved_by AND h.new_value->>'status'='approved' AND h.previous_value->>'status'='reviewed')
    )<>1
    OR (SELECT count(*) FROM entry_certificate c CROSS JOIN LATERAL jsonb_array_elements(c.manifest->'results') a
-     WHERE a->>'result_id'=e.id::text AND (a->'analytical_value'->>'canonical_value_text')::numeric=e.value
+     WHERE a->>'result_id' IN (SELECT r.id::text FROM entry_results r WHERE r.parameter_config_id=e.config_id)
+     AND (a->'analytical_value'->>'canonical_value_text')::numeric=e.value
      AND a->'analytical_value'->>'is_calculated'='false')<>1
  )
 )
