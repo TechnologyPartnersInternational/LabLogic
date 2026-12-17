@@ -9,12 +9,14 @@ describe('notification destination after role changes', () => {
     expect(notificationDestination('/results',roles)).toBe('/results');
     expect(notificationDestination(null,roles)).toBeNull();
   });
-  it.each(['/review','/reports','/validations'])('redirects stale analyst notice %s to results', link => {
+  it.each(['/review','/reports','/validations','/completed'])('redirects stale analyst notice %s to results', link => {
     expect(notificationDestination(link,analyst)).toBe('/results');
   });
   it('retains the correct assigned reviewer and QA destinations', () => {
     expect(notificationDestination('/review',supervisor)).toBe('/review');
     expect(notificationDestination('/reports',admin)).toBe('/reports');
+    expect(notificationDestination('/completed',admin)).toBe('/completed');
+    expect(notificationDestination('/completed',qa)).toBe('/completed');
     expect(notificationDestination('/validations',qa)).toBe('/validations');
     expect(notificationDestination('/validations',supervisor)).toBe('/results');
   });
