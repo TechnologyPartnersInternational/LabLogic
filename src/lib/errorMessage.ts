@@ -18,6 +18,7 @@ const databaseMessages: Record<string, string> = {
   'PGRST116': 'The record is unavailable or has changed. Refresh the page and try again.',
   '40001': 'The record changed while you were working. Refresh and try again.',
   'PT409': 'The record changed while you were working. Refresh and try again.',
+  'LL016': 'The laboratory must retain at least one administrator. Assign another administrator before removing this role.',
   '40P01': 'Another operation is using this record. Wait briefly and try again.',
   '57014': 'The request timed out. Refresh and check whether it completed before retrying.',
   'P0001': 'This operation is not allowed in the current record state. Check the entered values and workflow status.',

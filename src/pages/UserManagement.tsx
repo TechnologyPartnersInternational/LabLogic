@@ -6,7 +6,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useCommercialScope, requireCommercialIdentity } from '@/hooks/useCommercialScope';
 import { readReportPages } from '@/lib/reportIntegrity';
-import { legacyLabSection, hasAssignedRole, isLastAdminRole } from '@/lib/staffRoleAssignments';
+import { legacyLabSection, isLastAdminRole, availableRoleDepartments, canAssignStaffRole, isAvailableStaffAssignment } from '@/lib/staffRoleAssignments';
 import { useDepartments } from '@/hooks/useDepartments';
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -113,7 +113,7 @@ export default function UserManagement() {
   const [staffFilter, setStaffFilter] = useState('all');
   const [showAddRoleDialog, setShowAddRoleDialog] = useState(false);
   const [showInviteDialog, setShowInviteDialog] = useState(false);
-  const [selectedUser, setSelectedUser] = useState<UserWithRoles | null>(null);
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [selectedRole, setSelectedRole] = useState<SimpleRole | ''>('');
   const [selectedDepartmentId, setSelectedDepartmentId] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
@@ -121,7 +121,7 @@ export default function UserManagement() {
   const [tempRole, setTempRole] = useState<SimpleRole | ''>('');
   const [tempDepartmentId, setTempDepartmentId] = useState('');
 
-  const { data: users, isLoading, isError: usersError } = useQuery({
+  const { data: users, isLoading, isFetching: usersFetching, isError: usersError } = useQuery({
     queryKey: ['users-with-roles', ...scope.key],
     enabled: isAdmin && scope.enabled,
     queryFn: async () => {
@@ -146,6 +146,11 @@ export default function UserManagement() {
       return usersWithRoles;
     },
   });
+
+  const selectedUser = !usersError ? users?.find(u => u.id === selectedUserId) : undefined;
+  const assignmentOptions = selectedUser ? simpleRoleOptions.filter(opt => canAssignStaffRole(selectedUser.roles, opt.value, departments ?? [])) : [];
+  const assignmentDepartments = selectedUser && selectedRole ? availableRoleDepartments(selectedUser.roles, selectedRole, departments ?? []) : [];
+  const assignmentReady = !!selectedUser && !!selectedRole && !usersFetching && isAvailableStaffAssignment(selectedUser.roles, selectedRole, selectedDepartmentId || null, departments ?? []);
 
   const { data: pendingInvitations, isLoading: invitationsLoading, isError: invitationsError } = useQuery({
     queryKey: ['pending-invitations', ...scope.key],
@@ -203,7 +208,7 @@ export default function UserManagement() {
       const { orgId, userId: actorId } = await requireCommercialIdentity(scope);
       // Only standard departments have a valid legacy enum; custom departments use their UUID.
       const dept = departments?.find(d => d.id === departmentId);
-      if (departmentId && !dept) throw new Error('Select an existing department.');
+      if (departmentId && (!dept || !dept.is_active)) throw new Error('Select an active department.');
       const labSection = legacyLabSection(dept?.slug);
       
       const { error } = await supabase
@@ -295,20 +300,10 @@ export default function UserManagement() {
   });
 
   const handleAddRole = () => {
-    if (!selectedUser || !selectedRole) return;
-
-    if (requiresDepartment(selectedRole) && !selectedDepartmentId) {
-      toast.error('Please select a department for this role');
-      return;
-    }
-
+    if (!selectedUser || !selectedRole || !assignmentReady || addRoleMutation.isPending || removeRoleMutation.isPending) return;
     const departmentId = requiresDepartment(selectedRole) ? selectedDepartmentId : null;
     const deptSlug = departmentId ? getDepartmentSlug(departmentId) : undefined;
     const labRole = mapToLabRole(selectedRole, deptSlug);
-    if (hasAssignedRole(selectedUser.roles, labRole, departmentId)) {
-      toast.error('This role is already assigned.');
-      return;
-    }
 
     addRoleMutation.mutate({
       userId: selectedUser.id,
@@ -444,16 +439,20 @@ export default function UserManagement() {
                             <Badge
                               key={role.id}
                               variant="secondary"
-                              className={isLastAdminRole(users ?? [], role.id) ? 'gap-1' : 'gap-1 group cursor-pointer'}
-                              title={isLastAdminRole(users ?? [], role.id) ? 'Last administrator cannot be removed' : 'Remove this role'}
-                              onClick={() => {
-                                if (!isLastAdminRole(users ?? [], role.id) && confirm('Remove this role?')) {
-                                  removeRoleMutation.mutate({ roleId: role.id, targetUserId: u.id });
-                                }
-                              }}
+                              className={isLastAdminRole(users ?? [], role.id) ? 'gap-1' : 'gap-1'}
                             >
                               {getRoleBadgeLabel(role.role, role.department_id)}
-                              <Trash2 className="w-3 h-3 ml-1 opacity-0 group-hover:opacity-100 text-destructive" />
+                              <button type="button"
+                                className="inline-flex p-1 text-destructive disabled:opacity-40 disabled:cursor-not-allowed"
+                                aria-label={`Remove ${getRoleBadgeLabel(role.role, role.department_id)} from ${u.full_name || u.email}`}
+                                title={isLastAdminRole(users ?? [], role.id) ? 'Last administrator cannot be removed' : 'Remove this role'}
+                                disabled={usersFetching || isLastAdminRole(users ?? [], role.id) || removeRoleMutation.isPending || addRoleMutation.isPending}
+                                onClick={() => {
+                                  if (confirm(`Remove ${getRoleBadgeLabel(role.role, role.department_id)} from ${u.full_name || u.email}?`))
+                                    removeRoleMutation.mutate({ roleId: role.id, targetUserId: u.id });
+                                }}>
+                                <Trash2 className="w-3 h-3" />
+                              </button>
                             </Badge>
                           ))
                         ) : (
@@ -468,8 +467,11 @@ export default function UserManagement() {
                       <Button
                         variant="outline"
                         size="sm"
+                        disabled={usersFetching || addRoleMutation.isPending || removeRoleMutation.isPending}
                         onClick={() => {
-                          setSelectedUser(u);
+                          setSelectedUserId(u.id);
+                          setSelectedRole('');
+                          setSelectedDepartmentId('');
                           setShowAddRoleDialog(true);
                         }}
                       >
@@ -604,32 +606,34 @@ export default function UserManagement() {
             <div className="space-y-4">
               <div className="space-y-2">
                 <Label>Role</Label>
-                <Select value={selectedRole} onValueChange={(v) => { setSelectedRole(v as SimpleRole); setSelectedDepartmentId(''); }}>
+                <Select disabled={!selectedUser || usersFetching || addRoleMutation.isPending} value={selectedRole} onValueChange={(v) => { setSelectedRole(v as SimpleRole); setSelectedDepartmentId(''); }}>
                   <SelectTrigger>
                     <SelectValue placeholder="Select role" />
                   </SelectTrigger>
                   <SelectContent>
-                    {simpleRoleOptions.map(opt => (
+                    {assignmentOptions.map(opt => (
                       <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
 
+              {!selectedUser && <p role="alert" className="text-sm text-destructive">Staff record unavailable. Close this dialog and refresh the staff list.</p>}
+              {selectedUser && !assignmentOptions.length && <p role="status" className="text-sm text-muted-foreground">No additional roles are available for this staff member in the active departments.</p>}
               {selectedRole && requiresDepartment(selectedRole) && (
                 <div className="space-y-2">
                   <Label>Department <span className="text-destructive">*</span></Label>
-                  <Select value={selectedDepartmentId} onValueChange={setSelectedDepartmentId}>
+                  <Select disabled={usersFetching || addRoleMutation.isPending} value={selectedDepartmentId} onValueChange={setSelectedDepartmentId}>
                     <SelectTrigger>
                       <SelectValue placeholder="Select department" />
                     </SelectTrigger>
                     <SelectContent>
-                      {!departments || departments.length === 0 ? (
+                      {!assignmentDepartments.length ? (
                         <div className="py-4 text-center text-sm text-muted-foreground">
-                          No departments configured yet.
+                          No unassigned active departments for this role.
                         </div>
                       ) : (
-                        departments.map(dept => (
+                        assignmentDepartments.map(dept => (
                           <SelectItem key={dept.id} value={dept.id}>{dept.name}</SelectItem>
                         ))
                       )}
@@ -650,7 +654,7 @@ export default function UserManagement() {
               </Button>
               <Button 
                 onClick={handleAddRole}
-                disabled={!selectedRole || addRoleMutation.isPending || (requiresDepartment(selectedRole) && !selectedDepartmentId)}
+                disabled={!assignmentReady || addRoleMutation.isPending || removeRoleMutation.isPending}
               >
                 {addRoleMutation.isPending && (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
