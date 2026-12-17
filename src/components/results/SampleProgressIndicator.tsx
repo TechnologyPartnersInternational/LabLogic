@@ -3,6 +3,7 @@ import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { CheckCircle, Clock, AlertCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { visibleApprovalPercent } from '@/lib/sampleProgress';
 import type { SampleProgress, LabProgress } from '@/hooks/useSampleProgress';
 
 interface SampleProgressIndicatorProps {
@@ -33,13 +34,13 @@ export function SampleProgressIndicator({ progress, compact = false }: SamplePro
               className="w-16 h-2"
             />
             <span className={cn('text-xs font-medium', getStatusColor(progress.overallPercent))}>
-              {progress.overallPercent}%
+              {progress.totalResults ? `${progress.overallPercent}% visible approved` : 'No visible results'}
             </span>
           </div>
         </TooltipTrigger>
         <TooltipContent side="top" className="max-w-xs">
           <div className="space-y-2">
-            <p className="font-medium">{progress.sampleLabId} Progress</p>
+            <p className="font-medium">{progress.sampleLabId} · {progress.sampleStatus.replaceAll('_', ' ')}</p>
             <div className="text-xs space-y-1">
               <p>Entered: {progress.enteredResults}/{progress.totalResults}</p>
               <p>Reviewed: {progress.reviewedResults}/{progress.totalResults}</p>
@@ -77,14 +78,14 @@ export function SampleProgressIndicator({ progress, compact = false }: SamplePro
           ) : (
             <Clock className="w-3 h-3" />
           )}
-          {progress.overallPercent}% Complete
+          {progress.sampleStatus.replaceAll('_', ' ')}
         </Badge>
       </div>
 
       {/* Overall progress bar */}
       <div className="space-y-1">
         <div className="flex justify-between text-xs text-muted-foreground">
-          <span>Overall Progress</span>
+          <span>Visible result approvals</span>
           <span>{progress.approvedResults}/{progress.totalResults} approved</span>
         </div>
         <Progress value={progress.overallPercent} className="h-2" />
@@ -127,7 +128,7 @@ export function ProjectProgressSummary({ samplesProgress }: ProjectProgressSumma
   const totalResults = samplesProgress.reduce((sum, s) => sum + s.totalResults, 0);
   const approvedResults = samplesProgress.reduce((sum, s) => sum + s.approvedResults, 0);
   
-  const overallPercent = totalResults > 0 ? Math.round((approvedResults / totalResults) * 100) : 0;
+  const overallPercent = visibleApprovalPercent(approvedResults, totalResults);
 
   // Aggregate lab progress
   const labTotals: Record<string, { label: string; entered: number; reviewed: number; approved: number; total: number }> = {};
@@ -147,32 +148,33 @@ export function ProjectProgressSummary({ samplesProgress }: ProjectProgressSumma
   return (
     <div className="space-y-4 p-4 rounded-lg bg-muted/30">
       <div className="flex items-center justify-between">
-        <span className="font-medium">Project Progress</span>
+        <span className="font-medium">Sample status and visible results</span>
         <Badge 
           variant="outline" 
           className={cn(
             'gap-1',
-            overallPercent === 100 ? 'text-success border-success' : 'text-info border-info'
+            totalSamples > 0 && completedSamples === totalSamples ? 'text-success border-success' : 'text-info border-info'
           )}
         >
-          {completedSamples}/{totalSamples} samples complete
+          {completedSamples}/{totalSamples} visible samples completed / released
         </Badge>
       </div>
 
+      <p className="text-xs text-muted-foreground">Sample completion follows the recorded database status. Result counts and percentages include only results your account can view; they do not determine whole-sample completion or release eligibility.</p>
       <div className="space-y-1">
         <div className="flex justify-between text-xs text-muted-foreground">
-          <span>Results Approved</span>
+          <span>Visible results approved</span>
           <span>{approvedResults}/{totalResults}</span>
         </div>
         <Progress value={overallPercent} className="h-3" />
-        <p className="text-center text-sm font-medium">{overallPercent}%</p>
+        <p className="text-center text-sm font-medium">{totalResults ? `${overallPercent}% of visible results approved` : 'No visible results'}</p>
       </div>
 
       {/* Lab breakdown - now uses dynamic labels */}
       <div className="space-y-2 pt-2 border-t border-border/50">
-        <p className="text-xs font-medium text-muted-foreground">By Department:</p>
+        <p className="text-xs font-medium text-muted-foreground">By visible department:</p>
         {Object.entries(labTotals).map(([labSection, counts]) => {
-          const percent = counts.total > 0 ? Math.round((counts.approved / counts.total) * 100) : 0;
+          const percent = visibleApprovalPercent(counts.approved, counts.total);
           return (
             <div key={labSection} className="flex items-center gap-3">
               <span className="text-xs text-muted-foreground w-28 shrink-0">

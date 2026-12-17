@@ -108,7 +108,8 @@ function ResultsEntrySession() {
       setSelectedProjectId(projectIdFromUrl);
     }
   }, [sampleIdFromUrl, projectIdFromUrl, selectedProjectId, projects, projectsError]);
-  const { data: samplesProgress } = useProjectSamplesProgress(selectedProjectId);
+  const progressQuery = useProjectSamplesProgress(selectedProjectId);
+  const samplesProgress = progressQuery.isError ? undefined : progressQuery.data;
   const { data: allResults } = useResultsByProject(selectedProjectId);
 
   // Dynamically extract analyte groups from actual results for this department
@@ -254,9 +255,12 @@ function ResultsEntrySession() {
           </TabsContent>
         </Tabs>
       </div>
-      {selectedProjectId && samplesProgress && samplesProgress.length > 0 && <details className="lab-section-card">
-        <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">Project-wide approval progress by department</summary>
-        <ProjectProgressSummary samplesProgress={samplesProgress} />
+      {selectedProjectId && <details className="lab-section-card">
+        <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">Sample status and visible approval progress</summary>
+        {progressQuery.isError ? <p role="alert" className="p-4 text-destructive">Progress unavailable. <button type="button" className="underline" onClick={() => void progressQuery.refetch()}>Retry</button></p>
+          : !samplesProgress ? <p role="status" className="p-4 text-muted-foreground">Loading progress…</p>
+          : !samplesProgress.length ? <p className="p-4 text-muted-foreground">No visible samples.</p>
+          : <ProjectProgressSummary samplesProgress={samplesProgress} />}
       </details>}
     </div>
   );

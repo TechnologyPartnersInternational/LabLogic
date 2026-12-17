@@ -3,7 +3,7 @@ name: Frontend CI
 on:
   pull_request:
   push:
-    branches: [staging, main]
+    branches: [staging, main, lablogic/stabilization-batch]
   workflow_dispatch:
 
 permissions:

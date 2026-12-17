@@ -146,8 +146,8 @@ export default function Samples() {
                   <TableHead>Project</TableHead>
                   <TableHead>Matrix / station</TableHead>
                   <TableHead>Collection Date</TableHead>
-                  <TableHead>Results entered</TableHead>
-                  <TableHead>Approved</TableHead>
+                  <TableHead>Visible results entered</TableHead>
+                  <TableHead>Visible results approved</TableHead>
                   <TableHead>Status</TableHead><TableHead className="sr-only">Details</TableHead>
                 </TableRow>
               </TableHeader>
@@ -209,7 +209,7 @@ function SampleTableRow({ sample, allSamples, statusStyles, statusIcons, matrixL
   const approvedResults = results?.filter(r => r.status === 'approved').length || 0;
   const enteredResults = results?.filter(r => r.entered_value !== null && r.entered_value !== '').length || 0;
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const resultProgress = (kind: 'entered' | 'approved') => resultsError ? <span role="alert" className="text-xs text-destructive">Unavailable</span> : resultsLoading || !results ? <Skeleton className="h-3 w-16"/> : totalResults ? <CountProgress value={kind === 'entered' ? enteredResults : approvedResults} total={totalResults} kind={kind}/> : <span className="text-xs text-muted-foreground">No tests</span>;
+  const resultProgress = (kind: 'entered' | 'approved') => resultsError ? <span role="alert" className="text-xs text-destructive">Unavailable</span> : resultsLoading || !results ? <Skeleton className="h-3 w-16"/> : totalResults ? <CountProgress value={kind === 'entered' ? enteredResults : approvedResults} total={totalResults} kind={kind}/> : <span className="text-xs text-muted-foreground">No visible tests</span>;
 
   return (
     <TableRow>
@@ -253,7 +253,7 @@ function SampleTableRow({ sample, allSamples, statusStyles, statusIcons, matrixL
           <DialogHeader><DialogTitle>{sample.sample_id}</DialogTitle><DialogDescription>{sample.field_id || 'No field ID'} · {sample.status.replace('_', ' ')}</DialogDescription></DialogHeader>
           <dl className="grid grid-cols-2 gap-3 text-sm">
             {Object.entries({Project: sample.project?.code ?? '—', Matrix: matrixLabels[sample.matrix] || matrixLabel(sample.matrix), Station: sample.location || '—', Depth: sample.depth || '—', Collected: formatLabDate(sample.collection_date), 'Sample type': sample.sample_type}).map(([label,value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd>{value}</dd></div>)}
-            <div><dt className="text-muted-foreground">Results entered</dt><dd>{resultProgress('entered')}</dd></div><div><dt className="text-muted-foreground">Approved</dt><dd>{resultProgress('approved')}</dd></div>
+            <div><dt className="text-muted-foreground">Visible results entered</dt><dd>{resultProgress('entered')}</dd></div><div><dt className="text-muted-foreground">Visible results approved</dt><dd>{resultProgress('approved')}</dd></div>
           </dl>
           <div className="flex justify-end gap-2"><Button variant="outline" asChild><Link to={`/projects/${sample.project_id}`}>View project</Link></Button><Button asChild><Link to={`/results?sample=${sample.id}`}>Open results</Link></Button></div>
         </DialogContent></Dialog>
