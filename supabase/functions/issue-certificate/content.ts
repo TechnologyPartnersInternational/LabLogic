@@ -1,5 +1,6 @@
 // Server-side renderer. No user-supplied PDF, HTML, images or remote fonts.
 import { recordedConditions } from "./conditions.ts";
+import { formatLabTimestamp } from "../_shared/labDates.ts";
 import { countCertificateSampleRecords } from "./sampleIdentity.ts";
 
 type Obj = Record<string, unknown>;
@@ -10,6 +11,11 @@ function obj(value: unknown): Obj {
 function required(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) throw new Error("Missing certificate field");
   return value;
+}
+function approvedTimestamp(value: unknown): string {
+  const display = formatLabTimestamp(required(value));
+  if (display === "Invalid recorded timestamp") throw new Error("Invalid recorded approval timestamp");
+  return display;
 }
 function optional(value: unknown): string {
   return value == null || value === "" ? "Not recorded" : required(value);
@@ -144,7 +150,7 @@ export function certificateLines(source: unknown): string[] {
       required(md.parameter_name) + " (" + required(md.parameter_abbr) + ") - " + (v.is_calculated ? "calculated" : "measured"),
       "Result: " + reportValue(v,md) + " " + required(v.canonical_unit),
       "MDL: " + mdl + " | LOQ: " + loq + " | Method: " + required(md.method_code),
-      "Approved by: " + required(r.approver_name) + " | " + required(r.approved_at), ""
+      "Approved by: " + required(r.approver_name) + " | " + approvedTimestamp(r.approved_at), ""
     );
   }
   return lines.map(printable);

@@ -27,6 +27,23 @@ describe('permanent certificate content',()=>{
    expect(raw).not.toContain('149.3 mg/L as CaCO3');
    expect(doc.getNumberOfPages()).toBeGreaterThan(0);
  });
+ it('renders actual approval instants in WAT across midnight without changing the recorded release date or source',()=>{
+   const manifest={...source,release_date:'2027-01-01',results:[
+     {...source.results[0],approved_at:'2026-12-31T22:59:59.999999Z'},
+     {...source.results[1],approved_at:'2026-12-31T23:00:00.000001Z'}
+   ]};
+   const original=JSON.stringify(manifest);
+   const text=certificateLines(manifest).join('\n');
+   expect(text).toContain('Approved by: Synthetic QA | 31 Dec 2026, 23:59:59.999999 WAT');
+   expect(text).toContain('Approved by: Synthetic QA | 01 Jan 2027, 00:00:00.000001 WAT');
+   expect(text).toContain('Recorded release date: 2027-01-01');
+   const raw=atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   expect(raw).toContain('31 Dec 2026, 23:59:59.999999 WAT');
+   expect(raw).toContain('01 Jan 2027, 00:00:00.000001 WAT');
+   expect(raw).not.toContain('2026-12-31T23:00:00.000001Z');
+   expect(JSON.stringify(manifest)).toBe(original);
+   expect(()=>certificateLines({...manifest,results:[{...manifest.results[0],approved_at:'2026-12-31T23:00:00'}]})).toThrow('Invalid recorded approval timestamp');
+ });
  it('preserves qualifiers and rejects conflicting units',()=>{
    expect(reportValue({...value,entered_value:'<0.5',qualifier:'<'},meta)).toBe('<0.5');
    expect(reportValue({...value,entered_value:'0.2',qualifier:'below_loq'},meta)).toBe('<LOQ');
