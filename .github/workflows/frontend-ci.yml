@@ -3,8 +3,7 @@ name: Frontend CI
 on:
   pull_request:
   push:
-    # Temporary batch verification; restore staging/main-only push before integration.
-    branches: [staging, main, lablogic/stabilization-batch]
+    branches: [staging, main]
   workflow_dispatch:
 
 permissions:
