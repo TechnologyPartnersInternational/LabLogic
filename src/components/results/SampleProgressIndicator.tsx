@@ -40,7 +40,7 @@ export function SampleProgressIndicator({ progress, compact = false }: SamplePro
         </TooltipTrigger>
         <TooltipContent side="top" className="max-w-xs">
           <div className="space-y-2">
-            <p className="font-medium">{progress.sampleLabId} · {progress.sampleStatus.replaceAll('_', ' ')}</p>
+            <p className="font-medium">{progress.sampleLabId} · {progress.sampleStatus.replace(/_/g, ' ')}</p>
             <div className="text-xs space-y-1">
               <p>Entered: {progress.enteredResults}/{progress.totalResults}</p>
               <p>Reviewed: {progress.reviewedResults}/{progress.totalResults}</p>
@@ -78,7 +78,7 @@ export function SampleProgressIndicator({ progress, compact = false }: SamplePro
           ) : (
             <Clock className="w-3 h-3" />
           )}
-          {progress.sampleStatus.replaceAll('_', ' ')}
+          {progress.sampleStatus.replace(/_/g, ' ')}
         </Badge>
       </div>
 
