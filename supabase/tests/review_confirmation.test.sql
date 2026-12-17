@@ -38,7 +38,8 @@ CREATE FUNCTION pg_temp.review_snapshot() RETURNS jsonb LANGUAGE sql VOLATILE AS
       FROM public.samples s WHERE s.project_id='f6000000-0000-4000-8000-000000000010'),'[]'::jsonb),
   'results',coalesce((SELECT jsonb_agg(jsonb_build_object('id',r.id,'sample_id',r.sample_id,'updated_at',r.updated_at,
       'status',r.status,'entered_value',r.entered_value,'entered_by',r.entered_by,'reviewed_by',r.reviewed_by,'parameter_config_id',r.parameter_config_id))
-      FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.project_id='f6000000-0000-4000-8000-000000000010'),'[]'::jsonb))
+      FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.project_id='f6000000-0000-4000-8000-000000000010'),'[]'::jsonb),
+  'evidence',coalesce((SELECT jsonb_agg(to_jsonb(e)) FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010',ARRAY['f6000000-0000-4000-8000-000000000015'::uuid]) e),'[]'::jsonb))
 $snap$;
 CREATE FUNCTION pg_temp.selected_review_item() RETURNS jsonb LANGUAGE sql VOLATILE AS $item$
  SELECT jsonb_build_array(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at))
@@ -62,8 +63,22 @@ SELECT is((SELECT status::text FROM public.results WHERE id='f6000000-0000-4000-
 SELECT throws_ok($$SELECT public.approve_confirmed_review_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','pending_review',pg_temp.selected_review_item(),jsonb_set(pg_temp.review_snapshot(),'{results}','[]'))$$,'PT409',NULL,'Incomplete result snapshot refused');
 SELECT throws_ok($$SELECT public.approve_confirmed_review_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','pending_review',pg_temp.selected_review_item(),jsonb_set(pg_temp.review_snapshot(),'{samples}',(pg_temp.review_snapshot()->'samples')||(pg_temp.review_snapshot()->'samples')))$$,'PT409',NULL,'Duplicate sample records refused');
 SELECT throws_ok($$SELECT public.approve_confirmed_review_for_actor('f6000000-0000-4000-8000-000000000005',public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','pending_review',pg_temp.selected_review_item(),pg_temp.review_snapshot())$$,'42501',NULL,'Changed confirming actor refused');
+SELECT throws_ok($SELECT public.approve_confirmed_review_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','pending_review',pg_temp.selected_review_item(),pg_temp.review_snapshot()-'evidence')$,'22023',NULL,'Missing evidence snapshot is refused');
+SELECT throws_ok($SELECT public.approve_confirmed_review_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','pending_review',pg_temp.selected_review_item(),jsonb_set(pg_temp.review_snapshot(),'{evidence}','[]'))$,'PT409',NULL,'Empty selected evidence refused');
+SELECT throws_ok($SELECT public.approve_confirmed_review_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','pending_review',pg_temp.selected_review_item(),jsonb_set(pg_temp.review_snapshot(),'{evidence,0,flag_count}','99'))$,'PT409',NULL,'Forged selected flag count refused');
+SELECT set_config('lablogic.test_review_evidence_snapshot',pg_temp.review_snapshot()::text,true);
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000003","role":"authenticated"}';
+INSERT INTO public.validation_errors(id,result_id,error_code,message,severity,organization_id)
+ VALUES('f6000000-0000-4000-8000-000000000027','f6000000-0000-4000-8000-000000000015','SYN','Synthetic flag added after confirmation','warning','f6000000-0000-4000-8000-000000000001');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT throws_ok($SELECT public.approve_confirmed_review_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','pending_review',pg_temp.selected_review_item(),current_setting('lablogic.test_review_evidence_snapshot')::jsonb)$,'PT409',NULL,'New recorded flag invalidates selected evidence with unchanged analytical revision');
+SELECT is((SELECT status::text FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'pending_review','No review after stale evidence');
 SELECT is(public.approve_confirmed_review_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','pending_review',pg_temp.selected_review_item(),pg_temp.review_snapshot()),1,'Independent supervisor confirms current project and reviews selected row');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT set_config('lablogic.test_review_evidence_snapshot',pg_temp.review_snapshot()::text,true);
+SELECT is(public.acknowledge_recorded_validation_flag_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000027',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Synthetic recorded QA acknowledgement'),'f6000000-0000-4000-8000-000000000027'::uuid,'QA acknowledges stored flag without changing analytical revision');
+SELECT throws_ok($SELECT public.approve_confirmed_review_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','reviewed',pg_temp.selected_review_item(),current_setting('lablogic.test_review_evidence_snapshot')::jsonb)$,'PT409',NULL,'Flag acknowledgement invalidates selected evidence');
+SELECT is((SELECT status::text FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'reviewed','No final approval on stale evidence');
 SELECT set_config('lablogic.test_review_snapshot',pg_temp.review_snapshot()::text,true);
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
 INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id)

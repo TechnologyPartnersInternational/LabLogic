@@ -1,3 +1,4 @@
+import type { ReviewEvidence } from './reviewEvidence';
 type Role = {role:string;department_id:string|null;lab_section:string|null};
 export type ReviewRow = {id:string;sample_id:string;status:string;entered_value:string|null;entered_by:string|null;reviewed_by:string|null;updated_at:string;parameter_config:{id:string;parameter:{department_id:string|null;lab_section:string}}};
 export function canSelectReview(row:ReviewRow, stage:'pending_review'|'reviewed', actor:string|undefined, roles:readonly Role[]) {
@@ -38,15 +39,22 @@ export function reviewGridPage<T>(samples:readonly T[], columnCount:number, requ
 // a count that could stay unchanged after another analyst edits a result.
 export function approvalSnapshot(
   samples:readonly {id:string;status:string;matrix:string}[],
-  rows:readonly (ReviewRow & {evidence?:unknown})[],
+  rows:readonly (ReviewRow & {evidence?:ReviewEvidence})[],
   selected:ReadonlyMap<string,string>,
   stage:'pending_review'|'reviewed',
 ) {
   const ids=new Set(samples.map(s=>s.id));
+  const chosen=selectedVersions(rows,selected);
   if(ids.size!==samples.length || new Set(rows.map(r=>r.id)).size!==rows.length ||
-    rows.some(r=>!ids.has(r.sample_id)) || !selectedVersions(rows,selected)) {
+    rows.some(r=>!ids.has(r.sample_id)) || !chosen?.length) {
     throw new Error('Incomplete approval snapshot');
   }
+  const evidence=chosen.map(r=>{
+    if(!r.evidence || r.evidence.result_id!==r.id || r.evidence.result_updated_at!==r.updated_at) {
+      throw new Error('Selected review evidence unavailable');
+    }
+    return r.evidence;
+  });
   return {
     ...reviewCompleteness(samples,rows,stage),
     count:selected.size,
@@ -55,6 +63,7 @@ export function approvalSnapshot(
       results:rows.map(r=>({id:r.id,sample_id:r.sample_id,updated_at:r.updated_at,status:r.status,
         entered_value:r.entered_value,entered_by:r.entered_by,reviewed_by:r.reviewed_by,
         parameter_config_id:r.parameter_config.id})),
+      evidence,
     },
     fingerprint:JSON.stringify([
       stage,

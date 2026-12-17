@@ -4,7 +4,7 @@ on:
   pull_request:
   push:
     branches: [lablogic/stabilization-batch]
-    paths: ['scripts/ci-local-draft-race.sh']
+    paths: ['supabase/migrations/20261217170000_confirm_selected_review_evidence.sql']
   workflow_dispatch:
 
 permissions:
