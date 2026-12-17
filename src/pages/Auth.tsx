@@ -139,11 +139,14 @@ export default function Auth() {
     
     setIsSubmitting(true);
     
-    const { error } = await signIn(email, password);
-    
-    setIsSubmitting(false);
-    if (error) {
-      setError(providerErrorMessage(error, 'Sign-in failed. Check your credentials and connection, then try again.'));
+    const fallback = 'Sign-in failed. Check your credentials and connection, then try again.';
+    try {
+      const { error } = await signIn(email, password);
+      if (error) setError(providerErrorMessage(error, fallback));
+    } catch (error) {
+      setError(providerErrorMessage(error, fallback));
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -162,17 +165,21 @@ export default function Auth() {
     
     setIsSubmitting(true);
     
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/auth/reset-password`,
-    });
-    
-    setIsSubmitting(false);
-    
-    if (error) {
-      setError(providerErrorMessage(error, 'Password reset request could not be completed. Check your connection and try again.'));
-    } else {
-      setResetEmailSent(true);
-      toast.success('Password reset email sent! Check your inbox.');
+    const fallback = 'Password reset request could not be completed. Check your connection and try again.';
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/auth/reset-password`,
+      });
+      if (error) {
+        setError(providerErrorMessage(error, fallback));
+      } else {
+        setResetEmailSent(true);
+        toast.success('If the address is eligible, a password reset email will arrive shortly.');
+      }
+    } catch (error) {
+      setError(providerErrorMessage(error, fallback));
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -188,51 +195,54 @@ export default function Auth() {
     
     setIsSubmitting(true);
     
-    // For invitation signups, we need to use supabase directly to get the user data
-    if (invitationToken) {
-      const { data, error: signUpError } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          data: { full_name: fullName || undefined },
-        },
-      });
-      
-      if (signUpError) {
-        setIsSubmitting(false);
-        setError(providerErrorMessage(signUpError, 'Registration could not be completed. Check your details, or sign in if you already have an account.'));
-        return;
-      }
+    try {
+      // For invitation signups, we need to use supabase directly to get the user data
+      if (invitationToken) {
+        const { data, error: signUpError } = await supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            data: { full_name: fullName || undefined },
+          },
+        });
+        
+        if (signUpError) {
+          setError(providerErrorMessage(signUpError, 'Registration could not be completed. Check your details, or sign in if you already have an account.'));
+          return;
+        }
 
-      // Accept the invitation to assign roles
-      if (data?.user) {
-        try {
-          const { data: accepted, error: acceptError } = await supabase.rpc('accept_invitation', {
-            _token: invitationToken,
-            _user_id: data.user.id,
-          });
+        // Accept the invitation to assign roles
+        if (data?.user) {
+          try {
+            const { data: accepted, error: acceptError } = await supabase.rpc('accept_invitation', {
+              _token: invitationToken,
+              _user_id: data.user.id,
+            });
 
-          if (acceptError) {
-            console.error('Failed to accept invitation:', acceptError);
-            toast.error('Account created, but failed to assign roles. Please contact an administrator.');
-          } else if (accepted) {
-            toast.success('Account created with assigned roles!');
+            if (acceptError) {
+              console.error('Failed to accept invitation:', acceptError);
+              toast.error('Account created, but failed to assign roles. Please contact an administrator.');
+            } else if (accepted) {
+              toast.success('Account created with assigned roles!');
+            }
+          } catch (err) {
+            console.error('Error accepting invitation:', err);
           }
-        } catch (err) {
-          console.error('Error accepting invitation:', err);
+        }
+      } else {
+        const { error: signUpError } = await signUp(email, password, fullName || undefined);
+        
+        if (signUpError) {
+          setError(providerErrorMessage(signUpError, 'Registration could not be completed. Check your details, or sign in if you already have an account.'));
+          return;
         }
       }
-    } else {
-      const { error: signUpError } = await signUp(email, password, fullName || undefined);
-      
-      if (signUpError) {
-        setIsSubmitting(false);
-        setError(providerErrorMessage(signUpError, 'Registration could not be completed. Check your details, or sign in if you already have an account.'));
-        return;
-      }
+
+    } catch (error) {
+      setError(providerErrorMessage(error, 'Registration could not be completed. Check your details, or sign in if you already have an account.'));
+    } finally {
+      setIsSubmitting(false);
     }
-    
-    setIsSubmitting(false);
   };
 
   if (loading || loadingInvitation) {
@@ -378,7 +388,7 @@ export default function Auth() {
                     <div>
                       <h3 className="font-medium text-foreground">Check your email</h3>
                       <p className="text-sm text-muted-foreground mt-1">
-                        We've sent a password reset link to <strong>{email}</strong>
+                        If the address is eligible, a password reset link will be sent to <strong>{email}</strong>
                       </p>
                     </div>
                     <Button

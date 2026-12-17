@@ -2,6 +2,7 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {IssuedCertificateDialog} from './IssuedCertificateDialog';
 import {webcrypto} from 'node:crypto';
+import {toast} from 'sonner';
 const state=vi.hoisted(()=>({rpc:vi.fn(),invoke:vi.fn(),getUser:vi.fn(),from:vi.fn(),auth:{user:{id:'qa'},profile:{id:'qa',organization_id:'lab'},isQaOfficer:true,isLabSupervisor:false,isAdmin:false}}));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>state.auth}));
 vi.mock('@/integrations/supabase/client',()=>({supabase:{rpc:state.rpc,functions:{invoke:state.invoke},auth:{getUser:state.getUser},from:state.from}}));
@@ -170,6 +171,19 @@ describe('certificate issuance entry point',()=>{
    expect(state.rpc).toHaveBeenLastCalledWith('get_issued_certificate_for_actor',{_expected_actor:'qa',_expected_lab:'lab',_project_id:project,_version:1});
    expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
    expect(screen.queryByText('Reporting-scope amendment to version 1')).not.toBeInTheDocument();
+ });
+ it('does not expose untrusted thrown transport or JSON error text',async()=>{
+   for(const reply of [new Error('private provider token <script>'), {data:'invalid private JSON <script>',error:null}]){
+     if(reply instanceof Error) state.rpc.mockRejectedValueOnce(reply);
+     else state.rpc.mockResolvedValueOnce(reply);
+     open();
+     fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
+     await waitFor(()=>expect(toast.error).toHaveBeenLastCalledWith('Certificate could not be verified or retrieved. Refresh and check the stored certificate and your access before retrying.'));
+     await waitFor(()=>expect(screen.getByRole('button',{name:'Retrieve stored original'})).toBeEnabled());
+     expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+     cleanup();
+     vi.mocked(toast.error).mockClear();
+   }
  });
  it('does not expose first issuance to a non-QA actor',()=>{
    state.auth.isQaOfficer=false;

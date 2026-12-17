@@ -28,19 +28,25 @@ export default function ResetPassword() {
 
   useEffect(() => {
     // Check if we have a valid recovery session
+    let active = true;
     const checkSession = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      
-      // The user should have a session from the recovery link
-      if (session) {
-        setIsValidSession(true);
-      } else {
-        setError('Invalid or expired reset link. Please request a new password reset.');
+      try {
+        const { data: { session }, error } = await supabase.auth.getSession();
+        if (!active) return;
+        if (session && !error) {
+          setIsValidSession(true);
+        } else {
+          setError('Invalid or expired reset link. Please request a new password reset.');
+        }
+      } catch {
+        if (active) setError('Recovery session unavailable. Please request a new password reset.');
+      } finally {
+        if (active) setLoading(false);
       }
-      setLoading(false);
     };
 
-    checkSession();
+    void checkSession();
+    return () => { active = false; };
   }, []);
 
   const handleResetPassword = async (e: React.FormEvent) => {
@@ -65,22 +71,20 @@ export default function ResetPassword() {
     
     setIsSubmitting(true);
     
-    const { error } = await supabase.auth.updateUser({
-      password: password,
-    });
-    
-    setIsSubmitting(false);
-    
-    if (error) {
-      setError(providerErrorMessage(error, 'Password could not be updated. Request a new reset link or try again.'));
-    } else {
-      setIsSuccess(true);
-      toast.success('Password updated successfully!');
-      
-      // Redirect to dashboard after a short delay
-      setTimeout(() => {
-        navigate('/');
-      }, 2000);
+    const fallback = 'Password could not be updated. Request a new reset link or try again.';
+    try {
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) {
+        setError(providerErrorMessage(error, fallback));
+      } else {
+        setIsSuccess(true);
+        toast.success('Password updated successfully!');
+        setTimeout(() => navigate('/'), 2000);
+      }
+    } catch (error) {
+      setError(providerErrorMessage(error, fallback));
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
