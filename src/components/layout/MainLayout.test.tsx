@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { MainLayout } from './MainLayout';
@@ -57,6 +57,37 @@ describe('Shared authenticated layout', () => {
       expect(sidebar.className).toBe(sidebarClasses);
       expect(main.className).toBe(mainClasses);
       expect(screen.getByRole('link', { name: link })).toHaveClass('bg-sidebar-accent');
+    }
+  });
+
+  it('opens full labelled navigation on a phone, closes after navigation, and restores desktop on resize', async () => {
+    const originalWidth = window.innerWidth;
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+      render(
+        <MemoryRouter>
+          <Routes>
+            <Route element={<MainLayout />}>
+              <Route path="/" element={<h1>Dashboard page</h1>} />
+              <Route path="/samples" element={<h1>Samples page</h1>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      );
+      expect(screen.queryByRole('link', { name: 'Samples' })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Open laboratory navigation' }));
+      const drawer = await screen.findByRole('dialog', { name: 'Laboratory navigation' });
+      expect(within(drawer).getByRole('link', { name: 'Samples' })).toBeVisible();
+      fireEvent.click(within(drawer).getByRole('link', { name: 'Samples' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(screen.getByRole('heading', { name: 'Samples page' })).toBeVisible();
+      window.innerWidth = 1280;
+      fireEvent.resize(window);
+      await waitFor(() => expect(screen.getByRole('link', { name: 'Samples' })).toHaveClass('bg-sidebar-accent'));
+      expect(screen.queryByRole('button', { name: 'Open laboratory navigation' })).not.toBeInTheDocument();
+    } finally {
+      window.innerWidth = originalWidth;
+      fireEvent.resize(window);
     }
   });
 

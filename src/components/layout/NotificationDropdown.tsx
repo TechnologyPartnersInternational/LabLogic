@@ -147,8 +147,8 @@ export function NotificationDropdown() {
           )}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-96">
-        <div className="flex items-center justify-between px-4 py-2">
+      <DropdownMenuContent align="end" className="w-96 max-w-[calc(100vw_-_1rem)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
           <h3 className="font-semibold">Notifications</h3>
           <div className="flex items-center gap-1">
             {unreadCount > 0 && (

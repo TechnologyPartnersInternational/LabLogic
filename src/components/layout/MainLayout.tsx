@@ -13,7 +13,7 @@ export function MainLayout() {
   };
 
   return (
-    <div className="contour flex min-h-screen bg-background">
+    <div className="contour flex flex-col lg:flex-row min-h-screen bg-background">
       <WelcomeTour forceRun={forceRunTour} onFinish={() => setForceRunTour(false)} />
       <AppSidebar />
       <div className="flex-1 flex flex-col min-w-0">
