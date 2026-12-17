@@ -77,9 +77,9 @@ describe('department submission user entry point',()=>{
    const view=render(element);
    fireEvent.click(screen.getByRole('button',{name:/Submit for Review/}));
    const dialog=await screen.findByRole('alertdialog');
-   mock.isFetching=true;view.rerender(element);
+   mock.isFetching=true;view.rerender(<SubmitForReviewButton projectId="synthetic" departmentId="wet" labSection="wet_chemistry" labLabel="Wet"/>);
    expect(within(dialog).getByRole('button',{name:'Submit for Review'})).toBeDisabled();
-   mock.isFetching=false;mock.isError=true;view.rerender(element);
+   mock.isFetching=false;mock.isError=true;view.rerender(<SubmitForReviewButton projectId="synthetic" departmentId="wet" labSection="wet_chemistry" labLabel="Wet"/>);
    expect(within(dialog).getByRole('button',{name:'Submit for Review'})).toBeDisabled();
    expect(mock.mutate).not.toHaveBeenCalled();
  });
@@ -88,7 +88,7 @@ describe('department submission user entry point',()=>{
    const view=render(element);
    fireEvent.click(screen.getByRole('button',{name:/Submit for Review/}));
    const dialog=await screen.findByRole('alertdialog');
-   mock.rows[5].entered_value='2';view.rerender(element);
+   mock.rows[5].entered_value='2';view.rerender(<SubmitForReviewButton projectId="synthetic" departmentId="wet" labSection="wet_chemistry" labLabel="Wet"/>);
    expect(within(dialog).getByRole('button',{name:'Submit for Review'})).toBeDisabled();
    expect(mock.mutate).not.toHaveBeenCalled();
  });

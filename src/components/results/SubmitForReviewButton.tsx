@@ -109,7 +109,7 @@ function SessionSubmit({ projectId, labSection, departmentId, labLabel }: Submit
             <CheckCircle className="w-5 h-5 text-success" />
             Submit Results for Review
           </AlertDialogTitle>
-          <AlertDialogDescription className="space-y-2">
+          <AlertDialogDescription asChild><div className="space-y-2">
             <p>
               You are about to submit <strong>{current?.items.length??0}</strong> of your own saved result(s) from 
               the <strong>{labLabel}</strong> section for supervisor review.
@@ -119,7 +119,7 @@ function SessionSubmit({ projectId, labSection, departmentId, labLabel }: Submit
             <p className="text-warning">
               Once submitted, you will not be able to edit these results unless they are rejected.
             </p>
-          </AlertDialogDescription>
+          </div></AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
