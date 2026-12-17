@@ -104,7 +104,7 @@ export default function CreateProject() {
   const [mode, setMode] = useState<'quick' | 'full'>('quick');
   const [showNewClient, setShowNewClient] = useState(false);
   
-  const { data: clients = [], isLoading: clientsLoading, isError: clientsError } = useClients();
+  const { data: clients = [], isLoading: clientsLoading, isError: clientsError, refetch: refreshClients } = useClients();
   const createProject = useCreateProject();
   const createClient = useCreateClient();
 
@@ -164,7 +164,7 @@ export default function CreateProject() {
     } catch (error: unknown) {
       toast.error(
         isDuplicateKeyError(error)
-          ? `A project with code ${data.code} already exists in your laboratory`
+          ? 'That project code is unavailable. Choose a different code and try again.'
           : errorMessage(error, 'Failed to create project')
       );
     }
@@ -196,7 +196,7 @@ export default function CreateProject() {
     } catch (error: unknown) {
       toast.error(
         isDuplicateKeyError(error)
-          ? `A project with code ${data.code} already exists in your laboratory`
+          ? 'That project code is unavailable. Choose a different code and try again.'
           : errorMessage(error, 'Failed to create project')
       );
     }
@@ -213,8 +213,23 @@ export default function CreateProject() {
         phone: data.phone || null,
         address: data.address || null,
       });
-      if (!clientsError && hasClientNameMatch(data.name, clients)) {
+      // A duplicate may have been created since the form opened. Check again
+      // after the committed insert, excluding this newly created record.
+      let duplicate = !clientsError && hasClientNameMatch(data.name, clients);
+      let checked = false;
+      try {
+        const fresh = await refreshClients({ throwOnError: true });
+        if (!fresh.isError && fresh.data) {
+          checked = true;
+          duplicate = hasClientNameMatch(client.name, fresh.data.filter(other => other.id !== client.id));
+        }
+      } catch {
+        // The insert already succeeded. Never treat a failed advisory read as a failed save.
+      }
+      if (duplicate) {
         toast.warning('Client saved. Another client with the same company name already exists in this laboratory.');
+      } else if (!checked) {
+        toast.warning('Client saved. Duplicate names could not be checked; refresh the client list before creating another.');
       } else {
         toast.success('Client created successfully');
       }
@@ -302,6 +317,7 @@ export default function CreateProject() {
                                 type="button" 
                                 variant="outline" 
                                 size="icon"
+                                aria-label="Add new client"
                                 onClick={() => setShowNewClient(true)}
                               >
                                 <Plus className="w-4 h-4" />
@@ -413,6 +429,7 @@ export default function CreateProject() {
                                 type="button" 
                                 variant="outline" 
                                 size="icon"
+                                aria-label="Add new client"
                                 onClick={() => setShowNewClient(true)}
                               >
                                 <Plus className="w-4 h-4" />
@@ -789,7 +806,7 @@ export default function CreateProject() {
                 <Button type="button" variant="outline" onClick={() => setShowNewClient(false)}>
                   Cancel
                 </Button>
-                <Button type="submit" disabled={createClient.isPending}>
+                <Button type="submit" disabled={createClient.isPending || clientForm.formState.isSubmitting}>
                   {createClient.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                   Add Client
                 </Button>
