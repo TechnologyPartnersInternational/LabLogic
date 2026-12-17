@@ -1,12 +1,16 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, useAuth } from './useAuth';
+import { QueryClient } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
+import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 
 const mock = vi.hoisted(() => ({
   event: null as null | ((event: string, session: unknown) => void),
   getSession: vi.fn(),
   from: vi.fn(),
   signOut: vi.fn(),
+  toastError: vi.fn(),
 }));
 vi.mock('@/integrations/supabase/client', () => ({supabase: {
   auth: {
@@ -19,6 +23,8 @@ vi.mock('@/integrations/supabase/client', () => ({supabase: {
   },
   from: mock.from,
 }}));
+
+vi.mock('sonner', () => ({ toast: { error: mock.toastError } }));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -49,6 +55,7 @@ function start() { render(<AuthProvider><Consumer/></AuthProvider>); }
 describe('session hydration identity isolation (#9, #16)', () => {
   beforeEach(() => {
     mock.event = null;
+    mock.toastError.mockReset();
     mock.getSession.mockReset().mockImplementation(() => new Promise(() => {}));
     mock.from.mockReset();
     mock.signOut.mockReset().mockResolvedValue({error:null});
@@ -145,3 +152,79 @@ describe('session hydration identity isolation (#9, #16)', () => {
   });
 });
 
+
+function WorkspaceProbe() {
+  const { signOut } = useAuth();
+  return <><h1>Private laboratory data</h1><button onClick={() => void signOut()}>Sign out now</button></>;
+}
+function SignInProbe() {
+  const navigate = useNavigate();
+  return <><h1>Sign in required</h1><button onClick={() => navigate(-1)}>Back</button><button onClick={() => navigate('/projects')}>Protected address</button></>;
+}
+
+describe('AUTH-09: sign-out and cached workspace isolation', () => {
+  let client: QueryClient;
+  beforeEach(() => {
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mock.event = null;
+    mock.toastError.mockReset();
+    mock.getSession.mockReset().mockImplementation(() => new Promise(() => {}));
+    mock.signOut.mockReset().mockResolvedValue({ error: null });
+    mock.from.mockReset().mockImplementation((table: string) => ({
+      select: () => ({ eq: (_column: string, id: string) => table === 'profiles'
+        ? { maybeSingle: async () => profile(id, 'lab-new') }
+        : Promise.resolve({ data: [role('lab-new', 'admin')], error: null }) }),
+    }));
+  });
+  afterEach(() => { cleanup(); client.clear(); });
+
+  async function openWorkspace() {
+    render(<AuthProvider clearSessionCache={() => client.clear()}>
+      <MemoryRouter initialEntries={['/projects', '/projects']}>
+        <Routes>
+          <Route path="/projects" element={<ProtectedRoute><WorkspaceProbe /></ProtectedRoute>} />
+          <Route path="/auth" element={<SignInProbe />} />
+        </Routes>
+      </MemoryRouter>
+    </AuthProvider>);
+    emit('SIGNED_IN', 'new');
+    await screen.findByRole('heading', { name: 'Private laboratory data' });
+    client.setQueryData(['projects'], ['synthetic private project']);
+  }
+
+  it('clears cached and pending results on confirmed logout and blocks Back and a protected address', async () => {
+    await openWorkspace();
+    const late = deferred<string[]>();
+    const pending = client.fetchQuery({queryKey: ['late-projects'], queryFn: () => late.promise}).catch(() => undefined);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out now' }));
+    await screen.findByRole('heading', { name: 'Sign in required' });
+    expect(client.getQueryData(['projects'])).toBeUndefined();
+    await act(async () => { late.resolve(['old synthetic data']); await pending; });
+    expect(client.getQueryData(['late-projects'])).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await screen.findByRole('heading', { name: 'Sign in required' });
+    fireEvent.click(screen.getByRole('button', { name: 'Protected address' }));
+    await screen.findByRole('heading', { name: 'Sign in required' });
+    expect(screen.queryByText('Private laboratory data')).not.toBeInTheDocument();
+  });
+
+  it('does not claim logout succeeded when the provider rejects it', async () => {
+    await openWorkspace();
+    mock.signOut.mockResolvedValue({ error: new Error('private provider detail') });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out now' }));
+    await waitFor(() => expect(mock.toastError).toHaveBeenCalledWith('Sign-out could not be confirmed. Check your connection and try again.'));
+    expect(screen.getByRole('heading', { name: 'Private laboratory data' })).toBeInTheDocument();
+    expect(client.getQueryData(['projects'])).toEqual(['synthetic private project']);
+  });
+
+  it('clears the cache on an external sign-out event or a change to a different account', async () => {
+    await openWorkspace();
+    emit('SIGNED_IN', 'second');
+    expect(client.getQueryData(['projects'])).toBeUndefined();
+    await screen.findByRole('heading', { name: 'Private laboratory data' });
+    client.setQueryData(['projects'], ['second synthetic project']);
+    emit('SIGNED_OUT', null);
+    await screen.findByRole('heading', { name: 'Sign in required' });
+    expect(client.getQueryData(['projects'])).toBeUndefined();
+  });
+});

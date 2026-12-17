@@ -43,6 +43,7 @@ const Contact = lazy(() => import("./pages/Contact"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
 const queryClient = new QueryClient();
+const clearSessionCache = () => queryClient.clear();
 
 // The data router supports a real navigation blocker for unsaved analytical entry,
 // including browser history navigation. The route definitions and guards are unchanged.
@@ -109,7 +110,7 @@ const router = createBrowserRouter(createRoutesFromElements(
 
 const App = () => (
   <QueryClientProvider client={queryClient}>
-    <AuthProvider>
+    <AuthProvider clearSessionCache={clearSessionCache}>
       <OrganizationProvider>
         <MatrixRegistryProvider>
         <TooltipProvider>

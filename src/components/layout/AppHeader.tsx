@@ -71,10 +71,9 @@ export function AppHeader({ onReplayTour }: { onReplayTour?: () => void }) {
     navigate(-1);
   };
 
-  const handleSignOut = async () => {
-    await signOut();
-    navigate('/auth');
-  };
+  // ProtectedRoute redirects after the actual session is cleared; a rejected
+  // or stale sign-out request must not navigate a still-signed-in account.
+  const handleSignOut = () => { void signOut(); };
 
   const getRoleLabel = () => {
     if (isAdmin) return 'Administrator';
