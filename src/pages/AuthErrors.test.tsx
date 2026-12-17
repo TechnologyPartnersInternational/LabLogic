@@ -44,6 +44,35 @@ describe('authentication UI provider failures (#44)', () => {
     expect(screen.queryByText(hostile)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign In' })).toBeEnabled();
   });
+  it.each(['invalid_credentials', 'user_not_found', 'email_not_confirmed', 'user_banned', 'user_sso_managed'])(
+    'does not reveal account status for %s', async (code) => {
+      mock.signIn.mockResolvedValue({ error: Object.assign(new Error(hostile), { code }) });
+      login();
+      expect(await screen.findByRole('alert')).toHaveTextContent(/^Invalid email or password. Please try again\.$/);
+      expect(screen.queryByText(hostile)).not.toBeInTheDocument();
+    },
+  );
+  it('passes existing nonempty credentials through without applying new-password length rules', async () => {
+    mock.signIn.mockResolvedValue({ error: null });
+    render(<MemoryRouter><Auth /></MemoryRouter>);
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'analyst@example.test' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'short' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+    await waitFor(() => expect(mock.signIn).toHaveBeenCalledWith('analyst@example.test', 'short'));
+  });
+  it.each(['success', 'absent-return', 'absent-throw'])(
+    'shows the same reset receipt for %s', async (mode) => {
+      const absent = Object.assign(new Error(hostile), { code: 'user_not_found' });
+      if (mode === 'absent-throw') mock.resetPasswordForEmail.mockRejectedValue(absent);
+      else mock.resetPasswordForEmail.mockResolvedValue({ error: mode === 'absent-return' ? absent : null });
+      render(<MemoryRouter initialEntries={['/auth?reset=1']}><Auth /></MemoryRouter>);
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'analyst@example.test' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send Reset Link' }));
+      expect(await screen.findByText('Check your email')).toBeInTheDocument();
+      expect(screen.getByText(/If the address is eligible, a password reset link will be sent to/)).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    },
+  );
   it('recovers the login form from a rejected transport without exposing the error', async () => {
     mock.signIn.mockRejectedValue(new Error(hostile));
     login();

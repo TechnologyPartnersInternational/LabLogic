@@ -87,3 +87,20 @@ export function providerErrorMessage(value: unknown, fallback: string): string {
   if (Object.prototype.hasOwnProperty.call(databaseMessages, code)) return databaseMessages[code];
   return fallback;
 }
+
+/** Public sign-in must not identify existing, unconfirmed, suspended or SSO accounts. */
+export function signInErrorMessage(value: unknown): string {
+  const fallback = 'Sign-in failed. Check your credentials and connection, then try again.';
+  const code = value && typeof value === 'object' ? (value as { code?: unknown }).code : undefined;
+  if (typeof code !== 'string') return fallback;
+  if (['invalid_credentials', 'user_not_found', 'email_not_confirmed', 'user_banned', 'user_sso_managed', 'weak_password'].includes(code)) {
+    return 'Invalid email or password. Please try again.';
+  }
+  if (['over_request_rate_limit', 'captcha_failed'].includes(code)) return providerErrorMessage(value, fallback);
+  return fallback;
+}
+
+/** A reset request for an absent account must look like a successful request. */
+export function isAbsentResetAccount(value: unknown): boolean {
+  return Boolean(value && typeof value === 'object' && (value as { code?: unknown }).code === 'user_not_found');
+}

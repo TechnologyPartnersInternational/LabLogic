@@ -1,4 +1,4 @@
-import { providerErrorMessage } from '@/lib/errorMessage';
+import { providerErrorMessage, signInErrorMessage, isAbsentResetAccount } from '@/lib/errorMessage';
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link, Navigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
@@ -16,7 +16,8 @@ import appLogo from '@/assets/lablogic-logo-transparent.png';
 
 // Validation schemas
 const emailSchema = z.string().trim().email({ message: "Invalid email address" });
-const passwordSchema = z.string().min(8, { message: "Password must be at least 8 characters" });
+// Password-strength rules apply at creation/reset, not to existing credentials.
+const passwordSchema = z.string().min(1, { message: "Enter your password" });
 
 export default function Auth() {
   const [searchParams] = useSearchParams();
@@ -71,12 +72,11 @@ function AuthForm() {
     
     setIsSubmitting(true);
     
-    const fallback = 'Sign-in failed. Check your credentials and connection, then try again.';
     try {
-      const { error } = await signIn(email, password);
-      if (error) setError(providerErrorMessage(error, fallback));
+      const { error } = await signIn(email.trim(), password);
+      if (error) setError(signInErrorMessage(error));
     } catch (error) {
-      setError(providerErrorMessage(error, fallback));
+      setError(signInErrorMessage(error));
     } finally {
       setIsSubmitting(false);
     }
@@ -98,18 +98,22 @@ function AuthForm() {
     setIsSubmitting(true);
     
     const fallback = 'Password reset request could not be completed. Check your connection and try again.';
+    const showResetReceipt = () => {
+      setResetEmailSent(true);
+      toast.success('If the address is eligible, a password reset email will arrive shortly.');
+    };
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
         redirectTo: `${window.location.origin}/auth/reset-password`,
       });
-      if (error) {
+      if (error && !isAbsentResetAccount(error)) {
         setError(providerErrorMessage(error, fallback));
       } else {
-        setResetEmailSent(true);
-        toast.success('If the address is eligible, a password reset email will arrive shortly.');
+        showResetReceipt();
       }
     } catch (error) {
-      setError(providerErrorMessage(error, fallback));
+      if (isAbsentResetAccount(error)) showResetReceipt();
+      else setError(providerErrorMessage(error, fallback));
     } finally {
       setIsSubmitting(false);
     }
@@ -296,6 +300,7 @@ function AuthForm() {
                 </Button>
                 
                 <div className="text-xs text-center text-muted-foreground pt-2 space-y-1">
+                  <p>Recently registered? Check your email for a confirmation link if one is required.</p>
                   <p>Need an account? Contact your administrator for an invitation.</p>
                   <p>
                     Setting up a new lab?{' '}
