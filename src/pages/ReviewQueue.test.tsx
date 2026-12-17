@@ -64,7 +64,7 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
     })),error:null,
   }));
   vi.clearAllMocks();
-  state.rpc.mockReset();state.rpc.mockImplementation(async(name:string)=>({data:name==='transition_review_results_for_actor'?1:null,error:null}));
+  state.rpc.mockReset();state.rpc.mockImplementation(async(name:string)=>({data:['transition_review_results_for_actor','approve_confirmed_review_for_actor'].includes(name)?1:null,error:null}));
   state.from.mockReset();state.from.mockImplementation((table:string)=>{
     let ids:string[]|undefined;
     const chain={select:()=>chain,eq:()=>chain,in:(_column:string,values:string[])=>{ids=values;return chain;},order:()=>chain,
@@ -149,9 +149,13 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Final Approve Selected'}));
   expect(await screen.findByText(/99 complete samples, 1 incomplete samples/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button',{name:'Confirm approval'}));
-  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('transition_review_results_for_actor',{
-   _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_stage:'reviewed',_action:'approve',
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('approve_confirmed_review_for_actor',{
+   _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_stage:'reviewed',
    _items:[{id:'sample-0-p0',expectedUpdatedAt:updated},{id:'sample-10-p0',expectedUpdatedAt:updated}],
+   _snapshot:{samples:state.samples.map(({id,status,matrix})=>({id,status,matrix})),
+     results:state.rows.map(r=>({id:r.id,sample_id:r.sample_id,updated_at:r.updated_at,status:r.status,
+       entered_value:r.entered_value,entered_by:r.entered_by,reviewed_by:r.reviewed_by,
+       parameter_config_id:(r.parameter_config as {id:string}).id}))},
   }));
  },30000);
  it('sends only selected result feedback, retains returned analyst notes and identifies each specific reason',async()=>{
@@ -195,9 +199,24 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
   fireEvent.click(screen.getByRole('button',{name:'Final Approve Selected'}));
   fireEvent.click(await screen.findByRole('button',{name:'Confirm approval'}));
-  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('transition_review_results_for_actor',{
-   _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_stage:'reviewed',_action:'approve',_items:[{id:'pending',expectedUpdatedAt:updated}],
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('approve_confirmed_review_for_actor',{
+   _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_stage:'reviewed',_items:[{id:'pending',expectedUpdatedAt:updated}],
+   _snapshot:{samples:state.samples.map(({id,status,matrix})=>({id,status,matrix})),
+     results:state.rows.map(r=>({id:r.id,sample_id:r.sample_id,updated_at:r.updated_at,status:r.status,
+       entered_value:r.entered_value,entered_by:r.entered_by,reviewed_by:r.reviewed_by,
+       parameter_config_id:(r.parameter_config as {id:string}).id}))},
   }));
+ });
+ it('requires renewed confirmation on the server conflict without falling back to the old approval route',async()=>{
+  state.rpc.mockResolvedValue({data:null,error:{code:'PT409',message:'Review confirmation expired'}});
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
+  fireEvent.click(screen.getByRole('button',{name:'Final Approve Selected'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Confirm approval'}));
+  await waitFor(()=>expect(toast.error).toHaveBeenCalledWith('Review data changed or could not be refreshed. Review the current results and confirm approval again.'));
+  expect(state.rpc).toHaveBeenCalledTimes(1);
+  expect(state.rpc.mock.calls[0][0]).toBe('approve_confirmed_review_for_actor');
+  await waitFor(()=>expect(screen.queryByRole('button',{name:'Confirm approval'})).not.toBeInTheDocument());
  });
  it('requires renewed confirmation when an unselected result changes after the completeness preview',async()=>{
   mount();await project();

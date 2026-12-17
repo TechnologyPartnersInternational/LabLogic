@@ -277,8 +277,8 @@ function SessionReviewQueue() {
       if(action==='reject'&&!rejectReason.trim())throw new Error('Provide rejection reason.');
       if(action==='approve') {
         // Re-read before acting, including unselected rows that determine the
-        // completeness statement. Server-side selected-row revision and role
-        // checks still apply in the transaction.
+        // completeness statement. The server also checks the confirmed
+        // sample/result snapshot while holding the project child-write lock.
         try {
           const [freshRows,freshSamples]=await Promise.all([
             query.refetch({throwOnError:true}),
@@ -295,7 +295,12 @@ function SessionReviewQueue() {
       }
       const items=chosen.map(r=>({id:r.id,expectedUpdatedAt:r.updated_at,
         ...(action==='reject'?{reason:formatRejectionReason(rejectReason,comments.get(r.id))}: {})}));
-      const {data,error}=await supabase.rpc('transition_review_results_for_actor',{_expected_actor:user.id,_expected_lab:scope.orgId,_project_id:selectedProjectId,_stage:targetStatus,_action:action,_items:items});
+      const args={_expected_actor:user.id,_expected_lab:scope.orgId,_project_id:selectedProjectId,_stage:targetStatus,_items:items};
+      if(action==='approve'&&!confirmedState)throw new Error('Approval confirmation expired');
+      const {data,error}=action==='approve'
+        ? await supabase.rpc('approve_confirmed_review_for_actor',{...args,_snapshot:confirmedState!.serverSnapshot})
+        : await supabase.rpc('transition_review_results_for_actor',{...args,_action:'reject'});
+      if(error?.code==='PT409'&&action==='approve')throw new Error('Approval confirmation expired');
       if(error)throw error;
       if(data!==items.length)throw new Error('Incomplete acknowledgement');
       return data;

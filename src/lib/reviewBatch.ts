@@ -50,6 +50,12 @@ export function approvalSnapshot(
   return {
     ...reviewCompleteness(samples,rows,stage),
     count:selected.size,
+    serverSnapshot:{
+      samples:samples.map(s=>({id:s.id,status:s.status,matrix:s.matrix})),
+      results:rows.map(r=>({id:r.id,sample_id:r.sample_id,updated_at:r.updated_at,status:r.status,
+        entered_value:r.entered_value,entered_by:r.entered_by,reviewed_by:r.reviewed_by,
+        parameter_config_id:r.parameter_config.id})),
+    },
     fingerprint:JSON.stringify([
       stage,
       [...samples].sort((a,b)=>a.id.localeCompare(b.id)).map(s=>[s.id,s.status,s.matrix]),
