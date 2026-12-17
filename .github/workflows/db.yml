@@ -2,6 +2,8 @@ name: Database
 
 on:
   pull_request:
+  push:
+    branches: ['lablogic/stabilization-batch']
   workflow_dispatch:
 
 permissions:
@@ -92,6 +94,9 @@ jobs:
 
       - name: Verify concurrent administrator retention (local synthetic data only)
         run: bash scripts/ci-local-admin-retention.sh
+
+      - name: Verify concurrent review confirmation (local synthetic data only)
+        run: bash -n scripts/ci-local-review-confirmation.sh && bash scripts/ci-local-review-confirmation.sh
 
       - name: Stop local Supabase
         if: always()
