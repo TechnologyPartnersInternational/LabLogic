@@ -12,7 +12,7 @@ import { attachReviewEvidence, sampleReviewAdvisories, type ReviewEvidence } fro
 import { useValidationRuleConfigs } from '@/hooks/useValidationRuleConfigs';
 import { useCalculationRuleConfigs } from '@/hooks/useCalculationRuleConfigs';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
-import { canSelectReview, reviewCompleteness, selectedVersions } from '@/lib/reviewBatch';
+import { approvalSnapshot, canSelectReview, reviewCompleteness, selectedVersions } from '@/lib/reviewBatch';
 import { useProjects } from '@/hooks/useProjects';
 import { useSamplesByProject } from '@/hooks/useSamples';
 
@@ -106,6 +106,7 @@ function SessionReviewQueue() {
   const [activeTab, setActiveTab] = useState<'pending_review' | 'reviewed'>('pending_review');
   const [selected, setSelected] = useState<Map<string,string>>(new Map());
   const [showApproveDialog, setShowApproveDialog] = useState(false);
+  const [confirmedState, setConfirmedState] = useState<ReturnType<typeof approvalSnapshot> | null>(null);
   const [comments, setComments] = useState<Map<string, string>>(new Map());
   const [commentVersions,setCommentVersions]=useState<Map<string,string>>(new Map());
   const [showRejectDialog, setShowRejectDialog] = useState(false);
@@ -194,7 +195,7 @@ function SessionReviewQueue() {
   const eligibleIds=new Set(eligible.map(r=>r.id));
   const chosen=selectedVersions(eligible,selected);
   const completeness=unavailable?null:reviewCompleteness(samples??[],allRows,targetStatus);
-  const resetSelection=()=>{setSelected(new Map());setComments(new Map());setCommentVersions(new Map());setShowApproveDialog(false);setShowRejectDialog(false);};
+  const resetSelection=()=>{setSelected(new Map());setComments(new Map());setCommentVersions(new Map());setShowApproveDialog(false);setConfirmedState(null);setShowRejectDialog(false);};
   const toggleSelection=(id:string)=>{
     const row=eligible.find(r=>r.id===id);
     if(!row)return;
@@ -274,6 +275,24 @@ function SessionReviewQueue() {
       if(staleComments)throw new Error('Review changed feedback before deciding.');
       if(action==='approve'&&commentCount)throw new Error('Resolve selected comments before approval.');
       if(action==='reject'&&!rejectReason.trim())throw new Error('Provide rejection reason.');
+      if(action==='approve') {
+        // Re-read before acting, including unselected rows that determine the
+        // completeness statement. Server-side selected-row revision and role
+        // checks still apply in the transaction.
+        try {
+          const [freshRows,freshSamples]=await Promise.all([
+            query.refetch({throwOnError:true}),
+            sampleQuery.refetch({throwOnError:true}),
+          ]);
+          if(!active.current || !confirmedState || !freshRows.isSuccess || !freshSamples.isSuccess ||
+            !freshRows.data || !freshSamples.data ||
+            approvalSnapshot(freshSamples.data,freshRows.data,selected,targetStatus).fingerprint!==confirmedState.fingerprint) {
+            throw new Error('Approval snapshot changed');
+          }
+        } catch {
+          throw new Error('Approval confirmation expired');
+        }
+      }
       const items=chosen.map(r=>({id:r.id,expectedUpdatedAt:r.updated_at,
         ...(action==='reject'?{reason:formatRejectionReason(rejectReason,comments.get(r.id))}: {})}));
       const {data,error}=await supabase.rpc('transition_review_results_for_actor',{_expected_actor:user.id,_expected_lab:scope.orgId,_project_id:selectedProjectId,_stage:targetStatus,_action:action,_items:items});
@@ -282,7 +301,12 @@ function SessionReviewQueue() {
       return data;
     },
     onSuccess:(count,action)=>{if(!active.current)return;toast.success(`${count} results ${action==='reject'?'returned for revision':targetStatus==='pending_review'?'reviewed':'approved'}`);resetSelection();setRejectReason('');},
-    onError:()=>{if(active.current)toast.error('Review batch failed or acknowledgement was lost. Refresh and verify before retrying.');},
+    onError:(error)=>{if(active.current){
+      if(error instanceof Error && error.message==='Approval confirmation expired'){
+        setShowApproveDialog(false);setConfirmedState(null);
+        toast.error('Review data changed or could not be refreshed. Review the current results and confirm approval again.');
+      }else toast.error('Review batch failed or acknowledgement was lost. Refresh and verify before retrying.');
+    }},
     onSettled:()=>{running.current=false;for(const key of ['review-queue','results','samples','sample','dashboard-exact-counts','sample-progress','project-samples-progress','releasable-projects','project-report','all-validations','duplicate-qc'])queryClient.invalidateQueries({queryKey:[key]});},
   });
   const project = projects?.find(p => p.id === selectedProjectId);
@@ -321,7 +345,15 @@ function SessionReviewQueue() {
   });
   const isPending=transition.isPending||correction.isPending;
   const actionDisabled=isPending||refreshing||unavailable||!chosen?.length||chosen.length>5000||staleComments;
-  const handleApproveAll=()=>{if(!actionDisabled&&!commentCount)setShowApproveDialog(true);};
+  const handleApproveAll=()=>{
+    if(actionDisabled||commentCount)return;
+    try {
+      setConfirmedState(approvalSnapshot(samples??[],allRows,selected,targetStatus));
+      setShowApproveDialog(true);
+    } catch {
+      toast.error('Complete review data could not be verified. Refresh before approving.');
+    }
+  };
   const runTransition=(action:'approve'|'reject')=>{
     if(!active.current||running.current||actionDisabled||(action==='approve'?commentCount>0:!rejectReason.trim()))return;
     running.current=true;transition.mutate(action);
@@ -500,11 +532,11 @@ function SessionReviewQueue() {
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Confirm selected results</AlertDialogTitle>
-              <AlertDialogDescription>Authorize {chosen?.length??0} selected results. Project readiness for this stage: {completeness?.complete??0} complete samples, {completeness?.incomplete??0} incomplete samples. This is not project release.</AlertDialogDescription>
+              <AlertDialogDescription>Authorize {confirmedState?.count??0} selected results. Project readiness for this stage: {confirmedState?.complete??0} complete samples, {confirmedState?.incomplete??0} incomplete samples. This is not project release.</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction disabled={actionDisabled||commentCount>0} onClick={()=>runTransition('approve')}>Confirm approval</AlertDialogAction>
+              <AlertDialogAction disabled={actionDisabled||commentCount>0||!confirmedState} onClick={()=>runTransition('approve')}>Confirm approval</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
