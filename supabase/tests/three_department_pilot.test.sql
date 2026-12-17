@@ -163,5 +163,26 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f4700000-0000-4000-8000-000000000080"
 SELECT is((SELECT status::text FROM public.results WHERE id='f4700000-0000-4000-8000-000000000085'),'draft','Colleague draft remains untouched');
 RESET ROLE;
 SET LOCAL "request.jwt.claims" TO '{}';
+-- Offboarding after actual independent approvals: preserve identity and evidence.
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f4700000-0000-4000-8000-000000000020","role":"authenticated"}';
+SELECT throws_ok($SELECT public.deactivate_laboratory_staff('f4700000-0000-4000-8000-000000000020','f4700000-0000-4000-8000-000000000001','f4700000-0000-4000-8000-000000000003','Departure')$,'42501',NULL,'Analyst cannot deactivate staff');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f4700000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT throws_ok($SELECT public.deactivate_laboratory_staff('f4700000-0000-4000-8000-000000000002','f4700000-0000-4000-8000-000000000001','f4700000-0000-4000-8000-000000000002','Departure')$,'22023',NULL,'Administrator cannot deactivate own account');
+SELECT throws_ok($SELECT public.deactivate_laboratory_staff('f4700000-0000-4000-8000-000000000002','f4700000-0000-4000-8000-000000000001','f4700000-0000-4000-8000-000000000003',' ')$,'22023',NULL,'A reason is required');
+SELECT ok(public.deactivate_laboratory_staff('f4700000-0000-4000-8000-000000000002','f4700000-0000-4000-8000-000000000001','f4700000-0000-4000-8000-000000000003','Synthetic offboarding') IS NOT NULL,'Administrator deactivates independent QA');
+SELECT is((SELECT full_name FROM public.profiles WHERE id='f4700000-0000-4000-8000-000000000003'),'Synthetic QA','Historical profile name retained');
+SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE approved_by='f4700000-0000-4000-8000-000000000003' AND result_id IN ('f4700000-0000-4000-8000-000000000060','f4700000-0000-4000-8000-000000000061','f4700000-0000-4000-8000-000000000062')),3::bigint,'Independent approval snapshots survive staff deactivation');
+SELECT ok(EXISTS (SELECT 1 FROM public.audit_logs WHERE entity_type='staff_access' AND entity_id='f4700000-0000-4000-8000-000000000003' AND reason='Synthetic offboarding'),'Offboarding reason is recorded');
+SELECT throws_ok($SELECT public.deactivate_laboratory_staff('f4700000-0000-4000-8000-000000000002','f4700000-0000-4000-8000-000000000001','f4700000-0000-4000-8000-000000000003','Repeated')$,'PT409',NULL,'Repeated deactivation is rejected');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f4700000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT is(public.get_my_org_id(),NULL::uuid,'Old staff session has no laboratory scope');
+SELECT ok(NOT public.staff_session_allowed(),'Old staff session cannot access storage');
+SELECT is((SELECT count(*) FROM public.projects WHERE organization_id='f4700000-0000-4000-8000-000000000001'),0::bigint,'Old session cannot read projects');
+SELECT is((SELECT count(*) FROM public.results WHERE organization_id='f4700000-0000-4000-8000-000000000001'),0::bigint,'Old session cannot read results');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+SELECT is((SELECT count(*) FROM public.user_roles WHERE user_id='f4700000-0000-4000-8000-000000000003' AND organization_id='f4700000-0000-4000-8000-000000000001'),0::bigint,'Former QA has no roles');
+SELECT ok(NOT has_function_privilege('authenticated','public.staff_access_token_hook(jsonb)','EXECUTE'),'Auth hook cannot be called by application users');
 SELECT * FROM finish();
 ROLLBACK;

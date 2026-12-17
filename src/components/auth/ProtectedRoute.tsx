@@ -5,7 +5,7 @@ import { Loader2 } from 'lucide-react';
 import { canAccessRoute } from '@/lib/accessPolicy';
 
 export function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { user, loading, isAdmin, isLabSupervisor, isQaOfficer } = useAuth();
+  const { user, loading, profile, signOut, isAdmin, isLabSupervisor, isQaOfficer } = useAuth();
   const { pathname } = useLocation();
   if (loading) return (
     <div className="min-h-screen flex items-center justify-center bg-background">
@@ -16,6 +16,15 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
     </div>
   );
   if (!user) return <Navigate to="/auth" replace />;
+  if (profile?.deactivated_at) return (
+    <div className="min-h-screen flex items-center justify-center bg-background p-6">
+      <div className="text-center">
+        <h1 className="text-2xl font-bold text-foreground mb-2">Laboratory access deactivated</h1>
+        <p className="text-muted-foreground">This account no longer has access to the laboratory workspace.</p>
+        <button type="button" onClick={() => void signOut()} className="inline-block mt-4 text-primary underline">Sign out</button>
+      </div>
+    </div>
+  );
   if (!canAccessRoute(pathname, { isAdmin, isLabSupervisor, isQaOfficer })) return (
     <div className="min-h-screen flex items-center justify-center bg-background p-6">
       <div className="text-center">

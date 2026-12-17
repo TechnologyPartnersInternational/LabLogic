@@ -14,7 +14,7 @@ const entities = [
   ['', 'All recorded entities'], ['results', 'Results'], ['samples', 'Samples'],
   ['projects', 'Projects'], ['parameters', 'Parameters'], ['parameter_configs', 'Parameter configurations'],
   ['methods', 'Methods'], ['calculation_rule_configs', 'Calculation rules'],
-  ['validation_rule_configs', 'Validation rules'], ['validation_errors', 'Recorded validation flags'], ['user_roles', 'User roles'],
+  ['validation_rule_configs', 'Validation rules'], ['validation_errors', 'Recorded validation flags'], ['user_roles', 'User roles'], ['staff_access', 'Staff access'],
 ] as const;
 
 function AuditEntry({ row }: { row: AuditRow }) {

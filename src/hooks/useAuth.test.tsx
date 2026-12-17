@@ -262,6 +262,19 @@ describe('AUTH-09: sign-out and cached workspace isolation', () => {
     client.setQueryData(['projects'], ['synthetic private project']);
   }
 
+  it('blocks a deactivated account with a previously valid session and stale roles', async () => {
+    await openWorkspace();
+    mock.from.mockImplementation((table: string) => ({
+      select: () => ({ eq: (_column: string, id: string) => table === 'profiles'
+        ? { maybeSingle: async () => {const response=profile(id,'lab-new');return {...response,data:{...response.data,deactivated_at:'2026-12-17T00:00:00Z'}};} }
+        : Promise.resolve({data:[role('lab-new','admin')],error:null}) }),
+    }));
+    act(() => window.dispatchEvent(new Event('focus')));
+    await screen.findByRole('heading',{name:'Laboratory access deactivated'});
+    expect(screen.queryByText('Private laboratory data')).not.toBeInTheDocument();
+    expect(client.getQueryData(['projects'])).toBeUndefined();
+  });
+
   it('clears cached and pending results on confirmed logout and blocks Back and a protected address', async () => {
     await openWorkspace();
     const late = deferred<string[]>();

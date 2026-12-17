@@ -68,6 +68,7 @@ interface UserWithRoles {
   email: string;
   full_name: string | null;
   created_at: string;
+  deactivated_at?: string | null;
   roles: Array<{
     id: string;
     role: LabRole;
@@ -112,6 +113,8 @@ export default function UserManagement() {
   const [staffSearch, setStaffSearch] = useState('');
   const [staffFilter, setStaffFilter] = useState('all');
   const [showAddRoleDialog, setShowAddRoleDialog] = useState(false);
+  const [deactivationTargetId, setDeactivationTargetId] = useState<string | null>(null);
+  const [deactivationReason, setDeactivationReason] = useState('');
   const [showInviteDialog, setShowInviteDialog] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [selectedRole, setSelectedRole] = useState<SimpleRole | ''>('');
@@ -129,7 +132,7 @@ export default function UserManagement() {
       const orgId = scope.orgId;
       const [profiles, allRoles] = await Promise.all([
         readReportPages((from, to) => supabase.from('profiles')
-          .select('id, email, full_name, created_at', { count: 'exact' })
+          .select('id, email, full_name, created_at, deactivated_at', { count: 'exact' })
           .eq('organization_id', orgId).order('created_at', { ascending: false }).order('id').range(from, to)),
         readReportPages((from, to) => supabase.from('user_roles')
           .select('id, user_id, role, lab_section, department_id', { count: 'exact' })
@@ -147,7 +150,12 @@ export default function UserManagement() {
     },
   });
 
-  const selectedUser = !usersError ? users?.find(u => u.id === selectedUserId) : undefined;
+  const selectedUser = !usersError ? users?.find(u => u.id === selectedUserId && !u.deactivated_at) : undefined;
+  const canDeactivateStaff = (target: UserWithRoles) => isAdmin && !usersError &&
+    !!scope.userId && target.id !== scope.userId && !target.deactivated_at &&
+    (!target.roles.some(role => role.role === 'admin') ||
+      !!users?.some(other => other.id !== target.id && !other.deactivated_at && other.roles.some(role => role.role === 'admin')));
+  const deactivationTarget = users?.find(u => u.id === deactivationTargetId);
   const assignmentOptions = selectedUser ? simpleRoleOptions.filter(opt => canAssignStaffRole(selectedUser.roles, opt.value, departments ?? [])) : [];
   const assignmentDepartments = selectedUser && selectedRole ? availableRoleDepartments(selectedUser.roles, selectedRole, departments ?? []) : [];
   const assignmentReady = !!selectedUser && !!selectedRole && !usersFetching && isAvailableStaffAssignment(selectedUser.roles, selectedRole, selectedDepartmentId || null, departments ?? []);
@@ -257,6 +265,30 @@ export default function UserManagement() {
     },
   });
 
+  const deactivateStaffMutation = useMutation({
+    mutationFn: async ({ staffId, reason }: { staffId: string; reason: string }) => {
+      const target = users?.find(u => u.id === staffId);
+      if (!target || !canDeactivateStaff(target) || usersFetching) throw new Error('Refresh current staff assignments.');
+      const { orgId, userId: actorId } = await requireCommercialIdentity(scope);
+      const { data, error } = await supabase.rpc('deactivate_laboratory_staff', {
+        _expected_actor: actorId, _expected_lab: orgId, _staff_id: staffId, _reason: reason.trim(),
+      });
+      if (error) throw error;
+      if (typeof data !== 'string' || !Number.isFinite(Date.parse(data))) throw new Error('Deactivation could not be confirmed.');
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['users-with-roles'] });
+      queryClient.invalidateQueries({ queryKey: ['audit-history'] });
+      toast.success('Staff access deactivated. Historical entries and approvals are retained.');
+      setDeactivationTargetId(null);
+      setDeactivationReason('');
+    },
+    onError: (error) => {
+      queryClient.invalidateQueries({ queryKey: ['users-with-roles'] });
+      toast.error(providerErrorMessage(error, 'Staff deactivation could not be confirmed. Refresh the staff register before retrying.'));
+    },
+  });
+
   const sendInvitationMutation = useMutation({
     mutationFn: async ({ email, roles }: { email: string; roles: Array<{ role: string; lab_section?: string; department_id?: string }> }) => {
       if (!isAdmin) throw new Error('Administrator access required');
@@ -300,7 +332,7 @@ export default function UserManagement() {
   });
 
   const handleAddRole = () => {
-    if (!selectedUser || !selectedRole || !assignmentReady || addRoleMutation.isPending || removeRoleMutation.isPending) return;
+    if (!selectedUser || !selectedRole || !assignmentReady || addRoleMutation.isPending || removeRoleMutation.isPending || deactivateStaffMutation.isPending) return;
     const departmentId = requiresDepartment(selectedRole) ? selectedDepartmentId : null;
     const deptSlug = departmentId ? getDepartmentSlug(departmentId) : undefined;
     const labRole = mapToLabRole(selectedRole, deptSlug);
@@ -396,7 +428,8 @@ export default function UserManagement() {
     );
   }
 
-  const filteredUsers = (users ?? []).filter(u => (staffFilter === 'all' || (staffFilter === 'assigned') === (u.roles.length > 0))
+  const filteredUsers = (users ?? []).filter(u => (staffFilter === 'all' ||
+    (staffFilter === 'deactivated' ? !!u.deactivated_at : !u.deactivated_at && (staffFilter === 'assigned') === (u.roles.length > 0)))
     && [u.full_name, u.email, ...u.roles.map(r => getRoleBadgeLabel(r.role, r.department_id))].some(value => value?.toLowerCase().includes(staffSearch.toLowerCase())));
 
   return (
@@ -405,8 +438,9 @@ export default function UserManagement() {
         <WorkspaceHeading title="User Management" description="Invite laboratory staff and manage role and department assignments." actions={<Button onClick={() => setShowInviteDialog(true)}><Mail className="w-4 h-4 mr-2"/>Invite User</Button>}/>
         <MetricStrip label="Staff access" metrics={[
           {label:'All staff',value:usersError?'—':users?.length ?? 0,active:staffFilter==='all',onSelect:()=>setStaffFilter('all')},
-          {label:'Role assigned',value:usersError?'—':users?.filter(u=>u.roles.length>0).length ?? 0,active:staffFilter==='assigned',onSelect:()=>setStaffFilter('assigned')},
-          {label:'No role assigned',value:usersError?'—':users?.filter(u=>!u.roles.length).length ?? 0,active:staffFilter==='unassigned',onSelect:()=>setStaffFilter('unassigned')},
+          {label:'Role assigned',value:usersError?'—':users?.filter(u=>!u.deactivated_at && u.roles.length>0).length ?? 0,active:staffFilter==='assigned',onSelect:()=>setStaffFilter('assigned')},
+          {label:'No role assigned',value:usersError?'—':users?.filter(u=>!u.deactivated_at && !u.roles.length).length ?? 0,active:staffFilter==='unassigned',onSelect:()=>setStaffFilter('unassigned')},
+          {label:'Deactivated',value:usersError?'—':users?.filter(u=>!!u.deactivated_at).length ?? 0,active:staffFilter==='deactivated',onSelect:()=>setStaffFilter('deactivated')},
           {label:'Pending invitations',value:invitationsError || invitationsLoading?'—':pendingInvitations?.length ?? 0},
         ]}/>
         {usersError && <p role="alert" className="text-destructive">Staff records could not be loaded.</p>}
@@ -431,10 +465,11 @@ export default function UserManagement() {
                   <TableRow key={u.id}>
                     <TableCell className="font-medium">
                       {u.full_name || 'Not set'}<span className="workspace-secondary">{u.email}</span>
+                      {u.deactivated_at && <Badge variant="outline" className="mt-1">Deactivated</Badge>}
                     </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap gap-1">
-                        {u.roles.length > 0 ? (
+                        {u.deactivated_at ? <span className="text-muted-foreground text-sm">Access removed</span> : u.roles.length > 0 ? (
                           u.roles.map((role) => (
                             <Badge
                               key={role.id}
@@ -446,7 +481,7 @@ export default function UserManagement() {
                                 className="inline-flex p-1 text-destructive disabled:opacity-40 disabled:cursor-not-allowed"
                                 aria-label={`Remove ${getRoleBadgeLabel(role.role, role.department_id)} from ${u.full_name || u.email}`}
                                 title={isLastAdminRole(users ?? [], role.id) ? 'Last administrator cannot be removed' : 'Remove this role'}
-                                disabled={usersFetching || isLastAdminRole(users ?? [], role.id) || removeRoleMutation.isPending || addRoleMutation.isPending}
+                                disabled={usersFetching || isLastAdminRole(users ?? [], role.id) || removeRoleMutation.isPending || addRoleMutation.isPending || deactivateStaffMutation.isPending}
                                 onClick={() => {
                                   if (confirm(`Remove ${getRoleBadgeLabel(role.role, role.department_id)} from ${u.full_name || u.email}?`))
                                     removeRoleMutation.mutate({ roleId: role.id, targetUserId: u.id });
@@ -464,10 +499,11 @@ export default function UserManagement() {
                       {format(new Date(u.created_at), 'MMM d, yyyy')}
                     </TableCell>
                     <TableCell className="text-right">
+                      {!u.deactivated_at && <div className="flex flex-wrap justify-end gap-2">
                       <Button
                         variant="outline"
                         size="sm"
-                        disabled={usersFetching || addRoleMutation.isPending || removeRoleMutation.isPending}
+                        disabled={usersFetching || addRoleMutation.isPending || removeRoleMutation.isPending || deactivateStaffMutation.isPending}
                         onClick={() => {
                           setSelectedUserId(u.id);
                           setSelectedRole('');
@@ -478,6 +514,14 @@ export default function UserManagement() {
                         <UserPlus className="w-4 h-4 mr-1" />
                         Add Role
                       </Button>
+                      <Button variant="outline" size="sm"
+                        aria-label={`Deactivate ${u.full_name || u.email}`}
+                        disabled={!canDeactivateStaff(u) || usersFetching || addRoleMutation.isPending || removeRoleMutation.isPending || deactivateStaffMutation.isPending}
+                        title={u.id === scope.userId ? 'Ask another administrator to deactivate your account' : 'Deactivate staff access'}
+                        onClick={() => {setDeactivationTargetId(u.id);setDeactivationReason('');}}>
+                        Deactivate
+                      </Button>
+                      </div>}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -485,6 +529,29 @@ export default function UserManagement() {
               </TableBody>
             </Table>
         </div>
+
+        <Dialog open={!!deactivationTargetId} onOpenChange={open => {if (!open && !deactivateStaffMutation.isPending) {setDeactivationTargetId(null);setDeactivationReason('');}}}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Deactivate staff access</DialogTitle>
+              <DialogDescription>
+                {deactivationTarget?.full_name || deactivationTarget?.email || 'Selected staff member'} will lose laboratory access. Existing analytical entries, approvals and their identity are retained. This action cannot be reversed from User Management.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2">
+              <Label htmlFor="staff-deactivation-reason">Reason for deactivation</Label>
+              <Input id="staff-deactivation-reason" value={deactivationReason} maxLength={500}
+                onChange={e=>setDeactivationReason(e.target.value)} disabled={deactivateStaffMutation.isPending} />
+            </div>
+            <DialogFooter>
+              <Button variant="outline" disabled={deactivateStaffMutation.isPending} onClick={()=>{setDeactivationTargetId(null);setDeactivationReason('');}}>Cancel</Button>
+              <Button variant="destructive" disabled={!deactivationTarget || !canDeactivateStaff(deactivationTarget) || !deactivationReason.trim() || usersFetching || deactivateStaffMutation.isPending}
+                onClick={()=>{if(deactivationTarget) deactivateStaffMutation.mutate({staffId:deactivationTarget.id,reason:deactivationReason.trim()});}}>
+                Confirm deactivation
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {/* Pending Invitations */}
         {!invitationsError && pendingInvitations && pendingInvitations.length > 0 && (
@@ -654,7 +721,7 @@ export default function UserManagement() {
               </Button>
               <Button 
                 onClick={handleAddRole}
-                disabled={!assignmentReady || addRoleMutation.isPending || removeRoleMutation.isPending}
+                disabled={!assignmentReady || addRoleMutation.isPending || removeRoleMutation.isPending || deactivateStaffMutation.isPending}
               >
                 {addRoleMutation.isPending && (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />

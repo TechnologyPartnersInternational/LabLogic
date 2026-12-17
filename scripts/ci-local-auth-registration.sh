@@ -53,3 +53,30 @@ for table in departments lab_settings lab_starter_packs lab_matrices; do
   get "$outsider_token" "$table?select=organization_id&organization_id=eq.$lab" | jq -e '.==[]' >/dev/null
 done
 printf 'Authenticated atomic laboratory registration, credential refusal parity and unconfigured-account tenant isolation verified.\n'
+
+# Synthetic local offboarding through the same authenticated application RPC.
+staff_email=ci-offboard@lablogic.test
+staff=$(post auth/v1/signup "$(credentials "$staff_email" "$TEST_PASSWORD")")
+staff_id=$(jq -er '.user.id // .id' <<<"$staff")
+staff_token=$(login "$staff_email" "$TEST_PASSWORD" | jq -er '.access_token')
+invitation_token=ci-local-offboarding-test-only
+invite=$(jq -nc --arg e "$staff_email" --arg t "$invitation_token" --arg a "$actor" --arg l "$lab" '{email:$e,token:$t,invited_by:$a,organization_id:$l,roles:[{role:"qa_officer"}],expires_at:"2099-01-01T00:00:00Z"}')
+curl "${H[@]}" --fail -H "Authorization: Bearer $token" --data "$invite" "$api/rest/v1/pending_invitations" >/dev/null
+payload=$(jq -nc --arg t "$invitation_token" --arg u "$staff_id" '{_token:$t,_user_id:$u}')
+curl "${H[@]}" --fail -H "Authorization: Bearer $staff_token" --data "$payload" "$api/rest/v1/rpc/accept_invitation" | jq -e '.==true' >/dev/null
+old_session=$(login "$staff_email" "$TEST_PASSWORD")
+old_token=$(jq -er '.access_token' <<<"$old_session")
+old_refresh=$(jq -er '.refresh_token' <<<"$old_session")
+get "$old_token" "departments?select=id&organization_id=eq.$lab" | jq -e 'length>0' >/dev/null
+payload=$(jq -nc --arg a "$actor" --arg l "$lab" --arg s "$staff_id" '{_expected_actor:$a,_expected_lab:$l,_staff_id:$s,_reason:"Synthetic staff departure"}')
+curl "${H[@]}" --fail -H "Authorization: Bearer $token" --data "$payload" "$api/rest/v1/rpc/deactivate_laboratory_staff" | jq -e 'type=="string" and length>0' >/dev/null
+get "$old_token" "departments?select=id&organization_id=eq.$lab" | jq -e '.==[]' >/dev/null
+get "$token" "profiles?select=id,organization_id,deactivated_at,deactivated_by&id=eq.$staff_id" | jq -e --arg a "$actor" --arg l "$lab" 'length==1 and .[0].deactivated_at!=null and .[0].deactivated_by==$a and .[0].organization_id==$l' >/dev/null
+http=$(curl "${H[@]}" --output "$work/offboard.json" --write-out '%{http_code}' --data "$(credentials "$staff_email" "$TEST_PASSWORD")" "$api/auth/v1/token?grant_type=password")
+[[ "$http" =~ ^[45][0-9][0-9]$ ]]
+jq -e 'has("access_token")|not' "$work/offboard.json" >/dev/null
+http=$(curl "${H[@]}" --output "$work/offboard.json" --write-out '%{http_code}' --data "$(jq -nc --arg r "$old_refresh" '{refresh_token:$r}')" "$api/auth/v1/token?grant_type=refresh_token")
+[[ "$http" =~ ^[45][0-9][0-9]$ ]]
+jq -e 'has("access_token")|not' "$work/offboard.json" >/dev/null
+login "$TEST_EMAIL" "$TEST_PASSWORD" | jq -e '.access_token|type=="string"' >/dev/null
+printf 'Deactivated staff cannot sign in or refresh tokens; prior JWT cannot read laboratory data; staff identity and remaining administrator retained.\n'

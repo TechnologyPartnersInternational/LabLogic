@@ -678,6 +678,8 @@ export type Database = {
         Row: {
           avatar_url: string | null
           created_at: string
+          deactivated_at: string | null
+          deactivated_by: string | null
           email: string
           full_name: string | null
           has_completed_tour: boolean
@@ -689,6 +691,8 @@ export type Database = {
         Insert: {
           avatar_url?: string | null
           created_at?: string
+          deactivated_at?: string | null
+          deactivated_by?: string | null
           email: string
           full_name?: string | null
           has_completed_tour?: boolean
@@ -699,6 +703,8 @@ export type Database = {
         Update: {
           avatar_url?: string | null
           created_at?: string
+          deactivated_at?: string | null
+          deactivated_by?: string | null
           email?: string
           full_name?: string | null
           has_completed_tour?: boolean
@@ -1582,6 +1588,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      deactivate_laboratory_staff: {
+        Args: { _expected_actor: string; _expected_lab: string; _staff_id: string; _reason: string }
+        Returns: string
+      }
       department_analysis_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _department_id: string }
         Returns: Json

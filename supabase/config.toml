@@ -8,3 +8,8 @@ major_version = 17
 
 [functions.issue-certificate]
 verify_jwt = true
+
+# Local token-issuance verification; hosted hook activation is separately authorized.
+[auth.hook.custom_access_token]
+enabled = true
+uri = "pg-functions://postgres/public/staff_access_token_hook"

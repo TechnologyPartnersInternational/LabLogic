@@ -20,6 +20,7 @@ interface Profile {
   avatar_url: string | null;
   organization_id: string | null;
   has_completed_tour: boolean;
+  deactivated_at?: string | null;
 }
 
 interface AuthContextType {
@@ -82,6 +83,11 @@ const hydrateUserState = async (userId: string) => {
     fetchRoles(userId),
   ]);
 
+  // A previously issued JWT can remain valid until expiry. Even if a
+  // stale role response arrives, a suspended profile must lose local scope.
+  if (nextProfile?.id === userId && nextProfile.deactivated_at) {
+    return { profile: { ...nextProfile, organization_id: null }, roles: [] };
+  }
   const organizationId = nextProfile?.id === userId ? nextProfile.organization_id : null;
   return {
     profile: nextProfile?.id === userId ? nextProfile : null,
