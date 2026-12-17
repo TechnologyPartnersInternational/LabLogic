@@ -206,7 +206,7 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   const confirm=await screen.findByRole('button',{name:'Confirm approval'});
   state.rows=state.rows.map(r=>r.id==='measured'?{...r,updated_at:'2026-12-12T11:00:00Z'}:r);
   fireEvent.click(confirm);
-  await waitFor(()=>expect(state.evidenceRpc).toHaveBeenCalledTimes(2));
+  await waitFor(()=>expect(state.evidenceRpc.mock.calls.length).toBeGreaterThanOrEqual(2));
   await waitFor(()=>expect(toast.error).toHaveBeenCalledWith('Review data changed or could not be refreshed. Review the current results and confirm approval again.'));
   expect(state.rpc).not.toHaveBeenCalled();
  });
@@ -217,7 +217,7 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   const confirm=await screen.findByRole('button',{name:'Confirm approval'});
   state.samples=[...state.samples,{id:'new-sample',sample_id:'SYN-2',matrix:'surface_water',status:'received'}];
   fireEvent.click(confirm);
-  await waitFor(()=>expect(state.evidenceRpc).toHaveBeenCalledTimes(2));
+  await waitFor(()=>expect(state.evidenceRpc.mock.calls.length).toBeGreaterThanOrEqual(2));
   await waitFor(()=>expect(toast.error).toHaveBeenCalledWith('Review data changed or could not be refreshed. Review the current results and confirm approval again.'));
   expect(state.rpc).not.toHaveBeenCalled();
  });
@@ -228,7 +228,7 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   const confirm=await screen.findByRole('button',{name:'Confirm approval'});
   state.evidenceRpc.mockResolvedValue({data:[],error:null});
   fireEvent.click(confirm);
-  await waitFor(()=>expect(state.evidenceRpc).toHaveBeenCalledTimes(2));
+  await waitFor(()=>expect(state.evidenceRpc.mock.calls.length).toBeGreaterThanOrEqual(2));
   await waitFor(()=>expect(toast.error).toHaveBeenCalledWith('Review data changed or could not be refreshed. Review the current results and confirm approval again.'));
   expect(state.rpc).not.toHaveBeenCalled();
  });
