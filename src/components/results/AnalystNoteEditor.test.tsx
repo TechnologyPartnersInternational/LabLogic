@@ -23,3 +23,10 @@ describe('analyst comment editor',()=>{
     expect(screen.getByRole('button',{name:'Save All changes'})).toBeDisabled();
   });
 });
+
+it('renders hostile note markup and formula-like text literally (#44 SEC-10)',()=>{
+  const note='<script data-note-fixture="yes">alert(1)</script> =1+2';
+  const {container}=render(<AnalystNoteEditor savedNote={note} draftNote="" onChange={vi.fn()} onSave={vi.fn()} editable={false} saving={false}/>);
+  expect(screen.getByText(note)).toBeInTheDocument();
+  expect(container.querySelector('script[data-note-fixture]')).toBeNull();
+});
