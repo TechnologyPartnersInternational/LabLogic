@@ -1,5 +1,6 @@
 // Server-side renderer. No user-supplied PDF, HTML, images or remote fonts.
 import { recordedConditions } from "./conditions.ts";
+import { formatScientificPdfText } from "../_shared/pdfScientificText.ts";
 import { formatLabTimestamp } from "../_shared/labDates.ts";
 import { countCertificateSampleRecords } from "./sampleIdentity.ts";
 
@@ -77,21 +78,6 @@ export function reportValue(value: unknown, metadata: unknown): string {
   if (q || !finite(entered) || !numeric.test(canonical) || !Number.isFinite(Number(canonical))) throw new Error("Invalid converted value");
   return canonical;
 }
-// Helvetica's WinAnsi font has the micro, multiplication and degree signs,
-// and superscript 1–3. Never flatten a scientific exponent to ordinary digits.
-// Other script runs use explicit, unambiguous notation until a Unicode font
-// and its full layout have been approved. Unsupported text fails closed.
-function printable(s: string): string {
-  const sub = "₀₁₂₃₄₅₆₇₈₉₊₋";
-  const sup = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻";
-  const plain = "0123456789+-";
-  const text = s.normalize("NFC")
-    .replace(/[₀₁₂₃₄₅₆₇₈₉₊₋]+/g, run => "_(" + [...run].map(c => plain[sub.indexOf(c)]).join("") + ")")
-    .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+/g, run => /^[¹²³]+$/.test(run) ? run : "^(" + [...run].map(c => plain[sup.indexOf(c)]).join("") + ")")
-    .replace(/μ/g, "µ").replace(/−/g, "-").replace(/[\r\n\t\u00a0]/g, " ");
-  if (/[^\x20-\x7eµ×°¹²³\u00c0-\u00ff]/.test(text)) throw new Error("Certificate contains text unsupported by the current PDF font");
-  return text;
-}
 export function certificateLines(source: unknown): string[] {
   const m = obj(source);
   if (m.schema_version !== 1 || typeof m.version !== "number" || !Number.isInteger(m.version) || m.version<1 || m.version>1000 || typeof m.include_calculated !== "boolean" ||
@@ -159,5 +145,5 @@ export function certificateLines(source: unknown): string[] {
       "Approved by: " + required(r.approver_name) + " | " + approvedTimestamp(r.approved_at), ""
     );
   }
-  return lines.map(printable);
+  return lines.map(formatScientificPdfText);
 }

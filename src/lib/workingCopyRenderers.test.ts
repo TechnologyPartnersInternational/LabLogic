@@ -70,6 +70,24 @@ describe('actual working-copy renderers retain matrix and revision evidence',()=
     const csv=workingCopyCSV(historical.samples,historical.results,{...options,projectCode:'SYN-P',legacyWorkingCopy:true});
     expect(csv.split('\n').slice(1).every(row=>row.startsWith('UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED'))).toBe(true);
   });
+  it('keeps scientific result notation and units consistent between actual working PDF and Excel output',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async()=>{throw new Error('No logo in synthetic fixture')}));
+    const special:ProjectReportData={...data,results:data.results.map((r,i)=>i!==0?r:{
+      ...r,entered_value:'7.50×10¹',report_value:'7.50×10¹',canonical_value:75,
+      canonical_unit:'µg/m³',parameter_name:'Nitrate NO₃⁻',parameter_abbr:'NO₃⁻',
+    })};
+    const raw=(await buildCOAPdf(special,options)).output();
+    expect(raw).toContain('7.50×10¹');
+    expect(raw).toContain('µg/m³');
+    expect(raw).not.toContain('7.50x101');
+    const workbook=await buildCOAWorkbook(special,options);
+    const restored=new ExcelJS.Workbook();
+    await restored.xlsx.load(await workbook.xlsx.writeBuffer());
+    const cells=JSON.stringify(restored.worksheets.map(sheet=>sheet.getSheetValues()));
+    expect(cells).toContain('7.50×10¹');
+    expect(cells).toContain('µg/m³');
+    expect(cells).toContain('NO₃⁻');
+  });
   it('renders PDF with all three values and matrix-specific metadata following each result',async()=>{
     const pdf=await buildCOAPdf(data,options);
     const raw=pdf.output();

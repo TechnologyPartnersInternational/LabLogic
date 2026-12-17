@@ -51,6 +51,8 @@ SQL
   jq -e --arg d "$digest" 'fromjson | .pdf_sha256==$d' "$work/response.json" >/dev/null
   pdftotext "$work/pilot.pdf" "$work/pilot.txt"
   grep -Fq 'Number of samples: 1' "$work/pilot.txt"
+  # Poppler independently extracts the real edge-issued PDF, not a mock.
+  grep -Eq '[µμ]g/m³ NO_\(3\)\^\(-\) 7\.50×10¹' "$work/pilot.txt"
   grep -Fq 'Authenticated QA issuance authorization: CI Pilot QA' "$work/pilot.txt"
   awk -f scripts/verify-three-department-certificate.awk "$work/pilot.txt"
   # A single-department supervisor cannot receive the three-department report.

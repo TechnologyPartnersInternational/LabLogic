@@ -6,19 +6,9 @@ import type { LabSettings } from '@/hooks/useLabSettings';
 import { matrixLabel } from '@/constants/matrices';
 import { workingCopyTables } from './workingCopyTables';
 
-// Replace unicode subscripts/superscripts with ASCII so jsPDF's built-in
-// Helvetica renders cleanly (no missing glyph boxes).
-const SUB_MAP: Record<string, string> = {
-  '₀':'0','₁':'1','₂':'2','₃':'3','₄':'4','₅':'5','₆':'6','₇':'7','₈':'8','₉':'9',
-  '⁰':'0','¹':'1','²':'2','³':'3','⁴':'4','⁵':'5','⁶':'6','⁷':'7','⁸':'8','⁹':'9',
-  '⁻':'-','₊':'+','⁺':'+','µ':'u','°':'deg ',
-};
-const sanitize = (s: string | null | undefined): string => {
-  if (s == null) return '';
-  let out = '';
-  for (const ch of s) out += SUB_MAP[ch] ?? ch;
-  return out;
-};
+import { formatScientificPdfText } from '../../supabase/functions/_shared/pdfScientificText';
+
+const sanitize = (s: string | null | undefined): string => s == null ? '' : formatScientificPdfText(s);
 
 export interface COAPdfOptions {
   includeMethodInfo: boolean;
