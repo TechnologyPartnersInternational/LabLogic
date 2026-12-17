@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useIsMobile } from '@/hooks/use-mobile';
+import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { Link, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, FlaskConical, FolderKanban, ClipboardList, Settings,
   Database, FileText, CheckCircle2, Beaker, Microscope, Activity, Users,
   ShieldCheck, Archive, Send, ChevronLeft, ChevronRight, LayoutGrid,
-  Package, Gauge, Pill, Wheat, Eye, Fuel, Droplets, Droplet, Flame, Mountain, Leaf,
+  Package, Gauge, Pill, Wheat, Eye, Fuel, Droplets, Droplet, Flame, Mountain, Leaf, Menu,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
@@ -37,7 +39,12 @@ export function AppSidebar() {
   const { organization } = useOrganization();
   const { data: departments } = useDepartments();
   const [expanded, setExpanded] = useState<Record<string,boolean>>({});
-  const [collapsed, setCollapsed] = useState(() => window.innerWidth < 768);
+  const compact = useIsMobile(1024);
+  const [desktopCollapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const collapsed = !compact && desktopCollapsed;
+  // Close only after the router commits a location, not on a blocked link.
+  useEffect(() => { setMobileOpen(false); }, [location.key, compact]);
 
   const resultsChildren = (departments || []).filter(dept => canAccessDepartment(dept.id, access, roles)).map(dept => ({
     name: dept.name, href: `/results/${dept.slug}`, icon: iconMap[dept.icon] || FlaskConical,
@@ -73,28 +80,8 @@ export function AppSidebar() {
   const displayLogo = organization?.logo_url || appLogo;
   const displayName = organization?.name || 'LabLogic';
 
-  return (
-    <aside id="app-sidebar" className={cn(
-      "shrink-0 bg-sidebar text-sidebar-foreground flex flex-col h-dvh min-h-dvh sticky top-0 overflow-y-auto transition-all duration-300",
-      collapsed ? "w-16" : "w-64"
-    )}>
-      {/* Logo & Collapse Toggle */}
-      <div className={cn(
-        "flex items-center border-b border-sidebar-border",
-        collapsed ? "h-16 justify-center px-2" : "h-20 justify-between px-4"
-      )}>
-        {!collapsed && (
-          <div className="flex items-center gap-3 overflow-hidden">
-            <img src={displayLogo} alt={organization?.logo_url ? displayName : 'LabLogic'} className={organization?.logo_url ? "h-10 w-10 object-contain shrink-0" : "w-44 h-16 object-contain rounded bg-white"} />
-            {organization?.logo_url && <span className="text-sm font-semibold truncate">{displayName}</span>}
-          </div>
-        )}
-        <Button variant="ghost" size="icon" aria-label={collapsed ? "Expand navigation" : "Collapse navigation"} onClick={() => setCollapsed(!collapsed)}
-          className="h-8 w-8 text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent flex-shrink-0">
-          {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-        </Button>
-      </div>
-
+  const navigationBody = (
+    <>
       <nav className="flex-1 px-2 py-4 space-y-1 overflow-y-auto">
         {filteredNavigation.map((item) => {
           const isActive = location.pathname === item.href || (item.children && item.children.some(c => location.pathname === c.href));
@@ -162,6 +149,57 @@ export function AppSidebar() {
           <p className="px-3 py-2 text-xs text-sidebar-foreground/50">{organization.accreditation}</p>
         </div>
       )}
+    </>
+  );
+
+  if (compact) {
+    return (
+      <aside id="app-sidebar" className="flex items-center justify-between gap-3 bg-sidebar text-sidebar-foreground border-b border-sidebar-border px-3 py-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <img src={displayLogo} alt={organization?.logo_url ? displayName : 'LabLogic'} className={organization?.logo_url ? 'h-9 w-9 object-contain shrink-0' : 'h-9 w-auto rounded bg-white'} />
+          {organization?.logo_url && <span className="text-sm font-semibold truncate">{displayName}</span>}
+        </div>
+        <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+          <SheetTrigger asChild>
+            <Button variant="ghost" className="min-h-11 shrink-0 gap-2" aria-label="Open laboratory navigation">
+              <Menu className="size-5" aria-hidden="true" /> Menu
+            </Button>
+          </SheetTrigger>
+          <SheetContent side="left" className="flex flex-col h-dvh w-[min(20rem,90vw)] max-w-full p-0 bg-sidebar text-sidebar-foreground">
+            <div className="px-4 py-4 pr-12 border-b border-sidebar-border">
+              <SheetTitle className="text-sidebar-foreground">Laboratory navigation</SheetTitle>
+              <SheetDescription className="sr-only">Open a permitted workspace, quality or administration page.</SheetDescription>
+            </div>
+            {navigationBody}
+          </SheetContent>
+        </Sheet>
+      </aside>
+    );
+  }
+
+  return (
+    <aside id="app-sidebar" className={cn(
+      "shrink-0 bg-sidebar text-sidebar-foreground flex flex-col h-dvh min-h-dvh sticky top-0 overflow-y-auto transition-all duration-300",
+      collapsed ? "w-16" : "w-64"
+    )}>
+      {/* Logo & Collapse Toggle */}
+      <div className={cn(
+        "flex items-center border-b border-sidebar-border",
+        collapsed ? "h-16 justify-center px-2" : "h-20 justify-between px-4"
+      )}>
+        {!collapsed && (
+          <div className="flex items-center gap-3 overflow-hidden">
+            <img src={displayLogo} alt={organization?.logo_url ? displayName : 'LabLogic'} className={organization?.logo_url ? "h-10 w-10 object-contain shrink-0" : "w-44 h-16 object-contain rounded bg-white"} />
+            {organization?.logo_url && <span className="text-sm font-semibold truncate">{displayName}</span>}
+          </div>
+        )}
+        <Button variant="ghost" size="icon" aria-label={collapsed ? "Expand navigation" : "Collapse navigation"} onClick={() => setCollapsed(!collapsed)}
+          className="h-8 w-8 text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent flex-shrink-0">
+          {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+        </Button>
+      </div>
+
+      {navigationBody}
     </aside>
   );
 }

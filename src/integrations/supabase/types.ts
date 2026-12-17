@@ -1630,6 +1630,10 @@ export type Database = {
         Args: { _expected_actor: string; _expected_lab: string }
         Returns: Json
       }
+      register_laboratory_workspace: {
+        Args: { _user_id: string; _org_name: string; _org_slug: string; _packs: string[]; _departments: Json }
+        Returns: string
+      }
       register_organization_with_packs: {
         Args: { _user_id: string; _org_name: string; _org_slug: string; _packs: string[] }
         Returns: string
@@ -1667,6 +1671,18 @@ export type Database = {
           _user_id: string
         }
         Returns: string
+      }
+      get_invitation_context: {
+        Args: { _token: string; _slug?: string }
+        Returns: {
+          id: string
+          email: string
+          roles: Json
+          expires_at: string
+          organization_id: string
+          name: string
+          slug: string
+        }[]
       }
       get_invitation_by_token: {
         Args: { _token: string }

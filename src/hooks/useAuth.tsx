@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from 'react';
+import { Fragment, createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 import type { Database } from '@/integrations/supabase/types';
+import { toast } from 'sonner';
 
 type LabRole = Database['public']['Enums']['lab_role'];
 type LabSection = Database['public']['Enums']['lab_section'];
@@ -89,13 +90,15 @@ const hydrateUserState = async (userId: string) => {
 };
 
 
-export function AuthProvider({ children }: { children: ReactNode }) {
+export function AuthProvider({ children, clearSessionCache }: { children: ReactNode; clearSessionCache?: () => void }) {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   // Bind profile and roles to the session that fetched them. An earlier user
   // must never retain access while another identity is being hydrated.
   const [identity, setIdentity] = useState<{userId: string; profile: Profile | null; roles: UserRole[]} | null>(null);
   const [loading, setLoading] = useState(true);
+  const [accessEpoch, setAccessEpoch] = useState(0);
+  const lastAccess = useRef<{ key: string; lab: string | null } | null>(null);
   const activeUserId = useRef<string | null>(null);
   const revision = useRef(0);
   const hydrating = useRef(false);
@@ -144,19 +147,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const hydrate = useCallback(async (userId: string, ticket: number) => {
     const isCurrent = () => mounted.current && activeUserId.current === userId && revision.current === ticket;
     if (!isCurrent()) return;
+    const publish = (next: { profile: Profile | null; roles: UserRole[] } | null) => {
+      if (!isCurrent()) return;
+      const lab = next?.profile?.organization_id ?? null;
+      // The same account can lose a role or a department without changing its
+      // authentication session. Compare the effective grants, not array order.
+      const grants = [...new Set((next?.roles ?? []).map(r =>
+        JSON.stringify([r.role, r.department_id, r.lab_section])))].sort();
+      const key = JSON.stringify([lab, grants]);
+      const previous = lastAccess.current;
+      if (previous && previous.key !== key) {
+        clearSessionCache?.();
+        // Clearing query storage alone does not erase a mounted observer's
+        // previous data or a component's locally held analytical records.
+        // Reset that workspace when an established laboratory scope changes.
+        if (previous.lab) setAccessEpoch(epoch => epoch + 1);
+      }
+      lastAccess.current = {key, lab};
+      setIdentity(next ? {userId, ...next} : null);
+    };
     try {
       const next = await hydrateUserState(userId);
-      if (isCurrent()) setIdentity({userId, ...next});
+      publish(next);
     } catch {
-      // Fail closed on unexpected network or hydration failures.
-      if (isCurrent()) setIdentity(null);
+      // Fail closed on unexpected network or hydration failures, including
+      // disposal of data obtained with the previous grants.
+      publish(null);
     } finally {
       if (isCurrent()) {
         hydrating.current = false;
         setLoading(false);
       }
     }
-  }, []);
+  }, [clearSessionCache]);
 
   useEffect(() => {
     mounted.current = true;
@@ -187,6 +210,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!subscribed) return;
       const nextId = nextSession?.user.id ?? null;
       const changed = activeUserId.current !== nextId;
+      // Discard the previous identity's cached laboratory data and pending queries
+      // before publishing a different session (including sign-out in another tab).
+      if (changed) {
+        lastAccess.current = null;
+        clearSessionCache?.();
+      }
       setSession(nextSession);
       setUser(nextSession?.user ?? null);
       // A same-user refresh must not cancel hydration already in flight.
@@ -229,7 +258,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', refreshVisible);
       subscription.unsubscribe();
     };
-  }, [hydrate]);
+  }, [hydrate, clearSessionCache]);
 
   const signIn = async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({
@@ -258,10 +287,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = async () => {
     const leavingId = activeUserId.current;
     const ticket = revision.current;
-    await supabase.auth.signOut();
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+    } catch {
+      // A failed provider sign-out is not a successful logout. Do not pretend
+      // the session ended or navigate away from the current workspace.
+      if (mounted.current && activeUserId.current === leavingId) {
+        toast.error('Sign-out could not be confirmed. Check your connection and try again.');
+      }
+      return;
+    }
     // An old sign-out completion must not clear a newer signed-in identity.
     if (mounted.current && activeUserId.current === leavingId && revision.current === ticket) {
+      clearSessionCache?.();
       activeUserId.current = null;
+      lastAccess.current = null;
       hydrating.current = false;
       ++revision.current;
       setSession(null);
@@ -305,7 +346,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         refreshProfile,
       }}
     >
-      {children}
+      <Fragment key={accessEpoch}>{children}</Fragment>
     </AuthContext.Provider>
   );
 }

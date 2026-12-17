@@ -21,3 +21,24 @@ export function isLastAdminRole(staff: readonly { roles: readonly StaffRole[] }[
   const adminRoles = staff.flatMap(user => user.roles).filter(role => role.role === 'admin');
   return adminRoles.length === 1 && adminRoles[0].id === roleId;
 }
+
+export type StaffAssignmentRole = 'analyst' | 'lab_supervisor' | 'qa_officer' | 'admin';
+type AssignableDepartment = { id: string; is_active: boolean };
+export function availableRoleDepartments<T extends AssignableDepartment>(roles: readonly StaffRole[], role: StaffAssignmentRole, departments: readonly T[]): T[] {
+  if (role !== 'analyst' && role !== 'lab_supervisor') return [];
+  return departments.filter(d => d.is_active && !hasAssignedRole(roles, role, d.id));
+}
+
+/** Global roles and departmental assignments are independent. Do not prevent an
+ * administrator from holding a separately authorized analytical role. */
+export function canAssignStaffRole(roles: readonly StaffRole[], role: StaffAssignmentRole, departments: readonly AssignableDepartment[]): boolean {
+  return role === 'analyst' || role === 'lab_supervisor'
+    ? availableRoleDepartments(roles, role, departments).length > 0
+    : !hasAssignedRole(roles, role, null);
+}
+
+export function isAvailableStaffAssignment(roles: readonly StaffRole[], role: StaffAssignmentRole, departmentId: string | null, departments: readonly AssignableDepartment[]): boolean {
+  if (role === 'analyst' || role === 'lab_supervisor')
+    return !!departmentId && availableRoleDepartments(roles, role, departments).some(d => d.id === departmentId);
+  return departmentId === null && canAssignStaffRole(roles, role, departments);
+}

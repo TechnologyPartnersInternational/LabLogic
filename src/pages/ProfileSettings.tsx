@@ -1,3 +1,4 @@
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { useState } from 'react';
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -109,7 +110,7 @@ export default function ProfileSettings() {
         });
         setPasswordErrors(errors);
       } else {
-        toast.error('Failed to update password: ' + (error as Error).message);
+        toast.error(providerErrorMessage(error, 'Password could not be updated. Check your session and try again.'));
       }
     } finally {
       setIsChangingPassword(false);

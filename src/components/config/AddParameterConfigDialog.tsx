@@ -1,3 +1,4 @@
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
@@ -130,7 +131,7 @@ export function AddParameterConfigDialog({
       onOpenChange(false);
     } catch (error: unknown) {
       const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
-      const message = error instanceof Error ? error.message : code === '23514' ? 'Configuration is invalid or already assigned to results. Review the fields and use a controlled revision for assigned configurations.' : code === '23505' ? 'This parameter and method already have a configuration for the selected matrix.' : 'Unable to save configuration. Check permissions and try again.';
+      const message = code === '23514' ? 'Configuration is invalid or already assigned to results. Review the fields and use a controlled revision for assigned configurations.' : code === '23505' ? 'This parameter and method already have a configuration for the selected matrix.' : providerErrorMessage(error, 'Unable to save configuration. Check the fields, permissions and current assignments, then refresh before retrying.');
       toast.error(message);
     }
   };

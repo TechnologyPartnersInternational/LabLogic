@@ -52,3 +52,13 @@ button.workspace-metric:focus-visible{outline:2px solid hsl(var(--ring));outline
 @media(max-width:750px){.workspace-metric{padding:.65rem .75rem;border-bottom:1px solid hsl(var(--border))}.workspace-metric strong{font-size:1.4rem}.workspace-audit-entry>summary{grid-template-columns:minmax(0,1fr) auto}.workspace-audit-entry>summary .workspace-audit-secondary{grid-column:1}.workspace-audit-entry>summary .workspace-disclosure{grid-column:2;grid-row:1}.workspace-grid .table-scroll-wrapper{max-height:58vh}}
 
 .lab-workspace .workspace-register-table th,.workspace-grid .data-grid thead th{background:hsl(var(--table-header))}
+
+/* Keep one compact station identifier pinned on phones; the depth and
+   analytical columns can scroll together instead of covering the viewport. */
+@media(max-width:639px){
+  .workspace-grid .data-grid .workspace-station{min-width:112px;width:112px;max-width:112px}
+  .workspace-grid .data-grid th.sticky-col:not(.workspace-station){left:auto!important;z-index:11!important;min-width:72px}
+  .workspace-grid .data-grid td.sticky-col:not(.workspace-station){position:static;left:auto!important}
+  .workspace-grid .data-grid input{font-size:16px}
+  .workspace-grid .workspace-entry-footer{position:static}
+}
