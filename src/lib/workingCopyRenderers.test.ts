@@ -136,3 +136,61 @@ describe('SEC-10: actual report output treats formula and markup text as data',(
     expect(raw).not.toMatch(/\/JavaScript\b|\/Launch\b|\/OpenAction\s*<<[^>]*\/JS\b/);
   });
 });
+
+describe('REP-17: large analytical working copies retain complete page identity',()=>{
+  it('renders every sample and parameter, long metadata and the status on each physical page',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async()=>{throw new Error('No logo in synthetic fixture')}));
+    try {
+      const manySamples:ProjectReportData['samples']=Array.from({length:45},(_,i)=>({
+        ...samples[0],id:'large-s'+i,sample_id:'LARGE-'+String(i).padStart(3,'0'),
+        field_id:'FIELD-'+i,depth:String(i)+' m',
+      }));
+      const manyResults:ApprovedResultData[]=manySamples.flatMap((sample,i)=>
+        Array.from({length:13},(_,j)=>({
+          ...row(0,'1','SYN-METHOD','mg/L',0.1),
+          id:'large-r'+i+'-'+j,sample_id:sample.id,sample_name:sample.sample_id,
+          field_id:sample.field_id,depth:sample.depth,
+          parameter_abbr:'AN'+j,parameter_name:'Long synthetic parameter '+j,
+          entered_value:String(100000+i*100+j),report_value:String(100000+i*100+j),
+          canonical_value:100000+i*100+j,
+        })));
+      const large:ProjectReportData={
+        ...data,
+        project:{...data.project,title:'Long synthetic title '.repeat(30)+'TITLEEND',
+          regulatory_program:'SYNTHETIC-PROGRAMME',released_by_name:'Long recorded releaser '.repeat(40)+'RELEASEREND'},
+        client:{...data.client!,address:'Long synthetic address '.repeat(60)+'ADDRESSEND'},
+        samples:manySamples,results:manyResults,
+        summary:{totalSamples:manySamples.length,approvedResults:manyResults.length,pendingResults:0,allApproved:true},
+      };
+      const pdf=await buildCOAPdf(large,options);
+      const raw=pdf.output();
+      const count=pdf.getNumberOfPages();
+      expect(count).toBeGreaterThan(4);
+      // Each result value is unique and must occur exactly once in the
+      // uncompressed PDF's actual text commands, not only in the input model.
+      for(const result of manyResults){
+        expect(raw.split('('+result.report_value+') Tj')).toHaveLength(2);
+      }
+      for(const marker of ['TITLEEND','ADDRESSEND','RELEASEREND','SYNTHETIC-PROGRAMME','LARGE-044','Long synthetic parameter 12']){
+        expect(raw).toContain(marker);
+      }
+      const commands=(pdf.internal as unknown as {pages:string[][]}).pages.slice(1);
+      expect(commands).toHaveLength(count);
+      for(let i=0;i<commands.length;i++){
+        const page=commands[i].join('\n');
+        expect(page.split('(ANALYTICAL WORKING COPY) Tj')).toHaveLength(2);
+        expect(page).toContain('(Not an issued certificate) Tj');
+        expect(page).toContain('(Page '+(i+1)+' of '+count+') Tj');
+      }
+      const workbook=await buildCOAWorkbook(large,options);
+      const restored=new ExcelJS.Workbook();
+      await restored.xlsx.load(await workbook.xlsx.writeBuffer());
+      const values=new Set<string>();
+      restored.eachSheet(sheet=>sheet.eachRow(row=>row.eachCell(cell=>{
+        if(typeof cell.value==='string') values.add(cell.value);
+      })));
+      for(const result of manyResults) expect(values.has(result.report_value)).toBe(true);
+      expect(values.has('SYNTHETIC-PROGRAMME')).toBe(true);
+    } finally {vi.unstubAllGlobals();}
+  });
+});
