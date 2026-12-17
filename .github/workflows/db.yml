@@ -2,8 +2,6 @@ name: Database
 
 on:
   pull_request:
-  push:
-    branches: ['lablogic/stabilization-batch']
   workflow_dispatch:
 
 permissions:
