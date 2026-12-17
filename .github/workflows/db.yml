@@ -2,9 +2,6 @@ name: Database
 
 on:
   pull_request:
-  push:
-    branches: [lablogic/stabilization-batch]
-    paths: ['supabase/tests/review_confirmation.test.sql']
   workflow_dispatch:
 
 permissions:
