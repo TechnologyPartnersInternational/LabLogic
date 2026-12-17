@@ -49,8 +49,8 @@ export default function Samples() {
   const [matrixFilter, setMatrixFilter] = useState('all');
   const [qcFilter, setQcFilter] = useState('all');
   useEffect(() => setProjectFilter(urlProject), [urlProject]);
-  const { data: samples, isLoading, error } = useSamples();
-  const { data: projects, isError: projectsError } = useProjects();
+  const { data: samples, isLoading, error } = useSamples(true);
+  const { data: projects, isError: projectsError } = useProjects(true);
 
   const statusStyles: Record<string, string> = {
     received: 'status-draft',

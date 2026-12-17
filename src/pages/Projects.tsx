@@ -46,13 +46,13 @@ export default function Projects() {
   const [searchQuery, setSearchQuery] = useState(urlQuery);
   const [statusFilter, setStatusFilter] = useState('all');
   const [quickProject, setQuickProject] = useState<Project | null>(null);
-  const samplesQuery = useSamples();
+  const samplesQuery = useSamples(true);
   const [page, setPage] = useState(0);
   useEffect(() => setSearchQuery(urlQuery), [urlQuery]);
   const [projectToDelete, setProjectToDelete] = useState<{ id: string; code: string; scope: string } | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const deleteLock = useRef(false);
-  const { data: projects, isLoading, error } = useProjects();
+  const { data: projects, isLoading, error } = useProjects(true);
   const deleteProject = useDeleteProject();
 
   const statusStyles: Record<string, string> = {

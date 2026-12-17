@@ -1,3 +1,4 @@
+import { isSampleFinished } from '@/lib/sampleProgress';
 import { formatLabDate } from '@/lib/labDates';
 import { TurnaroundIndicator,useTurnaroundToday } from '@/components/projects/TurnaroundIndicator';
 import { useState } from 'react';
@@ -64,8 +65,12 @@ export default function ProjectDetail() {
   const [mapOpen, setMapOpen] = useState(false);
   const today=useTurnaroundToday();
   const { id } = useParams<{ id: string }>();
-  const { data: project, isLoading: projectLoading, error } = useProject(id || '');
-  const { data: samples, isLoading: samplesLoading } = useProjectSamples(id || '');
+  const { data: project, isLoading: projectLoading, error } = useProject(id || '', true);
+  const samplesQuery = useProjectSamples(id || '');
+  const samples = samplesQuery.isError ? undefined : samplesQuery.data;
+  const samplesLoading = samplesQuery.isLoading;
+  const sampleCount = samples ? samples.length : null;
+  const finished = samples?.filter(s => isSampleFinished(s.status)).length;
 
   if (projectLoading) {
     return (
@@ -162,11 +167,12 @@ export default function ProjectDetail() {
             
             <div className="space-y-4">
               <div>
-                <p className="text-sm text-muted-foreground">Total Samples</p>
+                <p className="text-sm text-muted-foreground">Visible samples</p>
                 <p className="font-medium flex items-center gap-2">
                   <Beaker className="w-4 h-4 text-muted-foreground" />
-                  {samples?.length || 0}
+                  {sampleCount ?? (samplesLoading ? 'Loading…' : 'Unavailable')}
                 </p>
+                {samples && <p className="text-xs text-muted-foreground">{finished}/{sampleCount} completed / released (recorded sample status)</p>}
               </div>
               
               {project.notes && (
@@ -186,7 +192,7 @@ export default function ProjectDetail() {
         <div className="lab-section-card">
           <div className="lab-section-header">
             <h2 className="font-semibold text-foreground">
-              Project Samples ({samples?.length || 0})
+              Project Samples ({sampleCount ?? '—'})
             </h2>
             {samples && samples.length > 0 && (
               <div className="flex flex-wrap gap-2">
@@ -202,7 +208,9 @@ export default function ProjectDetail() {
             )}
           </div>
           
-          {samplesLoading ? (
+          {samplesQuery.isError ? (
+            <p role="alert" className="p-4 text-destructive">Sample status unavailable. <button type="button" className="underline" onClick={() => void samplesQuery.refetch()}>Retry</button></p>
+          ) : samplesLoading ? (
             <div className="p-4 space-y-2">
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-10 w-full" />

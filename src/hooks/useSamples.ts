@@ -37,11 +37,13 @@ export interface Sample {
   };
 }
 
-export function useSamples() {
+export function useSamples(refreshStatus = false) {
   const { user, profile, roles, loading } = useAuth();
   const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
     queryKey: ['samples', ...scope.key],
+    refetchInterval: refreshStatus ? 60_000 : false,
+    refetchIntervalInBackground: false,
     enabled: scope.enabled,
     queryFn: async () => {
       if (!scope.orgId) throw new Error('Laboratory access required');
@@ -78,11 +80,13 @@ export function useSample(id: string) {
   });
 }
 
-export function useSamplesByProject(projectId: string) {
+export function useSamplesByProject(projectId: string, refreshStatus = false) {
   const { user, profile, roles, loading } = useAuth();
   const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
     queryKey: ['samples', 'project', projectId, ...scope.key],
+    refetchInterval: refreshStatus ? 60_000 : false,
+    refetchIntervalInBackground: false,
     queryFn: async () => {
       if (!scope.orgId || !projectId) throw new Error('Laboratory and project are required.');
       return readReportPages((from, to) => supabase
