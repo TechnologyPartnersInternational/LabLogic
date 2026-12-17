@@ -439,7 +439,7 @@ export default function UserManagement() {
                             <Badge
                               key={role.id}
                               variant="secondary"
-                              className={isLastAdminRole(users ?? [], role.id) ? 'gap-1' : 'gap-1'}
+                              className="gap-1"
                             >
                               {getRoleBadgeLabel(role.role, role.department_id)}
                               <button type="button"
@@ -605,9 +605,9 @@ export default function UserManagement() {
             
             <div className="space-y-4">
               <div className="space-y-2">
-                <Label>Role</Label>
+                <Label htmlFor="staff-role-select">Role</Label>
                 <Select disabled={!selectedUser || usersFetching || addRoleMutation.isPending} value={selectedRole} onValueChange={(v) => { setSelectedRole(v as SimpleRole); setSelectedDepartmentId(''); }}>
-                  <SelectTrigger>
+                  <SelectTrigger id="staff-role-select" aria-label="Role to assign">
                     <SelectValue placeholder="Select role" />
                   </SelectTrigger>
                   <SelectContent>
@@ -622,9 +622,9 @@ export default function UserManagement() {
               {selectedUser && !assignmentOptions.length && <p role="status" className="text-sm text-muted-foreground">No additional roles are available for this staff member in the active departments.</p>}
               {selectedRole && requiresDepartment(selectedRole) && (
                 <div className="space-y-2">
-                  <Label>Department <span className="text-destructive">*</span></Label>
+                  <Label htmlFor="staff-department-select">Department <span className="text-destructive">*</span></Label>
                   <Select disabled={usersFetching || addRoleMutation.isPending} value={selectedDepartmentId} onValueChange={setSelectedDepartmentId}>
-                    <SelectTrigger>
+                    <SelectTrigger id="staff-department-select" aria-label="Department to assign">
                       <SelectValue placeholder="Select department" />
                     </SelectTrigger>
                     <SelectContent>

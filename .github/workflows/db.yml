@@ -129,6 +129,9 @@ jobs:
       - name: Rehearse synthetic local object-storage backup and replay
         run: bash scripts/ci-local-storage-restore.sh
 
+      - name: Verify concurrent administrator retention (local synthetic data only)
+        run: bash scripts/ci-local-admin-retention.sh
+
       - name: Stop local Supabase
         if: always()
         run: |
