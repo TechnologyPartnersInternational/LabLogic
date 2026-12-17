@@ -48,7 +48,7 @@ SELECT is((SELECT count(*) FROM public.audit_logs WHERE organization_id='b710000
 SELECT throws_ok($$UPDATE public.audit_logs SET reason='altered'$$,'42501',NULL,'Admin cannot change audit');
 SELECT throws_ok($$DELETE FROM public.audit_logs$$,'42501',NULL,'Admin cannot delete audit');
 SELECT throws_ok($$INSERT INTO public.audit_logs(entity_type,entity_id,action,user_id) VALUES ('projects','a7100000-0000-4000-8000-000000000030','create','a7100000-0000-4000-8000-000000000001')$$,'42501',NULL,'Admin cannot forge audit');
-SELECT throws_ok($TRUNCATE public.audit_logs$,'42501',NULL,'Admin cannot truncate audit');
+SELECT throws_ok($q$TRUNCATE public.audit_logs$q$,'42501',NULL,'Admin cannot truncate audit');
 SELECT isnt_empty($q$UPDATE public.parameter_configs SET mdl=0.02 WHERE id='a7100000-0000-4000-8000-000000000043' RETURNING id$q$,'Administrator can update unused configuration MDL');
 SELECT isnt_empty($q$UPDATE public.methods SET name='Revised catalogue method' WHERE id='a7100000-0000-4000-8000-000000000041' RETURNING id$q$,'Administrator can update unused method');
 SELECT lives_ok($q$INSERT INTO public.user_roles(id,user_id,role,organization_id,assigned_by) VALUES ('a7100000-0000-4000-8000-000000000044','a7100000-0000-4000-8000-000000000003','qa_officer','a7100000-0000-4000-8000-000000000010','a7100000-0000-4000-8000-000000000001')$q$,'Administrator assigns a second role to a laboratory member');
@@ -62,7 +62,7 @@ SELECT is((SELECT count(*) FROM public.audit_logs WHERE entity_type='user_roles'
 SET LOCAL "request.jwt.claims" TO '{"role":"authenticated","sub":"a7100000-0000-4000-8000-000000000002"}';
 SELECT is((SELECT count(*) FROM public.audit_logs WHERE entity_id='a7100000-0000-4000-8000-000000000030'),2::bigint,'QA can read own audit');
 SELECT is((SELECT count(*) FROM public.audit_logs WHERE entity_id='b7100000-0000-4000-8000-000000000030'),0::bigint,'QA cannot read foreign audit');
-SELECT throws_ok($UPDATE public.audit_logs SET reason='altered'$,'42501',NULL,'QA cannot change audit');
+SELECT throws_ok($q$UPDATE public.audit_logs SET reason='altered'$q$,'42501',NULL,'QA cannot change audit');
 SELECT is((SELECT count(*) FROM public.read_audit_page(auth.uid(),public.get_my_org_id(),'parameter_configs','a7100000-0000-4000-8000-000000000043') WHERE action='update' AND previous_text::jsonb->>'mdl' IS NOT NULL AND (new_text::jsonb->>'mdl')::numeric=0.02),1::bigint,'QA-only viewer can retrieve the actual configuration edit evidence');
 
 SET LOCAL "request.jwt.claims" TO '{"role":"authenticated","sub":"a7100000-0000-4000-8000-000000000003"}';
