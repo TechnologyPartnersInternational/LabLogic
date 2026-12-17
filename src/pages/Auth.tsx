@@ -26,6 +26,7 @@ export default function Auth() {
 
 function AuthForm() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user, loading, signIn } = useAuth();
   
   const [email, setEmail] = useState('');
@@ -35,15 +36,15 @@ function AuthForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Forgot password state
-  const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [showForgotPassword, setShowForgotPassword] = useState(() => searchParams.get('reset') === '1');
   const [resetEmailSent, setResetEmailSent] = useState(false);
   
   // Redirect if already logged in
   useEffect(() => {
-    if (user && !loading) {
+    if (user && !loading && !showForgotPassword) {
       navigate('/');
     }
-  }, [user, loading, navigate]);
+  }, [user, loading, navigate, showForgotPassword]);
 
   const validateInputs = () => {
     try {

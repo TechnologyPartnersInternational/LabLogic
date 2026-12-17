@@ -5,6 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route } from "react-router-dom";
 import { AuthProvider } from "@/hooks/useAuth";
+import "@/hooks/usePasswordRecovery"; // subscribe before lazy recovery route loads
 import { OrganizationProvider } from "@/hooks/useOrganization";
 import { MatrixRegistryProvider } from "@/hooks/useMatrixRegistry";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";

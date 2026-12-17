@@ -6,15 +6,25 @@ import ResetPassword from './ResetPassword';
 
 const mock = vi.hoisted(() => ({
   signIn: vi.fn(), signUp: vi.fn(), resetPasswordForEmail: vi.fn(),
-  getSession: vi.fn(), updateUser: vi.fn(), rpc: vi.fn(),
+  getSession: vi.fn(), updateUser: vi.fn(), rpc: vi.fn(), signOut: vi.fn(),
+  recoveryActor: null as string | null,
 }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({
   user: null, loading: false, signIn: mock.signIn, signUp: mock.signUp,
 }) }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {
   auth: { resetPasswordForEmail: mock.resetPasswordForEmail, getSession: mock.getSession,
-    updateUser: mock.updateUser, signUp: mock.signUp }, rpc: mock.rpc,
+    updateUser: mock.updateUser, signUp: mock.signUp, signOut: mock.signOut }, rpc: mock.rpc,
 } }));
+vi.mock('@/hooks/usePasswordRecovery', () => ({
+  usePasswordRecovery: () => mock.recoveryActor,
+  currentPasswordRecovery: () => mock.recoveryActor,
+  consumePasswordRecovery: (actor: string) => {
+    if (mock.recoveryActor !== actor) return false;
+    mock.recoveryActor = null;
+    return true;
+  },
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const hostile = 'private provider token <script>alert(1)</script>';
@@ -25,7 +35,7 @@ function login() {
   fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
 }
 describe('authentication UI provider failures (#44)', () => {
-  beforeEach(() => { vi.resetAllMocks(); });
+  beforeEach(() => { vi.resetAllMocks(); mock.recoveryActor = null; });
   afterEach(cleanup);
   it('renders an actionable code-based login refusal, not the provider text', async () => {
     mock.signIn.mockResolvedValue({ error: Object.assign(new Error(hostile), { code: 'invalid_credentials' }) });
@@ -52,6 +62,7 @@ describe('authentication UI provider failures (#44)', () => {
     expect(screen.getByRole('button', { name: 'Send Reset Link' })).toBeEnabled();
   });
   it('withholds the password form if the recovery session cannot be verified', async () => {
+    mock.recoveryActor = 'synthetic';
     mock.getSession.mockRejectedValue(new Error(hostile));
     render(<MemoryRouter><ResetPassword /></MemoryRouter>);
     expect(await screen.findByRole('alert')).toHaveTextContent('Recovery session unavailable');
@@ -60,6 +71,7 @@ describe('authentication UI provider failures (#44)', () => {
     expect(screen.queryByText(hostile)).not.toBeInTheDocument();
   });
   it('shows a safe password-update refusal and lets the user try again', async () => {
+    mock.recoveryActor = 'synthetic';
     mock.getSession.mockResolvedValue({ data: { session: { user: { id: 'synthetic' } } }, error: null });
     mock.updateUser.mockRejectedValue(Object.assign(new Error(hostile), { code: 'same_password' }));
     render(<MemoryRouter><ResetPassword /></MemoryRouter>);
@@ -69,5 +81,56 @@ describe('authentication UI provider failures (#44)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('different from your current password');
     expect(screen.queryByText(hostile)).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Update Password' })).toBeEnabled());
+  });
+});
+
+describe('AUTH-07/08: recovery event, identity and reset completion', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mock.recoveryActor = null;
+    mock.getSession.mockResolvedValue({ data: { session: { user: { id: 'synthetic' } } }, error: null });
+  });
+  afterEach(cleanup);
+  async function submitReset() {
+    fireEvent.change(await screen.findByLabelText('New Password'), { target: { value: 'new-synthetic-password' } });
+    fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: 'new-synthetic-password' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update Password' }));
+  }
+  it('rejects an ordinary stored session on a missing, invalid or already-used recovery link', async () => {
+    render(<MemoryRouter><ResetPassword /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid or expired reset link');
+    expect(screen.getByRole('button', { name: 'Request a new reset link' })).toBeEnabled();
+    expect(screen.queryByLabelText('New Password')).not.toBeInTheDocument();
+    expect(mock.updateUser).not.toHaveBeenCalled();
+  });
+  it('rejects a recovery event for an account that is no longer signed in', async () => {
+    mock.recoveryActor = 'other-synthetic';
+    render(<MemoryRouter><ResetPassword /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid or expired reset link');
+    expect(mock.updateUser).not.toHaveBeenCalled();
+  });
+  it('rechecks the recovery session before writing the password', async () => {
+    mock.recoveryActor = 'synthetic';
+    mock.getSession.mockResolvedValueOnce({ data: { session: { user: { id: 'synthetic' } } }, error: null })
+      .mockResolvedValueOnce({ data: { session: { user: { id: 'other' } } }, error: null });
+    render(<MemoryRouter><ResetPassword /></MemoryRouter>);
+    await submitReset();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid or expired reset link');
+    expect(mock.updateUser).not.toHaveBeenCalled();
+  });
+  it('consumes a successful recovery and signs out the recovery session before returning to login', async () => {
+    mock.recoveryActor = 'synthetic';
+    mock.updateUser.mockResolvedValue({ data: { user: { id: 'synthetic' } }, error: null });
+    mock.signOut.mockResolvedValue({ error: null });
+    render(<MemoryRouter><ResetPassword /></MemoryRouter>);
+    await submitReset();
+    expect(await screen.findByText('Password Updated')).toBeInTheDocument();
+    expect(mock.recoveryActor).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to Sign In' }));
+    await waitFor(() => expect(mock.signOut).toHaveBeenCalledWith({ scope: 'local' }));
+  });
+  it('opens a new reset request directly from the invalid-link route', () => {
+    render(<MemoryRouter initialEntries={['/auth?reset=1']}><Auth /></MemoryRouter>);
+    expect(screen.getByRole('button', { name: 'Send Reset Link' })).toBeEnabled();
   });
 });
