@@ -2,6 +2,9 @@ name: Database
 
 on:
   pull_request:
+  push:
+    branches: [lablogic/stabilization-batch]
+    paths: ['scripts/ci-local-draft-race.sh']
   workflow_dispatch:
 
 permissions:
@@ -95,6 +98,9 @@ jobs:
 
       - name: Verify concurrent review confirmation (local synthetic data only)
         run: bash -n scripts/ci-local-review-confirmation.sh && bash scripts/ci-local-review-confirmation.sh
+
+      - name: Verify concurrent draft saves (local synthetic data only)
+        run: bash -n scripts/ci-local-draft-race.sh && bash scripts/ci-local-draft-race.sh
 
       - name: Stop local Supabase
         if: always()
