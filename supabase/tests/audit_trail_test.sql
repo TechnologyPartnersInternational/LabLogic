@@ -85,7 +85,7 @@ SET LOCAL "request.jwt.claims" TO '{"role":"service_role"}';
 SELECT isnt_empty($q$UPDATE public.methods SET name='Service revision' WHERE id='a7100000-0000-4000-8000-000000000040' RETURNING id$q$,'Service role can still change a business record');
 SELECT throws_ok($q$UPDATE public.audit_logs SET reason='service alteration'$q$,'42501',NULL,'Service API cannot rewrite audit evidence');
 SELECT throws_ok($q$DELETE FROM public.audit_logs$q$,'42501',NULL,'Service API cannot delete audit evidence');
-SELECT throws_ok($q$INSERT INTO public.audit_logs(entity_type,entity_id,action,actor_source,organization_id) VALUES ('methods','a7100000-0000-4000-8000-000000000040','update','service_role','b7100000-0000-4000-8000-000000000010')$q$,'Service API cannot forge audit evidence');
+SELECT throws_ok($q$INSERT INTO public.audit_logs(entity_type,entity_id,action,actor_source,organization_id) VALUES ('methods','a7100000-0000-4000-8000-000000000040','update','service_role','b7100000-0000-4000-8000-000000000010')$q$,'42501',NULL,'Service API cannot forge audit evidence');
 SELECT throws_ok($q$TRUNCATE public.audit_logs$q$,'42501',NULL,'Service API cannot truncate audit evidence');
 RESET ROLE;
 SET LOCAL "request.jwt.claims" TO '{}';
