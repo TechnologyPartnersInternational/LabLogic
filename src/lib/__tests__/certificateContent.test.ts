@@ -114,6 +114,40 @@ describe('permanent certificate content',()=>{
    expect(()=>certificateLines({...manifest,results:[a,{...b,sample_record_id:a.sample_record_id}]})).toThrow('Conflicting certificate sample evidence');
    expect(()=>certificateLines({...manifest,results:[a,{...b,sample_record_id:undefined}]})).toThrow('Missing stable certificate sample identity');
  });
+ it('preserves the micro sign and unambiguous scientific scripts in the issued PDF',()=>{
+   const metadata={...meta,canonical_unit:'μg/m³',parameter_name:'NO₃⁻ and test 10⁻¹²'};
+   const result={...sample,metadata,analytical_value:{...value,entered_unit:'μg/m³',canonical_unit:'μg/m³',entered_value:'7.50×10¹',canonical_value_text:'75'}};
+   const manifest={...source,results:[result]};
+   const lines=certificateLines(manifest).join('\n');
+   expect(lines).toContain('Result: 7.50×10¹ µg/m³');
+   expect(lines).toContain('NO_(3)^(-)');
+   expect(lines).toContain('10^(-12)');
+   const raw=atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   expect(raw).toContain('7.50×10¹ µg/m³');
+   expect(raw).not.toContain('7.50x101');
+ });
+ it('keeps each ordinary analytical record together across a large multi-page PDF',()=>{
+   const results=Array.from({length:35},(_,i)=>({...sample,result_id:'r-'+i,sample_id:'SYN-'+i,
+     metadata:{...meta,parameter_name:('Long analyte name '+i+' ').repeat(8)},
+     analytical_value:{...value,entered_value:String(1000+i),canonical_value_text:String(1000+i)}}));
+   const doc=new jsPDF({unit:'mm',format:'a4',compress:false});
+   const raw=atob(renderCertificateWith({...source,results},doc));
+   expect(doc.getNumberOfPages()).toBeGreaterThan(3);
+   const streams=raw.split('endstream');
+   for(let i=0;i<results.length;i++){
+     const stream=streams.find(s=>s.includes('Sample: SYN-'+i+' |'));
+     expect(stream).toBeDefined();
+     expect(stream).toContain('Result: '+(1000+i)+' mg/L as CaCO3');
+     expect(stream).toContain('Result record '+(i+1)+' of '+results.length);
+   }
+ });
+ it('labels continuation pages for unusually long recorded evidence',()=>{
+   const manifest={...source,results:[{...sample,location:('Long recorded location description ').repeat(550)}]};
+   const raw=atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   expect(raw).toContain('Result record 1 of 1');
+   expect(raw).toContain('Result record 1 of 1 \\(continued\\)');
+   expect(raw).toContain('Result: 174.3 mg/L as CaCO3');
+ });
  it('rejects duplicate or unsupported evidence rather than silently corrupting it',()=>{
    expect(()=>certificateLines({...source,results:[sample,sample]})).toThrow();
    expect(()=>certificateLines({...source,issuer_name:''})).toThrow();

@@ -13,14 +13,31 @@ export function renderCertificateWith(source: unknown, doc: CertificatePdf): str
   const lines = certificateLines(source);
   doc.setFont("helvetica","normal");
   doc.setFontSize(10);
-  let y = 17;
-  for (const line of lines) {
-    const wrapped: string[] = line ? doc.splitTextToSize(line,180) : [""];
-    for (const part of wrapped) {
-      if (y>277) { doc.addPage(); y=17; }
-      doc.text(part,15,y);
-      y+=5;
+  const top=17, bottom=277, step=5;
+  let y=top;
+  const nextPage=()=>{doc.addPage();y=top;};
+  const draw=(line:string)=>{doc.text(line,15,y);y+=step;};
+  // Blank lines delimit the manifest header and each complete analytical
+  // record. Keep a record together whenever it fits on a single page.
+  const blocks:string[][]=[[]];
+  for(const line of lines){
+    if(line===""){if(blocks[blocks.length-1].length)blocks.push([]);}
+    else blocks[blocks.length-1].push(line);
+  }
+  if(!blocks[blocks.length-1].length)blocks.pop();
+  const total=blocks.length-1;
+  for(let i=0;i<blocks.length;i++){
+    const label=i===0?"Certificate details":"Result record "+i+" of "+total;
+    const wrapped=blocks[i].flatMap(line=>doc.splitTextToSize(line,180));
+    const recordLines=wrapped.length+(i===0?0:1);
+    if(y!==top && (recordLines>Math.floor((bottom-y)/step)+1))nextPage();
+    if(i!==0)draw(label);
+    for(const part of wrapped){
+      if(y>bottom){nextPage();draw(label+" (continued)");}
+      draw(part);
     }
+    // Separation without accidentally creating a blank page.
+    if(y<=bottom)y+=step;
   }
   const pages=doc.getNumberOfPages();
   for(let i=1;i<=pages;i++) {
