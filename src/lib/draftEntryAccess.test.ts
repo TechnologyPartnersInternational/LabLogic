@@ -9,7 +9,8 @@ describe('measured-draft edit and failure boundaries (#27, #28, #44)',()=>{
     expect(canEditMeasuredDraft({...result,entered_value:null,canonical_value:null},'actor',[role])).toBe(true);
     expect(canEditMeasuredDraft({...result,entered_value:null,canonical_value:0},'actor',[role])).toBe(false);
     expect(canEditMeasuredDraft({...result,entered_value:'ND',canonical_value:null},'actor',[role])).toBe(false);
-    expect(canEditAnalystNote({...result,entered_value:null,canonical_value:null},'actor',[role])).toBe(false);
+    const unclaimed={...result,entered_value:null,canonical_value:null};
+    expect(canEditAnalystNote(unclaimed,'actor',[role])).toBe(false);
     expect(canEditMeasuredDraft({...result,entered_by:'actor'},'actor',[role])).toBe(true);
   });
   it('requires assignment rather than administrator, QA or supervisor privileges',()=>{

@@ -35,7 +35,7 @@ describe('client creation and duplicate review (#21)',()=>{
   it('warns before and after saving a distinct same-name client with all contact fields',async()=>{
     const dialog=openClient('Existing client');
     expect(within(dialog).getByText(/A client with this company name already exists/)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button',{name:'Add Client',exact:true}));
+    fireEvent.click(within(dialog).getByRole('button',{name:'Add Client'}));
     await waitFor(()=>expect(fixture.create).toHaveBeenCalledWith({name:'Existing client',contact_name:'Synthetic contact',email:'contact@synthetic.test',phone:'+234000000000',address:'Synthetic address'}));
     await waitFor(()=>expect(fixture.warn).toHaveBeenCalledWith(expect.stringContaining('Another client with the same company name')));
     expect(fixture.refresh).toHaveBeenCalledTimes(1);
@@ -47,14 +47,14 @@ describe('client creation and duplicate review (#21)',()=>{
     fixture.refresh.mockResolvedValueOnce({isError:false,data:[...fixture.clients,newClient,{id:'concurrent',name:'NEW CLIENT'}]});
     const dialog=openClient('New client');
     expect(within(dialog).queryByText(/A client with this company name already exists/)).not.toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button',{name:'Add Client',exact:true}));
+    fireEvent.click(within(dialog).getByRole('button',{name:'Add Client'}));
     await waitFor(()=>expect(fixture.warn).toHaveBeenCalledWith(expect.stringContaining('Another client with the same company name')));
   });
   it('does not report a failed insert when the advisory post-save read fails',async()=>{
     fixture.create.mockResolvedValueOnce({...saved,name:'New client'});
     fixture.refresh.mockRejectedValueOnce(new Error('offline'));
     const dialog=openClient('New client');
-    fireEvent.click(within(dialog).getByRole('button',{name:'Add Client',exact:true}));
+    fireEvent.click(within(dialog).getByRole('button',{name:'Add Client'}));
     await waitFor(()=>expect(fixture.warn).toHaveBeenCalledWith(expect.stringContaining('Duplicate names could not be checked')));
     expect(fixture.create).toHaveBeenCalledTimes(1);expect(fixture.error).not.toHaveBeenCalled();
     await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

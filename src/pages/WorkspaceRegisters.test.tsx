@@ -87,7 +87,7 @@ describe('Unified workspace registers',()=>{
     renderPage(<Projects/>);
     fireEvent.click(screen.getByRole('button',{name:'Delete project LL-001'}));
     expect(screen.getByText('This project has associated samples and cannot be deleted.')).toBeInTheDocument();
-    expect(screen.getByRole('button',{name:'Delete',exact:true})).toBeDisabled();
+    expect(screen.getByRole('button',{name:'Delete'})).toBeDisabled();
     fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
     fireEvent.click(screen.getByRole('button',{name:'Delete project LL-002'}));
     expect(screen.getByText('Completed or issued projects cannot be deleted.')).toBeInTheDocument();
@@ -103,7 +103,7 @@ describe('Unified workspace registers',()=>{
     renderPage(<Projects/>);
     fireEvent.click(screen.getByRole('button',{name:'Delete project LL-001'}));
     expect(screen.getByText(/Sample records are unavailable/)).toBeInTheDocument();
-    expect(screen.getByRole('button',{name:'Delete',exact:true})).toBeDisabled();
+    expect(screen.getByRole('button',{name:'Delete'})).toBeDisabled();
   });
   it('requires confirmation and retains the dialog if the database refuses deletion',async()=>{
     fixture.projects.push({...fixture.projects[0],id:'p3',code:'LL-003',title:'Empty project'});
@@ -111,7 +111,7 @@ describe('Unified workspace registers',()=>{
     renderPage(<Projects/>);
     fireEvent.click(screen.getByRole('button',{name:'Delete project LL-003'}));
     expect(fixture.mutateAsync).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button',{name:'Delete',exact:true}));
+    fireEvent.click(screen.getByRole('button',{name:'Delete'}));
     await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('This project has associated records and cannot be deleted.'));
     expect(screen.getByRole('alertdialog')).toBeInTheDocument();
     expect(fixture.mutateAsync).toHaveBeenCalledWith('p3');
@@ -121,7 +121,7 @@ describe('Unified workspace registers',()=>{
     fixture.mutateAsync.mockResolvedValueOnce(undefined);
     renderPage(<Projects/>);
     fireEvent.click(screen.getByRole('button',{name:'Delete project LL-003'}));
-    fireEvent.click(screen.getByRole('button',{name:'Delete',exact:true}));
+    fireEvent.click(screen.getByRole('button',{name:'Delete'}));
     await waitFor(()=>expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
     expect(fixture.mutateAsync).toHaveBeenCalledTimes(1);
     expect(fixture.mutateAsync).toHaveBeenCalledWith('p3');
