@@ -43,6 +43,7 @@ function Consumer() {
   return <div>
     <span data-testid="user">{auth.user?.id ?? 'none'}</span>
     <span data-testid="profile">{auth.profile?.id ?? 'none'}</span>
+    <span data-testid="lab">{auth.profile?.organization_id ?? 'none'}</span>
     <span data-testid="admin">{String(auth.isAdmin)}</span>
     <span data-testid="qa">{String(auth.isQaOfficer)}</span>
     <span data-testid="loading">{String(auth.loading)}</span>
@@ -152,6 +153,75 @@ describe('session hydration identity isolation (#9, #16)', () => {
   });
 });
 
+
+describe('ROLE-13: cached and mounted workspace data follows effective grants', () => {
+  let client: QueryClient;
+  let assigned: ReturnType<typeof role>[];
+  let lab: string;
+  let clear: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    assigned = [role('lab-new','admin'),role('lab-new','qa_officer')];
+    lab = 'lab-new';
+    clear = vi.fn(() => client.clear());
+    mock.event = null;
+    mock.getSession.mockReset().mockImplementation(() => new Promise(() => {}));
+    mock.from.mockReset().mockImplementation((table: string) => ({
+      select: () => ({eq: (_column: string, id: string) => table === 'profiles'
+        ? {maybeSingle: async () => profile(id,lab)}
+        : Promise.resolve({data:assigned,error:null})}),
+    }));
+  });
+  afterEach(() => { cleanup(); client.clear(); });
+  async function open() {
+    render(<AuthProvider clearSessionCache={clear}><Consumer/>
+      <input aria-label="Workspace draft" defaultValue="" />
+    </AuthProvider>);
+    emit('SIGNED_IN','new');
+    await waitFor(() => expect(screen.getByTestId('admin')).toHaveTextContent('true'));
+    clear.mockClear();
+    fireEvent.change(screen.getByLabelText('Workspace draft'), {target:{value:'old privileged draft'}});
+    client.setQueryData(['workspace'], ['old privileged records']);
+  }
+  it('disposes cached and locally held records on same-account role revocation and cancels old reads', async () => {
+    await open();
+    const late = deferred<string[]>();
+    const pending = client.fetchQuery({queryKey:['late-workspace'],queryFn:()=>late.promise}).catch(()=>undefined);
+    assigned = [role('lab-new','qa_officer')];
+    act(() => window.dispatchEvent(new Event('focus')));
+    await waitFor(() => expect(screen.getByTestId('admin')).toHaveTextContent('false'));
+    expect(screen.getByTestId('qa')).toHaveTextContent('true');
+    expect(screen.getByTestId('user')).toHaveTextContent('new');
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('Workspace draft')).toHaveValue('');
+    expect(client.getQueryData(['workspace'])).toBeUndefined();
+    await act(async()=>{late.resolve(['old results']);await pending;});
+    expect(client.getQueryData(['late-workspace'])).toBeUndefined();
+  });
+  it('also invalidates when the same account changes laboratory', async () => {
+    await open();
+    lab='lab-other';
+    assigned=[role('lab-other','admin'),role('lab-other','qa_officer')];
+    emit('TOKEN_REFRESHED','new');
+    await waitFor(()=>expect(screen.getByTestId('lab')).toHaveTextContent('lab-other'));
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('Workspace draft')).toHaveValue('');
+    expect(client.getQueryData(['workspace'])).toBeUndefined();
+  });
+  it('does not discard work when effective assignments merely arrive in a different order', async () => {
+    await open();
+    assigned=[...assigned].reverse();
+    const calls=mock.from.mock.calls.length;
+    await act(async()=>{
+      window.dispatchEvent(new Event('focus'));
+      await new Promise(resolve=>setTimeout(resolve,10));
+    });
+    expect(mock.from.mock.calls.length).toBeGreaterThan(calls);
+    expect(clear).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Workspace draft')).toHaveValue('old privileged draft');
+    expect(client.getQueryData(['workspace'])).toEqual(['old privileged records']);
+  });
+});
 
 function WorkspaceProbe() {
   const { signOut } = useAuth();

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from 'react';
+import { Fragment, createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 import type { Database } from '@/integrations/supabase/types';
@@ -97,6 +97,8 @@ export function AuthProvider({ children, clearSessionCache }: { children: ReactN
   // must never retain access while another identity is being hydrated.
   const [identity, setIdentity] = useState<{userId: string; profile: Profile | null; roles: UserRole[]} | null>(null);
   const [loading, setLoading] = useState(true);
+  const [accessEpoch, setAccessEpoch] = useState(0);
+  const lastAccess = useRef<{ key: string; lab: string | null } | null>(null);
   const activeUserId = useRef<string | null>(null);
   const revision = useRef(0);
   const hydrating = useRef(false);
@@ -145,19 +147,39 @@ export function AuthProvider({ children, clearSessionCache }: { children: ReactN
   const hydrate = useCallback(async (userId: string, ticket: number) => {
     const isCurrent = () => mounted.current && activeUserId.current === userId && revision.current === ticket;
     if (!isCurrent()) return;
+    const publish = (next: { profile: Profile | null; roles: UserRole[] } | null) => {
+      if (!isCurrent()) return;
+      const lab = next?.profile?.organization_id ?? null;
+      // The same account can lose a role or a department without changing its
+      // authentication session. Compare the effective grants, not array order.
+      const grants = [...new Set((next?.roles ?? []).map(r =>
+        JSON.stringify([r.role, r.department_id, r.lab_section])))].sort();
+      const key = JSON.stringify([lab, grants]);
+      const previous = lastAccess.current;
+      if (previous && previous.key !== key) {
+        clearSessionCache?.();
+        // Clearing query storage alone does not erase a mounted observer's
+        // previous data or a component's locally held analytical records.
+        // Reset that workspace when an established laboratory scope changes.
+        if (previous.lab) setAccessEpoch(epoch => epoch + 1);
+      }
+      lastAccess.current = {key, lab};
+      setIdentity(next ? {userId, ...next} : null);
+    };
     try {
       const next = await hydrateUserState(userId);
-      if (isCurrent()) setIdentity({userId, ...next});
+      publish(next);
     } catch {
-      // Fail closed on unexpected network or hydration failures.
-      if (isCurrent()) setIdentity(null);
+      // Fail closed on unexpected network or hydration failures, including
+      // disposal of data obtained with the previous grants.
+      publish(null);
     } finally {
       if (isCurrent()) {
         hydrating.current = false;
         setLoading(false);
       }
     }
-  }, []);
+  }, [clearSessionCache]);
 
   useEffect(() => {
     mounted.current = true;
@@ -190,7 +212,10 @@ export function AuthProvider({ children, clearSessionCache }: { children: ReactN
       const changed = activeUserId.current !== nextId;
       // Discard the previous identity's cached laboratory data and pending queries
       // before publishing a different session (including sign-out in another tab).
-      if (changed) clearSessionCache?.();
+      if (changed) {
+        lastAccess.current = null;
+        clearSessionCache?.();
+      }
       setSession(nextSession);
       setUser(nextSession?.user ?? null);
       // A same-user refresh must not cancel hydration already in flight.
@@ -277,6 +302,7 @@ export function AuthProvider({ children, clearSessionCache }: { children: ReactN
     if (mounted.current && activeUserId.current === leavingId && revision.current === ticket) {
       clearSessionCache?.();
       activeUserId.current = null;
+      lastAccess.current = null;
       hydrating.current = false;
       ++revision.current;
       setSession(null);
@@ -320,7 +346,7 @@ export function AuthProvider({ children, clearSessionCache }: { children: ReactN
         refreshProfile,
       }}
     >
-      {children}
+      <Fragment key={accessEpoch}>{children}</Fragment>
     </AuthContext.Provider>
   );
 }
