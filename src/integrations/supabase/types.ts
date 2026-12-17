@@ -1630,6 +1630,10 @@ export type Database = {
         Args: { _expected_actor: string; _expected_lab: string }
         Returns: Json
       }
+      register_laboratory_workspace: {
+        Args: { _user_id: string; _org_name: string; _org_slug: string; _packs: string[]; _departments: Json }
+        Returns: string
+      }
       register_organization_with_packs: {
         Args: { _user_id: string; _org_name: string; _org_slug: string; _packs: string[] }
         Returns: string
