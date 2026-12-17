@@ -59,12 +59,20 @@ function JoinSession({slug,token}:{slug?:string;token:string|null}) {
         if(lookupError)throw lookupError;
         if(cancelled)return;
         const row=data?.[0];
-        if(!row || !Array.isArray(row.roles) || !row.roles.length ||
-          !row.roles.every(r=>r && typeof r==='object' && !Array.isArray(r) && typeof r.role==='string')) {
-          setError('This invitation is invalid, expired, already used or does not belong to this laboratory.');
+        const invalidInvitation = 'This invitation is invalid, expired, already used or does not belong to this laboratory.';
+        if (!row || !Array.isArray(row.roles) || !row.roles.length) {
+          setError(invalidInvitation);
           return;
         }
-        setInvite(row as Invitation);
+        const roles: Invitation['roles'] = [];
+        for (const item of row.roles) {
+          if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item.role !== 'string') {
+            setError(invalidInvitation);
+            return;
+          }
+          roles.push({ role: item.role });
+        }
+        setInvite({ id: row.id, email: row.email, roles, organization_id: row.organization_id, name: row.name, slug: row.slug });
         setName(row.name);
       } catch {
         if(!cancelled)setError('Invitation could not be loaded. Check the link and try again.');

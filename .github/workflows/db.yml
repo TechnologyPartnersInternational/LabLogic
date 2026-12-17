@@ -2,9 +2,6 @@ name: Database
 
 on:
   pull_request:
-  # Temporary batch-only verification; remove this push trigger before staging integration.
-  push:
-    branches: [lablogic/stabilization-batch]
   workflow_dispatch:
 
 permissions:

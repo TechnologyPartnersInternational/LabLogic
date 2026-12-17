@@ -61,6 +61,17 @@ describe('single authenticated invitation workflow (#12)',()=>{
     expect(mock.rpc).toHaveBeenCalledWith('get_invitation_context',{_token:'token',_slug:'wrong'});
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
   });
+  it.each([
+    { roles: null }, { roles: [] }, { roles: [{ role: 42 }] },
+    { roles: [['qa_officer']] }, { roles: [{ role: 'qa_officer' }, null] },
+  ])('refuses malformed role data %j', async ({ roles }) => {
+    mock.rpc.mockResolvedValue({ data: [{ ...invite, roles }], error: null });
+    start();
+    await screen.findByText(/This invitation is invalid/);
+    expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
+    expect(mock.signIn).not.toHaveBeenCalled();
+    expect(mock.signUp).not.toHaveBeenCalled();
+  });
   it('routes old invitation links to the same flow, including for signed-in users',async()=>{
     mock.user=account;start('/auth?invitation=token');
     await screen.findByRole('button',{name:'Accept invitation'});
