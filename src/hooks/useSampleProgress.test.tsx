@@ -47,8 +47,11 @@ describe('database sample status in analytical read hooks (#36)',()=>{
     expect(result.current.project.data?.map(s=>[s.sampleId,s.isComplete,s.overallPercent])).toEqual([['s1',false,100],['s2',true,0]]);
     expect(result.current.sample.data).toMatchObject({sampleStatus:'in_progress',isComplete:false,overallPercent:100});
     state.samples[0].status='completed';
-    await act(async()=>{await result.current.project.refetch();});
-    expect(result.current.project.data?.[0]).toMatchObject({sampleStatus:'completed',isComplete:true});
+    await act(async()=>{
+      const refreshed=await result.current.project.refetch();
+      expect(refreshed.data?.[0]).toMatchObject({sampleStatus:'completed',isComplete:true});
+    });
+    await waitFor(()=>expect(result.current.project.data?.[0]).toMatchObject({sampleStatus:'completed',isComplete:true}));
   });
   it('shares project detail and review sample cache and refreshes recorded status on sample invalidation',async()=>{
     const {result}=renderHook(()=>({detail:useProjectSamples('project'),review:useSamplesByProject('project')}),{wrapper});
@@ -57,8 +60,10 @@ describe('database sample status in analytical read hooks (#36)',()=>{
     expect(result.current.detail.data?.[0].status).toBe('in_progress');
     state.samples[0].status='completed';
     await act(async()=>{await client.invalidateQueries({queryKey:['samples']});});
-    expect(result.current.detail.data?.[0].status).toBe('completed');
-    expect(result.current.review.data?.[0].status).toBe('completed');
+    await waitFor(()=>{
+      expect(result.current.detail.data?.[0].status).toBe('completed');
+      expect(result.current.review.data?.[0].status).toBe('completed');
+    });
   });
   it('fails rather than producing a zero-count summary when the authoritative sample read fails',async()=>{
     state.failSamples=true;
