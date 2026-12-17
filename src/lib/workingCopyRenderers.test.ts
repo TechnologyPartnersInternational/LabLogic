@@ -34,7 +34,7 @@ describe('actual working-copy renderers retain matrix and revision evidence',()=
     const workbook=await buildCOAWorkbook(data,options);
     const restored=new ExcelJS.Workbook();
     await restored.xlsx.load(await workbook.xlsx.writeBuffer());
-    expect(restored.worksheets).toHaveLength(3);
+    expect(restored.worksheets).toHaveLength(4);
     const water=restored.worksheets.find(s=>s.name.includes('surface_water'))!;
     const soil=restored.worksheets.find(s=>s.name.includes('soil'))!;
     expect(water.getCell('C4').value).toBe('1 m');
@@ -192,5 +192,55 @@ describe('REP-17: large analytical working copies retain complete page identity'
       for(const result of manyResults) expect(values.has(result.report_value)).toBe(true);
       expect(values.has('SYNTHETIC-PROGRAMME')).toBe(true);
     } finally {vi.unstubAllGlobals();}
+  });
+});
+
+describe('REP-16: Excel working copy retains sample register and printable identity',()=>{
+  afterEach(()=>vi.unstubAllGlobals());
+  it('preserves distinct sample locations and collection dates, correct counts and literal formula-like fields after XLSX reload',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async()=>{throw new Error('No logo in synthetic fixture')}));
+    const location='=1+2';
+    const longAddress='Synthetic address '.repeat(15)+'ADDRESS END';
+    const exportData:ProjectReportData={
+      ...data,
+      project:{...data.project,title:'Synthetic project '.repeat(10)+'TITLE END',regulatory_program:'SYNTHETIC PROGRAMME'},
+      client:{...data.client!,address:longAddress},
+      samples:data.samples.map((sample,i)=>({...sample,location:i===0?location:'Distinct location '+i,collection_date:'2026-12-0'+(i+1)})),
+    };
+    const workbook=await buildCOAWorkbook(exportData,options);
+    const restored=new ExcelJS.Workbook();
+    await restored.xlsx.load(await workbook.xlsx.writeBuffer());
+    const inventory=restored.getWorksheet('Sample Register')!;
+    expect(inventory).toBeDefined();
+    expect(inventory.rowCount).toBe(6);
+    expect(inventory.getRow(3).values).toEqual([undefined,'Sample ID','Field ID','Matrix','Location','Depth','Collected']);
+    for (const [i,sample] of exportData.samples.entries()) {
+      const cells=inventory.getRow(i+4);
+      expect(cells.getCell(1).value).toBe(sample.sample_id);
+      expect(cells.getCell(2).value).toBe(sample.field_id);
+      expect(cells.getCell(3).value).toBe(sample.matrix);
+      expect(cells.getCell(4).value).toBe(sample.location);
+      expect(cells.getCell(4).type).toBe(ExcelJS.ValueType.String);
+      expect(cells.getCell(5).value).toBe(sample.depth);
+      expect(cells.getCell(6).value).toBe(sample.collection_date);
+    }
+    expect(inventory.pageSetup.printTitlesRow).toBe('1:3');
+    expect(inventory.pageSetup.orientation).toBe('landscape');
+    expect(inventory.views[0].state).toBe('frozen');
+    const cover=restored.getWorksheet('Cover Page')!;
+    const labels=new Map<string,ExcelJS.CellValue>();
+    cover.eachRow(row=>{const label=row.getCell(1).value;if(typeof label==='string')labels.set(label,row.getCell(2).value)});
+    expect(labels.get('Approved Results:')).toBe(3);
+    expect(labels.get('Distinct Parameter Labels:')).toBe(1);
+    expect(labels.get('Total Samples Analyzed:')).toBe(3);
+    expect(labels.get('Address:')).toBe(longAddress);
+    expect(labels.get('Regulatory Program:')).toBe('SYNTHETIC PROGRAMME');
+    let addressHeight=0;
+    cover.eachRow(row=>{if(row.getCell(1).value==='Address:'){expect(row.getCell(2).alignment.wrapText).toBe(true);addressHeight=row.height??0;}});
+    expect(addressHeight).toBeGreaterThan(50);
+    for(const sheet of restored.worksheets) expect(sheet.headerFooter.oddFooter).toContain('WORKING COPY - NOT ISSUED');
+    const results=restored.worksheets.find(s=>s.name.includes('surface_water'))!;
+    expect(results.pageSetup.printTitlesRow).toBe('1:3');
+    expect(results.pageSetup.printTitlesColumn).toBe('A:C');
   });
 });
