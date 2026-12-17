@@ -11,7 +11,7 @@ SELECT is(
       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
     ORDER BY 1
   ),
-  ARRAY['get_invitation_by_token(text)', 'get_my_org_id()', 'get_org_by_slug(text)'],
+  ARRAY['get_invitation_by_token(text)', 'get_invitation_context(text,text)', 'get_my_org_id()', 'get_org_by_slug(text)'],
   'SEC-03: signed-out callers can run only the join and sign-in lookups and the org lookup the policies need'
 );
 

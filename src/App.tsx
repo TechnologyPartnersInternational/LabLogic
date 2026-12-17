@@ -60,6 +60,7 @@ const router = createBrowserRouter(createRoutesFromElements(
     <Route path="/auth" element={<Auth />} />
     <Route path="/auth/reset-password" element={<ResetPassword />} />
     <Route path="/register-lab" element={<RegisterLab />} />
+    <Route path="/join" element={<JoinOrganization />} />
     <Route path="/join/:orgSlug" element={<JoinOrganization />} />
               
     {/* Setup wizard */}

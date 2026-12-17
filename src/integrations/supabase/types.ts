@@ -1668,6 +1668,18 @@ export type Database = {
         }
         Returns: string
       }
+      get_invitation_context: {
+        Args: { _token: string; _slug?: string }
+        Returns: {
+          id: string
+          email: string
+          roles: Json
+          expires_at: string
+          organization_id: string
+          name: string
+          slug: string
+        }[]
+      }
       get_invitation_by_token: {
         Args: { _token: string }
         Returns: {

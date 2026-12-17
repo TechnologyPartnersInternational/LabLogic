@@ -1,0 +1,75 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import JoinOrganization from './JoinOrganization';
+import Auth from './Auth';
+const mock=vi.hoisted(()=>({rpc:vi.fn(),signUp:vi.fn(),signIn:vi.fn(),signOut:vi.fn(),
+  user:null as null|{id:string;email:string}}));
+vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({user:mock.user,loading:false})}));
+vi.mock('@/integrations/supabase/client',()=>({supabase:{rpc:mock.rpc,auth:{signUp:mock.signUp,signInWithPassword:mock.signIn,signOut:mock.signOut}}}));
+const invite={id:'i',email:'invitee@example.test',roles:[{role:'qa_officer'}],organization_id:'lab',name:'Lab <A> & Co',slug:'lab-a'};
+const account={id:'person',email:invite.email};
+function start(path='/join/lab-a?token=token') {
+  return render(<MemoryRouter initialEntries={[path]}><Routes>
+    <Route path="/join/:orgSlug" element={<JoinOrganization/>}/>
+    <Route path="/join" element={<JoinOrganization/>}/>
+    <Route path="/auth" element={<Auth/>}/>
+  </Routes></MemoryRouter>);
+}
+describe('single authenticated invitation workflow (#12)',()=>{
+  beforeEach(()=>{
+    mock.user=null;mock.rpc.mockReset().mockImplementation(async(name:string)=>name==='get_invitation_context'?{data:[invite],error:null}:{data:true,error:null});
+    mock.signUp.mockReset();mock.signIn.mockReset();mock.signOut.mockReset();
+  });
+  afterEach(cleanup);
+  it('signs an existing account in and accepts only as that account',async()=>{
+    mock.signIn.mockResolvedValue({data:{user:account,session:{}},error:null});
+    start();await screen.findByText(invite.name);
+    fireEvent.click(screen.getByRole('button',{name:'Already have an account? Sign in'}));
+    fireEvent.change(screen.getByLabelText('Password'),{target:{value:'secret123'}});
+    fireEvent.click(screen.getByRole('button',{name:'Sign in and join'}));
+    await screen.findByRole('link',{name:'Open laboratory'});
+    expect(mock.signIn).toHaveBeenCalledWith({email:invite.email,password:'secret123'});
+    expect(mock.rpc).toHaveBeenCalledWith('accept_invitation',{_token:'token',_user_id:'person'});
+    expect(mock.signUp).not.toHaveBeenCalled();
+  });
+  it('does not consume the token before a new account has a session',async()=>{
+    mock.signUp.mockResolvedValue({data:{user:account,session:null},error:null});
+    start();await screen.findByText(invite.name);
+    fireEvent.change(screen.getByLabelText('Password'),{target:{value:'secret123'}});
+    fireEvent.click(screen.getByRole('button',{name:'Create account and join'}));
+    await screen.findByText(/Check your email to confirm/);
+    expect(mock.rpc).not.toHaveBeenCalledWith('accept_invitation',expect.anything());
+    expect(mock.signUp.mock.calls[0][0].options.emailRedirectTo).toContain('/join/lab-a?token=token');
+  });
+  it('accepts a confirmed signed-in invitee without creating another account',async()=>{
+    mock.user=account;start();
+    fireEvent.click(await screen.findByRole('button',{name:'Accept invitation'}));
+    await screen.findByRole('link',{name:'Open laboratory'});
+    expect(mock.signUp).not.toHaveBeenCalled();
+    expect(mock.signIn).not.toHaveBeenCalled();
+  });
+  it('requires a different signed-in account to sign out',async()=>{
+    mock.user={id:'wrong',email:'different@example.test'};start();
+    await screen.findByRole('button',{name:'Sign out of this account'});
+    expect(screen.queryByRole('button',{name:'Accept invitation'})).not.toBeInTheDocument();
+    expect(mock.rpc).not.toHaveBeenCalledWith('accept_invitation',expect.anything());
+  });
+  it('refuses an invalid or wrong-laboratory link',async()=>{
+    mock.rpc.mockResolvedValue({data:[],error:null});start('/join/wrong?token=token');
+    await screen.findByText(/This invitation is invalid/);
+    expect(mock.rpc).toHaveBeenCalledWith('get_invitation_context',{_token:'token',_slug:'wrong'});
+    expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
+  });
+  it('routes old invitation links to the same flow, including for signed-in users',async()=>{
+    mock.user=account;start('/auth?invitation=token');
+    await screen.findByRole('button',{name:'Accept invitation'});
+    expect(mock.rpc).toHaveBeenCalledWith('get_invitation_context',{_token:'token'});
+  });
+  it('does not report a rejected server acceptance as success',async()=>{
+    mock.user=account;mock.rpc.mockImplementation(async(name:string)=>name==='get_invitation_context'?{data:[invite],error:null}:{data:false,error:null});
+    start();fireEvent.click(await screen.findByRole('button',{name:'Accept invitation'}));
+    await waitFor(()=>expect(screen.getByRole('alert')).toBeInTheDocument());
+    expect(screen.queryByRole('link',{name:'Open laboratory'})).not.toBeInTheDocument();
+  });
+});
