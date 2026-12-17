@@ -31,6 +31,10 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Guard environment-file policy
+        run: |
+          node scripts/check-environment-files.mjs
+          node --test scripts/check-environment-files.selftest.mjs
       - name: Install locked dependencies
         run: npm ci --fetch-retries=5 --fetch-retry-maxtimeout=60000
       - name: Strict TypeScript check

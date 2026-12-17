@@ -1,3 +1,4 @@
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
@@ -123,7 +124,7 @@ export function useAddComplianceDocument() {
         const { error: uploadError } = await supabase.storage
           .from(COMPLIANCE_BUCKET)
           .upload(filePath, file, { contentType: file.type });
-        if (uploadError) throw new Error(`The file could not be uploaded: ${uploadError.message}`);
+        if (uploadError) throw uploadError;
       }
 
       // Recheck after the upload: never attach a document under a switched session.
@@ -147,7 +148,7 @@ export function useAddComplianceDocument() {
     },
     onError: (error) => {
       console.error('Error adding compliance document:', error);
-      toast.error(`Failed to add document. ${error.message}`);
+      toast.error(providerErrorMessage(error, 'Document could not be added. Check the issue and expiry dates, file type and size, and laboratory access. Refresh the list before retrying.'));
     },
   });
 }

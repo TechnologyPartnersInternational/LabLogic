@@ -5,6 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route } from "react-router-dom";
 import { AuthProvider } from "@/hooks/useAuth";
+import "@/hooks/usePasswordRecovery"; // subscribe before lazy recovery route loads
 import { OrganizationProvider } from "@/hooks/useOrganization";
 import { MatrixRegistryProvider } from "@/hooks/useMatrixRegistry";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
@@ -43,6 +44,7 @@ const Contact = lazy(() => import("./pages/Contact"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
 const queryClient = new QueryClient();
+const clearSessionCache = () => queryClient.clear();
 
 // The data router supports a real navigation blocker for unsaved analytical entry,
 // including browser history navigation. The route definitions and guards are unchanged.
@@ -60,6 +62,7 @@ const router = createBrowserRouter(createRoutesFromElements(
     <Route path="/auth" element={<Auth />} />
     <Route path="/auth/reset-password" element={<ResetPassword />} />
     <Route path="/register-lab" element={<RegisterLab />} />
+    <Route path="/join" element={<JoinOrganization />} />
     <Route path="/join/:orgSlug" element={<JoinOrganization />} />
               
     {/* Setup wizard */}
@@ -108,7 +111,7 @@ const router = createBrowserRouter(createRoutesFromElements(
 
 const App = () => (
   <QueryClientProvider client={queryClient}>
-    <AuthProvider>
+    <AuthProvider clearSessionCache={clearSessionCache}>
       <OrganizationProvider>
         <MatrixRegistryProvider>
         <TooltipProvider>

@@ -64,18 +64,24 @@ export function useNotifications() {
   const notifications = summary?.notifications ?? [];
   const unreadCount = summary?.unreadCount ?? 0;
   const totalCount = summary?.totalCount ?? 0;
-  const onMutationError = () => toast.error('Notification update failed. Please retry.');
+  const onMutationError = () => {
+    toast.error('Notification update failed. Refresh the inbox and retry.');
+    void queryClient.invalidateQueries({ queryKey: ['notifications', orgId, user?.id] });
+  };
+  const updateOne = async (notificationId: string, flags: {read: true} | {dismissed: true}) => {
+    const scope = requireScope();
+    const {data, error} = await supabase.from('notifications').update(flags)
+      .eq('organization_id', scope.orgId).eq('user_id', scope.userId).eq('id', notificationId)
+      .select('id');
+    if (error) throw error;
+    // RLS can silently match zero rows even when the update returns HTTP 200.
+    if (data?.length !== 1 || data[0].id !== notificationId) {
+      throw new Error('Notification is no longer available.');
+    }
+  };
 
   const markAsRead = useMutation({
-    mutationFn: async (notificationId: string) => {
-      const scope = requireScope();
-      const { error } = await supabase
-        .from('notifications')
-        .update({ read: true })
-        .eq('organization_id', scope.orgId).eq('user_id', scope.userId).eq('id', notificationId);
-      
-      if (error) throw error;
-    },
+    mutationFn: (notificationId: string) => updateOne(notificationId, {read: true}),
     onError: onMutationError,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['notifications', orgId, user?.id] });
@@ -101,15 +107,7 @@ export function useNotifications() {
   });
 
   const dismissNotification = useMutation({
-    mutationFn: async (notificationId: string) => {
-      const scope = requireScope();
-      const { error } = await supabase
-        .from('notifications')
-        .update({ dismissed: true })
-        .eq('organization_id', scope.orgId).eq('user_id', scope.userId).eq('id', notificationId);
-      
-      if (error) throw error;
-    },
+    mutationFn: (notificationId: string) => updateOne(notificationId, {dismissed: true}),
     onError: onMutationError,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['notifications', orgId, user?.id] });

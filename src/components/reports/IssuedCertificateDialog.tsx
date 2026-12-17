@@ -7,6 +7,9 @@ import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { verifiedCertificateBytes } from '@/lib/certificateArtifact';
 
+// Only locally authored workflow refusals may be displayed verbatim.
+class CertificateDisplayError extends Error {}
+
 export function IssuedCertificateDialog({projectId}: {projectId:string}) {
   const {user,profile,isQaOfficer,isAdmin,isLabSupervisor}=useAuth();
   return <IssuedCertificateDialogContent key={JSON.stringify([user?.id,profile?.id,profile?.organization_id,projectId,isQaOfficer,isAdmin,isLabSupervisor])} projectId={projectId}/>;
@@ -29,7 +32,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
   const active=useRef(false);
   const running=useRef(false);
   useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
-  function ensureActive(){if(!active.current)throw new Error('Certificate session ended');}
+  function ensureActive(){if(!active.current)throw new CertificateDisplayError('Certificate session ended');}
   function selectScope(value:boolean) {setChoice(value);setConfirmed(false);setAmendConfirmed(false);}
   async function execute(mode:'original'|'issue'|'latest'|'version'|'amend') {
     const issue=mode==='issue', amend=mode==='amend', useVersion=mode==='latest'||mode==='version'||amend;
@@ -47,9 +50,9 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
       ensureActive();
       const {data,error}=await supabase.auth.getUser();
       ensureActive();
-      if(error || data.user?.id!==actor) throw new Error('Session changed');
+      if(error || data.user?.id!==actor) throw new CertificateDisplayError('Session changed');
       const p=await supabase.from('profiles').select('organization_id').eq('id',actor).single();
-      if(p.error || p.data?.organization_id!==org) throw new Error('Laboratory changed');
+      if(p.error || p.data?.organization_id!==org) throw new CertificateDisplayError('Laboratory changed');
       ensureActive();
     }
     try {
@@ -57,7 +60,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
       if(amend) {
         const result=await supabase.functions.invoke('issue-certificate',{body:{projectId,includeCalculated:choice,confirmAuthorization:true,expectedActor:actor,expectedLab:org,
           expectedVersion:baseVersion,amendmentReason:amendReason.trim()}});
-        if(result.error) {setBaseVersion(null);setBaseScope(null);setAmendConfirmed(false);throw new Error('Amendment not confirmed. Retrieve the latest version before retrying.');}
+        if(result.error) {setBaseVersion(null);setBaseScope(null);setAmendConfirmed(false);throw new CertificateDisplayError('Amendment not confirmed. Retrieve the latest version before retrying.');}
         await verifySession();
       }
       const retrieve=()=>supabase.rpc('get_issued_certificate_for_actor',{
@@ -66,7 +69,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
       let created=false;
       let stored=await retrieve();
       ensureActive();
-      if(stored.error) throw new Error('Certificate access unavailable');
+      if(stored.error) throw new CertificateDisplayError('Certificate access unavailable');
       if(stored.data && issue) {
         setStatus('An original already exists. No certificate was issued or changed. Use Retrieve stored original, or retrieve the latest version for an authorized scope amendment.');
         setConfirmed(false);
@@ -75,16 +78,16 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
       if(!stored.data && issue) {
         await verifySession();
         const result=await supabase.functions.invoke('issue-certificate',{body:{projectId,includeCalculated:choice,confirmAuthorization:true,expectedActor:actor,expectedLab:org}});
-        if(result.error) throw new Error('Issuance not confirmed. Check for an existing original before retrying.');
+        if(result.error) throw new CertificateDisplayError('Issuance not confirmed. Check for an existing original before retrying.');
         await verifySession();
         created=true;
         stored=await retrieve();
       }
       ensureActive();
-      if(stored.error) throw new Error('Certificate access unavailable');
+      if(stored.error) throw new CertificateDisplayError('Certificate access unavailable');
       if(!stored.data) {setStatus('No requested certificate version is stored for this project.');if(mode==='latest'){setBaseVersion(null);setBaseScope(null);}return;}
       const value:unknown=JSON.parse(stored.data);
-      if(!value || typeof value!=='object' || Array.isArray(value)) throw new Error('Invalid stored certificate');
+      if(!value || typeof value!=='object' || Array.isArray(value)) throw new CertificateDisplayError('Invalid stored certificate');
       const {number,pdf_base64:base64,pdf_sha256:sha256,version:storedVersion,include_calculated:storedScope,
         retrieved_by,organization_id,project_id,issuer_name,issued_at,release_date}=value as Record<string,unknown>;
       const expectedNumber='COA-'+projectId.replace(/-/g,'').toUpperCase();
@@ -96,7 +99,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
          typeof issuer_name!=='string' || !issuer_name.trim() ||
          typeof issued_at!=='string' || !Number.isFinite(Date.parse(issued_at)) ||
          typeof release_date!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(release_date))
-        throw new Error('Invalid stored certificate identity or authorization evidence');
+        throw new CertificateDisplayError('Invalid stored certificate identity or authorization evidence');
       const bytes=await verifiedCertificateBytes(base64,sha256);
       await verifySession();
       // Re-run the exact version's existing server authorization (including
@@ -107,7 +110,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
       });
       ensureActive();
       if(current.error || !current.data || current.data!==stored.data)
-        throw new Error('Certificate access or stored evidence changed; retrieve again.');
+        throw new CertificateDisplayError('Certificate access or stored evidence changed; retrieve again.');
       await verifySession();
       const revoke=URL.revokeObjectURL.bind(URL);
       const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
@@ -120,7 +123,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
       if((mode==='latest'||amend) && typeof storedScope==='boolean') {
         setBaseVersion(storedVersion);setBaseScope(storedScope);setChoice(null);setConfirmed(false);setAmendConfirmed(false);setAmendReason('');
       }
-    } catch(err) {if(active.current){if(amend){setBaseVersion(null);setBaseScope(null);setAmendConfirmed(false);}toast.error(err instanceof Error?err.message:'Certificate unavailable');}}
+    } catch(err) {if(active.current){if(amend){setBaseVersion(null);setBaseScope(null);setAmendConfirmed(false);}toast.error(err instanceof CertificateDisplayError?err.message:'Certificate could not be verified or retrieved. Refresh and check the stored certificate and your access before retrying.');}}
     finally {running.current=false;if(active.current)setBusy(false);}
   }
   return <Dialog open={open} onOpenChange={v=>{if(running.current)return;setOpen(v);if(!v){setChoice(null);setConfirmed(false);setStatus('');setBaseVersion(null);setBaseScope(null);setVersionText('');setAmendReason('');setAmendConfirmed(false);}}}>

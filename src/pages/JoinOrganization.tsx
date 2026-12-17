@@ -1,208 +1,166 @@
-import { errorMessage } from '@/lib/errorMessage';
-import { useState, useEffect } from 'react';
-import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/hooks/useAuth';
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { Loader2, Eye, EyeOff, AlertCircle, CheckCircle, FlaskConical, Mail } from 'lucide-react';
-import { z } from 'zod';
-import { toast } from 'sonner';
+import { Loader2 } from 'lucide-react';
 import appLogo from '@/assets/lablogic-logo.png';
 
-const passwordSchema = z.string().min(8, 'Password must be at least 8 characters');
-
-const roleLabels: Record<string, string> = {
-  wet_chemistry_analyst: 'Wet Chemistry Analyst',
-  instrumentation_analyst: 'Instrumentation Analyst',
-  microbiology_analyst: 'Microbiology Analyst',
-  lab_supervisor: 'Lab Supervisor',
-  qa_officer: 'QA Officer',
-  admin: 'Administrator',
+const roleLabels: Record<string,string> = {
+  wet_chemistry_analyst: 'Wet Chemistry Analyst', instrumentation_analyst: 'Instrumentation Analyst',
+  microbiology_analyst: 'Microbiology Analyst', lab_supervisor: 'Lab Supervisor',
+  qa_officer: 'QA Officer', admin: 'Administrator',
 };
-
-interface OrgInfo { id: string; name: string; slug: string; logo_url: string | null; industry_suite: string | null; }
-interface InviteInfo { id: string; email: string; roles: Array<{ role: string; department_id?: string }>; expires_at: string; organization_id: string; }
+type Invitation = {id:string; email:string; roles:{role:string}[]; organization_id:string; name:string; slug:string};
+const matchingEmail = (a:string|null|undefined,b:string) => a?.trim().toLowerCase() === b.trim().toLowerCase();
 
 export default function JoinOrganization() {
-  const { orgSlug } = useParams<{ orgSlug: string }>();
-  const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
-  const token = searchParams.get('token');
+  const { orgSlug } = useParams<{orgSlug:string}>();
+  const [params] = useSearchParams();
+  const token = params.get('token');
+  return <JoinSession key={JSON.stringify([orgSlug,token])} slug={orgSlug} token={token}/>;
+}
 
-  const [org, setOrg] = useState<OrgInfo | null>(null);
-  const [invite, setInvite] = useState<InviteInfo | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const [fullName, setFullName] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  useEffect(() => {
-    async function load() {
-      setLoading(true);
+function JoinSession({slug,token}:{slug?:string;token:string|null}) {
+  const {user, loading: authLoading} = useAuth();
+  const [invite,setInvite] = useState<Invitation|null>(null);
+  const [name,setName] = useState('');
+  const [loading,setLoading] = useState(true);
+  const [error,setError] = useState('');
+  const [notice,setNotice] = useState('');
+  const [mode,setMode] = useState<'create'|'signin'>('create');
+  const [password,setPassword] = useState('');
+  const [fullName,setFullName] = useState('');
+  const [busy,setBusy] = useState(false);
+  const [joined,setJoined] = useState(false);
+  const inFlight=useRef(false);
+  const active=useRef(false);
+  useEffect(()=>{
+    active.current=true;
+    let cancelled=false;
+    async function read(){
       try {
-        // Fetch org by slug
-        if (orgSlug) {
-          const { data: orgData } = await supabase.rpc('get_org_by_slug', { _slug: orgSlug });
-          if (orgData && orgData.length > 0) setOrg(orgData[0] as OrgInfo);
-          else { setError('Organization not found'); setLoading(false); return; }
-        }
-        // Fetch invitation
-        if (token) {
-          const { data: invData } = await supabase.rpc('get_invitation_by_token', { _token: token });
-          if (invData && invData.length > 0) {
-            setInvite(invData[0] as InviteInfo);
-          } else {
-            setError('This invitation link is invalid or has expired.');
+        if (!token) {
+          if (slug) {
+            const {data,error: lookupError}=await supabase.rpc('get_org_by_slug',{_slug:slug});
+            if(lookupError)throw lookupError;
+            if (!cancelled) setName(data?.[0]?.name??'');
           }
-        } else {
-          setError('No invitation token provided.');
+          if (!cancelled) setError('An invitation link is required to join a laboratory.');
+          return;
         }
-      } catch (err: unknown) {
-        setError(errorMessage(err, 'Failed to load invitation'));
-      } finally {
-        setLoading(false);
-      }
+        const {data,error: lookupError}=await supabase.rpc('get_invitation_context',{_token:token,...(slug?{_slug:slug}:{})});
+        if(lookupError)throw lookupError;
+        if(cancelled)return;
+        const row=data?.[0];
+        const invalidInvitation = 'This invitation is invalid, expired, already used or does not belong to this laboratory.';
+        if (!row || !Array.isArray(row.roles) || !row.roles.length) {
+          setError(invalidInvitation);
+          return;
+        }
+        const roles: Invitation['roles'] = [];
+        for (const item of row.roles) {
+          if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item.role !== 'string') {
+            setError(invalidInvitation);
+            return;
+          }
+          roles.push({ role: item.role });
+        }
+        setInvite({ id: row.id, email: row.email, roles, organization_id: row.organization_id, name: row.name, slug: row.slug });
+        setName(row.name);
+      } catch {
+        if(!cancelled)setError('Invitation could not be loaded. Check the link and try again.');
+      } finally { if(!cancelled)setLoading(false); }
     }
-    load();
-  }, [orgSlug, token]);
+    void read();
+    return ()=>{cancelled=true;active.current=false;};
+  },[slug,token]);
 
-  const handleSignUp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    try { passwordSchema.parse(password); } catch { setError('Password must be at least 8 characters'); return; }
-    if (!invite || !token) return;
-
-    setIsSubmitting(true);
-    try {
-      const { data: authData, error: authErr } = await supabase.auth.signUp({
-        email: invite.email,
-        password,
-        options: { data: { full_name: fullName || undefined } },
-      });
-      if (authErr) throw authErr;
-      if (!authData.user) throw new Error('Failed to create account');
-
-      const { data: accepted, error: acceptErr } = await supabase.rpc('accept_invitation', {
-        _token: token,
-        _user_id: authData.user.id,
-      });
-      if (acceptErr) throw acceptErr;
-      if (!accepted) throw new Error('Failed to accept invitation');
-
-      toast.success('Account created! Welcome to ' + (org?.name || 'the lab'));
-      
-      // Force a session refresh to ensure the profile's organization_id is picked up
-      await supabase.auth.refreshSession();
-      
-      setTimeout(() => {
-        // Trigger a hard reload to ensure all contexts (Auth, Organization) are fresh
-        window.location.href = '/';
-      }, 500);
-    } catch (err: unknown) {
-      if (errorMessage(err, '').includes('already registered')) {
-        setError('This email is already registered. Please sign in instead.');
-      } else {
-        setError(errorMessage(err, 'Registration failed'));
-      }
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-      </div>
-    );
+  async function accept(id:string,email:string|undefined) {
+    if(!invite || !token || !matchingEmail(email,invite.email)) throw new Error('Use the account named on this invitation.');
+    const {data,error:acceptError}=await supabase.rpc('accept_invitation',{_token:token,_user_id:id});
+    if(acceptError)throw acceptError;
+    if(data!==true)throw new Error('Invitation is no longer available.');
+    if(active.current){setJoined(true);setPassword('');}
   }
 
-  const displayLogo = org?.logo_url || appLogo;
+  async function run(action:()=>Promise<void>,fallback:string) {
+    if(inFlight.current || !active.current)return;
+    inFlight.current=true;setBusy(true);setError('');setNotice('');
+    try {await action();}
+    catch(err){if(active.current)setError(providerErrorMessage(err,fallback));}
+    finally {inFlight.current=false;if(active.current)setBusy(false);}
+  }
 
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-background to-muted/30 p-4">
-      <div className="w-full max-w-md">
-        <div className="text-center mb-6">
-          <img src={displayLogo} alt={org?.name || 'LabLogic'} className="h-20 w-auto mx-auto mb-2 object-contain" />
-          {org && <p className="text-sm font-medium text-foreground">{org.name}</p>}
-        </div>
+  function submit(e:React.FormEvent) {
+    e.preventDefault();
+    if(!invite || authLoading || user || !password || busy)return;
+    if(mode==='create' && password.length<8){setError('Password must be at least 8 characters.');return;}
+    void run(async()=>{
+      if(mode==='signin'){
+        const {data,error:signInError}=await supabase.auth.signInWithPassword({email:invite.email,password});
+        if(signInError)throw signInError;
+        if(!data.session || !data.user)throw new Error('Sign-in not confirmed.');
+        await accept(data.user.id,data.user.email);
+      } else {
+        const returnPath='/join/'+encodeURIComponent(invite.slug)+'?'+new URLSearchParams({token:token!}).toString();
+        const {data,error:signupError}=await supabase.auth.signUp({
+          email:invite.email,password,options:{data:{full_name:fullName.trim()||undefined},emailRedirectTo:window.location.origin+returnPath},
+        });
+        if(signupError)throw signupError;
+        // A signup response without a session (including email confirmation
+        // and obfuscated existing-account responses) never consumes a token.
+        if(!data.session || !data.user){
+          if(active.current){setPassword('');setMode('signin');setNotice('Check your email to confirm a new account, then reopen this invitation. If you already have an account, sign in here.');}
+          return;
+        }
+        await accept(data.user.id,data.user.email);
+      }
+    },'Could not join the laboratory. Check your sign-in details, invitation status, and whether your account already belongs to another laboratory.');
+  }
 
-        {error && !invite ? (
-          <Card>
-            <CardContent className="pt-6 text-center">
-              <AlertCircle className="w-12 h-12 text-destructive mx-auto mb-4" />
-              <p className="text-muted-foreground">{error}</p>
-              <Button variant="outline" className="mt-4" onClick={() => navigate('/auth')}>Go to Sign In</Button>
-            </CardContent>
-          </Card>
-        ) : invite ? (
-          <>
-            <Card className="mb-4 border-primary/50 bg-primary/5">
-              <CardContent className="pt-4">
-                <div className="flex items-start gap-3">
-                  <div className="p-2 rounded-full bg-primary/10"><Mail className="w-5 h-5 text-primary" /></div>
-                  <div>
-                    <h3 className="font-medium">You've been invited to join {org?.name || 'a laboratory'}</h3>
-                    <div className="flex flex-wrap gap-1 mt-2">
-                      {invite.roles.map((r, i) => (
-                        <Badge key={i} variant="secondary" className="text-xs">
-                          <CheckCircle className="w-3 h-3 mr-1" />
-                          {roleLabels[r.role] || r.role}
-                        </Badge>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="shadow-lg">
-              <CardHeader className="pb-4">
-                <CardTitle className="text-lg">Complete Your Registration</CardTitle>
-                <CardDescription>Create a password to finish setting up your account</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <form onSubmit={handleSignUp} className="space-y-4">
-                  {error && (
-                    <Alert variant="destructive">
-                      <AlertCircle className="h-4 w-4" />
-                      <AlertDescription>{error}</AlertDescription>
-                    </Alert>
-                  )}
-                  <div className="space-y-2">
-                    <Label>Email</Label>
-                    <Input type="email" value={invite.email} disabled className="bg-muted" />
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Full Name</Label>
-                    <Input placeholder="John Doe" value={fullName} onChange={e => setFullName(e.target.value)} />
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Password</Label>
-                    <div className="relative">
-                      <Input type={showPassword ? 'text' : 'password'} placeholder="••••••••" value={password} onChange={e => setPassword(e.target.value)} className="pr-10" />
-                      <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
-                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-                    <p className="text-xs text-muted-foreground">Min. 8 characters</p>
-                  </div>
-                  <Button type="submit" className="w-full" disabled={isSubmitting}>
-                    {isSubmitting ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Creating...</> : 'Create Account & Join'}
-                  </Button>
-                </form>
-              </CardContent>
-            </Card>
-          </>
-        ) : null}
-      </div>
+  return <div className="min-h-screen flex items-center justify-center bg-background p-4">
+    <div className="w-full max-w-md">
+      <img src={appLogo} alt="LabLogic" className="h-20 w-auto mx-auto mb-4 object-contain"/>
+      <Card>
+        <CardHeader>
+          <CardTitle>{name||'Join a laboratory'}</CardTitle>
+          <CardDescription>{joined?'Invitation accepted':invite?'Accept the invitation using your own account':'Laboratory invitation'}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {(loading||authLoading)&&!joined?<Loader2 aria-label="Loading invitation" className="animate-spin mx-auto"/>:joined?
+            <><p role="status">Invitation accepted. Your laboratory workspace is ready.</p><Button asChild className="w-full"><a href="/">Open laboratory</a></Button></>:
+            <>
+              {error&&<Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+              {notice&&<p role="status">{notice}</p>}
+              {!invite?<Button asChild variant="outline"><Link to="/auth">Go to sign in</Link></Button>:
+                <>
+                  <div className="flex flex-wrap gap-1">{invite.roles.map((r,i)=><Badge key={i} variant="secondary">{roleLabels[r.role]||r.role}</Badge>)}</div>
+                  <p className="text-sm">Invited email: <strong>{invite.email}</strong></p>
+                  {user ? matchingEmail(user.email,invite.email) ?
+                    <Button className="w-full" disabled={busy} onClick={()=>void run(()=>accept(user.id,user.email),
+                      'Could not accept this invitation. Check whether your account belongs to another laboratory, or ask your administrator for a new link.')}>Accept invitation</Button> :
+                    <><p role="alert">You are signed in with a different account. Sign out to use the invited email address.</p>
+                    <Button variant="outline" disabled={busy} onClick={()=>void run(async()=>{
+                      const {error:signOutError}=await supabase.auth.signOut({scope:'local'});
+                      if(signOutError)throw signOutError;
+                    },'Could not sign out. Try again before accepting the invitation.')}>Sign out of this account</Button></>:
+                    <form onSubmit={submit} className="space-y-4">
+                      {mode==='create'&&<div><Label htmlFor="join-name">Full name</Label><Input id="join-name" autoComplete="name" value={fullName} onChange={e=>setFullName(e.target.value)} disabled={busy}/></div>}
+                      <div><Label htmlFor="join-password">Password</Label><Input id="join-password" type="password" autoComplete={mode==='create'?'new-password':'current-password'} required value={password} onChange={e=>setPassword(e.target.value)} disabled={busy}/></div>
+                      <Button type="submit" disabled={busy} className="w-full">{mode==='create'?'Create account and join':'Sign in and join'}</Button>
+                      <Button type="button" variant="ghost" disabled={busy} className="w-full" onClick={()=>{setPassword('');setError('');setNotice('');setMode(mode==='create'?'signin':'create');}}>{mode==='create'?'Already have an account? Sign in':'Need an account? Register'}</Button>
+                    </form>}
+                </>}
+            </>}
+        </CardContent>
+      </Card>
     </div>
-  );
+  </div>;
 }

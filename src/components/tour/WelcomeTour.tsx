@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useIsMobile } from '@/hooks/use-mobile';
 import Joyride, { CallBackProps, STATUS, ACTIONS, EVENTS, Step } from 'react-joyride';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -68,7 +69,7 @@ export function WelcomeTour({ forceRun = false, onFinish }: { forceRun?: boolean
   }, [forceRun, markTourComplete, onFinish]);
 
   const orgName = organization?.name || 'LabLogic';
-  const isNarrow = window.innerWidth < 768;
+  const isNarrow = useIsMobile(1024);
 
   const steps: Step[] = [
     {
@@ -82,7 +83,7 @@ export function WelcomeTour({ forceRun = false, onFinish }: { forceRun?: boolean
       target: '#app-sidebar',
       placement: isNarrow ? 'center' : 'right',
       title: 'Your Command Center',
-      content: 'Here is your main navigation. It adapts to your role, showing only what you have permission to access.',
+      content: isNarrow ? 'Tap Menu to open laboratory navigation, including projects, samples and your assigned results departments. Only your permitted pages are shown.' : 'Here is your main navigation. It adapts to your role, showing only what you have permission to access.',
       disableBeacon: true,
     },
     {
@@ -128,12 +129,14 @@ export function WelcomeTour({ forceRun = false, onFinish }: { forceRun?: boolean
       disableBeacon: true,
     },
   ];
+  // On compact screens, drawer-only targets are not mounted until opened.
+  const visibleSteps = isNarrow ? steps.filter(step => !['#nav-projects', '#nav-samples', '#nav-results-entry'].includes(String(step.target))) : steps;
 
   if (!run) return null;
 
   return (
     <Joyride
-      steps={steps}
+      steps={visibleSteps}
       run={run}
       continuous
       showSkipButton

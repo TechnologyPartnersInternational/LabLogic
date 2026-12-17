@@ -33,3 +33,32 @@ export function reviewGridPage<T>(samples:readonly T[], columnCount:number, requ
   const start=page*pageSize;
   return {page,pageCount,start,end:Math.min(start+pageSize,samples.length),rows:samples.slice(start,start+pageSize)};
 }
+
+// A review confirmation represents the exact visible project state, not merely
+// a count that could stay unchanged after another analyst edits a result.
+export function approvalSnapshot(
+  samples:readonly {id:string;status:string;matrix:string}[],
+  rows:readonly (ReviewRow & {evidence?:unknown})[],
+  selected:ReadonlyMap<string,string>,
+  stage:'pending_review'|'reviewed',
+) {
+  const ids=new Set(samples.map(s=>s.id));
+  if(ids.size!==samples.length || new Set(rows.map(r=>r.id)).size!==rows.length ||
+    rows.some(r=>!ids.has(r.sample_id)) || !selectedVersions(rows,selected)) {
+    throw new Error('Incomplete approval snapshot');
+  }
+  return {
+    ...reviewCompleteness(samples,rows,stage),
+    count:selected.size,
+    fingerprint:JSON.stringify([
+      stage,
+      [...samples].sort((a,b)=>a.id.localeCompare(b.id)).map(s=>[s.id,s.status,s.matrix]),
+      [...rows].sort((a,b)=>a.id.localeCompare(b.id)).map(r=>[
+        r.id,r.sample_id,r.updated_at,r.status,r.entered_value,r.entered_by,r.reviewed_by,
+        r.parameter_config.id,r.parameter_config.parameter.department_id,r.parameter_config.parameter.lab_section,
+        selected.has(r.id)?r.evidence:null,
+      ]),
+      [...selected].sort(([a],[b])=>a.localeCompare(b)),
+    ]),
+  };
+}

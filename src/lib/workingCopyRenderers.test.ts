@@ -85,3 +85,36 @@ describe('actual working-copy renderers retain matrix and revision evidence',()=
     expect(raw).toContain('ANALYTICAL WORKING COPY');
   });
 });
+
+describe('SEC-10: actual report output treats formula and markup text as data',()=>{
+  afterEach(()=>vi.unstubAllGlobals());
+  it('round-trips literal cells, neutralizes CSV formulas and renders PDF text without actions',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async()=>{throw new Error('No logo in synthetic fixture')}));
+    const location='<script>x</script>';
+    const labSettings={lab_name:'=2+3',lab_short_name:'',lab_address:'',lab_phone:'',lab_email:'',lab_accreditation:'',lab_tagline:'',lab_type:''};
+    const special:ProjectReportData={
+      ...data,project:{...data.project,title:'=1+2',code:'=5+6',location},
+      samples:data.samples.map(s=>({...s,field_id:'=7+8',location})),
+      results:data.results.map(r=>({...r,field_id:'=7+8',location})),
+    };
+    const workbook=await buildCOAWorkbook(special,{...options,labSettings});
+    const restored=new ExcelJS.Workbook();
+    await restored.xlsx.load(await workbook.xlsx.writeBuffer());
+    const values:string[]=[];
+    restored.eachSheet(sheet=>sheet.eachRow(row=>row.eachCell(cell=>{
+      expect(cell.type).not.toBe(ExcelJS.ValueType.Formula);
+      if(typeof cell.value==='string') values.push(cell.value);
+    })));
+    for(const value of ['=1+2','=2+3','=5+6','=7+8',location]) expect(values).toContain(value);
+    const csv=workingCopyCSV(special.samples,special.results,{...options,projectCode:special.project.code});
+    expect(csv).toContain("'=5+6");
+    expect(csv).toContain("'=7+8");
+    const pdf=await buildCOAPdf(special,{...options,labSettings});
+    const raw=pdf.output();
+    expect(raw.startsWith('%PDF-')).toBe(true);
+    expect(raw).toContain('=1+2');
+    expect(raw).toContain('=2+3');
+    expect(raw).toContain(location);
+    expect(raw).not.toMatch(/\/JavaScript\b|\/Launch\b|\/OpenAction\s*<<[^>]*\/JS\b/);
+  });
+});

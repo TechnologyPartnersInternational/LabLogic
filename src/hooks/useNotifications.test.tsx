@@ -29,10 +29,10 @@ describe('notification query scope and bulk actions', () => {
     client = new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
   });
   afterEach(() => { cleanup(); client.clear(); });
-  function setup(action: 'read' | 'dismiss' | 'none' = 'none', failed = false, exactUnread = 1150) {
+  function setup(action: 'read' | 'dismiss' | 'none' = 'none', failed = false, exactUnread = 1150, mutationData: unknown = null) {
     const recent = query({data:Array.from({length:50},(_,id)=>({id:String(id),read:true})), count:1200, error:null});
     const unread = query({data:null,count:failed ? null : exactUnread,error:failed ? new Error('count unavailable') : null});
-    const mutation = query({data:null,count:null,error:null});
+    const mutation = query({data:mutationData,count:null,error:null});
     const afterRecent = query({data:action === 'dismiss' ? [] : Array.from({length:50},(_,id)=>({id:String(id),read:true})),count:action === 'dismiss' ? 0 : 1200,error:null});
     const afterUnread = query({data:null,count:0,error:null});
     mock.from.mockReturnValueOnce(recent).mockReturnValueOnce(unread).mockReturnValueOnce(mutation)
@@ -74,6 +74,22 @@ describe('notification query scope and bulk actions', () => {
     expect(mutation.limit).not.toHaveBeenCalled();
     await waitFor(() => expect(result.current.totalCount).toBe(0));
     expect(result.current.notifications).toEqual([]);
+  });
+  it.each(['markAsRead','dismissNotification'] as const)('requires the exact scoped row for %s', async action => {
+    const {result,mutation} = setup('read', false, 1150, [{id:'12'}]);
+    await waitFor(() => expect(result.current.unreadCount).toBe(1150));
+    act(() => result.current[action]('12'));
+    await waitFor(() => expect(mutation.select).toHaveBeenCalledWith('id'));
+    expect(mutation.eq.mock.calls).toEqual([['organization_id','lab'],['user_id','actor'],['id','12']]);
+    await waitFor(() => expect(result.current.unreadCount).toBe(0));
+    expect(mock.error).not.toHaveBeenCalled();
+  });
+  it.each([{rows:[]}, {rows:[{id:'other'}]}])('refuses stale or unavailable single notification updates ($rows)', async ({rows}) => {
+    const {result,mutation} = setup('read', false, 1150, rows);
+    await waitFor(() => expect(result.current.unreadCount).toBe(1150));
+    act(() => result.current.dismissNotification('12'));
+    await waitFor(() => expect(mock.error).toHaveBeenCalled());
+    expect(mutation.select).toHaveBeenCalledWith('id');
   });
   it('exposes a failed count as an error rather than a successful empty inbox', async () => {
     const {result} = setup('none', true);

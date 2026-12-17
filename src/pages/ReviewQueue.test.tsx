@@ -3,6 +3,7 @@ import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/reac
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import type {ReactNode} from 'react';
 import ReviewQueue from './ReviewQueue';
+import {toast} from 'sonner';
 
 const state=vi.hoisted(()=>({
   actor:'qa',role:'qa_officer',projectStatus:'active',issued:null as string|null,
@@ -18,6 +19,7 @@ vi.mock('@/hooks/useProjects',()=>({useProjects:()=>({data:[{id:'project',code:'
 vi.mock('@/hooks/useSamples',()=>({useSamplesByProject:()=>({
   data:state.samples,
   isLoading:false,isSuccess:true,isError:false,isFetching:false,
+  refetch:async()=>({isSuccess:true,data:state.samples}),
 })}));
 vi.mock('@/hooks/useValidationRuleConfigs',()=>({useValidationRuleConfigs:()=>({data:[],isSuccess:true,isError:false,isFetching:false})}));
 vi.mock('@/hooks/useCalculationRuleConfigs',()=>({useCalculationRuleConfigs:()=>({data:[],isSuccess:true,isError:false,isFetching:false})}));
@@ -61,6 +63,7 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
       proof:r.is_calculated?{id:r.calculation_provenance_id,rule_id:'CALC_TH',formula_version:'hardness-v1',calculated_at:updated,output_value:'174.3',output_unit:'mg/L as CaCO3',inputs:[{result_id:'ca',parameter:'Calcium',value:'50',unit:'mg/L',approved_at:approved}]}:null,
     })),error:null,
   }));
+  vi.clearAllMocks();
   state.rpc.mockReset();state.rpc.mockImplementation(async(name:string)=>({data:name==='transition_review_results_for_actor'?1:null,error:null}));
   state.from.mockReset();state.from.mockImplementation((table:string)=>{
     let ids:string[]|undefined;
@@ -195,6 +198,39 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('transition_review_results_for_actor',{
    _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_stage:'reviewed',_action:'approve',_items:[{id:'pending',expectedUpdatedAt:updated}],
   }));
+ });
+ it('requires renewed confirmation when an unselected result changes after the completeness preview',async()=>{
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
+  fireEvent.click(screen.getByRole('button',{name:'Final Approve Selected'}));
+  const confirm=await screen.findByRole('button',{name:'Confirm approval'});
+  state.rows=state.rows.map(r=>r.id==='measured'?{...r,updated_at:'2026-12-12T11:00:00Z'}:r);
+  fireEvent.click(confirm);
+  await waitFor(()=>expect(state.evidenceRpc.mock.calls.length).toBeGreaterThanOrEqual(2));
+  await waitFor(()=>expect(toast.error).toHaveBeenCalledWith('Review data changed or could not be refreshed. Review the current results and confirm approval again.'));
+  expect(state.rpc).not.toHaveBeenCalled();
+ });
+ it('refuses approval if the project gains a sample after confirmation is shown',async()=>{
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
+  fireEvent.click(screen.getByRole('button',{name:'Final Approve Selected'}));
+  const confirm=await screen.findByRole('button',{name:'Confirm approval'});
+  state.samples=[...state.samples,{id:'new-sample',sample_id:'SYN-2',matrix:'surface_water',status:'received'}];
+  fireEvent.click(confirm);
+  await waitFor(()=>expect(state.evidenceRpc.mock.calls.length).toBeGreaterThanOrEqual(2));
+  await waitFor(()=>expect(toast.error).toHaveBeenCalledWith('Review data changed or could not be refreshed. Review the current results and confirm approval again.'));
+  expect(state.rpc).not.toHaveBeenCalled();
+ });
+ it('refuses approval when fresh review evidence cannot be retrieved',async()=>{
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
+  fireEvent.click(screen.getByRole('button',{name:'Final Approve Selected'}));
+  const confirm=await screen.findByRole('button',{name:'Confirm approval'});
+  state.evidenceRpc.mockResolvedValue({data:[],error:null});
+  fireEvent.click(confirm);
+  await waitFor(()=>expect(state.evidenceRpc.mock.calls.length).toBeGreaterThanOrEqual(2));
+  await waitFor(()=>expect(toast.error).toHaveBeenCalledWith('Review data changed or could not be refreshed. Review the current results and confirm approval again.'));
+  expect(state.rpc).not.toHaveBeenCalled();
  });
  it('serializes rapid correction confirmations before the mutation state renders',async()=>{
   let resolve!: (v:{data:null;error:null})=>void;

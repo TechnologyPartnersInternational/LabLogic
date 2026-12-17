@@ -58,6 +58,8 @@ Do not run `supabase link`, `supabase db push` or any other remote command again
 
 ## Checks
 
+The frontend CI checks the Git index before installing dependencies: only the root `.env.example` with the documented local placeholders may be tracked. Run `node scripts/check-environment-files.mjs` and `node --test scripts/check-environment-files.selftest.mjs` after editing the environment template or ignore rules. This is a filename and template guard, not a repository-wide secret scanner or evidence that hosted variables are configured.
+
 ```sh
 npm run lint
 npx tsc --noEmit -p tsconfig.app.json

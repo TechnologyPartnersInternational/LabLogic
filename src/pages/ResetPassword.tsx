@@ -1,6 +1,9 @@
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/hooks/useAuth';
+import { usePasswordRecovery, currentPasswordRecovery, consumePasswordRecovery } from '@/hooks/usePasswordRecovery';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -15,36 +18,57 @@ const passwordSchema = z.string().min(8, { message: "Password must be at least 8
 
 export default function ResetPassword() {
   const navigate = useNavigate();
+  const { loading: authLoading } = useAuth();
+  const recoveryActor = usePasswordRecovery();
   
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isSuccess, setIsSuccess] = useState(false);
-  const [isValidSession, setIsValidSession] = useState(false);
+  const [completedActor, setCompletedActor] = useState<string | null>(null);
+  const [verifiedActor, setVerifiedActor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const isSuccess = completedActor !== null;
+  const isValidSession = recoveryActor !== null && verifiedActor === recoveryActor;
+  const invalidLink = 'Invalid or expired reset link. Please request a new password reset.';
 
   useEffect(() => {
-    // Check if we have a valid recovery session
-    const checkSession = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      
-      // The user should have a session from the recovery link
-      if (session) {
-        setIsValidSession(true);
-      } else {
-        setError('Invalid or expired reset link. Please request a new password reset.');
-      }
+    let active = true;
+    setVerifiedActor(null);
+    if (!recoveryActor) {
       setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    const checkSession = async () => {
+      try {
+        const { data: { session }, error } = await supabase.auth.getSession();
+        if (!active) return;
+        if (session?.user.id === recoveryActor && !error && currentPasswordRecovery() === recoveryActor) {
+          setVerifiedActor(recoveryActor);
+        } else {
+          setError('Invalid or expired reset link. Please request a new password reset.');
+        }
+      } catch {
+        if (active) setError('Recovery session unavailable. Please request a new password reset.');
+      } finally {
+        if (active) setLoading(false);
+      }
     };
 
-    checkSession();
-  }, []);
+    void checkSession();
+    return () => { active = false; };
+  }, [recoveryActor]);
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!isValidSession || !recoveryActor || currentPasswordRecovery() !== recoveryActor) {
+      setError(invalidLink);
+      return;
+    }
     
     // Validate password
     try {
@@ -64,26 +88,57 @@ export default function ResetPassword() {
     
     setIsSubmitting(true);
     
-    const { error } = await supabase.auth.updateUser({
-      password: password,
-    });
-    
-    setIsSubmitting(false);
-    
-    if (error) {
-      setError(error.message);
-    } else {
-      setIsSuccess(true);
-      toast.success('Password updated successfully!');
-      
-      // Redirect to dashboard after a short delay
-      setTimeout(() => {
-        navigate('/');
-      }, 2000);
+    const fallback = 'Password could not be updated. Request a new reset link or try again.';
+    try {
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || session?.user.id !== recoveryActor || currentPasswordRecovery() !== recoveryActor) {
+        setVerifiedActor(null);
+        setError(invalidLink);
+        return;
+      }
+      const { data, error } = await supabase.auth.updateUser({ password });
+      if (error) {
+        setError(providerErrorMessage(error, fallback));
+      } else if (data.user?.id === recoveryActor) {
+        consumePasswordRecovery(recoveryActor);
+        setCompletedActor(recoveryActor);
+        setPassword('');
+        setConfirmPassword('');
+        toast.success('Password updated successfully!');
+      } else {
+        setError('Password update could not be confirmed for this account. Request a new reset link.');
+      }
+    } catch (error) {
+      setError(providerErrorMessage(error, fallback));
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  if (loading) {
+  const continueToSignIn = async () => {
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      const { data: { session }, error } = await supabase.auth.getSession();
+      if (error) throw error;
+      if (session && session.user.id !== completedActor) {
+        setError('A different account is now signed in. Sign out of that account before signing in again.');
+        return;
+      }
+      if (session) {
+        // End only this recovery session; no new cross-device revocation policy.
+        const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' });
+        if (signOutError) throw signOutError;
+      }
+      navigate('/auth', { replace: true });
+    } catch {
+      setError('Password was updated, but sign-out could not be confirmed. Try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  if (!isSuccess && (loading || authLoading)) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
@@ -118,21 +173,24 @@ export default function ResetPassword() {
                   <CheckCircle className="w-8 h-8 text-success" />
                 </div>
                 <p className="text-sm text-muted-foreground">
-                  Redirecting you to the dashboard...
+                  Sign in again using your new password.
                 </p>
-                <Loader2 className="w-5 h-5 animate-spin mx-auto text-primary" />
+                {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+                <Button className="w-full" onClick={continueToSignIn} disabled={isSubmitting}>
+                  {isSubmitting ? 'Signing out…' : 'Continue to Sign In'}
+                </Button>
               </div>
             ) : !isValidSession ? (
               <div className="space-y-4">
                 <Alert variant="destructive">
                   <AlertCircle className="h-4 w-4" />
-                  <AlertDescription>{error}</AlertDescription>
+                  <AlertDescription>{error ?? invalidLink}</AlertDescription>
                 </Alert>
                 <Button
                   className="w-full"
-                  onClick={() => navigate('/auth')}
+                  onClick={() => navigate('/auth?reset=1', { replace: true })}
                 >
-                  Back to Sign In
+                  Request a new reset link
                 </Button>
               </div>
             ) : (
