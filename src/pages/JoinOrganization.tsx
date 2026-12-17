@@ -1,4 +1,4 @@
-import { errorMessage } from '@/lib/errorMessage';
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { useState, useEffect } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -65,7 +65,7 @@ export default function JoinOrganization() {
           setError('No invitation token provided.');
         }
       } catch (err: unknown) {
-        setError(errorMessage(err, 'Failed to load invitation'));
+        setError(providerErrorMessage(err, 'Invitation could not be loaded. Check your link or contact your laboratory administrator.'));
       } finally {
         setLoading(false);
       }
@@ -106,11 +106,7 @@ export default function JoinOrganization() {
         window.location.href = '/';
       }, 500);
     } catch (err: unknown) {
-      if (errorMessage(err, '').includes('already registered')) {
-        setError('This email is already registered. Please sign in instead.');
-      } else {
-        setError(errorMessage(err, 'Registration failed'));
-      }
+      setError(providerErrorMessage(err, 'Registration could not be completed. If you already have an account, sign in or contact your laboratory administrator.'));
     } finally {
       setIsSubmitting(false);
     }

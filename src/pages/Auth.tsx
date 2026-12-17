@@ -1,3 +1,4 @@
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
@@ -142,11 +143,7 @@ export default function Auth() {
     
     setIsSubmitting(false);
     if (error) {
-      if (error.message.includes('Invalid login credentials')) {
-        setError('Invalid email or password. Please try again.');
-      } else {
-        setError(error.message);
-      }
+      setError(providerErrorMessage(error, 'Sign-in failed. Check your credentials and connection, then try again.'));
     }
   };
 
@@ -172,7 +169,7 @@ export default function Auth() {
     setIsSubmitting(false);
     
     if (error) {
-      setError(error.message);
+      setError(providerErrorMessage(error, 'Password reset request could not be completed. Check your connection and try again.'));
     } else {
       setResetEmailSent(true);
       toast.success('Password reset email sent! Check your inbox.');
@@ -203,11 +200,7 @@ export default function Auth() {
       
       if (signUpError) {
         setIsSubmitting(false);
-        if (signUpError.message.includes('already registered')) {
-          setError('This email is already registered. Please sign in instead.');
-        } else {
-          setError(signUpError.message);
-        }
+        setError(providerErrorMessage(signUpError, 'Registration could not be completed. Check your details, or sign in if you already have an account.'));
         return;
       }
 
@@ -234,11 +227,7 @@ export default function Auth() {
       
       if (signUpError) {
         setIsSubmitting(false);
-        if (signUpError.message.includes('already registered')) {
-          setError('This email is already registered. Please sign in instead.');
-        } else {
-          setError(signUpError.message);
-        }
+        setError(providerErrorMessage(signUpError, 'Registration could not be completed. Check your details, or sign in if you already have an account.'));
         return;
       }
     }

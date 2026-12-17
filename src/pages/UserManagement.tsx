@@ -1,3 +1,4 @@
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { WorkspaceHeading, MetricStrip, RegisterHeader } from '@/components/workspace/Workspace';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -227,7 +228,7 @@ export default function UserManagement() {
       setSelectedDepartmentId('');
     },
     onError: (error) => {
-      toast.error('Failed to assign role: ' + error.message);
+      toast.error(providerErrorMessage(error, 'Role could not be assigned. Check the current user and department assignments.'));
     },
   });
 
@@ -247,7 +248,7 @@ export default function UserManagement() {
       toast.success('Role removed');
     },
     onError: (error) => {
-      toast.error('Failed to remove role: ' + error.message);
+      toast.error(providerErrorMessage(error, 'Role could not be removed. The laboratory must retain an administrator; refresh assignments and retry.'));
     },
   });
 
@@ -260,7 +261,7 @@ export default function UserManagement() {
       });
 
       if (error) throw error;
-      if (data?.error) throw new Error(data.error);
+      if (data?.error) throw new Error('Invitation delivery was not confirmed.');
       return data;
     },
     onSuccess: () => {
@@ -271,7 +272,7 @@ export default function UserManagement() {
       setInviteRoles([]);
     },
     onError: (error) => {
-      toast.error('Failed to send invitation: ' + error.message);
+      toast.error(providerErrorMessage(error, 'Invitation could not be sent. Check the address and role selections, then refresh the invitation list before retrying.'));
     },
   });
 
@@ -289,7 +290,7 @@ export default function UserManagement() {
       toast.success('Invitation cancelled');
     },
     onError: (error) => {
-      toast.error('Failed to cancel invitation: ' + error.message);
+      toast.error(providerErrorMessage(error, 'Invitation could not be cancelled. Refresh the list to check whether it has already been accepted.'));
     },
   });
 

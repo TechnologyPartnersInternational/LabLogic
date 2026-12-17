@@ -1,3 +1,4 @@
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { MetricStrip } from '@/components/workspace/Workspace';
 import { useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
@@ -198,7 +199,7 @@ function ValidationConfigContent() {
   if (error) {
     return (
       <div className="p-6">
-        <div className="text-destructive">Error loading validation configs: {error.message}</div>
+        <div className="text-destructive">{providerErrorMessage(error, 'Validation settings could not be loaded. Refresh and verify your laboratory access.')}</div>
       </div>
     );
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { errorMessage, isConflictError } from '../errorMessage';
+import { errorMessage, isConflictError, providerErrorMessage } from '../errorMessage';
 
 describe('user-facing operation errors', () => {
   it('keeps intentional native application errors', () => {
@@ -44,3 +44,30 @@ describe('user-facing operation errors', () => {
 });
 
 
+
+describe('external provider error boundary (#44)', () => {
+  it.each([
+    ['invalid_credentials', 'Invalid email or password'],
+    ['email_not_confirmed', 'Confirm your email'],
+    ['weak_password', 'stronger password'],
+    ['same_password', 'different'],
+    ['over_email_send_rate_limit', 'Too many email requests'],
+    ['otp_expired', 'expired'],
+    ['42501', 'permission'],
+  ])('maps %s without copying provider text', (code, expected) => {
+    const error = Object.assign(new Error('private backend <script>secret</script>'), { code });
+    const result = providerErrorMessage(error, 'Try again.');
+    expect(result).toContain(expected);
+    expect(result).not.toMatch(/private|secret|script/);
+  });
+  it('never displays unknown provider messages, even if wrapped as Error', () => {
+    for (const error of [new Error('backend token abc'), { message: 'secret' }, { code: '__proto__' }, { code: 'unknown', message: 'secret' }, null, 'secret']) {
+      expect(providerErrorMessage(error, 'Try again.')).toBe('Try again.');
+    }
+  });
+  it('does not reveal whether a specific account exists', () => {
+    for (const code of ['email_exists', 'user_already_exists', 'user_not_found']) {
+      expect(providerErrorMessage({ code, message: 'private address' }, 'Try again.')).toBe('Try again.');
+    }
+  });
+});

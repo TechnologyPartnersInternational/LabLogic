@@ -1,3 +1,4 @@
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -71,7 +72,7 @@ export default function ResetPassword() {
     setIsSubmitting(false);
     
     if (error) {
-      setError(error.message);
+      setError(providerErrorMessage(error, 'Password could not be updated. Request a new reset link or try again.'));
     } else {
       setIsSuccess(true);
       toast.success('Password updated successfully!');
