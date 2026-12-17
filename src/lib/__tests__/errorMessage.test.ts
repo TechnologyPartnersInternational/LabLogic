@@ -14,6 +14,7 @@ describe('user-facing operation errors', () => {
     ['PGRST301', 'Sign in again'],
     ['40001', 'Refresh'],
     ['PT409', 'Refresh'],
+    ['LL016', 'retain at least one administrator'],
   ])('maps database error %s without leaking the message or details', (code, expected) => {
     const error = { code, message: 'raw SQL record client_name=Sensitive', details: 'secret detail', hint: 'private hint' };
     const result = errorMessage(error, 'fallback');
@@ -53,6 +54,7 @@ describe('external provider error boundary (#44)', () => {
     ['same_password', 'different'],
     ['over_email_send_rate_limit', 'Too many email requests'],
     ['otp_expired', 'expired'],
+    ['LL016', 'retain at least one administrator'],
     ['42501', 'permission'],
   ])('maps %s without copying provider text', (code, expected) => {
     const error = Object.assign(new Error('private backend <script>secret</script>'), { code });

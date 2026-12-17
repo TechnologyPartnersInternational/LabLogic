@@ -15,8 +15,10 @@ run_sql() { "${db[@]}" psql "${psql_args[@]}" "$@"; }
 test "$(run_sql -c "SELECT count(*) FROM public.organizations WHERE slug='ci-laboratory' AND name='CI Laboratory'")" = 1
 work=$(mktemp -d)
 pid=''
+b_pid=''
 cleanup() {
   if [ -n "$pid" ]; then wait "$pid" || true; fi
+  if [ -n "$b_pid" ]; then wait "$b_pid" || true; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -42,7 +44,7 @@ SET LOCAL statement_timeout='30s';
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f1610000-0000-4000-8000-000000000011","role":"authenticated"}';
 DELETE FROM public.user_roles WHERE id='f1610000-0000-4000-8000-000000000021' RETURNING id;
-SELECT pg_sleep(8);
+SELECT pg_sleep(15);
 COMMIT;
 SQL
 pid=$!
@@ -54,20 +56,33 @@ for _ in $(seq 1 40); do
   sleep 0.1
 done
 test "$sleeping" = true
-set +e
-run_sql >"$work/b.log" 2>&1 <<'SQL'
+run_sql >"$work/b.log" 2>&1 <<'SQL' &
 \set VERBOSITY verbose
 BEGIN;
+SET LOCAL application_name='lablogic-ci-admin-removal-b';
 SET LOCAL statement_timeout='30s';
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f1610000-0000-4000-8000-000000000012","role":"authenticated"}';
 DELETE FROM public.user_roles WHERE id='f1610000-0000-4000-8000-000000000022' RETURNING id;
 COMMIT;
 SQL
-b_status=$?
-set -e
+b_pid=$!
+# Verify actual overlap and lock contention, not just two sequential deletions.
+blocked=false
+for _ in $(seq 1 40); do
+  if [ "$(run_sql -c "SELECT count(*) FROM pg_stat_activity WHERE application_name='lablogic-ci-admin-removal-b' AND wait_event_type='Lock' AND wait_event='advisory'")" = 1 ]; then
+    blocked=true; break
+  fi
+  sleep 0.1
+done
+test "$blocked" = true
 wait "$pid"
 pid=''
+set +e
+wait "$b_pid"
+b_status=$?
+set -e
+b_pid=''
 test "$b_status" -ne 0
 grep -Fq 'LL016' "$work/b.log"
 grep -Fxq 'f1610000-0000-4000-8000-000000000021' "$work/a.log"
