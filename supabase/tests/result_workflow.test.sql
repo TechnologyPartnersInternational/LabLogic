@@ -77,6 +77,10 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005"
 SELECT isnt_empty($$UPDATE public.results SET status='approved',approved_by='f6000000-0000-4000-8000-000000000002' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Independent QA approves');
 SELECT is((SELECT approved_by FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'f6000000-0000-4000-8000-000000000005'::uuid,'Database stamps actual approver');
 SELECT is((SELECT entered_value FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'), '1.2','Approved value preserved');
+-- #41: use the actual independently approved result and its derived sample
+-- status, not manually inserted audit records, to check QA read access.
+SELECT is((SELECT count(*) FROM public.read_audit_page(auth.uid(),public.get_my_org_id(),'results','f6000000-0000-4000-8000-000000000015') WHERE action='update' AND user_id='f6000000-0000-4000-8000-000000000003'::uuid AND previous_text::jsonb->>'entered_value' IS NULL AND new_text::jsonb->>'entered_value'='1.2' AND created_at IS NOT NULL),1::bigint,'QA can inspect actual analyst result-entry event and prior value');
+SELECT is((SELECT count(*) FROM public.read_audit_page(auth.uid(),public.get_my_org_id(),'samples','f6000000-0000-4000-8000-000000000011') WHERE action='update' AND user_id=auth.uid() AND previous_text::jsonb->>'status'='in_progress' AND new_text::jsonb->>'status'='completed' AND created_at IS NOT NULL),1::bigint,'QA can inspect automatic sample completion event and actual actor');
 -- #40: approval-time metadata and actual actor, captured atomically.
 SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),1::bigint,'One approval snapshot created');
 SELECT is((SELECT approved_by FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),'f6000000-0000-4000-8000-000000000005'::uuid,'Snapshot uses actual QA actor');
