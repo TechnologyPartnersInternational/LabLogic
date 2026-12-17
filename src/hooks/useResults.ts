@@ -4,7 +4,7 @@ import { Database } from '@/integrations/supabase/types';
 import { useAuth } from '@/hooks/useAuth';
 import { readReportPages } from '@/lib/reportIntegrity';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
-import { isConflictError } from '@/lib/errorMessage';
+import { DraftSaveError, draftSaveErrorMessage, UNCONFIRMED_DRAFT_SAVE } from '@/lib/draftSaveError';
 
 type ResultInsert = Database['public']['Tables']['results']['Insert'];
 type ResultUpdate = Database['public']['Tables']['results']['Update'];
@@ -233,25 +233,27 @@ export function useSaveDraftResults(projectId: string) {
   const queryClient = useQueryClient();
   const { user, profile } = useAuth();
   return useMutation({
+    retry: false,
     mutationFn: async (updates: DraftResultUpdate[]) => {
       if (!projectId || !user || profile?.id !== user.id || !profile.organization_id) {
-        throw new Error('Laboratory login required');
+        throw new DraftSaveError('Laboratory login required. Nothing was submitted.');
       }
-      if (updates.length === 0 || updates.length > 5000) throw new Error('Select 1 to 5000 results.');
+      if (updates.length === 0 || updates.length > 5000) throw new DraftSaveError('Select 1 to 5000 results. Nothing was submitted.');
       const payload = updates.map(({ id, expectedUpdatedAt, ...patch }) => {
-        if (!expectedUpdatedAt) throw new Error('Missing edit version. Reload and review the result.');
+        if (!expectedUpdatedAt) throw new DraftSaveError('Missing edit version. Review the result before retrying. Nothing was submitted.');
         return { id, expectedUpdatedAt, patch };
       });
-      const { data, error } = await supabase.rpc('save_draft_results_for_actor', {
-        _expected_actor: user.id, _expected_lab: profile.organization_id,
-        _project_id: projectId, _updates: payload,
-      });
-      if (error) {
-        if (isConflictError(error)) throw new Error('A result changed or is no longer editable. Reload and review before saving again.');
-        throw error;
+      try {
+        const { data, error } = await supabase.rpc('save_draft_results_for_actor', {
+          _expected_actor: user.id, _expected_lab: profile.organization_id,
+          _project_id: projectId, _updates: payload,
+        });
+        if (error) throw error;
+        if (data !== updates.length) throw new DraftSaveError(UNCONFIRMED_DRAFT_SAVE);
+        return data;
+      } catch(error) {
+        throw new DraftSaveError(draftSaveErrorMessage(error));
       }
-      if (data !== updates.length) throw new Error('Save acknowledgement is incomplete. Verify stored values before retrying.');
-      return data;
     },
     // Await active read refreshes before dropping staged UI values. A failed
     // read is not a second mutation; the result-entry view reports unavailable data.

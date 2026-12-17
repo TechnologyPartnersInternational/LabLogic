@@ -1,0 +1,56 @@
+BEGIN;
+CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
+SELECT no_plan();
+INSERT INTO auth.users(id,email) VALUES ('f6100000-0000-4000-8000-000000000002','admin@draft-editors.test'),('f6100000-0000-4000-8000-000000000003','analyst@draft-editors.test'),('f6100000-0000-4000-8000-000000000004','supervisor@draft-editors.test'),('f6100000-0000-4000-8000-000000000005','qa@draft-editors.test'),('f6100000-0000-4000-8000-000000000006','other@draft-editors.test');
+INSERT INTO public.organizations(id,name,slug) VALUES ('f6100000-0000-4000-8000-000000000001','Draft Editors Lab','draft-editors-lab');
+UPDATE public.profiles SET organization_id='f6100000-0000-4000-8000-000000000001' WHERE id IN ('f6100000-0000-4000-8000-000000000002','f6100000-0000-4000-8000-000000000003','f6100000-0000-4000-8000-000000000004','f6100000-0000-4000-8000-000000000005','f6100000-0000-4000-8000-000000000006');
+INSERT INTO public.departments(id,name,slug,organization_id) VALUES ('f6100000-0000-4000-8000-000000000007','Custom A','custom-a','f6100000-0000-4000-8000-000000000001'),('f6100000-0000-4000-8000-000000000008','Custom B','custom-b','f6100000-0000-4000-8000-000000000001');
+INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES
+ ('f6100000-0000-4000-8000-000000000002','admin',NULL,'f6100000-0000-4000-8000-000000000001'),
+ ('f6100000-0000-4000-8000-000000000003','wet_chemistry_analyst','f6100000-0000-4000-8000-000000000007','f6100000-0000-4000-8000-000000000001'),
+ ('f6100000-0000-4000-8000-000000000003','lab_supervisor','f6100000-0000-4000-8000-000000000007','f6100000-0000-4000-8000-000000000001'),
+ ('f6100000-0000-4000-8000-000000000004','lab_supervisor','f6100000-0000-4000-8000-000000000007','f6100000-0000-4000-8000-000000000001'),
+ ('f6100000-0000-4000-8000-000000000004','qa_officer',NULL,'f6100000-0000-4000-8000-000000000001'),
+ ('f6100000-0000-4000-8000-000000000005','qa_officer',NULL,'f6100000-0000-4000-8000-000000000001'),
+ ('f6100000-0000-4000-8000-000000000006','wet_chemistry_analyst','f6100000-0000-4000-8000-000000000007','f6100000-0000-4000-8000-000000000001');
+INSERT INTO public.clients(id,name,organization_id) VALUES ('f6100000-0000-4000-8000-000000000009','Client','f6100000-0000-4000-8000-000000000001');
+INSERT INTO public.projects(id,code,title,client_id,organization_id) VALUES ('f6100000-0000-4000-8000-000000000010','WF-1','Workflow','f6100000-0000-4000-8000-000000000009','f6100000-0000-4000-8000-000000000001');
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id) VALUES ('f6100000-0000-4000-8000-000000000011','f6100000-0000-4000-8000-000000000010','WF-S1','water',current_date,'f6100000-0000-4000-8000-000000000001');
+INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES ('f6100000-0000-4000-8000-000000000012','WF-M','Method','EPA','f6100000-0000-4000-8000-000000000001');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id) VALUES ('f6100000-0000-4000-8000-000000000013','Workflow parameter','WF-P','wet_chemistry','Physico-Chemical','f6100000-0000-4000-8000-000000000007','f6100000-0000-4000-8000-000000000001');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,organization_id) VALUES ('f6100000-0000-4000-8000-000000000014','f6100000-0000-4000-8000-000000000013','water','f6100000-0000-4000-8000-000000000012','mg/L',0.1,0.5,'f6100000-0000-4000-8000-000000000001');
+
+-- #27/#28: two assigned analysts, two real result placeholders, exact original
+-- revision and an atomic batch containing an existing but stale second row.
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id)
+ VALUES ('f6100000-0000-4000-8000-000000000016','f6100000-0000-4000-8000-000000000010','WF-S2','water',current_date,'f6100000-0000-4000-8000-000000000001');
+INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status,updated_at)
+ VALUES ('f6100000-0000-4000-8000-000000000015','f6100000-0000-4000-8000-000000000011','f6100000-0000-4000-8000-000000000014','f6100000-0000-4000-8000-000000000002','f6100000-0000-4000-8000-000000000001','draft','2000-01-01T00:00:00Z'),
+ ('f6100000-0000-4000-8000-000000000017','f6100000-0000-4000-8000-000000000016','f6100000-0000-4000-8000-000000000014','f6100000-0000-4000-8000-000000000002','f6100000-0000-4000-8000-000000000001','draft','2000-01-01T00:00:00Z');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000006","role":"authenticated"}';
+SELECT is((SELECT count(*) FROM public.results WHERE id IN ('f6100000-0000-4000-8000-000000000015','f6100000-0000-4000-8000-000000000017')),2::bigint,'Same-department competing analyst can see both unclaimed placeholders');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT is(public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object('id','f6100000-0000-4000-8000-000000000015','expectedUpdatedAt','2000-01-01T00:00:00Z','patch',jsonb_build_object('entered_value','25.00','canonical_value',25,'entered_unit','mg/L','canonical_unit','mg/L','qualifier',NULL,'is_below_mdl',false)))),1,'First assigned analyst claims the empty result through the actual browser RPC');
+SELECT ok((SELECT entered_by=auth.uid() AND entered_value='25.00' AND canonical_value=25 AND updated_at<>'2000-01-01T00:00:00Z'::timestamptz FROM public.results WHERE id='f6100000-0000-4000-8000-000000000015'),'Claim records exact precision and new revision');
+DO $capture$ BEGIN
+ PERFORM set_config('lablogic.test_claimed_revision',(SELECT updated_at FROM public.results WHERE id='f6100000-0000-4000-8000-000000000015')::text,true);
+END; $capture$;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000006","role":"authenticated"}';
+SELECT throws_ok($q$SELECT public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object('id','f6100000-0000-4000-8000-000000000015','expectedUpdatedAt','2000-01-01T00:00:00Z','patch',jsonb_build_object('entered_value','99','canonical_value',99,'entered_unit','mg/L','canonical_unit','mg/L','qualifier',NULL,'is_below_mdl',false))))$q$,'PT409',NULL,'A second assigned analyst cannot overwrite the claimed draft using the originally observed version');
+SELECT throws_ok($q$SELECT public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object('id','f6100000-0000-4000-8000-000000000015','expectedUpdatedAt',current_setting('lablogic.test_claimed_revision'),'patch',jsonb_build_object('entered_value','99','canonical_value',99,'entered_unit','mg/L','canonical_unit','mg/L','qualifier',NULL,'is_below_mdl',false))))$q$,'PT409',NULL,'Knowing the current version does not authorize rewriting a colleague’s measured draft');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT throws_ok($q$SELECT public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object('id','f6100000-0000-4000-8000-000000000015','expectedUpdatedAt','2000-01-01T00:00:00Z','patch',jsonb_build_object('entered_value','99','canonical_value',99,'entered_unit','mg/L','canonical_unit','mg/L','qualifier',NULL,'is_below_mdl',false))))$q$,'PT409',NULL,'Original analyst’s stale second editor cannot overwrite the current revision');
+SELECT throws_ok($q$SELECT public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object('id','f6100000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6100000-0000-4000-8000-000000000015'),'patch',jsonb_build_object('analyst_notes','Must roll back')),
+ jsonb_build_object('id','f6100000-0000-4000-8000-000000000017','expectedUpdatedAt','1999-01-01T00:00:00Z','patch',jsonb_build_object('entered_value','12','canonical_value',12,'entered_unit','mg/L','canonical_unit','mg/L','qualifier',NULL,'is_below_mdl',false))))$q$,'PT409',NULL,'A stale existing second row rolls back the first update');
+SELECT ok((SELECT analyst_notes IS NULL AND entered_value='25.00' FROM public.results WHERE id='f6100000-0000-4000-8000-000000000015'),'First result is unchanged after mixed batch rejection');
+SELECT ok((SELECT entered_value IS NULL AND entered_by='f6100000-0000-4000-8000-000000000002'::uuid FROM public.results WHERE id='f6100000-0000-4000-8000-000000000017'),'Second placeholder was not claimed by the failed transaction');
+SELECT is(public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object('id','f6100000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6100000-0000-4000-8000-000000000015'),'patch',jsonb_build_object('analyst_notes','Confirmed comment')),
+ jsonb_build_object('id','f6100000-0000-4000-8000-000000000017','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6100000-0000-4000-8000-000000000017'),'patch',jsonb_build_object('entered_value','12','canonical_value',12,'entered_unit','mg/L','canonical_unit','mg/L','qualifier',NULL,'is_below_mdl',false)))),2,'Fresh two-row batch saves all rows in one transaction');
+SELECT ok((SELECT entered_value='25.00' AND analyst_notes='Confirmed comment' AND entered_by=auth.uid() FROM public.results WHERE id='f6100000-0000-4000-8000-000000000015'),'Original measured value and actor survive note update');
+SELECT ok((SELECT entered_value='12' AND canonical_value=12 AND entered_by=auth.uid() FROM public.results WHERE id='f6100000-0000-4000-8000-000000000017'),'Second result records the analyst who claimed it');
+RESET ROLE;
+SELECT ok(EXISTS(SELECT 1 FROM public.audit_logs WHERE entity_type='results' AND entity_id='f6100000-0000-4000-8000-000000000015' AND user_id='f6100000-0000-4000-8000-000000000003' AND previous_value->>'entered_by'='f6100000-0000-4000-8000-000000000002' AND new_value->>'entered_by'='f6100000-0000-4000-8000-000000000003'),'Audit retains registration owner and actual measuring analyst');
+SELECT ok(NOT EXISTS(SELECT 1 FROM public.audit_logs WHERE entity_type='results' AND entity_id='f6100000-0000-4000-8000-000000000015' AND (user_id='f6100000-0000-4000-8000-000000000006' OR new_value->>'analyst_notes'='Must roll back')),'Rejected edits did not create committed audit records');
+SELECT * FROM finish();
+ROLLBACK;

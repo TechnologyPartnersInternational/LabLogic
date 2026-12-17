@@ -1,6 +1,10 @@
 import { useState, useRef, useEffect } from 'react';
 import { bulkCellAction, bulkPreviewStillCurrent, bulkPreviewPage, type BulkPreviewRow } from '@/lib/bulkPreview';
 import { isReservedCalculationTarget } from './PersistHardnessPanel';
+import { canEditMeasuredDraft } from '@/lib/analystNoteAccess';
+import { entryConfigRevision } from '@/lib/entryConfigRevision';
+import { draftSaveErrorMessage, UNCONFIRMED_DRAFT_SAVE } from '@/lib/draftSaveError';
+import { DraftSaveRecovery } from './DraftSaveRecovery';
 import { parseResultEntry } from '@/lib/resultEntryParser';
 import { matchesDepartment } from '@/lib/accessPolicy';
 import { analyticalGridIssue } from '@/lib/analyticalReadScope';
@@ -45,11 +49,20 @@ const defaultLabSectionToAnalyteGroups: Record<string, string[]> = {
   microbiology: ['Microbiology'],
 };
 
-export function BulkUploadDialog({ projectId, projectCode, labSection, departmentId, labLabel, analyteGroups: analyteGroupsProp }: BulkUploadDialogProps) {
+export function BulkUploadDialog(props:BulkUploadDialogProps) {
+  const {user,profile,roles,loading}=useAuth();
+  const org=!loading&&profile?.id===user?.id?profile?.organization_id:null;
+  const key=JSON.stringify([user?.id,org,props.projectId,props.departmentId??null,props.labSection,
+    [...(props.analyteGroups??[])].sort(),roles.map(r=>JSON.stringify([r.role,r.department_id,r.lab_section])).sort()]);
+  if(!org)return <Button variant="outline" disabled><Upload className="w-4 h-4 mr-2"/>Bulk Upload</Button>;
+  return <BulkUploadSession key={key} {...props}/>;
+}
+function BulkUploadSession({ projectId, projectCode, labSection, departmentId, labLabel, analyteGroups: analyteGroupsProp }: BulkUploadDialogProps) {
   const [open, setOpen] = useState(false);
   const [uploadedData, setUploadedData] = useState<BulkPreviewRow[] | null>(null);
   const [page, setPage] = useState(0);
   const [parseErrors, setParseErrors] = useState<string[]>([]);
+  const [recovery,setRecovery]=useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -75,16 +88,8 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     samplesQuery.isError || resultsQuery.isError || configsQuery.isError ||
     !!(allResults && parameterConfigs && analyticalGridIssue(allResults, new Set(parameterConfigs.map(c => c.id))));
   const updateResults = useSaveDraftResults(projectId);
-  const editable = (result: NonNullable<typeof allResults>[number] | undefined): boolean => {
-    const p = result?.parameter_config?.parameter;
-    return !!user && !!result && !!p && result.status === 'draft' && !result.is_calculated &&
-      !isReservedCalculationTarget(result) &&
-      (result.entered_by === user.id || (!result.entered_value?.trim() && result.canonical_value == null)) &&
-      roles.some(r => ['wet_chemistry_analyst','instrumentation_analyst','microbiology_analyst'].includes(r.role) &&
-        (p.department_id ? r.department_id === p.department_id :
-          r.department_id == null && (r.lab_section === p.lab_section ||
-            (!r.lab_section && r.role === p.lab_section + '_analyst'))));
-  };
+  const editable = (result: NonNullable<typeof allResults>[number] | undefined): boolean =>
+    !!result && canEditMeasuredDraft(result,user?.id,roles) && !isReservedCalculationTarget(result);
 
   // Get relevant configs for this lab section
   const getRelevantConfigs = () => {
@@ -96,7 +101,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     allResults.forEach((result) => {
       const resultLabSection = result.parameter_config?.parameter?.lab_section;
       const resultAnalyteGroup = result.parameter_config?.parameter?.analyte_group;
-      if ((departmentId ? matchesDepartment(result.parameter_config?.parameter || {}, departmentId, labSection) : resultLabSection === labSection) && analyteGroups.includes(resultAnalyteGroup || '')) {
+      if ((departmentId ? matchesDepartment(result.parameter_config?.parameter || {}, departmentId, labSection) : resultLabSection === labSection) && analyteGroups.includes(resultAnalyteGroup || 'Other')) {
         configIds.add(result.parameter_config_id);
       }
     });
@@ -105,17 +110,14 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
   };
 
   const expectedScopeRows = () => bulkScopeRows(organizationId ?? '', projectId, departmentKey,
-    getRelevantConfigs().map(c => ({ id: c.id, revision: JSON.stringify([
-      c.updated_at,c.parameter_id,c.matrix,c.method_id,c.canonical_unit,c.mdl,c.loq,c.min_value,c.max_value,
-      c.decimal_places,c.report_below_mdl_as,c.parameter?.result_type,c.parameter?.abbreviation,c.parameter?.name,
-      c.parameter?.department_id,c.parameter?.analyte_group,c.parameter?.lab_section,c.method?.code,c.method?.name,
-    ]) })));
+    getRelevantConfigs().map(c => ({ id: c.id, revision: entryConfigRevision(c) })));
   useEffect(() => {
     operation.current++;
     previewSamples.current.clear();
     previewScope.current = null;
     setUploadedData(null);
     setParseErrors([]);
+    setRecovery(false);
     setIsParsing(false);
     setOpen(false);
     return () => { operation.current++; };
@@ -131,7 +133,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     allResults.forEach((result) => {
       const resultLabSection = result.parameter_config?.parameter?.lab_section;
       const resultAnalyteGroup = result.parameter_config?.parameter?.analyte_group;
-      if ((departmentId ? matchesDepartment(result.parameter_config?.parameter || {}, departmentId, labSection) : resultLabSection === labSection) && analyteGroups.includes(resultAnalyteGroup || '')) {
+      if ((departmentId ? matchesDepartment(result.parameter_config?.parameter || {}, departmentId, labSection) : resultLabSection === labSection) && analyteGroups.includes(resultAnalyteGroup || 'Other')) {
         sampleIds.add(result.sample_id);
       }
     });
@@ -261,7 +263,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
 
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (!file || saving.current) return;
+    if (!file || saving.current || recovery) return;
     const startedScope = scopeKey;
     const ticket = ++operation.current;
     const current = () => activeScope.current === startedScope && operation.current === ticket;
@@ -417,7 +419,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
   };
 
   const handleUploadResults = async () => {
-    if (!uploadedData || !user || parseErrors.length || dataUnavailable || isUploading || isParsing || saving.current) return;
+    if (!uploadedData || !user || recovery || parseErrors.length || dataUnavailable || isUploading || isParsing || saving.current) return;
     if (!previewScope.current || !bulkScopeMatches(expectedScopeRows(),previewScope.current)) {
       setUploadedData(null); setParseErrors(['Parameter settings changed since preview. Download and fill a fresh template.']); return;
     }
@@ -465,8 +467,9 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
       }
     } catch (error) {
       if (!current()) return;
-      console.error('Error uploading results:', error);
-      toast.error(error instanceof Error ? error.message : 'Upload not confirmed. Verify stored values before retrying.');
+      const message=draftSaveErrorMessage(error);
+      if(message===UNCONFIRMED_DRAFT_SAVE)setRecovery(true);
+      toast.error(message);
     } finally {
       saving.current = false;
       setIsUploading(false);
@@ -482,6 +485,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
     setOpen(false);
     setUploadedData(null);
     setParseErrors([]);
+    setRecovery(false);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -542,7 +546,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
                 aria-label="Completed bulk results workbook"
                 accept={UPLOAD_RULES.bulkUpload.accept}
                 onChange={handleFileUpload}
-                disabled={dataUnavailable || isUploading || isParsing}
+                disabled={dataUnavailable || isUploading || isParsing || recovery}
                 className="cursor-pointer"
               />
               <p className="text-xs text-muted-foreground mt-2">
@@ -567,7 +571,14 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
           )}
 
           {/* Preview */}
-          {uploadedData && uploadedCount > 0 && (
+          {recovery&&uploadedData&&<DraftSaveRecovery key={scopeKey} attempts={uploadedData.map(row=>({label:row.sampleLabel+' / '+row.parameter+' / '+row.method,patch:row.patch}))} refresh={async()=>{
+            const started=scopeKey;
+            const ticket=operation.current;
+            const response=await resultsQuery.refetch();
+            if(activeScope.current!==started||operation.current!==ticket||!response.isSuccess||!response.data)throw new Error('Read unavailable');
+            return response.data;
+          }} onResume={()=>setRecovery(false)}/>}
+          {uploadedData && uploadedCount > 0 && !recovery && (
             <div className="space-y-3">
             <Alert className="border-success/50 bg-success/10">
               <CheckCircle className="h-4 w-4 text-success" />
@@ -609,7 +620,7 @@ export function BulkUploadDialog({ projectId, projectCode, labSection, departmen
           </Button>
           <Button 
             onClick={handleUploadResults} 
-            disabled={!uploadedData || uploadedCount === 0 || isUploading || isParsing || isDisabled || parseErrors.length > 0}
+            disabled={!uploadedData || uploadedCount === 0 || isUploading || isParsing || isDisabled || recovery || parseErrors.length > 0}
           >
             {isUploading ? (
               <Loader2 className="w-4 h-4 mr-2 animate-spin" />
