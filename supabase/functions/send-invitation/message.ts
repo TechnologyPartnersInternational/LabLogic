@@ -1,15 +1,22 @@
 // Dynamic laboratory and role strings are untrusted in email HTML and headers.
 export function escapeInvitationHtml(value: string): string {
-  return value.replace(/[&<>"']/g, char => ({
+  const entities: Record<string, string> = {
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[char]!));
+  };
+  return value.replace(/[&<>"']/g, char => entities[char]);
+}
+
+function isHeaderControl(char: string): boolean {
+  const code = char.charCodeAt(0);
+  return code < 32 || code === 127 || code === 0x2028 || code === 0x2029;
 }
 
 export function invitationRecipient(value: unknown): string | null {
   if (typeof value !== 'string') return null;
+  if (Array.from(value).some(isHeaderControl)) return null;
   const email = value.trim().toLowerCase();
   // This input denotes one recipient, not an address list or a display-name header.
-  return /^[^\s@,;<>\x00-\x1f\x7f]+@[^\s@,;<>\x00-\x1f\x7f]+$/.test(email) ? email : null;
+  return /^[^\s@,;<>]+@[^\s@,;<>]+$/.test(email) ? email : null;
 }
 
 export function invitationLink(appUrl: string | undefined, slug: string, token: string): string {
@@ -28,7 +35,7 @@ export function buildInvitationMessage(email: string, orgName: string, rolesDisp
   const orgHtml = escapeInvitationHtml(orgName);
   const rolesHtml = escapeInvitationHtml(rolesDisplay);
   const urlHtml = escapeInvitationHtml(signupUrl);
-  const headerName = orgName.replace(/[\x00-\x1f\x7f\u2028\u2029]+/g, ' ').trim();
+  const headerName = Array.from(orgName, char => isHeaderControl(char) ? ' ' : char).join('').trim();
   return {
     from: 'LabLogic <noreply@tpinigeria.com>',
     to: [email],
