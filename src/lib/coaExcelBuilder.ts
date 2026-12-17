@@ -82,7 +82,64 @@ export async function buildCOAWorkbook(
     }
   }
 
+  createSampleInventory(workbook, reportData);
+  for (const sheet of workbook.worksheets) {
+    sheet.headerFooter.oddFooter = '&LWORKING COPY - NOT ISSUED&RPage &P of &N';
+  }
   return workbook;
+}
+
+// Keep the same sample identity and recorded location/date evidence as the PDF.
+// Cells receive strings, not formula or hyperlink objects.
+function createSampleInventory(workbook: ExcelJS.Workbook, data: ProjectReportData) {
+  const sheet = workbook.addWorksheet('Sample Register', {
+    properties: { tabColor: { argb: COLORS.darkBlue } },
+    pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+  });
+  sheet.columns = [22, 22, 22, 40, 16, 18].map(width => ({ width }));
+  sheet.mergeCells('A1:F1');
+  const title = sheet.getCell('A1');
+  title.value = data.summary.legacyWorkingCopy
+    ? 'UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED'
+    : 'ANALYTICAL WORKING COPY - NOT ISSUED';
+  title.font = { bold: true, size: 14, color: { argb: COLORS.darkBlue } };
+  title.alignment = { wrapText: true, vertical: 'middle' };
+  sheet.getRow(1).height = 30;
+  sheet.mergeCells('A2:F2');
+  const project = sheet.getCell('A2');
+  project.value = data.project.code + ' - ' + data.project.title;
+  project.alignment = { wrapText: true, vertical: 'top' };
+  sheet.getRow(2).height = wrappedHeight(String(project.value), 110, 12);
+  const header = sheet.getRow(3);
+  header.values = ['Sample ID', 'Field ID', 'Matrix', 'Location', 'Depth', 'Collected'];
+  header.eachCell(cell => {
+    cell.font = { bold: true, color: { argb: COLORS.white } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.darkBlue } };
+    cell.alignment = { wrapText: true, vertical: 'middle' };
+  });
+  header.height = 24;
+  for (const sample of data.samples) {
+    const row = sheet.addRow([sample.sample_id, sample.field_id ?? '', sample.matrix,
+      sample.location ?? '', sample.depth ?? '', sample.collection_date]);
+    let height = 18;
+    row.eachCell((cell, col) => {
+      cell.alignment = { wrapText: true, vertical: 'top' };
+      height = Math.max(height, wrappedHeight(String(cell.value ?? ''), sheet.getColumn(col).width ?? 15, 11));
+    });
+    row.height = height;
+  }
+  sheet.views = [{ state: 'frozen', ySplit: 3 }];
+  sheet.pageSetup.printTitlesRow = '1:3';
+  sheet.pageSetup.printArea = 'A1:F' + sheet.rowCount;
+}
+
+// Conservative explicit heights for wrapped cells, within Excel's row limit.
+// Preserve the complete underlying text even for unusually long values.
+function wrappedHeight(value: string, width: number, fontSize = 11): number {
+  const chars = Math.max(1, Math.floor(width * 0.8));
+  const lines = value.split(/\r\n|\r|\n/).reduce((n, line) =>
+    n + Math.max(1, Math.ceil(Array.from(line).length / chars)), 0);
+  return Math.min(409, Math.max(18, lines * (fontSize + 4) + 4));
 }
 
 async function createCoverSheet(workbook: ExcelJS.Workbook, reportData: ProjectReportData, labSettings?: LabSettings) {
@@ -182,7 +239,8 @@ async function createCoverSheet(workbook: ExcelJS.Workbook, reportData: ProjectR
   sheet.mergeCells(`A${row}:B${row}`);
   subtitleRow.getCell(1).value = reportData.project.title;
   subtitleRow.getCell(1).font = { bold: true, size: 14, color: { argb: COLORS.mediumBlue } };
-  subtitleRow.getCell(1).alignment = { horizontal: 'center' };
+  subtitleRow.getCell(1).alignment = { horizontal: 'center', wrapText: true, vertical: 'top' };
+  subtitleRow.height = wrappedHeight(reportData.project.title, 80, 14);
   row += 2;
 
   // Divider
@@ -206,7 +264,9 @@ async function createCoverSheet(workbook: ExcelJS.Workbook, reportData: ProjectR
       const dataRow = sheet.getRow(row);
       dataRow.getCell(1).value = label;
       dataRow.getCell(1).font = { bold: true, size: 11, color: { argb: COLORS.darkBlue } };
-      dataRow.getCell(2).value = value || 'N/A';
+      dataRow.getCell(2).value = value == null || value === '' ? 'N/A' : value;
+      dataRow.getCell(2).alignment = { wrapText: true, vertical: 'top' };
+      dataRow.height = wrappedHeight(String(dataRow.getCell(2).value), 50);
       dataRow.getCell(2).font = { size: 11 };
       
       // Alternating row colors
@@ -248,7 +308,8 @@ async function createCoverSheet(workbook: ExcelJS.Workbook, reportData: ProjectR
     ['Recorded Release Date:', reportData.project.results_issued_date || 'Not recorded'],
     ['Recorded Release By:', reportData.project.released_by_name || 'Not recorded'],
     ['Total Samples Analyzed:', reportData.summary.totalSamples],
-    ['Total Parameters Reported:', reportData.summary.approvedResults],
+    ['Approved Results:', reportData.summary.approvedResults],
+    ['Distinct Parameter Labels:', new Set(reportData.results.map(r => r.parameter_abbr)).size],
   ]);
 
   row++;
@@ -325,9 +386,9 @@ function createResultsSheet(
   const titleCell = sheet.getCell(row, 1);
   titleCell.value = `${legacyWorkingCopy ? 'UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED' : 'WORKING COPY'} - ${sectionName} Results for ${projectTitle}`;
   titleCell.font = { bold: true, size: 16, color: { argb: COLORS.darkBlue } };
-  titleCell.alignment = { horizontal: 'center', wrapText: legacyWorkingCopy };
+  titleCell.alignment = { horizontal: 'center', wrapText: true, vertical: 'top' };
   titleCell.border = { bottom: thickBorder };
-  sheet.getRow(row).height = legacyWorkingCopy ? 48 : 28;
+  sheet.getRow(row).height = wrappedHeight(String(titleCell.value), 45 + parameters.length * 12, 16);
   row += 2;
 
   // Header row (parameters)
@@ -536,6 +597,10 @@ function createResultsSheet(
 
   // Freeze header rows
   sheet.views = [{ state: 'frozen', ySplit: headerRowNum, xSplit: fixedCols }];
+  sheet.pageSetup.paperSize = 9;
+  sheet.pageSetup.orientation = 'landscape';
+  sheet.pageSetup.printTitlesRow = '1:' + headerRowNum;
+  sheet.pageSetup.printTitlesColumn = 'A:C';
 }
 
 export async function downloadWorkbook(workbook: ExcelJS.Workbook, filename: string) {
