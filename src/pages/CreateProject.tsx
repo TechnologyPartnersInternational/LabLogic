@@ -573,6 +573,7 @@ export default function CreateProject() {
                           render={({ field }) => (
                             <FormItem>
                               <FormLabel>Turn-Around-Time (TAT)</FormLabel>
+                              <FormDescription>Calendar estimate from the recorded receipt date. Overdue is flagged after the due day ends; an exact hourly or business-day SLA is not inferred.</FormDescription>
                               <Select onValueChange={field.onChange} value={field.value || ''}>
                                 <FormControl>
                                   <SelectTrigger>

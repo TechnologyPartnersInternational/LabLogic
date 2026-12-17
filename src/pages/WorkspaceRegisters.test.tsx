@@ -9,8 +9,8 @@ import DepartmentManagement from './DepartmentManagement';
 
 const fixture = vi.hoisted(() => {
   const projects = [
-    { id: 'p1', title: 'Offshore seawater monitoring', code: 'LL-001', status: 'active', client: { name: 'Coastal Energy' }, location: 'Lagos', sample_receipt_date: '2026-12-11' },
-    { id: 'p2', title: 'Sediment baseline', code: 'LL-002', status: 'completed', client: { name: 'Riverine Ltd' }, location: 'Warri', sample_receipt_date: '2026-12-09' },
+    { id: 'p1', title: 'Offshore seawater monitoring', code: 'LL-001', status: 'active', client: { name: 'Coastal Energy' }, location: 'Lagos', sample_receipt_date: '2026-12-11', tat: null as string|null },
+    { id: 'p2', title: 'Sediment baseline', code: 'LL-002', status: 'completed', client: { name: 'Riverine Ltd' }, location: 'Warri', sample_receipt_date: '2026-12-09', tat: null as string|null },
   ];
   const samples = [
     { id: 's1', project_id: 'p1', project: projects[0], sample_id: 'S-001', field_id: 'ST-01', status: 'received', matrix: 'seawater', sample_type: 'grab', collection_date: '2026-12-11' },
@@ -46,7 +46,7 @@ const renderPage = (page: React.ReactNode, initialEntry='/')=> {
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[initialEntry]}>{page}</MemoryRouter></QueryClientProvider>);
 };
 afterEach(cleanup);
-beforeEach(()=>{fixture.samplesError=false;fixture.isAdmin=true;fixture.projects.splice(2);fixture.mutateAsync.mockReset();});
+beforeEach(()=>{fixture.samplesError=false;fixture.isAdmin=true;fixture.projects.splice(2);fixture.projects[0].tat=null;fixture.projects[1].tat=null;fixture.projects[0].sample_receipt_date='2026-12-11';fixture.mutateAsync.mockReset();});
 describe('Unified workspace registers',()=>{
   it('filters actual projects and distinguishes sample completion from project status',()=>{
     renderPage(<Projects/>);
@@ -59,6 +59,24 @@ describe('Unified workspace registers',()=>{
     fireEvent.change(screen.getByRole('textbox',{name:'Search projects'}),{target:{value:'Lagos'}});
     expect(within(table).getByText('Offshore seawater monitoring')).toBeInTheDocument();
     expect(within(table).queryByText('Sediment baseline')).not.toBeInTheDocument();
+  });
+  it('shows overdue work and exposes working project action links without changing completion',()=>{
+    fixture.projects[0].tat='24h';fixture.projects[0].sample_receipt_date='2020-01-01';
+    fixture.projects[1].tat='24h';
+    renderPage(<Projects/>);
+    const table=screen.getByRole('table');
+    const active=within(table).getByRole('row',{name:/LL-001/});
+    expect(within(active).getByText('Overdue (calendar estimate)')).toBeInTheDocument();
+    expect(within(active).getByText('02 Jan 2020 · 24h')).toBeInTheDocument();
+    expect(within(active).getByRole('link',{name:'Open project LL-001'})).toHaveAttribute('href','/projects/p1');
+    expect(within(table).getByRole('row',{name:/LL-002/})).toHaveTextContent('Closed');
+    fireEvent.click(within(active).getByRole('button',{name:'Quick view LL-001'}));
+    const dialog=screen.getByRole('dialog');
+    expect(within(dialog).getByText('Overdue (calendar estimate)')).toBeInTheDocument();
+    expect(within(dialog).getByRole('link',{name:'View samples'})).toHaveAttribute('href','/samples?project=p1');
+    expect(within(dialog).getByRole('link',{name:'Results Entry'})).toHaveAttribute('href','/results?project=p1');
+    expect(within(dialog).getByRole('link',{name:'Open project'})).toHaveAttribute('href','/projects/p1');
+    expect(fixture.mutateAsync).not.toHaveBeenCalled();
   });
   it('does not display a zero or inferred completion for unavailable samples',()=>{
     fixture.samplesError=true;

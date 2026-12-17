@@ -1,4 +1,5 @@
 import { formatLabDate } from '@/lib/labDates';
+import { TurnaroundIndicator,useTurnaroundToday } from '@/components/projects/TurnaroundIndicator';
 import { useState } from 'react';
 import { SampleMap } from '@/components/samples/SampleMap';
 import { useParams, Link } from 'react-router-dom';
@@ -61,6 +62,7 @@ const sampleStatusIcons: Record<string, React.ElementType> = {
 export default function ProjectDetail() {
   const {labels:matrixLabels}=useMatrixRegistry();
   const [mapOpen, setMapOpen] = useState(false);
+  const today=useTurnaroundToday();
   const { id } = useParams<{ id: string }>();
   const { data: project, isLoading: projectLoading, error } = useProject(id || '');
   const { data: samples, isLoading: samplesLoading } = useProjectSamples(id || '');
@@ -143,6 +145,10 @@ export default function ProjectDetail() {
                 </div>
               )}
               
+              <div>
+                <p className="text-sm text-muted-foreground">Turnaround</p>
+                <TurnaroundIndicator project={project} today={today}/>
+              </div>
               {project.sample_receipt_date && (
                 <div>
                   <p className="text-sm text-muted-foreground">Sample Receipt Date</p>

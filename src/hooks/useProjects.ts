@@ -20,6 +20,7 @@ export interface Project {
   client_id: string;
   sample_collection_date: string | null;
   sample_receipt_date: string | null;
+  tat?: string | null;
   analysis_start_date: string | null;
   analysis_end_date: string | null;
   results_issued_date: string | null;
