@@ -7,6 +7,7 @@ const state=vi.hoisted(()=>({
   save:vi.fn(),errorToast:vi.fn(),successToast:vi.fn(),activity:vi.fn(),
   owner:'analyst',value:'3' as string|null,canonical:3 as number|null,
   role:'wet_chemistry_analyst',department:'dept',version:'v1',configVersion:'c1',
+  qualifier:null as string|null,belowMdl:false,
   unavailable:false,group:'Physico-Chemical',status:'draft',
 }));
 const sample={id:'sample',sample_id:'S-01',field_id:'F-01',matrix:'surface_water',depth:'2 m',location:null};
@@ -20,7 +21,7 @@ vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({user:{id:'analyst'},profile:{id:'a
 vi.mock('@/hooks/useSamples',()=>({useSamplesByProject:()=>({data:[sample],isError:state.unavailable,isLoading:false,refetch:vi.fn()})}));
 vi.mock('@/hooks/useParameterConfigs',()=>({useParameterConfigs:()=>({data:[config()],isError:false,isLoading:false,refetch:vi.fn()})}));
 vi.mock('@/hooks/useResults',()=>({
-  useResultsByProject:()=>({data:[{id:'result',sample_id:sample.id,parameter_config_id:'config',parameter_config:config(),status:state.status,updated_at:state.version,entered_by:state.owner,entered_value:state.value,entered_unit:'mg/L',canonical_value:state.canonical,is_calculated:false}],isError:false,isLoading:false,refetch:vi.fn()}),
+  useResultsByProject:()=>({data:[{id:'result',sample_id:sample.id,parameter_config_id:'config',parameter_config:config(),status:state.status,updated_at:state.version,entered_by:state.owner,entered_value:state.value,entered_unit:'mg/L',canonical_value:state.canonical,qualifier:state.qualifier,is_below_mdl:state.belowMdl,is_calculated:false}],isError:false,isLoading:false,refetch:vi.fn()}),
   useSaveDraftResults:()=>({mutateAsync:state.save,isPending:false}),
 }));
 vi.mock('@/hooks/useScientificValidation',()=>({useScientificValidation:()=>({validations:[],warningCount:0,readiness:'ready'})}));
@@ -37,7 +38,7 @@ const cell=()=>screen.getByRole('textbox',{name:'S-01 / Ca'});
 const save=()=>screen.getByRole('button',{name:'Save All'});
 beforeEach(()=>{
   state.owner='analyst';state.value='3';state.canonical=3;state.role='wet_chemistry_analyst';state.department='dept';
-  state.version='v1';state.configVersion='c1';state.unavailable=false;state.group='Physico-Chemical';state.status='draft';
+  state.version='v1';state.configVersion='c1';state.qualifier=null;state.belowMdl=false;state.unavailable=false;state.group='Physico-Chemical';state.status='draft';
   state.save.mockReset().mockResolvedValue(1);state.errorToast.mockReset();state.successToast.mockReset();state.activity.mockReset();
 });
 afterEach(cleanup);
@@ -86,6 +87,31 @@ describe('manual analytical entry transaction (#27)',()=>{
     expect(state.activity).toHaveBeenCalledWith({dirty:true,saving:true});
     await act(async()=>finish());
     await waitFor(()=>expect(state.successToast).toHaveBeenCalled());
+  });
+  it('previews current quantitation rather than reusing the saved qualifier (#19, #25)',()=>{
+    state.value='0.2';state.canonical=0.2;state.qualifier='below_loq';
+    render(component());expect(screen.getByText('Below LOQ')).toBeInTheDocument();
+    fireEvent.change(cell(),{target:{value:'0.05'}});
+    expect(screen.queryByText('Below LOQ')).not.toBeInTheDocument();
+    expect(screen.getByText('Below MDL')).toBeInTheDocument();
+    fireEvent.change(cell(),{target:{value:'1.23456'}});
+    expect(screen.queryByText('Below MDL')).not.toBeInTheDocument();
+    expect(screen.queryByText('Below LOQ')).not.toBeInTheDocument();
+    expect(state.save).not.toHaveBeenCalled();
+    fireEvent.change(cell(),{target:{value:'ND'}});
+    expect(screen.getByText('Below MDL')).toBeInTheDocument();
+    fireEvent.change(cell(),{target:{value:''}});
+    expect(screen.queryByText('Below MDL')).not.toBeInTheDocument();
+    expect(screen.queryByText('Below LOQ')).not.toBeInTheDocument();
+  });
+  it.each([['101','Result exceeds the configured maximum.'],['-1','Result is below the configured minimum.'],['12,5','Enter a complete number']])('flags invalid or out-of-range edits before save (#19, #25): %s',(value,message)=>{
+    render(component());fireEvent.change(cell(),{target:{value}});
+    expect(cell()).toHaveAttribute('aria-invalid','true');
+    expect(cell()).toHaveAccessibleDescription(expect.stringContaining(message));
+    fireEvent.click(save());expect(state.save).not.toHaveBeenCalled();
+    expect(cell()).toHaveValue(value);
+    fireEvent.change(cell(),{target:{value:'1.2'}});
+    expect(cell()).not.toHaveAttribute('aria-invalid');
   });
   it('renders the Other tab for a parameter with no configured analyte group',()=>{
     state.group='';render(component('Other'));expect(cell()).toBeEnabled();
