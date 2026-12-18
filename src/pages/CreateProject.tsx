@@ -162,11 +162,13 @@ export default function CreateProject() {
       toast.success('Project created successfully');
       navigate(`/projects/${project.id}`);
     } catch (error: unknown) {
-      toast.error(
-        isDuplicateKeyError(error)
-          ? 'That project code is unavailable. Choose a different code and try again.'
-          : errorMessage(error, 'Failed to create project')
-      );
+      if (isDuplicateKeyError(error)) {
+        const message = 'That project code is unavailable. Choose a different code and try again.';
+        quickForm.setError('code', { type: 'server', message }, { shouldFocus: true });
+        toast.error(message);
+      } else {
+        toast.error(errorMessage(error, 'Failed to create project'));
+      }
     }
   };
 
@@ -194,11 +196,13 @@ export default function CreateProject() {
       toast.success('Project created successfully');
       navigate(`/projects/${project.id}`);
     } catch (error: unknown) {
-      toast.error(
-        isDuplicateKeyError(error)
-          ? 'That project code is unavailable. Choose a different code and try again.'
-          : errorMessage(error, 'Failed to create project')
-      );
+      if (isDuplicateKeyError(error)) {
+        const message = 'That project code is unavailable. Choose a different code and try again.';
+        fullForm.setError('code', { type: 'server', message }, { shouldFocus: true });
+        toast.error(message);
+      } else {
+        toast.error(errorMessage(error, 'Failed to create project'));
+      }
     }
   };
 
@@ -361,7 +365,7 @@ export default function CreateProject() {
                       <Button type="button" variant="outline" onClick={() => navigate('/projects')}>
                         Cancel
                       </Button>
-                      <Button type="submit" disabled={createProject.isPending}>
+                      <Button type="submit" disabled={createProject.isPending || quickForm.formState.isSubmitting}>
                         {createProject.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                         Create Project
                       </Button>
@@ -703,7 +707,7 @@ export default function CreateProject() {
                       <Button type="button" variant="outline" onClick={() => navigate('/projects')}>
                         Cancel
                       </Button>
-                      <Button type="submit" disabled={createProject.isPending}>
+                      <Button type="submit" disabled={createProject.isPending || fullForm.formState.isSubmitting}>
                         {createProject.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                         Create Project
                       </Button>
