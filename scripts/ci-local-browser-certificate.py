@@ -242,6 +242,36 @@ SELECT jsonb_build_object(
     check(json.loads(sql(evidence_query)) == expected, 'archive downloads did not mutate released records')
     print('DATA-08 browser: independent administrator downloaded exact tenant and released project records, historical evidence and all stored PDF versions; paged amendments complete. Hosted retention and full backup policy not asserted.', flush=True)
 
+    # Exercise actual tenant isolation with the independently registered
+    # synthetic administrator, not a combined role or changed session.
+    foreign_email = os.environ.get('TEST_EMAIL')
+    foreign_password = os.environ.get('TEST_PASSWORD')
+    check(foreign_email == 'ci-admin@lablogic.test' and bool(foreign_password),
+          'foreign synthetic registration fixture')
+    check(sql("""
+SELECT count(*) FROM public.profiles p JOIN public.organizations o ON o.id=p.organization_id
+ JOIN public.user_roles r ON r.user_id=p.id AND r.organization_id=o.id
+ JOIN auth.users a ON a.id=p.id
+ WHERE a.email='ci-admin@lablogic.test' AND o.slug='ci-laboratory'
+ AND o.id<>:'lab'::uuid AND r.role='admin';
+""") == '1', 'independent foreign administrator')
+    with Browser() as browser:
+        browser.go(ORIGIN + '/auth')
+        browser.fill('#login-email', foreign_email)
+        browser.fill('#login-password', foreign_password)
+        browser.button('Sign In')
+        wait_for(lambda: browser.path() != '/auth', 'foreign administrator authenticated', seconds=60)
+        browser.go(ORIGIN + '/completed')
+        browser.expect_text('Released project register')
+        # The direct detail route is an additional server-backed refusal,
+        # not merely an absent table row.
+        check('Synthetic hardness' not in browser.text() and 'HARD-01' not in browser.text(),
+              'foreign completed register has no target project')
+        browser.go(ORIGIN + '/projects/' + PROJECT)
+        browser.expect_text('The requested project could not be found.')
+        check('HARD-S1' not in browser.text(), 'foreign direct project route hides samples')
+    print('REP-05: separate authenticated laboratory administrator cannot retrieve the target released project or samples.', flush=True)
+
 
 
 if __name__ == '__main__':
