@@ -1588,6 +1588,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      save_lab_setting_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _key: string; _value: string }
+        Returns: string
+      }
       deactivate_laboratory_staff: {
         Args: { _expected_actor: string; _expected_lab: string; _staff_id: string; _reason: string }
         Returns: string

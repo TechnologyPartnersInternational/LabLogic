@@ -44,6 +44,19 @@ describe('permanent certificate content',()=>{
    expect(JSON.stringify(manifest)).toBe(original);
    expect(()=>certificateLines({...manifest,results:[{...manifest.results[0],approved_at:'2026-12-31T23:00:00'}]})).toThrow('Invalid recorded approval timestamp');
  });
+ it('prints recorded laboratory identity and contact fields without inventing missing accreditation',()=>{
+   const manifest={...source,lab_name:'Independent synthetic lab',lab_address:'Synthetic address',lab_phone:'+234 555 0100',lab_email:'lab@synthetic.test',lab_accreditation:' '};
+   const lines=certificateLines(manifest).join('\n');
+   expect(lines).toContain('Independent synthetic lab');
+   expect(lines).toContain('Laboratory address: Synthetic address');
+   expect(lines).toContain('Laboratory phone: +234 555 0100');
+   expect(lines).toContain('Laboratory email: lab@synthetic.test');
+   expect(lines).toContain('Recorded accreditation: Not recorded');
+   const raw=atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   expect(raw).toContain('Independent synthetic lab');
+   expect(raw).toContain('lab@synthetic.test');
+   expect(certificateLines(source).join('\n')).not.toContain('Laboratory phone:');
+ });
  it('preserves qualifiers and rejects conflicting units',()=>{
    expect(reportValue({...value,entered_value:'<0.5',qualifier:'<'},meta)).toBe('<0.5');
    expect(reportValue({...value,entered_value:'0.2',qualifier:'below_loq'},meta)).toBe('<LOQ');

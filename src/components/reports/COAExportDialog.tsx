@@ -102,7 +102,7 @@ function SessionCOAExport({projectId, projectCode, actorId, orgId, grant}: COAEx
             throw new Error('Approved report data could not be verified; retry before exporting.');
           if (refreshedSettings.isError || !refreshedSettings.data || currentOrg.error || currentOrg.data?.id !== orgId)
             throw new Error('Laboratory branding could not be verified.');
-          const labSettings = {...refreshedSettings.data, lab_name: refreshedSettings.data.lab_name || currentOrg.data.name};
+          const labSettings = {...refreshedSettings.data, lab_name: currentOrg.data.name, lab_accreditation: currentOrg.data.accreditation ?? refreshedSettings.data.lab_accreditation};
           return {fresh, labSettings, organization: currentOrg.data};
         },
         build: async ({fresh, labSettings, organization}) => {

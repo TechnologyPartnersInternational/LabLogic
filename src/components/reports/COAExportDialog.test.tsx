@@ -1,6 +1,7 @@
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {COAExportDialog} from './COAExportDialog';
+import {buildCOAWorkbook} from '@/lib/coaExcelBuilder';
 
 const state=vi.hoisted(()=>{
   const roles=[{role:'lab_supervisor',department_id:'wet',lab_section:'wet_chemistry'}];
@@ -19,7 +20,7 @@ vi.mock('@/hooks/useAuth',()=>({useAuth:()=>state.auth}));
 vi.mock('@/hooks/useOrganization',()=>({useOrganization:()=>({organization:state.organization})}));
 vi.mock('@/hooks/useReportData',()=>({useProjectReportData:()=>({data:state.report,isLoading:false,isFetching:false,error:null,refetch:state.refetch})}));
 vi.mock('@/hooks/useLabSettings',()=>({useLabSettings:()=>({refetch:state.settings})}));
-vi.mock('@/lib/coaExcelBuilder',()=>({buildCOAWorkbook:async()=>({xlsx:{writeBuffer:state.writeBuffer}})}));
+vi.mock('@/lib/coaExcelBuilder',()=>({buildCOAWorkbook:vi.fn(async()=>({xlsx:{writeBuffer:state.writeBuffer}}))}));
 vi.mock('@/lib/coaPdfBuilder',()=>({buildCOAPdf:vi.fn()}));
 vi.mock('sonner',()=>({toast:{error:state.notify,success:vi.fn()}}));
 vi.mock('@/integrations/supabase/client',()=>({supabase:{auth:{getUser:state.getUser},from:state.from}}));
@@ -60,6 +61,12 @@ describe('authenticated analytical working-copy delivery',()=>{
     expect(state.refetch).toHaveBeenCalledTimes(2);
     expect(state.getUser).toHaveBeenCalledTimes(2);
     expect(state.writeBuffer).toHaveBeenCalledTimes(1);
+  });
+  it('uses the current registered laboratory name instead of a legacy alias in exports',async()=>{
+    state.settings.mockResolvedValue({data:{lab_name:'Wrong Legacy Name',lab_accreditation:'Old reference'},isError:false});
+    start();
+    await waitFor(()=>expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1));
+    expect(buildCOAWorkbook).toHaveBeenLastCalledWith(expect.anything(),expect.objectContaining({labSettings:expect.objectContaining({lab_name:'Synthetic Laboratory'})}));
   });
   it('does not deliver when the approved evidence changes without a count change',async()=>{
     state.refetch.mockResolvedValueOnce({data:state.report,isError:false}).mockResolvedValueOnce({

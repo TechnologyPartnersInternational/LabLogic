@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useAuth } from '@/hooks/useAuth';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -8,7 +10,14 @@ import { Building2, Save, Loader2, Pencil, X, Phone, Mail, MapPin } from 'lucide
 import { useLabSettings, useUpdateLabSetting } from '@/hooks/useLabSettings';
 
 export function LabSettingsCard() {
-  const { data: settings, isLoading } = useLabSettings();
+  const { user,profile,roles,loading,isAdmin }=useAuth();
+  const scope=analyticalReadScope(user?.id,profile,roles,loading);
+  if(!scope.enabled || !isAdmin)return null;
+  return <LabSettingsSession key={JSON.stringify(scope.key)}/>;
+}
+
+function LabSettingsSession() {
+  const { data: settings, isLoading, isError, isFetching, refetch } = useLabSettings();
   const updateSetting = useUpdateLabSetting();
   const [editingField, setEditingField] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
@@ -19,7 +28,7 @@ export function LabSettingsCard() {
   };
 
   const handleSave = () => {
-    if (!editingField) return;
+    if (!editingField || updateSetting.isPending || isFetching || isError || !settings || editValue.length>2000 || (editingField==='lab_name'&&!editValue.trim())) return;
     
     updateSetting.mutate(
       { key: editingField, value: editValue },
@@ -44,10 +53,13 @@ export function LabSettingsCard() {
       <div className="flex items-center gap-3">
         {icon && <div className="text-muted-foreground">{icon}</div>}
         <div className="flex-1 min-w-0">
-          <Label className="text-xs text-muted-foreground">{label}</Label>
+          <Label htmlFor={isEditing?'lab-setting-'+key:undefined} className="text-xs text-muted-foreground">{label}</Label>
           {isEditing ? (
             <div className="flex gap-2 mt-1">
               <Input
+                id={'lab-setting-'+key}
+                maxLength={2000}
+                disabled={updateSetting.isPending}
                 value={editValue}
                 onChange={(e) => setEditValue(e.target.value)}
                 className="flex-1 h-8"
@@ -56,8 +68,9 @@ export function LabSettingsCard() {
               <Button
                 size="sm"
                 className="h-8"
+                aria-label={'Save '+label}
                 onClick={handleSave}
-                disabled={updateSetting.isPending}
+                disabled={updateSetting.isPending||isFetching||isError||(key==='lab_name'&&!editValue.trim())}
               >
                 {updateSetting.isPending ? (
                   <Loader2 className="w-3 h-3 animate-spin" />
@@ -69,6 +82,8 @@ export function LabSettingsCard() {
                 size="sm"
                 variant="ghost"
                 className="h-8"
+                aria-label={'Cancel '+label}
+                disabled={updateSetting.isPending}
                 onClick={handleCancel}
               >
                 <X className="w-3 h-3" />
@@ -83,6 +98,8 @@ export function LabSettingsCard() {
                 size="sm"
                 variant="ghost"
                 className="h-6 w-6 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
+                aria-label={'Edit '+label}
+                disabled={updateSetting.isPending||isFetching||!!editingField}
                 onClick={() => handleStartEdit(key, currentValue)}
               >
                 <Pencil className="w-3 h-3" />
@@ -93,6 +110,10 @@ export function LabSettingsCard() {
       </div>
     );
   };
+
+  if (isError || (!isLoading && !settings)) {
+    return <Card><CardHeader><CardTitle>Laboratory Settings</CardTitle></CardHeader><CardContent><p role="alert">Laboratory settings unavailable. Refresh before editing.</p><Button variant="outline" disabled={isFetching} onClick={()=>void refetch()}>Refresh</Button></CardContent></Card>;
+  }
 
   if (isLoading) {
     return (
@@ -120,7 +141,7 @@ export function LabSettingsCard() {
           Laboratory Settings
         </CardTitle>
         <CardDescription>
-          Configure laboratory information displayed in reports and COA documents
+          Configure registered laboratory identity and recorded contact information. The laboratory name is used on new certificates; previously issued documents are unchanged.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">

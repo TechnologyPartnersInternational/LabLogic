@@ -1,0 +1,40 @@
+BEGIN;
+CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
+SELECT no_plan();
+INSERT INTO auth.users(id,email) VALUES
+ ('f6100000-0000-4000-8000-000000000002','branding-admin@synthetic.test'),
+ ('f6100000-0000-4000-8000-000000000003','branding-qa@synthetic.test'),
+ ('f6100000-0000-4000-8000-000000000004','branding-external@synthetic.test');
+INSERT INTO public.organizations(id,name,slug) VALUES
+ ('f6100000-0000-4000-8000-000000000001','Original synthetic lab','branding-original'),
+ ('f6100000-0000-4000-8000-000000000005','External synthetic lab','branding-external');
+UPDATE public.profiles SET organization_id='f6100000-0000-4000-8000-000000000001' WHERE id IN
+ ('f6100000-0000-4000-8000-000000000002','f6100000-0000-4000-8000-000000000003');
+UPDATE public.profiles SET organization_id='f6100000-0000-4000-8000-000000000005' WHERE id='f6100000-0000-4000-8000-000000000004';
+INSERT INTO public.user_roles(user_id,role,organization_id) VALUES
+ ('f6100000-0000-4000-8000-000000000002','admin','f6100000-0000-4000-8000-000000000001'),
+ ('f6100000-0000-4000-8000-000000000003','qa_officer','f6100000-0000-4000-8000-000000000001'),
+ ('f6100000-0000-4000-8000-000000000004','admin','f6100000-0000-4000-8000-000000000005');
+SELECT ok(NOT has_function_privilege('anon','public.save_lab_setting_for_actor(uuid,uuid,text,text)','EXECUTE'),'Anonymous write unavailable');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_name',' Renamed synthetic lab '),'Renamed synthetic lab','Name is trimmed and confirmed');
+SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_address','Synthetic address'),'Synthetic address','Missing contact row can be created');
+SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_address','Updated address'),'Updated address','Existing contact row can be changed');
+SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_accreditation','Recorded synthetic reference'),'Recorded synthetic reference','Accreditation records agree');
+SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_accreditation',''),'','Accreditation can be cleared explicitly');
+SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_name',' ')$$,'23514','Invalid laboratory setting','Blank name refused');
+SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','invalid_key','x')$$,'23514','Invalid laboratory setting','Unknown key refused');
+SELECT throws_ok($$SELECT public.save_lab_setting_for_actor('f6100000-0000-4000-8000-000000000003','f6100000-0000-4000-8000-000000000001','lab_name','Wrong actor')$$,'42501','Current laboratory administrator required','Stale actor refused');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_name','QA overwrite')$$,'42501','Current laboratory administrator required','QA only cannot edit branding');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_address','External overwrite')$$,'42501','Current laboratory administrator required','External administrator cannot edit another laboratory');
+RESET ROLE;
+SELECT is((SELECT name FROM public.organizations WHERE id='f6100000-0000-4000-8000-000000000001'),'Renamed synthetic lab','Canonical registered name updated');
+SELECT is((SELECT setting_value FROM public.lab_settings WHERE organization_id='f6100000-0000-4000-8000-000000000001' AND setting_key='lab_name'),'Renamed synthetic lab','Legacy key agrees with canonical name');
+SELECT is((SELECT setting_value FROM public.lab_settings WHERE organization_id='f6100000-0000-4000-8000-000000000001' AND setting_key='lab_address'),'Updated address','Authorized contact write retained');
+SELECT is((SELECT accreditation FROM public.organizations WHERE id='f6100000-0000-4000-8000-000000000001'),'','Canonical accreditation explicitly cleared');
+SELECT is((SELECT name FROM public.organizations WHERE id='f6100000-0000-4000-8000-000000000005'),'External synthetic lab','Other laboratory unchanged');
+SELECT * FROM finish();
+ROLLBACK;

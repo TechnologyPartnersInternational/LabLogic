@@ -95,7 +95,10 @@ export function certificateLines(source: unknown): string[] {
       typeof m.amendment_reason!=="string" || !m.amendment_reason.trim() || m.amendment_reason.length>500 ||
       typeof m.amendment_date!=="string" || !/^\d{4}-\d{2}-\d{2}$/.test(m.amendment_date))) throw new Error("Invalid amendment evidence");
   const lines = [
-    required(m.lab_name), "Laboratory address: " + optional(m.lab_address),
+    required(m.lab_name), "Laboratory address: " + recordedText(m.lab_address),
+    ...(Object.prototype.hasOwnProperty.call(m,'lab_phone') ? ["Laboratory phone: " + recordedText(m.lab_phone)] : []),
+    ...(Object.prototype.hasOwnProperty.call(m,'lab_email') ? ["Laboratory email: " + recordedText(m.lab_email)] : []),
+    ...(Object.prototype.hasOwnProperty.call(m,'lab_accreditation') ? ["Recorded accreditation: " + recordedText(m.lab_accreditation)] : []),
     "Certificate of analysis: " + required(m.certificate_number) + " | Version " + m.version,
     ...(amended ? ["AMENDED CERTIFICATE - supersedes version " + m.amends_version,
       "Original certificate: " + required(m.original_certificate_number) + " | Version 1",

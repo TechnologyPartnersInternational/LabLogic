@@ -145,6 +145,15 @@ request "$qa_token" rest/v1/rpc/get_issued_certificate "$get_body" 200
 jq -e '. == null' "$work/response.json" >/dev/null
 request "$admin_token" functions/v1/issue-certificate "$issue_body" 409
 request "$qa_token" functions/v1/issue-certificate "$(jq '.confirmAuthorization=false' <<<"$issue_body")" 400
+# Deliberately conflicting legacy alias: current registered name must win.
+"${db[@]}" psql "${psql_args[@]}" -v lab="$lab" <<'SQL' >/dev/null
+INSERT INTO public.lab_settings(organization_id,setting_key,setting_value) VALUES
+ (:'lab'::uuid,'lab_name','Wrong Legacy Name'),(:'lab'::uuid,'lab_address','Synthetic laboratory address'),
+ (:'lab'::uuid,'lab_phone','+234 555 0100'),(:'lab'::uuid,'lab_email','certificate@synthetic.test')
+ ON CONFLICT (organization_id,setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value;
+SQL
+registered_name=$("${db[@]}" psql "${psql_args[@]}" -c "SELECT name FROM public.organizations WHERE id='$lab'")
+test -n "$registered_name"
 request "$qa_token" functions/v1/issue-certificate "$issue_body" 200
 jq -e --arg number "$number" '.number==$number' "$work/response.json" >/dev/null
 retrieve() {
@@ -153,6 +162,11 @@ retrieve() {
 }
 retrieve "$work/first.pdf"
 pdftotext "$work/first.pdf" "$work/text.txt"
+grep -Fq "$registered_name" "$work/text.txt"
+grep -Fq 'Laboratory address: Synthetic laboratory address' "$work/text.txt"
+grep -Fq 'Laboratory phone: +234 555 0100' "$work/text.txt"
+grep -Fq 'Laboratory email: certificate@synthetic.test' "$work/text.txt"
+if grep -Fq 'Wrong Legacy Name' "$work/text.txt"; then exit 1; fi
 grep -Fq 'Authenticated QA issuance authorization: CI Certificate QA' "$work/text.txt"
 grep -Fq 'Number of samples: 1' "$work/text.txt"
 grep -Fq 'Sampled by: Synthetic Sampler | Company: Synthetic Sampling Co' "$work/text.txt"
@@ -168,6 +182,8 @@ if grep -Fq '149.3 mg/L as CaCO3' "$work/text.txt"; then exit 1; fi
 request "$qa_token" functions/v1/issue-certificate "$issue_body" 409
 retrieve "$work/second.pdf"
 cmp "$work/first.pdf" "$work/second.pdf"
+# Later settings changes must not relabel the stored original or a scope amendment.
+"${db[@]}" psql "${psql_args[@]}" -c "UPDATE public.lab_settings SET setting_value='changed@synthetic.test' WHERE organization_id='$lab' AND setting_key='lab_email'" >/dev/null
 # CFG-14: exercise a legitimate future method/limit revision after actual issuance.
 # The fixture's assigned configuration is protected; create a distinct revision
 # without bypassing its integrity triggers. This entire database is disposable CI.
@@ -216,6 +232,9 @@ jq -e --arg number "$number" '.number==$number and .version==2' "$work/response.
 request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$version_body" 200
 jq -er 'fromjson | select(.version==2 and .include_calculated==false) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/amended.pdf"
 pdftotext "$work/amended.pdf" "$work/amended.txt"
+grep -Fq "$registered_name" "$work/amended.txt"
+grep -Fq 'Laboratory email: certificate@synthetic.test' "$work/amended.txt"
+if grep -Fq 'changed@synthetic.test' "$work/amended.txt"; then exit 1; fi
 grep -Fq 'AMENDED CERTIFICATE - supersedes version 1' "$work/amended.txt"
 grep -Fq 'Correct reporting scope' "$work/amended.txt"
 grep -Fq 'Sampled by: Synthetic Sampler | Company: Synthetic Sampling Co' "$work/amended.txt"
