@@ -70,6 +70,24 @@ export async function prepareInvitation(
   return { ok: true, email, roles, rolesDisplay };
 }
 
+// Resend v2 returns structured error names for rejected HTTP requests.
+// Only definite request/auth/rate-limit refusals permit token cancellation.
+// A provider/server failure or malformed receipt may still have sent mail.
+const definitiveRefusals = new Set([
+  'missing_required_field', 'invalid_access', 'invalid_parameter', 'invalid_region',
+  'rate_limit_exceeded', 'missing_api_key', 'invalid_api_Key', 'invalid_api_key',
+  'invalid_from_address', 'validation_error', 'not_found', 'method_not_allowed',
+]);
+export function invitationProviderOutcome(result: unknown): 'confirmed' | 'refused' | 'unknown' {
+  if (!record(result)) return 'unknown';
+  if (result.error != null) {
+    return result.data == null && record(result.error) && typeof result.error.name === 'string' &&
+      definitiveRefusals.has(result.error.name) ? 'refused' : 'unknown';
+  }
+  return record(result.data) && typeof result.data.id === 'string' && result.data.id.trim()
+    ? 'confirmed' : 'unknown';
+}
+
 type DeliveryDeps = {
   reserve: () => Promise<string | null>;
   send: () => Promise<'confirmed' | 'refused' | 'unknown'>;
@@ -83,7 +101,9 @@ type Delivery = { ok: true; invitation_id: string } | { ok: false; error: string
 export async function deliverInvitation(deps: DeliveryDeps): Promise<Delivery> {
   const id = await deps.reserve();
   if (!id) return { ok: false, error: 'Could not create the invitation. Refresh and try again.' };
-  const delivery = await deps.send();
+  let delivery: 'confirmed' | 'refused' | 'unknown';
+  try { delivery = await deps.send(); }
+  catch { delivery = 'unknown'; }
   if (delivery === 'confirmed') return { ok: true, invitation_id: id };
   if (delivery === 'refused' && await deps.cancelPending(id))
     return { ok: false, error: 'Could not send the invitation email. Check the recipient and try again.' };

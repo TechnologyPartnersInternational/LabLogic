@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { prepareInvitation, deliverInvitation } from '../../supabase/functions/send-invitation/request';
+import { prepareInvitation, deliverInvitation, invitationProviderOutcome } from '../../supabase/functions/send-invitation/request';
 
 const actor = { userId: 'admin', orgId: 'lab-a' };
 const wet = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
@@ -71,5 +71,23 @@ describe('invitation delivery receipts', () => {
   });
   it('does not advise blind retries if refused delivery could not be cancelled', async () => {
     expect(await deliverInvitation({ reserve: async () => 'id', send: async () => 'refused', cancelPending: async () => false })).toMatchObject({ ok: false, error: expect.stringContaining('Check pending invitations') });
+  });
+});
+
+describe('provider receipt classification', () => {
+  it('recognizes only a concrete message ID and explicit provider refusals', () => {
+    expect(invitationProviderOutcome({ data: { id: 'mail-id' }, error: null })).toBe('confirmed');
+    for (const name of ['validation_error', 'invalid_from_address', 'rate_limit_exceeded'])
+      expect(invitationProviderOutcome({ data: null, error: { name } })).toBe('refused');
+    for (const result of [null, {}, { data: {} }, { data: { id: ' ' } },
+      { error: { name: 'application_error' } }, { error: { name: 'internal_server_error' } },
+      { error: { name: 'unrecognized_error' } }, { data: { id: 'id' }, error: { name: 'validation_error' } }])
+      expect(invitationProviderOutcome(result)).toBe('unknown');
+  });
+  it('preserves the reserved invitation after an interrupted provider response', async () => {
+    const cancelPending = vi.fn(async () => true);
+    expect(await deliverInvitation({ reserve: async () => 'id', send: async () => { throw new Error('network interrupted'); }, cancelPending }))
+      .toMatchObject({ ok: false, error: expect.stringContaining('Check pending invitations') });
+    expect(cancelPending).not.toHaveBeenCalled();
   });
 });

@@ -299,13 +299,13 @@ export default function UserManagement() {
   });
 
   const sendInvitationMutation = useMutation({
-    mutationFn: async ({ email, roles }: { email: string; roles: Array<{ role: string; lab_section?: string; department_id?: string }> }) => {
+    mutationFn: async ({ email, roles, expectedIdentity }: { email: string; roles: Array<{ role: string; lab_section?: string; department_id?: string }>; expectedIdentity: { userId: string; orgId: string } }) => {
       if (!isAdmin) throw new Error('Administrator access required');
       const { userId, orgId } = await requireCommercialIdentity(scope);
-      if (!inviteIdentity || inviteIdentity.userId !== userId || inviteIdentity.orgId !== orgId)
+      if (expectedIdentity.userId !== userId || expectedIdentity.orgId !== orgId)
         throw new Error('Laboratory session changed. Reopen the invitation form.');
       const { data, error } = await supabase.functions.invoke('send-invitation', {
-        body: { email, roles, expected_actor: userId, expected_lab: orgId },
+        body: { email, roles, expected_actor: expectedIdentity.userId, expected_lab: expectedIdentity.orgId },
       });
 
       if (error) throw error;
@@ -315,7 +315,7 @@ export default function UserManagement() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pending-invitations'] });
-      toast.success('Invitation sent successfully');
+      toast.success('Invitation submitted for email delivery');
       setShowInviteDialog(false);
       setInviteEmail('');
       setInviteRoles([]);
@@ -389,7 +389,7 @@ export default function UserManagement() {
   };
 
   const handleSendInvitation = () => {
-    if (!inviteScopeCurrent) {
+    if (!inviteScopeCurrent || !inviteIdentity) {
       toast.error('Laboratory session changed. Reopen the invitation form.');
       return;
     }
@@ -399,6 +399,11 @@ export default function UserManagement() {
     }
     if (inviteRoles.length === 0) {
       toast.error('At least one role is required');
+      return;
+    }
+
+    if (inviteRoles.some(r => requiresDepartment(r.role) && !departments?.some(d => d.id === r.department_id && d.is_active))) {
+      toast.error('A selected department is unavailable. Refresh and update the invitation roles.');
       return;
     }
 
@@ -418,6 +423,7 @@ export default function UserManagement() {
     sendInvitationMutation.mutate({
       email: inviteEmail,
       roles: mappedRoles,
+      expectedIdentity: { ...inviteIdentity },
     });
   };
 
@@ -813,7 +819,7 @@ export default function UserManagement() {
                         <SelectValue placeholder="Select department" />
                       </SelectTrigger>
                       <SelectContent>
-                        {departments?.map(dept => (
+                        {departments?.filter(dept => dept.is_active).map(dept => (
                           <SelectItem key={dept.id} value={dept.id}>{dept.name}</SelectItem>
                         ))}
                       </SelectContent>

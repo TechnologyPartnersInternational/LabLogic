@@ -3,7 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { Resend } from "https://esm.sh/resend@2.0.0";
 import { allowedOrigins, authorizeLabAdmin, corsHeadersFor } from "./auth.ts";
 import { buildInvitationMessage, invitationLink } from "./message.ts";
-import { prepareInvitation, deliverInvitation } from "./request.ts";
+import { prepareInvitation, deliverInvitation, invitationProviderOutcome } from "./request.ts";
 
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 
@@ -81,9 +81,7 @@ const handler = async (req: Request): Promise<Response> => {
         return !error && typeof data?.id === 'string' ? data.id : null;
       },
       async send() {
-        const result = await resend.emails.send(message);
-        if (result.error) return 'refused';
-        return result.data?.id ? 'confirmed' : 'unknown';
+        return invitationProviderOutcome(await resend.emails.send(message));
       },
       async cancelPending(id) {
         const { data, error } = await supabase.from('pending_invitations').delete()
@@ -92,7 +90,7 @@ const handler = async (req: Request): Promise<Response> => {
       },
     });
     if (!delivery.ok) return respond({ error: delivery.error }, 500);
-    return respond({ success: true, message: "Invitation sent successfully", invitation_id: delivery.invitation_id }, 200);
+    return respond({ success: true, message: "Invitation submitted for email delivery", invitation_id: delivery.invitation_id }, 200);
   } catch (error: unknown) {
     console.error("Invitation operation failed", error instanceof Error ? error.name : "Unknown error");
     return new Response(JSON.stringify({ error: "Could not complete the invitation. Check pending invitations before retrying." }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
