@@ -31,7 +31,7 @@ INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES
 -- #35: compare optimized authorization with the pre-change invoker predicate.
 CREATE FUNCTION public.test_invoker_department_role(_config uuid, _supervisor boolean)
 RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path = public, pg_temp
-AS $
+AS $parity$
  SELECT EXISTS (
    SELECT 1 FROM public.parameter_configs c
    JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=c.organization_id
@@ -47,7 +47,7 @@ AS $
          AND ur.role::text=p.lab_section::text || '_analyst')))
    )
  )
-$;
+$parity$;
 REVOKE ALL ON FUNCTION public.test_invoker_department_role(uuid,boolean) FROM PUBLIC,anon;
 GRANT EXECUTE ON FUNCTION public.test_invoker_department_role(uuid,boolean) TO authenticated;
 SELECT ok(NOT has_function_privilege('anon','public.result_department_role(uuid,boolean)','EXECUTE'),'Anonymous department check forbidden');
