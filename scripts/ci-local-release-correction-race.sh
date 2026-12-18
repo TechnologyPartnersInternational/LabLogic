@@ -197,12 +197,27 @@ test "$(run_sql -c "SELECT count(*) FROM public.projects WHERE id='$project' AND
 test "$(run_sql -c "SELECT count(*) FROM public.samples WHERE id='$sample' AND status='released'")" = 1
 test "$(run_sql -c "SELECT md5(jsonb_agg(to_jsonb(r) ORDER BY id)::text) FROM public.results r WHERE sample_id='$sample'")" = "$final_results"
 test "$(evidence_hash)" = "$final_evidence"
+# Compare decimal values numerically, not by textual scale (174.300 and
+# 174.3 are identical). Require one row per distinct measured/derived result.
 certificate_values=$(run_sql <<'SQL'
 BEGIN;
 SET LOCAL ROLE service_role;
-SELECT (a->'analytical_value'->>'canonical_value_text')::numeric FROM jsonb_array_elements(public.certificate_source('f3730000-0000-4000-8000-000000000005','f3730000-0000-4000-8000-000000000008',true)::jsonb->'results') a WHERE a->>'result_id'='f3730000-0000-4000-8000-000000000020';
+WITH manifest AS (
+  SELECT public.certificate_source('f3730000-0000-4000-8000-000000000005','f3730000-0000-4000-8000-000000000008',true)::jsonb AS doc
+), entries AS (
+  SELECT a FROM manifest CROSS JOIN LATERAL jsonb_array_elements(doc->'results') a
+)
+SELECT jsonb_build_object(
+  'total',count(*),
+  'derived_rows',count(*) FILTER (WHERE a->>'result_id'='f3730000-0000-4000-8000-000000000020'),
+  'derived_correct',count(*) FILTER (WHERE a->>'result_id'='f3730000-0000-4000-8000-000000000020' AND (a->'analytical_value'->>'canonical_value_text')::numeric=174.3 AND a->'analytical_value'->>'is_calculated'='true'),
+  'measured_rows',count(*) FILTER (WHERE a->>'result_id'='f3730000-0000-4000-8000-000000000022'),
+  'measured_correct',count(*) FILTER (WHERE a->>'result_id'='f3730000-0000-4000-8000-000000000022' AND (a->'analytical_value'->>'canonical_value_text')::numeric=150 AND a->'analytical_value'->>'is_calculated'='false'),
+  'values',jsonb_agg(jsonb_build_object('result_id',a->>'result_id','value',a->'analytical_value'->>'canonical_value_text','calculated',a->'analytical_value'->>'is_calculated') ORDER BY a->>'result_id')
+) FROM entries;
 ROLLBACK;
 SQL
 )
-test "$certificate_values" = 174.3
+printf 'Final certificate manifest values: %s\n' "$certificate_values"
+python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["total"]==4 and d["derived_rows"]==1 and d["derived_correct"]==1 and d["measured_rows"]==1 and d["measured_correct"]==1, d' <<< "$certificate_values"
 echo 'Release-first contention: late correction refused, actual releaser and note retained, final approved 174.3 certificate source and historical evidence unchanged.'
