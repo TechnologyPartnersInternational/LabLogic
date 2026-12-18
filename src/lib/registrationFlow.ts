@@ -27,7 +27,19 @@ export async function completeRegistration(input: RegistrationInput, transport: 
   }
   if (await transport.currentUser() !== actor)
     throw new RegistrationError('Your account session changed. Sign in as the intended administrator and try again.');
-  const organizationId = await transport.register(actor, input.labName.trim(), input.slug);
+  let organizationId: string;
+  try {
+    organizationId = await transport.register(actor, input.labName.trim(), input.slug);
+  } catch (error: unknown) {
+    // A second founder may reserve the slug after the initial availability check.
+    // Recheck only a uniqueness refusal; other constraints must not be mislabeled.
+    if (error && typeof error === 'object' && (error as { code?: unknown }).code === '23505') {
+      let taken = false;
+      try { taken = await transport.slugTaken(input.slug); } catch { /* preserve the original refusal */ }
+      if (taken) throw new RegistrationError('That laboratory web name is already in use. Choose a different one. If your account was created, continue with that account.');
+    }
+    throw error;
+  }
   if (!organizationId) throw new RegistrationError('Laboratory creation was not confirmed. Sign in again to check your workspace before retrying.');
   return { kind: 'created', organizationId };
 }

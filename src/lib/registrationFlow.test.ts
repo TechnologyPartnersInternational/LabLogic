@@ -37,4 +37,26 @@ describe('recoverable laboratory registration (#11)',()=>{
     const t=transport({signUp:vi.fn(async()=>({userId:'actor',sessionUserId:'different'}))});
     await expect(completeRegistration(input,t)).rejects.toThrow('could not be verified');expect(t.register).not.toHaveBeenCalled();
   });
+  it('explains a late slug collision and lets the same authenticated founder recover without a second signup',async()=>{
+    const slugTaken=vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockResolvedValue(false);
+    const register=vi.fn().mockRejectedValueOnce({code:'23505'}).mockResolvedValue('lab');
+    const t=transport({slugTaken,register});
+    await expect(completeRegistration(input,t)).rejects.toThrow('already in use');
+    expect(await completeRegistration({...input,actor:'actor',slug:'new-lab'},t)).toEqual({kind:'created',organizationId:'lab'});
+    expect(t.signUp).toHaveBeenCalledTimes(1);
+    expect(register).toHaveBeenLastCalledWith('actor','Synthetic Lab','new-lab');
+  });
+  it('preserves a uniqueness refusal if the selected slug is still available or recheck fails',async()=>{
+    const error={code:'23505'};
+    for(const slugTaken of [vi.fn().mockResolvedValue(false),vi.fn().mockResolvedValueOnce(false).mockRejectedValueOnce(Error('network'))]){
+      const t=transport({slugTaken,register:vi.fn().mockRejectedValue(error)});
+      await expect(completeRegistration({...input,actor:'actor'},t)).rejects.toBe(error);
+    }
+  });
+  it('does not recheck availability or relabel an unrelated database refusal',async()=>{
+    const error={code:'42501'};
+    const t=transport({register:vi.fn().mockRejectedValue(error)});
+    await expect(completeRegistration({...input,actor:'actor'},t)).rejects.toBe(error);
+    expect(t.slugTaken).toHaveBeenCalledTimes(1);
+  });
 });
