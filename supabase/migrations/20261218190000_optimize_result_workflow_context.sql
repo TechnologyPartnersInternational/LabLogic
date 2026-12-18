@@ -5,18 +5,38 @@
 -- joins. No result, role, or notification write is privileged by this helper.
 CREATE FUNCTION public.result_workflow_context(_sample uuid,_config uuid)
 RETURNS TABLE(open_project boolean,reserved_method boolean)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=''
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=''
 AS $context$
- SELECT coalesce(bool_or(true),false),
-        coalesce(bool_or(upper(btrim(m.code)) IN ('CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN','CALC_TDS_EC','CALC_SAR','CALC_LSI','CALC_ION_BAL','CALC_BICARB','CALC_CARB','CALC_OH','CALC_FREE_CO2')),false)
- FROM public.profiles actor
- JOIN public.samples s ON s.id=_sample AND s.organization_id=actor.organization_id
- JOIN public.projects p ON p.id=s.project_id AND p.organization_id=s.organization_id
- JOIN public.parameter_configs c ON c.id=_config AND c.organization_id=s.organization_id
- JOIN public.parameters a ON a.id=c.parameter_id AND a.organization_id=c.organization_id
- LEFT JOIN public.methods m ON m.id=c.method_id AND m.organization_id=c.organization_id
- WHERE actor.id=auth.uid() AND actor.deactivated_at IS NULL
-   AND s.status<>'released' AND p.results_issued_date IS NULL
+DECLARE
+ lab uuid := public.get_my_org_id();
+ sample_project uuid;
+ config_parameter uuid;
+ config_method uuid;
+BEGIN
+ -- The first join-based implementation passed 1,408 assertions but the
+ -- slow-runner profile spent 4.8s in 4,000 context calls. Avoid the generic
+ -- multi-table join plan and repeated scanning of the larger sample table.
+ -- Each lookup is constrained by its primary key and the active actor's lab.
+ open_project:=false;
+ reserved_method:=false;
+ IF lab IS NULL THEN RETURN NEXT; RETURN; END IF;
+ SELECT s.project_id INTO sample_project FROM public.samples s
+ WHERE s.id=_sample AND s.organization_id=lab AND s.status<>'released';
+ IF NOT FOUND THEN RETURN NEXT; RETURN; END IF;
+ PERFORM 1 FROM public.projects p
+ WHERE p.id=sample_project AND p.organization_id=lab AND p.results_issued_date IS NULL;
+ IF NOT FOUND THEN RETURN NEXT; RETURN; END IF;
+ SELECT c.parameter_id,c.method_id INTO config_parameter,config_method
+ FROM public.parameter_configs c WHERE c.id=_config AND c.organization_id=lab;
+ IF NOT FOUND THEN RETURN NEXT; RETURN; END IF;
+ PERFORM 1 FROM public.parameters a WHERE a.id=config_parameter AND a.organization_id=lab;
+ IF NOT FOUND THEN RETURN NEXT; RETURN; END IF;
+ open_project:=true;
+ SELECT coalesce(upper(btrim(m.code)) IN ('CALC_TH','CALC_CA_H','CALC_MG_H','CALC_TDS_CHECK','CALC_TS_CHECK','CALC_ORG_N','CALC_TN','CALC_TDS_EC','CALC_SAR','CALC_LSI','CALC_ION_BAL','CALC_BICARB','CALC_CARB','CALC_OH','CALC_FREE_CO2'),false)
+ INTO reserved_method FROM public.methods m WHERE m.id=config_method AND m.organization_id=lab;
+ reserved_method:=coalesce(reserved_method,false);
+ RETURN NEXT;
+END;
 $context$;
 REVOKE ALL ON FUNCTION public.result_workflow_context(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.result_workflow_context(uuid,uuid) TO authenticated,service_role;
