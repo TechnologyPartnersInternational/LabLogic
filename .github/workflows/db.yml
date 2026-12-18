@@ -113,6 +113,9 @@ jobs:
       - name: Rehearse synthetic local object-storage backup and replay
         run: bash scripts/ci-local-storage-restore.sh
 
+      - name: Exercise 4000-result browser review (local synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-review-scale.py && python3 scripts/ci-local-review-scale.py
+
       - name: Verify concurrent administrator retention (local synthetic data only)
         run: bash scripts/ci-local-admin-retention.sh
 
