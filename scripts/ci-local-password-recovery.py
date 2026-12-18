@@ -9,6 +9,7 @@ from html.parser import HTMLParser
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from ci_local_webdriver import Browser, ORIGIN, wait_for
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
@@ -41,9 +42,9 @@ def main():
     redirect = "http://127.0.0.1:3000/auth/reset-password"
     opener = build_opener(NoRedirect())
 
-    def request(url, body=None, jwt=None, method=None):
+    def request(url, body=None, jwt=None, method=None, extra_headers=None):
         check(local(url), "nonlocal request refused")
-        headers = {}
+        headers = dict(extra_headers or {})
         if urlsplit(url).port == urlsplit(api).port:
             headers["apikey"] = key
         if body is not None:
@@ -75,9 +76,10 @@ def main():
     def login(email, password):
         return auth("token?grant_type=password", {"email": email, "password": password})
 
-    def recovery_link(email):
-        code, _ = auth("recover?" + urlencode({"redirect_to": redirect}), {"email": email})
-        check(code == 200, "recovery request")
+    def recovery_link(email, request_email=True):
+        if request_email:
+            code, _ = auth("recover?" + urlencode({"redirect_to": redirect}), {"email": email})
+            check(code == 200, "recovery request")
         for _ in range(30):
             code, _, raw = request(mail + "/api/v1/search?" + urlencode({"query": "to:" + email, "limit": 5}))
             check(code == 200, "local mail search")
@@ -112,15 +114,31 @@ def main():
 
     email = "ci-recovery-success@lablogic.test"
     actor = signup(email)
-    link = recovery_link(email)
-    jwt = follow(link, True)
-    code, user = auth("user", {"password": new}, jwt, "PUT")
-    check(code == 200 and user.get("id") == actor, "password updated for recovery actor")
-    code, data = login(email, old)
-    check(code == 400 and not data.get("access_token"), "old password refused")
-    code, data = login(email, new)
-    check(code == 200 and data.get("user", {}).get("id") == actor and bool(data.get("access_token")), "new password signs in")
-    follow(link, False)
+    with Browser() as browser:
+        # AUTH-07: start in the actual public form; no injected auth state.
+        browser.go(ORIGIN + "/auth?reset=1")
+        browser.fill("#reset-email", email)
+        browser.button("Send Reset Link")
+        browser.expect_text("Check your email")
+        link = recovery_link(email, request_email=False)
+        browser.go(link)
+        browser.fill("#new-password", new)
+        browser.fill("#confirm-password", new)
+        browser.button("Update Password")
+        browser.expect_text("Password Updated")
+        browser.button("Continue to Sign In")
+        browser.expect_sign_in()
+        code, data = login(email, old)
+        check(code == 400 and not data.get("access_token"), "old password refused")
+        code, data = login(email, new)
+        check(code == 200 and data.get("user", {}).get("id") == actor and bool(data.get("access_token")), "new password signs in")
+        # AUTH-08: the same real link must reach the invalid-link UI.
+        browser.go(link)
+        browser.expect_text("Invalid or expired reset link")
+        browser.button("Request a new reset link")
+        browser.element("#reset-email")
+        follow(link, False)
+        print("Browser requested actual recovery email, rendered reset form, updated the intended account, returned to sign-in and rejected the reused link.", flush=True)
 
     expired_email = "ci-recovery-expired@lablogic.test"
     expired_actor = signup(expired_email)
@@ -140,10 +158,56 @@ def main():
          "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-qAt", "-c", sql],
         stderr=subprocess.DEVNULL, text=True)
     check(result.strip() == expired_actor, "synthetic recovery token aged")
+    with Browser() as browser:
+        browser.go(expired_link)
+        browser.expect_text("Invalid or expired reset link")
+        browser.button("Request a new reset link")
+        browser.element("#reset-email")
     follow(expired_link, False)
     code, data = login(expired_email, old)
     check(code == 200 and data.get("user", {}).get("id") == expired_actor, "expired link did not change credentials")
-    print("Local recovery email captured, reset route and actor verified, new password accepted, old password and reused/expired links refused.")
+    print("Local recovery email captured, reset route and actor verified, new password accepted, old password and reused/expired links refused.", flush=True)
+
+    # AUTH-09: populate a private project using the authenticated local admin
+    # registered by the immediately preceding isolated registration rehearsal.
+    admin_email = os.environ.get("TEST_EMAIL")
+    check(admin_email == "ci-admin@lablogic.test", "synthetic administrator only")
+    admin_password = os.environ["TEST_PASSWORD"]
+    code, admin = login(admin_email, admin_password)
+    check(code == 200 and bool(admin.get("access_token")), "synthetic administrator sign-in")
+    admin_actor, admin_jwt = admin["user"]["id"], admin["access_token"]
+    def rest(path, body=None, method=None):
+        status, _, raw = request(api + "/rest/v1/" + path, body, admin_jwt, method,
+                                 {"Prefer": "return=representation"})
+        check(status in (200, 201), "authenticated synthetic fixture: " + path.split("?")[0])
+        return json.loads(raw)
+    profile = rest("profiles?select=id,organization_id&id=eq." + admin_actor)
+    check(len(profile) == 1 and bool(profile[0]["organization_id"]), "synthetic workspace")
+    lab = profile[0]["organization_id"]
+    # Suppress the unrelated onboarding tour for this synthetic existing user.
+    rest("profiles?id=eq." + admin_actor, {"has_completed_tour": True}, "PATCH")
+    client = rest("clients", {"name": "CI Browser Private Client", "organization_id": lab})[0]
+    private_marker = "CI Browser Confidential Project"
+    rest("projects", {"code": "CI-BROWSER-AUTH09", "title": private_marker,
+                      "client_id": client["id"], "organization_id": lab, "created_by": admin_actor})
+    with Browser() as browser:
+        browser.go(ORIGIN + "/auth")
+        browser.fill("#login-email", admin_email)
+        browser.fill("#login-password", admin_password)
+        browser.button("Sign In")
+        browser.element("#nav-projects")
+        browser.click("#nav-projects")
+        browser.expect_text(private_marker)
+        browser.click("#nav-samples")
+        wait_for(lambda: browser.path() == "/samples", "samples navigation")
+        browser.click("#user-menu-btn")
+        browser.click("//*[@role='menuitem' and normalize-space(.)='Sign Out']", "xpath")
+        browser.expect_sign_in(private_marker)
+        browser.back()
+        browser.expect_sign_in(private_marker)
+        browser.go(ORIGIN + "/projects")
+        browser.expect_sign_in(private_marker)
+        print("Actual authenticated workspace, private project, sign-out, browser Back and pasted protected address verified.", flush=True)
 
 if __name__ == "__main__":
     try:

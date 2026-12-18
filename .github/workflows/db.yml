@@ -3,6 +3,8 @@ name: Database
 on:
   pull_request:
   workflow_dispatch:
+  push:
+    branches: [lablogic/stabilization-batch]
 
 permissions:
   contents: read
@@ -71,8 +73,25 @@ jobs:
       - name: Register a laboratory and verify authentication boundaries (local synthetic data only)
         run: bash scripts/ci-local-auth-registration.sh
 
-      - name: Verify real local password recovery, reuse and expiry (synthetic email only)
-        run: python3 -m py_compile scripts/ci-local-password-recovery.py && python3 scripts/ci-local-password-recovery.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Build browser rehearsal against isolated Supabase only
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=$(supabase status -o json)
+          export VITE_SUPABASE_URL=$(jq -er '.API_URL' <<<"$status")
+          [[ "$VITE_SUPABASE_URL" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]]
+          export VITE_SUPABASE_PUBLISHABLE_KEY=$(jq -er '.ANON_KEY // .PUBLISHABLE_KEY' <<<"$status")
+          export VITE_SUPABASE_PROJECT_ID=ci-local
+          npm ci --fetch-retries=5 --fetch-retry-maxtimeout=60000
+          npm run build
+
+      - name: Verify real browser password recovery, expiry and sign-out (synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-password-recovery.py scripts/ci_local_webdriver.py && python3 scripts/ci-local-password-recovery.py
 
       - name: Check local restore control flow (no database access)
         run: bash scripts/ci-local-restore-control-test.sh
