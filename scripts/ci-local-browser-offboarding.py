@@ -115,8 +115,74 @@ SELECT jsonb_build_object(
         browser.button('Sign In')
         wait_for(lambda: browser.path() != '/auth', 'authenticated browser', seconds=60)
 
+    # Independent analyst sessions: the real released pilot sample is a
+    # stable read-only fixture; existing API rehearsals verify write denial.
+    analyst_fixtures = json.loads(sql("""
+SELECT jsonb_agg(jsonb_build_object('email',u.email,'actor',u.id,'slug',d.slug,
+ 'label',s.sample_id || ' / ' || p.abbreviation) ORDER BY d.slug)
+FROM public.results r JOIN public.samples s ON s.id=r.sample_id
+ JOIN public.parameter_configs pc ON pc.id=r.parameter_config_id
+ JOIN public.parameters p ON p.id=pc.parameter_id
+ JOIN public.departments d ON d.id=p.department_id
+ JOIN auth.users u ON u.id=r.entered_by
+ JOIN public.user_roles ur ON ur.user_id=u.id AND ur.organization_id=:'lab'::uuid AND ur.department_id=d.id
+WHERE s.project_id=:'project'::uuid AND r.organization_id=:'lab'::uuid
+ AND u.email IN ('ci-pilot-wet_chemistry_analyst@lablogic.test',
+ 'ci-pilot-instrumentation_analyst@lablogic.test','ci-pilot-microbiology_analyst@lablogic.test')
+ AND (SELECT count(*) FROM public.user_roles z WHERE z.user_id=u.id)=1;
+"""))
+    check(len(analyst_fixtures) == 3 and len({f['actor'] for f in analyst_fixtures}) == 3
+          and len({f['slug'] for f in analyst_fixtures}) == 3, 'three independent assigned analysts')
+    for fixture in analyst_fixtures:
+        sql("UPDATE public.profiles SET has_completed_tour=true WHERE organization_id=:'lab'::uuid AND id=:'actor'::uuid;",
+            {'actor': fixture['actor']})
+        with Browser() as analyst:
+            sign_in(analyst, fixture['email'])
+            entry = '/results/' + fixture['slug']
+            analyst.go(ORIGIN + entry + '?project=' + PROJECT)
+            analyst.expect_text('Results Entry')
+            def entry_cells():
+                return analyst.command('POST', '/execute/sync', {'args': [], 'script': """
+                  return [...document.querySelectorAll('input[aria-label^="SYN-HTTP-001 / "]')]
+                    .map(e=>({label:e.getAttribute('aria-label'),disabled:e.disabled}));
+                """})
+            wait_for(lambda: entry_cells() == [{'label': fixture['label'], 'disabled': True}],
+                     'own department approved entry only, immutable after release')
+            links = analyst.command('POST', '/execute/sync', {'args': [], 'script': """
+              return [...document.querySelectorAll('#app-sidebar nav a')].map(a=>a.getAttribute('href'));
+            """})
+            check(entry in links and not any(f['slug'] != fixture['slug'] and '/results/'+f['slug'] in links for f in analyst_fixtures),
+                  'sidebar only shows assigned departments')
+            check(not any(path in links for path in ['/review','/reports','/validations','/config/parameters','/admin/users']),
+                  'analyst sidebar hides unauthorized routes')
+            check(not analyst.command('POST', '/execute/sync', {'args': [], 'script': """
+              return [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Start Analysis');
+            """}), 'analyst cannot start supervisor-only analysis')
+            for other in analyst_fixtures:
+                if other['slug'] != fixture['slug']:
+                    analyst.go(ORIGIN + '/results/' + other['slug'] + '?project=' + PROJECT)
+                    analyst.expect_text('Department access restricted')
+                    check(not entry_cells(), 'other department has no visible result grid')
+            for denied in ['/review','/reports','/completed','/validations','/config/parameters','/admin/users','/setup']:
+                analyst.go(ORIGIN + denied)
+                analyst.expect_text('Access Denied')
+                analyst.expect_text('Return to dashboard')
+                check(not entry_cells(), 'denied route has no result grid')
+            analyst.click("a[href='/']")
+            wait_for(lambda: analyst.path() == '/', 'denied-page return navigation')
+    print('ROLE-03/04/05/07 and RES-02: three actual analyst browser sessions, own read-only department grid, denied cross-department routes and restricted navigation verified.', flush=True)
+
     with Browser() as staff_browser, Browser(serve_application=False) as admin_browser:
         sign_in(staff_browser, STAFF)
+        # QA-only route access is checked before the role is removed.
+        staff_browser.go(ORIGIN + '/review')
+        staff_browser.expect_text('Review & Approval')
+        staff_browser.element("a[href='/reports']")
+        staff_browser.click("a[href='/reports']")
+        staff_browser.expect_text('Reports & Release')
+        check(not staff_browser.command('POST', '/execute/sync', {'args': [], 'script': """
+          return [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Release Project');
+        """}), 'QA-only report access does not imply release authority')
         staff_browser.go(ORIGIN + '/completed')
         staff_browser.expect_text('Synthetic authenticated entry')
         sign_in(admin_browser, ADMIN)
