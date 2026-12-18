@@ -166,6 +166,40 @@ SELECT jsonb_build_object(
         check(content.startswith(b'%PDF-') and digest == row['pdf_sha256'], 'archive PDF digest')
         return str(row['version']), digest
 
+    # Use actual authenticated Storage API writes, with a synthetic certificate
+    # as the PDF payload and a tiny synthetic PNG. No hosted object is read.
+    login = Request(status['API_URL'].rstrip('/') + '/auth/v1/token?grant_type=password',
+                    data=json.dumps({'email': admin_email, 'password': PASSWORD}).encode(),
+                    headers={'apikey': key, 'Content-Type': 'application/json'})
+    with opener.open(login, timeout=20) as response:
+        auth = json.loads(response.read())
+    check(auth['user']['id'] == admin, 'storage fixture actor bound')
+    token = auth['access_token']
+    pdf = base64.b64decode(''.join(sql("""
+SELECT encode(pdf_bytes,'base64') FROM public.issued_certificates WHERE project_id=:'project'::uuid;
+""").split()), validate=True)
+    png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=')
+    check(pdf.startswith(b'%PDF-') and png.startswith(b'\x89PNG'), 'synthetic attachment bytes')
+    def upload(bucket, filename, data, mime):
+        request = Request(status['API_URL'].rstrip('/') + '/storage/v1/object/' + bucket + '/' + LAB + '/' + filename,
+                          data=data, method='POST', headers={'apikey': key, 'Authorization': 'Bearer ' + token,
+                          'Content-Type': mime, 'x-upsert': 'false'})
+        with opener.open(request, timeout=20) as response:
+            check(response.status in (200, 201), 'authenticated fixture upload')
+
+    check(sql("SELECT count(*) FROM public.compliance_documents WHERE organization_id=:'lab'::uuid;") == '0',
+          'isolated compliance collection starts empty')
+    upload('compliance-documents', 'ci-archive.pdf', pdf, 'application/pdf')
+    upload('org-logos', 'ci-archive.png', png, 'image/png')
+    sql("""
+INSERT INTO public.compliance_documents(id,organization_id,document_type,name,issue_date,expiry_date,file_url,created_by)
+VALUES
+ ('f3300000-0000-4000-8000-0000000000d1',:'lab'::uuid,'accreditation','CI stored attachment','2026-01-01','2027-01-01',:'lab'||'/ci-archive.pdf',:'admin'::uuid),
+ ('f3300000-0000-4000-8000-0000000000d2',:'lab'::uuid,'accreditation','CI missing attachment','2026-01-01','2027-01-01',:'lab'||'/ci-missing.pdf',:'admin'::uuid),
+ ('f3300000-0000-4000-8000-0000000000d3',:'lab'::uuid,'accreditation','CI external reference','2026-01-01','2027-01-01','https://archive-fixture.invalid/reference.pdf',:'admin'::uuid);
+UPDATE public.organizations SET logo_url=:'lab'||'/ci-archive.png' WHERE id=:'lab'::uuid;
+""", {'admin': admin})
+
     with tempfile.TemporaryDirectory(prefix='lablogic-ci-archives-') as downloads, Browser() as browser:
         browser.command('POST', '/goog/cdp/execute', {'cmd': 'Browser.setDownloadBehavior',
                         'params': {'behavior': 'allow', 'downloadPath': downloads}})
@@ -239,6 +273,74 @@ SELECT jsonb_build_object(
               'complete paged byte-identical amendment archive')
         browser.expect_text('2 of 2 records downloaded')
         browser.expect_text('collection complete')
+
+        def select_collection(collection):
+            browser.command('POST', '/execute/sync', {'args': [collection], 'script': """
+              const select = document.querySelector('[role="dialog"] select');
+              if (!select) throw new Error('archive collection selector missing');
+              select.value = arguments[0];
+              select.dispatchEvent(new Event('change', {bubbles: true}));
+            """})
+            browser.expect_text('Ready to start')
+
+        def attachment_page(collection, number, expected_type):
+            name = 'LAB_RECORDS_' + LAB + '_' + collection + '_page_' + str(number).zfill(5) + '.json'
+            target = Path(downloads) / name
+            wait_for(target.is_file, 'actual binary archive download', seconds=60)
+            outer = json.loads(target.read_text())
+            check(outer['schema_version'] == 1 and outer['archive_type'] == expected_type,
+                  'binary archive envelope')
+            inner = json.loads(outer['archive_page_json'])
+            check(inner['exported_by'] == admin and inner['organization_id'] == LAB
+                  and inner['collection'] == collection and len(inner['records']) == 1,
+                  'binary archive metadata identity')
+            return inner, outer['attachment']
+
+        def check_bytes(attachment, bucket, path, data, mime):
+            check(attachment['status'] == 'stored' and attachment['bucket'] == bucket
+                  and attachment['path'] == LAB + '/' + path and attachment['mime'] == mime
+                  and attachment['size'] == len(data)
+                  and attachment['sha256'] == hashlib.sha256(data).hexdigest()
+                  and base64.b64decode(attachment['base64'], validate=True) == data,
+                  'archive includes exact referenced storage bytes and digest')
+
+        select_collection('compliance_documents')
+        browser.button('Download page 1')
+        inner, attachment = attachment_page('compliance_documents', 1, 'compliance_archive_page')
+        check(inner['total_count'] == 3 and inner['records'][0]['record']['name'] == 'CI stored attachment',
+              'first compliance row')
+        check_bytes(attachment, 'compliance-documents', 'ci-archive.pdf', pdf, 'application/pdf')
+        browser.expect_text('1 of 3 records downloaded')
+        browser.button('Download page 2')
+        browser.expect_text('Archive attachment unavailable. No page was downloaded.')
+        check(not (Path(downloads) / ('LAB_RECORDS_' + LAB + '_compliance_documents_page_00002.json')).exists(),
+              'missing binary never produces a partial download')
+        browser.expect_text('1 of 3 records downloaded')
+        # Repair only the synthetic missing object, then retry the same page.
+        upload('compliance-documents', 'ci-missing.pdf', pdf, 'application/pdf')
+        browser.button('Download page 2')
+        second, attachment = attachment_page('compliance_documents', 2, 'compliance_archive_page')
+        check(second['after'] == inner['next_cursor'] and second['records'][0]['record']['name'] == 'CI missing attachment',
+              'retry preserves exact page boundary')
+        check_bytes(attachment, 'compliance-documents', 'ci-missing.pdf', pdf, 'application/pdf')
+        browser.expect_text('2 of 3 records downloaded')
+        browser.button('Download page 3')
+        third, attachment = attachment_page('compliance_documents', 3, 'compliance_archive_page')
+        check(third['after'] == second['next_cursor'] and third['next_cursor'] is None
+              and attachment == {'status': 'external_reference_not_archived'}
+              and third['records'][0]['record']['file_url'] == 'https://archive-fixture.invalid/reference.pdf',
+              'external link retained only as metadata')
+        browser.expect_text('3 of 3 records downloaded')
+        browser.expect_text('collection complete')
+        select_collection('organizations')
+        browser.button('Download page 1')
+        org_page, attachment = attachment_page('organizations', 1, 'organization_logo_archive_page')
+        check(org_page['total_count'] == 1 and org_page['records'][0]['record']['id'] == LAB,
+              'single authorized logo metadata')
+        check_bytes(attachment, 'org-logos', 'ci-archive.png', png, 'image/png')
+        browser.expect_text('1 of 1 records downloaded')
+        browser.expect_text('collection complete')
+    print('DATA-08 binary archive: exact referenced PDF and logo bytes, missing-object retry without cursor advance, and external metadata-only reference verified.', flush=True)
     check(json.loads(sql(evidence_query)) == expected, 'archive downloads did not mutate released records')
     print('DATA-08 browser: independent administrator downloaded exact tenant and released project records, historical evidence and all stored PDF versions; paged amendments complete. Hosted retention and full backup policy not asserted.', flush=True)
 
