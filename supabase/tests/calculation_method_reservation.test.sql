@@ -34,6 +34,8 @@ SELECT ok(NOT has_function_privilege('anon','public.persist_hardness_result(uuid
 SELECT ok(NOT has_table_privilege('authenticated','public.result_calculation_provenance','INSERT'),'Client cannot forge calculation proof');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT results_eq($q$SELECT open_project,reserved_method FROM public.result_workflow_context('f3300000-0000-4000-8000-000000000009','f3300000-0000-4000-8000-000000000017')$q$,$q$VALUES (true,true)$q$,'Reserved calculated hardness context');
+SELECT results_eq($q$SELECT open_project,reserved_method FROM public.result_workflow_context('f3300000-0000-4000-8000-000000000009','f3300000-0000-4000-8000-000000000021')$q$,$q$VALUES (true,false)$q$,'Measured hardness remains distinct');
 SELECT throws_ok($$SELECT public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020'))$$,'23514',NULL,'Unapproved measured input withheld');
 SELECT throws_ok($$UPDATE public.results SET entered_value='999',canonical_value=999,entered_by='f3300000-0000-4000-8000-000000000003' WHERE id='f3300000-0000-4000-8000-000000000020'$$,'42501',NULL,'Reserved calculation method cannot be manually filled');
 SELECT isnt_empty($$UPDATE public.results SET status='pending_review' WHERE id IN ('f3300000-0000-4000-8000-000000000018','f3300000-0000-4000-8000-000000000019','f3300000-0000-4000-8000-000000000022') RETURNING id$$,'Measured inputs submitted');

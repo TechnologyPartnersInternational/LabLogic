@@ -28,6 +28,28 @@ UPDATE public.profiles SET organization_id='f6000000-0000-4000-8000-000000000021
 INSERT INTO public.user_roles(user_id,role,organization_id) VALUES ('f6000000-0000-4000-8000-000000000022','admin','f6000000-0000-4000-8000-000000000021');
 INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES ('f6000000-0000-4000-8000-000000000006','lab_supervisor','f6000000-0000-4000-8000-000000000008','f6000000-0000-4000-8000-000000000001');
 
+-- #35: context helper returns only same-laboratory workflow predicates.
+SELECT ok(NOT has_function_privilege('anon','public.result_workflow_context(uuid,uuid)','EXECUTE'),'Anonymous workflow context forbidden');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT results_eq($q$SELECT open_project,reserved_method FROM public.result_workflow_context('f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000014')$q$,$q$VALUES (true,false)$q$,'Workflow context actor 002');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT results_eq($q$SELECT open_project,reserved_method FROM public.result_workflow_context('f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000014')$q$,$q$VALUES (true,false)$q$,'Workflow context actor 003');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT results_eq($q$SELECT open_project,reserved_method FROM public.result_workflow_context('f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000014')$q$,$q$VALUES (true,false)$q$,'Workflow context actor 004');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT results_eq($q$SELECT open_project,reserved_method FROM public.result_workflow_context('f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000014')$q$,$q$VALUES (true,false)$q$,'Workflow context actor 005');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000006","role":"authenticated"}';
+SELECT results_eq($q$SELECT open_project,reserved_method FROM public.result_workflow_context('f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000014')$q$,$q$VALUES (true,false)$q$,'Workflow context actor 006');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000022","role":"authenticated"}';
+SELECT results_eq($q$SELECT open_project,reserved_method FROM public.result_workflow_context('f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000014')$q$,$q$VALUES (false,false)$q$,'Workflow context actor 022');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT results_eq($q$SELECT open_project,reserved_method FROM public.result_workflow_context('00000000-0000-0000-0000-000000000000','f6000000-0000-4000-8000-000000000014')$q$,$q$VALUES (false,false)$q$,'Unknown sample returns no context');
+SELECT results_eq($q$SELECT open_project,reserved_method FROM public.result_workflow_context('f6000000-0000-4000-8000-000000000011','00000000-0000-0000-0000-000000000000')$q$,$q$VALUES (false,false)$q$,'Unknown config returns no context');
+SELECT results_eq($q$SELECT open_project,reserved_method FROM public.result_workflow_context(NULL,'f6000000-0000-4000-8000-000000000014')$q$,$q$VALUES (false,false)$q$,'Null sample returns no context');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+
 -- #35: compare optimized authorization with the pre-change invoker predicate.
 CREATE FUNCTION public.test_invoker_department_role(_config uuid, _supervisor boolean)
 RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path = public, pg_temp
@@ -230,11 +252,16 @@ SELECT lives_ok($$SELECT public.release_project('f6000000-0000-4000-8000-0000000
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
 SELECT throws_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),(SELECT approved_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Post-release correction')$$,'42501',NULL,'Released project cannot be reopened');
 RESET ROLE;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT results_eq($q$SELECT open_project,reserved_method FROM public.result_workflow_context('f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000014')$q$,$q$VALUES (false,false)$q$,'Released project context refused');
+RESET ROLE;
 -- Even a retained stale grant must not authorize an inactive profile.
 SET LOCAL "request.jwt.claims" TO '{}';
 UPDATE public.profiles SET deactivated_at=now(),deactivated_by='f6000000-0000-4000-8000-000000000002' WHERE id='f6000000-0000-4000-8000-000000000003';
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT results_eq($q$SELECT open_project,reserved_method FROM public.result_workflow_context('f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000014')$q$,$q$VALUES (false,false)$q$,'Suspended profile returns no workflow context');
 SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',false),false,'Suspended analyst cannot use retained department grant');
 SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),false,'Suspended supervisor cannot use retained department grant');
 SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),public.test_invoker_department_role('f6000000-0000-4000-8000-000000000014',true),'Suspended actor invoker parity');
