@@ -21,7 +21,10 @@ ORIGIN = "http://127.0.0.1:3000"
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
 
 class DriverError(Exception):
-    pass
+    def __init__(self, code, operation, hint=""):
+        super().__init__(code)
+        self.operation = operation
+        self.hint = hint
 
 class SpaHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *_args):
@@ -72,6 +75,10 @@ class Browser:
                 sock.bind(("127.0.0.1", 0))
                 port = sock.getsockname()[1]
             self.endpoint = "http://127.0.0.1:" + str(port)
+            chrome = shutil.which("google-chrome") or shutil.which("google-chrome-stable")
+            print("WebDriver: " + subprocess.check_output([driver, "--version"], text=True).strip(), flush=True)
+            if chrome:
+                print("Browser: " + subprocess.check_output([chrome, "--version"], text=True).strip(), flush=True)
             self.driver = subprocess.Popen(
                 [driver, "--port=" + str(port), "--allowed-ips=127.0.0.1"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -87,11 +94,16 @@ class Browser:
                 "browserName": "chrome", "pageLoadStrategy": "eager",
                 "goog:chromeOptions": {"args": [
                     "--headless=new", "--window-size=1440,1000",
+                    # Disposable local-only CI runner; no external browsing or live data.
+                    "--no-sandbox",
                     "--disable-dev-shm-usage", "--disable-background-networking",
                     "--no-proxy-server",
                     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost",
                 ]}}}}
+            if chrome:
+                capabilities["capabilities"]["alwaysMatch"]["goog:chromeOptions"]["binary"] = chrome
             self.session = self.raw("POST", "/session", capabilities)["sessionId"]
+            print("Local Chrome WebDriver session established.", flush=True)
             self.command("POST", "/timeouts", {"pageLoad": 45000, "script": 10000})
             return self
         except BaseException:
@@ -126,8 +138,20 @@ class Browser:
         with response:
             value = json.loads(response.read()).get("value")
             if response.status >= 400:
-                raise DriverError(value.get("error", "webdriver error")
-                                  if isinstance(value, dict) else "webdriver error")
+                code = value.get("error", "webdriver error") if isinstance(value, dict) else "webdriver error"
+                message = value.get("message", "").lower() if isinstance(value, dict) else ""
+                # Classify only known diagnostics. Never print driver response bodies,
+                # recovery link URLs, session IDs, token fragments, or form contents.
+                hints = ("chrome failed to start", "chrome instance exited",
+                         "only supports chrome version", "devtoolsactiveport",
+                         "user data directory", "invalid argument", "net::err_",
+                         "no chrome binary", "cannot find chrome binary")
+                hint = next((h for h in hints if h in message), "")
+                suffix = path.rsplit("/", 1)[-1]
+                operation = method + " " + (suffix if suffix in (
+                    "session", "status", "timeouts", "url", "element", "displayed",
+                    "clear", "value", "click", "sync", "back") else "session-command")
+                raise DriverError(code, operation, hint)
             return value
 
     def command(self, method, path, body=None):

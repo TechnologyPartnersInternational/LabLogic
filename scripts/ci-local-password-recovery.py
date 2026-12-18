@@ -9,7 +9,7 @@ from html.parser import HTMLParser
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
-from ci_local_webdriver import Browser, ORIGIN, wait_for
+from ci_local_webdriver import Browser, DriverError, ORIGIN, wait_for
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
@@ -117,11 +117,13 @@ def main():
     with Browser() as browser:
         # AUTH-07: start in the actual public form; no injected auth state.
         browser.go(ORIGIN + "/auth?reset=1")
+        print("Browser reset request page loaded.", flush=True)
         browser.fill("#reset-email", email)
         browser.button("Send Reset Link")
         browser.expect_text("Check your email")
         link = recovery_link(email, request_email=False)
         browser.go(link)
+        print("Browser navigated to captured recovery link.", flush=True)
         browser.fill("#new-password", new)
         browser.fill("#confirm-password", new)
         browser.button("Update Password")
@@ -214,5 +216,7 @@ if __name__ == "__main__":
         main()
     except AssertionError as exc:
         raise SystemExit(str(exc))
+    except DriverError as exc:
+        raise SystemExit("Local browser verification failed: " + str(exc) + " at " + exc.operation + (" (" + exc.hint + ")" if exc.hint else ""))
     except Exception as exc:
         raise SystemExit("Local recovery verification failed: " + type(exc).__name__)
