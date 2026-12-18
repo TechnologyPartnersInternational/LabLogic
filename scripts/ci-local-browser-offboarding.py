@@ -208,7 +208,8 @@ WHERE s.project_id=:'project'::uuid AND r.organization_id=:'lab'::uuid
         wait_for(lambda: role_options() == ['Analyst', 'Lab Supervisor', 'QA Officer'], 'administrator duplicate role excluded')
         admin_browser.click("//*[@role='option' and normalize-space(.)='QA Officer']", using='xpath')
         admin_browser.button('Assign Role')
-        admin_browser.expect_text('Role assigned successfully')
+        # A self-role change remounts the authenticated workspace, so the
+        # toast may disappear. Verify the persisted role and refreshed UI.
         wait_for(lambda: sql("SELECT count(*) FROM public.user_roles WHERE user_id=:'admin'::uuid AND role='qa_officer';", ids) == '1',
                  'independent additional role persisted')
         admin_browser.click('button[aria-label="Remove QA Officer from CI Pilot Archive Admin"]')
