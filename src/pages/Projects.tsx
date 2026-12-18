@@ -1,7 +1,6 @@
 import { WorkspaceHeading, MetricStrip, RegisterHeader, CountProgress } from '@/components/workspace/Workspace';
 import { useSamples } from '@/hooks/useSamples';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import type { Project } from '@/hooks/useProjects';
 import { formatLabDate } from '@/lib/labDates';
 import { TurnaroundIndicator,useTurnaroundToday } from '@/components/projects/TurnaroundIndicator';
 import { errorMessage } from '@/lib/errorMessage';
@@ -45,7 +44,7 @@ export default function Projects() {
   const urlQuery = searchParams.get('q') ?? '';
   const [searchQuery, setSearchQuery] = useState(urlQuery);
   const [statusFilter, setStatusFilter] = useState('all');
-  const [quickProject, setQuickProject] = useState<Project | null>(null);
+  const [quickSelection, setQuickSelection] = useState<{id: string; scope: string} | null>(null);
   const samplesQuery = useSamples(true);
   const [page, setPage] = useState(0);
   useEffect(() => setSearchQuery(urlQuery), [urlQuery]);
@@ -54,6 +53,13 @@ export default function Projects() {
   const deleteLock = useRef(false);
   const { data: projects, isLoading, error } = useProjects(true);
   const deleteProject = useDeleteProject();
+  // Resolve from the current authorized register, never from a captured record.
+  const quickProject = !error && !isLoading && quickSelection?.scope === deleteScope
+    ? projects?.find(project => project.id === quickSelection.id) : undefined;
+  useEffect(() => { setQuickSelection(null); }, [deleteScope]);
+  useEffect(() => {
+    if (quickSelection && !isLoading && (error || !quickProject)) setQuickSelection(null);
+  }, [quickSelection, isLoading, error, quickProject]);
 
   const statusStyles: Record<string, string> = {
     active: 'status-pending',
@@ -191,7 +197,7 @@ export default function Projects() {
                               <ExternalLink className="w-4 h-4" />
                             </Link>
                           </Button>
-                          <Button variant="ghost" size="icon" aria-label={`Quick view ${project.code}`} onClick={() => setQuickProject(project)}><ChevronRight className="w-4 h-4" /></Button>
+                          <Button variant="ghost" size="icon" aria-label={`Quick view ${project.code}`} onClick={() => setQuickSelection({id:project.id,scope:deleteScope})}><ChevronRight className="w-4 h-4" /></Button>
                           {isAdmin && <Button
                             variant="ghost"
                             size="icon"
@@ -221,7 +227,7 @@ export default function Projects() {
         </div>
       </div>
 
-      <Dialog open={!!quickProject} onOpenChange={open => !open && setQuickProject(null)}>
+      <Dialog open={!!quickProject} onOpenChange={open => !open && setQuickSelection(null)}>
         {quickProject && <DialogContent><DialogHeader><DialogTitle>{quickProject.title}</DialogTitle><DialogDescription>{quickProject.code} · {quickProject.status}</DialogDescription></DialogHeader>
           <dl className="grid grid-cols-2 gap-4 text-sm">
             <div><dt className="text-muted-foreground">Client</dt><dd>{quickProject.client?.name || '—'}</dd></div>

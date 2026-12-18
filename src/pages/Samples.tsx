@@ -38,17 +38,22 @@ import type { Sample } from '@/hooks/useSamples';
 
 export default function Samples() {
   const {labels:matrixLabels}=useMatrixRegistry();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const urlQuery = searchParams.get('q') ?? '';
   const [searchQuery, setSearchQuery] = useState(urlQuery);
   const [page, setPage] = useState(0);
   useEffect(() => setSearchQuery(urlQuery), [urlQuery]);
   const [statusFilter, setStatusFilter] = useState<string>('all');
-  const urlProject = searchParams.get('project') ?? 'all';
-  const [projectFilter, setProjectFilter] = useState<string>(urlProject);
+  // The selected project belongs to the URL so shortcuts, refresh and browser
+  // navigation all use the same project for the rows and status counts.
+  const projectFilter = searchParams.get('project') || 'all';
+  const setProjectFilter = (value: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (value === 'all') next.delete('project'); else next.set('project', value);
+    setSearchParams(next);
+  };
   const [matrixFilter, setMatrixFilter] = useState('all');
   const [qcFilter, setQcFilter] = useState('all');
-  useEffect(() => setProjectFilter(urlProject), [urlProject]);
   const { data: samples, isLoading, error } = useSamples(true);
   const { data: projects, isError: projectsError } = useProjects(true);
 
@@ -128,7 +133,7 @@ export default function Samples() {
               <SelectTrigger aria-label="Status" className="w-[132px]"><SelectValue/></SelectTrigger>
               <SelectContent>{statusOptions.map(([v,l]) => <SelectItem key={v} value={v}>{v === 'all' ? 'All statuses' : l}</SelectItem>)}</SelectContent>
             </Select>
-            <Button variant="ghost" size="sm" onClick={() => { setSearchQuery(''); setStatusFilter('all'); setProjectFilter('all'); setMatrixFilter('all'); setQcFilter('all'); }}>Clear filters</Button>
+            <Button variant="ghost" size="sm" onClick={() => { setSearchQuery(''); setStatusFilter('all'); setMatrixFilter('all'); setQcFilter('all'); const next = new URLSearchParams(searchParams); next.delete('project'); next.delete('q'); setSearchParams(next); }}>Clear filters</Button>
           </RegisterHeader>
           {isLoading ? (
             <div className="p-4 space-y-2">
