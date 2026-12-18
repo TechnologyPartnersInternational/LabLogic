@@ -110,6 +110,9 @@ jobs:
           CI_CERTIFICATE_EDGE: '1'
         run: bash scripts/ci-local-restore.sh
 
+      - name: Verify actual browser retrieval of three immutable certificate versions (local synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-browser-certificate.py && python3 scripts/ci-local-browser-certificate.py
+
       - name: Rehearse synthetic local object-storage backup and replay
         run: bash scripts/ci-local-storage-restore.sh
 
