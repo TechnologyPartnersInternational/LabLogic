@@ -70,6 +70,14 @@ SELECT throws_ok($batch$SELECT public.transition_review_results('f6000000-0000-4
 SELECT is((SELECT status::text FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'pending_review','Rejected row unchanged after rollback');
 SELECT throws_ok($batch$SELECT public.transition_review_results('f6000000-0000-4000-8000-000000000010','pending_review','approve',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt','2000-01-01T00:00:00Z')))$batch$,'PT409',NULL,'Stale review version refused');
 SELECT ok(NOT has_function_privilege('anon','public.transition_review_results(uuid,public.result_status,text,jsonb)','EXECUTE'),'Anonymous review batch forbidden');
+SELECT throws_ok($batch$SELECT public.transition_review_results('f6000000-0000-4000-8000-000000000010','pending_review','approve',jsonb_build_array(
+ jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015')),
+ jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'))))$batch$,'22023',NULL,'Set-based review refuses duplicate selection');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000006","role":"authenticated"}';
+SELECT throws_ok($batch$SELECT public.transition_review_results('f6000000-0000-4000-8000-000000000010','pending_review','approve',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt','2000-01-01T00:00:00Z')))$batch$,'PT409',NULL,'Unassigned supervisor cannot transition result through set-based RPC');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT is((SELECT status::text FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'pending_review','Rejected batch attempts leave row pending');
+
 SELECT isnt_empty($$UPDATE public.results SET status='reviewed',reviewed_by='f6000000-0000-4000-8000-000000000005' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Assigned supervisor reviews');
 SELECT is((SELECT reviewed_by FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'f6000000-0000-4000-8000-000000000004'::uuid,'Database stamps actual reviewer');
 SELECT throws_ok($$UPDATE public.results SET status='approved' WHERE id='f6000000-0000-4000-8000-000000000015'$$,'42501',NULL,'Dual-role reviewer cannot approve same result');
