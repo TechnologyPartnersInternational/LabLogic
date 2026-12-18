@@ -140,6 +140,12 @@ jobs:
       - name: Verify concurrent calculated correction and release (local synthetic data only)
         run: bash -n scripts/ci-local-release-correction-race.sh && bash scripts/ci-local-release-correction-race.sh
 
+      - name: Verify independent QA browser recorded flag acknowledgement (local synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-browser-flags.py && python3 scripts/ci-local-browser-flags.py
+
+      - name: Verify actual workflow notification receipts and links (local synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-browser-notifications.py && python3 scripts/ci-local-browser-notifications.py
+
       - name: Verify actual browser staff revocation and deactivation (local synthetic data only)
         run: python3 -m py_compile scripts/ci-local-browser-offboarding.py scripts/ci_local_webdriver.py && python3 scripts/ci-local-browser-offboarding.py
 
