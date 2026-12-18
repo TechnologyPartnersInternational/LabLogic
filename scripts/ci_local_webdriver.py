@@ -53,7 +53,8 @@ def wait_for(condition, label, seconds=30):
     raise AssertionError(label)
 
 class Browser:
-    def __init__(self):
+    def __init__(self, serve_application=True):
+        self.serve_application = serve_application
         self.driver = None
         self.server = None
         self.session = None
@@ -63,10 +64,11 @@ class Browser:
         try:
             if not Path("dist/index.html").is_file():
                 raise AssertionError("local production bundle missing")
-            self.server = http.server.ThreadingHTTPServer(
-                ("127.0.0.1", 3000),
-                functools.partial(SpaHandler, directory=str(Path("dist").resolve())))
-            threading.Thread(target=self.server.serve_forever, daemon=True).start()
+            if self.serve_application:
+                self.server = http.server.ThreadingHTTPServer(
+                    ("127.0.0.1", 3000),
+                    functools.partial(SpaHandler, directory=str(Path("dist").resolve())))
+                threading.Thread(target=self.server.serve_forever, daemon=True).start()
             # Independently confirm the loopback application server before starting Chrome.
             with self.opener.open(ORIGIN + "/", timeout=5) as response:
                 if response.status != 200 or b"<html" not in response.read().lower():
