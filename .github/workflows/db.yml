@@ -119,6 +119,9 @@ jobs:
       - name: Exercise 4000-result browser review (local synthetic data only)
         run: python3 -m py_compile scripts/ci-local-review-scale.py && python3 scripts/ci-local-review-scale.py
 
+      - name: Verify actual browser approved result correction and independent reapproval (local synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-browser-correction.py && python3 scripts/ci-local-browser-correction.py
+
       - name: Verify concurrent administrator retention (local synthetic data only)
         run: bash scripts/ci-local-admin-retention.sh
 
