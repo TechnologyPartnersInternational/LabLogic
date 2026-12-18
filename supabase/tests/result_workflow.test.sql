@@ -27,6 +27,69 @@ INSERT INTO public.organizations(id,name,slug) VALUES ('f6000000-0000-4000-8000-
 UPDATE public.profiles SET organization_id='f6000000-0000-4000-8000-000000000021' WHERE id='f6000000-0000-4000-8000-000000000022';
 INSERT INTO public.user_roles(user_id,role,organization_id) VALUES ('f6000000-0000-4000-8000-000000000022','admin','f6000000-0000-4000-8000-000000000021');
 INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES ('f6000000-0000-4000-8000-000000000006','lab_supervisor','f6000000-0000-4000-8000-000000000008','f6000000-0000-4000-8000-000000000001');
+
+-- #35: compare optimized authorization with the pre-change invoker predicate.
+CREATE FUNCTION public.test_invoker_department_role(_config uuid, _supervisor boolean)
+RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path = public, pg_temp
+AS $
+ SELECT EXISTS (
+   SELECT 1 FROM public.parameter_configs c
+   JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=c.organization_id
+   JOIN public.user_roles ur ON ur.organization_id=c.organization_id AND ur.user_id=auth.uid()
+   WHERE c.id=_config AND c.organization_id=public.get_my_org_id()
+   AND (CASE WHEN _supervisor THEN ur.role='lab_supervisor'
+        ELSE ur.role IN ('wet_chemistry_analyst','instrumentation_analyst','microbiology_analyst') END)
+   AND (
+     (p.department_id IS NOT NULL AND ur.department_id=p.department_id
+       AND EXISTS (SELECT 1 FROM public.departments d WHERE d.id=p.department_id AND d.organization_id=c.organization_id))
+     OR (p.department_id IS NULL AND ur.department_id IS NULL
+       AND (ur.lab_section=p.lab_section OR (NOT _supervisor AND ur.lab_section IS NULL
+         AND ur.role::text=p.lab_section::text || '_analyst')))
+   )
+ )
+$;
+REVOKE ALL ON FUNCTION public.test_invoker_department_role(uuid,boolean) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.test_invoker_department_role(uuid,boolean) TO authenticated;
+SELECT ok(NOT has_function_privilege('anon','public.result_department_role(uuid,boolean)','EXECUTE'),'Anonymous department check forbidden');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',false),false,'Department assignment actor 002, supervisor=false');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',false),public.test_invoker_department_role('f6000000-0000-4000-8000-000000000014',false),'Invoker parity actor 002, supervisor=false');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),false,'Department assignment actor 002, supervisor=true');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),public.test_invoker_department_role('f6000000-0000-4000-8000-000000000014',true),'Invoker parity actor 002, supervisor=true');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',false),true,'Department assignment actor 003, supervisor=false');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',false),public.test_invoker_department_role('f6000000-0000-4000-8000-000000000014',false),'Invoker parity actor 003, supervisor=false');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),true,'Department assignment actor 003, supervisor=true');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),public.test_invoker_department_role('f6000000-0000-4000-8000-000000000014',true),'Invoker parity actor 003, supervisor=true');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',false),false,'Department assignment actor 004, supervisor=false');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',false),public.test_invoker_department_role('f6000000-0000-4000-8000-000000000014',false),'Invoker parity actor 004, supervisor=false');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),true,'Department assignment actor 004, supervisor=true');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),public.test_invoker_department_role('f6000000-0000-4000-8000-000000000014',true),'Invoker parity actor 004, supervisor=true');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',false),false,'Department assignment actor 005, supervisor=false');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',false),public.test_invoker_department_role('f6000000-0000-4000-8000-000000000014',false),'Invoker parity actor 005, supervisor=false');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),false,'Department assignment actor 005, supervisor=true');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),public.test_invoker_department_role('f6000000-0000-4000-8000-000000000014',true),'Invoker parity actor 005, supervisor=true');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000006","role":"authenticated"}';
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',false),false,'Department assignment actor 006, supervisor=false');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',false),public.test_invoker_department_role('f6000000-0000-4000-8000-000000000014',false),'Invoker parity actor 006, supervisor=false');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),false,'Department assignment actor 006, supervisor=true');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),public.test_invoker_department_role('f6000000-0000-4000-8000-000000000014',true),'Invoker parity actor 006, supervisor=true');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000022","role":"authenticated"}';
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',false),false,'Department assignment actor 022, supervisor=false');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',false),public.test_invoker_department_role('f6000000-0000-4000-8000-000000000014',false),'Invoker parity actor 022, supervisor=false');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),false,'Department assignment actor 022, supervisor=true');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),public.test_invoker_department_role('f6000000-0000-4000-8000-000000000014',true),'Invoker parity actor 022, supervisor=true');
+SELECT is(public.result_department_role('ffffffff-ffff-4fff-8fff-ffffffffffff',true),false,'Unknown configuration denied');
+SELECT is(public.result_department_role(NULL,true),false,'Missing configuration denied');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+SET LOCAL ROLE authenticated;
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),false,'Missing actor denied');
+RESET ROLE;
+
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT throws_ok($$INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status) VALUES ('f6000000-0000-4000-8000-000000000015','f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000014','f6000000-0000-4000-8000-000000000002','f6000000-0000-4000-8000-000000000001','approved')$$,'42501',NULL,'Cannot insert an approved blank result');
@@ -166,6 +229,15 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002"
 SELECT lives_ok($$SELECT public.release_project('f6000000-0000-4000-8000-000000000010','Synthetic release after correction')$$,'Corrected result can be released after re-approval');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
 SELECT throws_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),(SELECT approved_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Post-release correction')$$,'42501',NULL,'Released project cannot be reopened');
+RESET ROLE;
+-- Even a retained stale grant must not authorize an inactive profile.
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.profiles SET deactivated_at=now(),deactivated_by='f6000000-0000-4000-8000-000000000002' WHERE id='f6000000-0000-4000-8000-000000000003';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',false),false,'Suspended analyst cannot use retained department grant');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),false,'Suspended supervisor cannot use retained department grant');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),public.test_invoker_department_role('f6000000-0000-4000-8000-000000000014',true),'Suspended actor invoker parity');
 RESET ROLE;
 
 SELECT * FROM finish();
