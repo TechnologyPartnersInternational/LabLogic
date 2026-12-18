@@ -498,7 +498,7 @@ SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM public.results r
             browser.button('Print')
             captured = wait_for(lambda: browser.command('POST', '/execute/sync',
                 {'args': [], 'script': 'return window.__ciPrintEvidence;'}), 'department print document produced')
-            check(len(captured) == 2 and all(any(row[0].startswith(x) for row in captured) for x in expected)
+            check(len(captured) == 2 and {row[0] for row in captured} == {x + '—' for x in expected}
                   and all(parameter in row[2] and 'CI-SCALE-M' in row[3] for row in captured),
                   'printed document contains only the intended assignments')
         finally:
