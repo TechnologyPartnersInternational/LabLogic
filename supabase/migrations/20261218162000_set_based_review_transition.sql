@@ -55,3 +55,10 @@ BEGIN
   RETURN affected;
 END;
 $$;
+
+-- The real isolated API still cancels this bounded 4,000-row transaction
+-- after 8s despite set-based execution (CI 50335672141). Give only the
+-- authenticated confirmed-review RPC a bounded 30s request budget; PostgREST
+-- applies function-level statement_timeout at entry. No role/global change.
+ALTER FUNCTION public.approve_confirmed_review_for_actor(uuid,uuid,uuid,public.result_status,jsonb,jsonb)
+  SET statement_timeout TO '30s';
