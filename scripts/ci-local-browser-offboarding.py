@@ -122,6 +122,36 @@ SELECT jsonb_build_object(
         sign_in(admin_browser, ADMIN)
         admin_browser.go(ORIGIN + '/admin/users')
         admin_browser.expect_text(STAFF)
+        # ROLE-11/15: actual browser sees descriptions and only permissible
+        # assignments for an administrator; a separate analytical role can be
+        # assigned and removed without touching administrative access.
+        admin_browser.click("//summary[normalize-space(.)='Role descriptions']", using='xpath')
+        admin_browser.expect_text('Manage laboratory settings, staff, assignments and configuration.')
+        admin_browser.expect_text('Analytical review and approval require the separately assigned authorized roles.')
+        admin_browser.expect_text('Enter results for their assigned department.')
+        admin_browser.expect_text('Review and validate analyst entries for their assigned department before QA approval')
+        admin_browser.expect_text('Final QA approval of results; release is governed by separate release permissions.')
+        admin_browser.fill('[aria-label="Search staff"]', ADMIN)
+        admin_browser.button('Add Role')
+        admin_browser.expect_text('Assign a role to CI Pilot Archive Admin')
+        admin_browser.click('#staff-role-select')
+        def role_options():
+            return admin_browser.command('POST', '/execute/sync', {'args': [], 'script': """
+              return [...document.querySelectorAll('[role="option"]')].map(e=>e.textContent.trim()).sort();
+            """})
+        wait_for(lambda: role_options() == ['Analyst', 'Lab Supervisor', 'QA Officer'], 'administrator duplicate role excluded')
+        admin_browser.click("//*[@role='option' and normalize-space(.)='QA Officer']", using='xpath')
+        admin_browser.button('Assign Role')
+        admin_browser.expect_text('Role assigned successfully')
+        wait_for(lambda: sql("SELECT count(*) FROM public.user_roles WHERE user_id=:'admin'::uuid AND role='qa_officer';", ids) == '1',
+                 'independent additional role persisted')
+        admin_browser.click('button[aria-label="Remove QA Officer from CI Pilot Archive Admin"]')
+        admin_browser.command('POST', '/alert/accept', {})
+        wait_for(lambda: sql("SELECT count(*) FROM public.user_roles WHERE user_id=:'admin'::uuid AND role='qa_officer';", ids) == '0',
+                 'additional role removed')
+        check(sql("SELECT count(*) FROM public.user_roles WHERE user_id=:'admin'::uuid AND role='admin';", ids) == '1',
+              'original administrator role retained')
+        print('ROLE-11/15: actual role descriptions, duplicate administrator exclusion and permitted QA assignment/removal verified.', flush=True)
         admin_browser.fill('[aria-label="Search staff"]', STAFF)
         remove = 'button[aria-label="Remove QA Officer from CI Pilot QA"]'
         admin_browser.click(remove)
@@ -165,6 +195,29 @@ SELECT count(*) FROM public.audit_logs WHERE organization_id=:'lab'::uuid AND en
     check(json.loads(sql(evidence)) == original, 'analytical rows, historical actor approvals and issued certificate bytes unchanged')
     code, session = request('auth/v1/token?grant_type=password', {'email': ADMIN, 'password': PASSWORD})
     check(code == 200 and session['user']['id'] == admin, 'remaining administrator can still authenticate')
+    # ROLE-12: original registration laboratory has a separate last administrator.
+    # Existing concurrent DB rehearsal checks backend races. The browser must
+    # independently disable removal rather than relying on a failed API write.
+    initial_email = os.environ['TEST_EMAIL']
+    check(initial_email == 'ci-admin@lablogic.test', 'known synthetic founder only')
+    check(sql("""
+SELECT count(*) FROM public.user_roles ur JOIN public.organizations o ON o.id=ur.organization_id
+ WHERE o.slug='ci-laboratory' AND ur.role='admin';
+""") == '1', 'one remaining administrator in registration lab')
+    with Browser() as founder_browser:
+        founder_browser.go(ORIGIN + '/auth')
+        founder_browser.fill('#login-email', initial_email)
+        founder_browser.fill('#login-password', os.environ['TEST_PASSWORD'])
+        founder_browser.button('Sign In')
+        wait_for(lambda: founder_browser.path() != '/auth', 'founder authenticated', seconds=60)
+        founder_browser.go(ORIGIN + '/admin/users')
+        founder_browser.expect_text(initial_email)
+        founder_browser.fill('[aria-label="Search staff"]', initial_email)
+        wait_for(lambda: founder_browser.command('POST', '/execute/sync', {'args': [], 'script': """
+          const b=document.querySelector('button[aria-label="Remove Administrator from CI Admin"]');
+          return !!b && b.disabled && b.title==='Last administrator cannot be removed';
+        """}), 'last administrator removal disabled')
+        print('ROLE-12: actual browser disabled last administrator removal.', flush=True)
     print('ROLE-13/14: separate browser role removal and focus rehydration, reasoned staff deactivation, old JWT denial, fresh login/refresh refusal and unchanged historical analytical evidence verified.', flush=True)
 
 
