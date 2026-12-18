@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within, cleanup, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Projects from './Projects';
 import Samples from './Samples';
@@ -17,7 +17,7 @@ const fixture = vi.hoisted(() => {
     { id: 's2', project_id: 'p1', project: projects[0], sample_id: 'S-002', field_id: 'ST-02', status: 'released', matrix: 'seawater', sample_type: 'DUP', collection_date: '2026-12-11' },
     { id: 's3', project_id: 'p2', project: projects[1], sample_id: 'S-003', field_id: 'ST-03', status: 'completed', matrix: 'sediment', sample_type: 'grab', collection_date: '2026-12-09' },
   ];
-  return { projects, samples, samplesError: false, isAdmin: true, mutateAsync: vi.fn() };
+  return { projects, samples, samplesError: false, isAdmin: true, actor: 'admin1', mutateAsync: vi.fn() };
 });
 vi.mock('@/hooks/useProjects', () => ({
   useProjects: () => ({data:fixture.projects,isLoading:false,isError:false}),
@@ -28,7 +28,7 @@ vi.mock('@/hooks/useResults', () => ({useResultsBySample: (id:string) => ({data:
 vi.mock('@/components/samples/RegisterSamplesDialog', () => ({RegisterSamplesDialog: ({children}:{children:React.ReactNode})=>children}));
 vi.mock('@/components/samples/QcPairDialog', () => ({QcPairDialog:()=> <span>QC pairing</span>}));
 vi.mock('@/components/samples/BlankQcDialog', () => ({BlankQcDialog:()=>null}));
-vi.mock('@/hooks/useAuth', () => ({useAuth:()=>({isAdmin:fixture.isAdmin,isLabSupervisor:false,isQaOfficer:false,user:null,profile:null,roles:[],loading:false})}));
+vi.mock('@/hooks/useAuth', () => ({useAuth:()=>({isAdmin:fixture.isAdmin,isLabSupervisor:false,isQaOfficer:false,user:{id:fixture.actor},profile:{organization_id:'lab1'},roles:[],loading:false})}));
 vi.mock('@/hooks/useReportData', () => ({useReleasableProjects:()=>({data:fixture.projects.map((p,i)=>({...p,completedSamples:i?1:0,totalSamples:1,isReadyForRelease:!!i,isFullyReleased:false})),isLoading:false,isError:false})}));
 vi.mock('@/components/reports/COAExportDialog',()=>({COAExportDialog:()=> <button>Export certificate</button>}));
 vi.mock('@/components/reports/ReleaseProjectDialog',()=>({ReleaseProjectDialog:()=> <button>Release project</button>}));
@@ -46,7 +46,7 @@ const renderPage = (page: React.ReactNode, initialEntry='/')=> {
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[initialEntry]}>{page}</MemoryRouter></QueryClientProvider>);
 };
 afterEach(cleanup);
-beforeEach(()=>{fixture.samplesError=false;fixture.isAdmin=true;fixture.projects.splice(2);fixture.projects[0].tat=null;fixture.projects[1].tat=null;fixture.projects[0].sample_receipt_date='2026-12-11';fixture.mutateAsync.mockReset();});
+beforeEach(()=>{fixture.samplesError=false;fixture.isAdmin=true;fixture.actor='admin1';fixture.projects.splice(2);fixture.projects[0].tat=null;fixture.projects[1].tat=null;fixture.projects[0].sample_receipt_date='2026-12-11';fixture.mutateAsync.mockReset();});
 describe('Unified workspace registers',()=>{
   it('filters actual projects and distinguishes sample completion from project status',()=>{
     renderPage(<Projects/>);
@@ -136,6 +136,39 @@ describe('Unified workspace registers',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Released 1'}));
     expect(within(table).queryByText('S-001')).not.toBeInTheDocument();
     expect(within(table).getByText('QC pairing')).toBeInTheDocument();
+  });
+  it('quick view tracks the current register and closes on identity change',async()=>{
+    const view=renderPage(<Projects/>);
+    fireEvent.click(screen.getByRole('button',{name:'Quick view LL-001'}));
+    expect(within(screen.getByRole('dialog')).getByText('Lagos')).toBeInTheDocument();
+    const original=fixture.projects[0];
+    fixture.projects[0]={...original,location:'Updated location'};
+    try {
+      // Trigger the same register re-render that follows a query refresh.
+      view.rerender(<QueryClientProvider client={new QueryClient()}><MemoryRouter><Projects/></MemoryRouter></QueryClientProvider>);
+      expect(within(screen.getByRole('dialog')).getByText('Updated location')).toBeInTheDocument();
+      fixture.actor='admin2';
+      view.rerender(<QueryClientProvider client={new QueryClient()}><MemoryRouter><Projects/></MemoryRouter></QueryClientProvider>);
+      await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    } finally { fixture.projects[0]=original; }
+  });
+  it('keeps selected-project counts and rows aligned across clear and browser back',async()=>{
+    function LocationControls(){
+      const location=useLocation(),navigate=useNavigate();
+      return <><output aria-label="Current filter URL">{location.search}</output><button onClick={()=>navigate(-1)}>Go back</button></>;
+    }
+    renderPage(<><LocationControls/><Samples/></>,'/samples?project=p1&q=S-');
+    const table=screen.getByRole('table');
+    expect(screen.getByRole('button',{name:'All samples 2'})).toBeInTheDocument();
+    expect(within(table).queryByText('S-003')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Clear filters'}));
+    await waitFor(()=>expect(screen.getByLabelText('Current filter URL')).toBeEmptyDOMElement());
+    expect(screen.getByRole('button',{name:'All samples 3'})).toBeInTheDocument();
+    expect(within(table).getByText('S-003')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Go back'}));
+    await waitFor(()=>expect(screen.getByRole('button',{name:'All samples 2'})).toBeInTheDocument());
+    expect(screen.getByLabelText('Current filter URL')).toHaveTextContent('project=p1');
+    expect(within(table).queryByText('S-003')).not.toBeInTheDocument();
   });
   it('filters release readiness without changing release eligibility or actions',()=>{
     renderPage(<Reports/>);

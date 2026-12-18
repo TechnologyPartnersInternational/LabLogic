@@ -66,12 +66,14 @@ function ReleaseProjectDialogContent({
       return true;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['projects'] });
-      queryClient.invalidateQueries({ queryKey: ['project', projectId] });
-      queryClient.invalidateQueries({ queryKey: ['samples'] });
-      queryClient.invalidateQueries({ queryKey: ['releasable-projects'] });
-      queryClient.invalidateQueries({ queryKey: ['completed-projects'] });
-      queryClient.invalidateQueries({ queryKey: ['project-report', projectId] });
+      // Release changes the recorded project and sample lifecycle in one transaction.
+      // Refresh every reader of that lifecycle, not just the Reports register.
+      for (const key of ['projects','samples','sample','sample-progress','project-samples-progress',
+        'dashboard-exact-counts','dashboard-workflow-control','releasable-projects','completed-projects']) {
+        void queryClient.invalidateQueries({queryKey:[key]});
+      }
+      void queryClient.invalidateQueries({queryKey:['project',projectId]});
+      void queryClient.invalidateQueries({queryKey:['project-report',projectId]});
       if(active.current){toast.success(`Project ${projectCode} has been released to client`);
         setOpen(false);setReleaseNotes('');}
     },

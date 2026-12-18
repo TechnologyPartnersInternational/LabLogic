@@ -19,18 +19,21 @@ describe('bound release confirmation',()=>{
  afterEach(cleanup);
  function start(){
   const client=new QueryClient({defaultOptions:{mutations:{retry:false}}});
+  const statusKeys = [['projects','actor','lab'],['project','project','actor','lab'],['samples','project','project','actor','lab'],['sample','sample','actor','lab'],['sample-progress','sample','actor','lab'],['project-samples-progress','project','actor','lab'],['dashboard-exact-counts','actor','lab'],['dashboard-workflow-control','actor','lab'],['releasable-projects','lab','actor'],['completed-projects','lab','actor'],['project-report','project','lab','actor']];
+  for (const key of statusKeys) client.setQueryData(key,{synthetic:true});
   const ui=()=> <QueryClientProvider client={client}><ReleaseProjectDialog projectId="project" projectCode="SYN" isReadyForRelease/></QueryClientProvider>;
   const view=render(ui());
   fireEvent.click(screen.getByRole('button',{name:'Release to Client'}));
   fireEvent.change(screen.getByLabelText('Release Notes (optional)'),{target:{value:'Synthetic confirmation'}});
   fireEvent.click(screen.getByRole('button',{name:'Confirm Release'}));
-  return {view,ui};
+  return {view,ui,client,statusKeys};
  }
  it('passes the exact intended actor and lab to the authoritative release procedure',async()=>{
-  start();
+  const {client,statusKeys}=start();
   await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('release_project_for_actor',{
    _expected_actor:'supervisor',_expected_lab:'lab',_project_id:'project',_release_notes:'Synthetic confirmation'}));
   await waitFor(()=>expect(screen.queryByRole('button',{name:'Confirm Release'})).not.toBeInTheDocument());
+  for(const key of statusKeys) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
  });
  it('does not submit an abandoned confirmation even when the identity lookup eventually succeeds',async()=>{
   let resolve!: (value:{data:{user:{id:string}};error:null})=>void;

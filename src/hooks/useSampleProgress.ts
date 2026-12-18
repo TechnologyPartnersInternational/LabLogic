@@ -4,6 +4,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
 import { departmentProgressKey } from '@/lib/accessPolicy';
 import { readReportPages, readReportIdBatches } from '@/lib/reportIntegrity';
+import { isSampleFinished, visibleApprovalPercent } from '@/lib/sampleProgress';
 import { parseDepartmentWorkOrder } from '@/lib/departmentWorkOrder';
 
 export interface LabProgress {
@@ -19,6 +20,8 @@ export interface LabProgress {
 export interface SampleProgress {
   sampleId: string;
   sampleLabId: string;
+  /** Database lifecycle status; never derived from actor-visible result rows. */
+  sampleStatus: string;
   totalResults: number;
   enteredResults: number;
   reviewedResults: number;
@@ -55,7 +58,7 @@ export function useSampleProgress(sampleId: string) {
 
       const { data: sample, error: sampleError } = await supabase
         .from('samples')
-        .select('id, sample_id')
+        .select('id, sample_id, status')
         .eq('organization_id', scope.orgId)
         .eq('id', sampleId)
         .single();
@@ -104,7 +107,7 @@ export function useSampleProgress(sampleId: string) {
         enteredResults: counts.entered,
         reviewedResults: counts.reviewed,
         approvedResults: counts.approved,
-        percentComplete: counts.total > 0 ? Math.round((counts.approved / counts.total) * 100) : 0,
+        percentComplete: visibleApprovalPercent(counts.approved, counts.total),
       }));
 
       const totalResults = results?.length || 0;
@@ -115,13 +118,14 @@ export function useSampleProgress(sampleId: string) {
       const progress: SampleProgress = {
         sampleId: sample.id,
         sampleLabId: sample.sample_id,
+          sampleStatus: sample.status,
         totalResults,
         enteredResults,
         reviewedResults,
         approvedResults,
-        overallPercent: totalResults > 0 ? Math.round((approvedResults / totalResults) * 100) : 0,
+        overallPercent: visibleApprovalPercent(approvedResults, totalResults),
         labProgress,
-        isComplete: totalResults > 0 && approvedResults === totalResults,
+        isComplete: isSampleFinished(sample.status),
       };
 
       return progress;
@@ -193,7 +197,7 @@ export function useProjectSamplesProgress(projectId: string) {
           enteredResults: counts.entered,
           reviewedResults: counts.reviewed,
           approvedResults: counts.approved,
-          percentComplete: counts.total > 0 ? Math.round((counts.approved / counts.total) * 100) : 0,
+          percentComplete: visibleApprovalPercent(counts.approved, counts.total),
         }));
 
         const totalResults = sampleResults.length;
@@ -204,19 +208,23 @@ export function useProjectSamplesProgress(projectId: string) {
         return {
           sampleId: sample.id,
           sampleLabId: sample.sample_id,
+          sampleStatus: sample.status,
           totalResults,
           enteredResults,
           reviewedResults,
           approvedResults,
-          overallPercent: totalResults > 0 ? Math.round((approvedResults / totalResults) * 100) : 0,
+          overallPercent: visibleApprovalPercent(approvedResults, totalResults),
           labProgress,
-          isComplete: totalResults > 0 && approvedResults === totalResults,
+          isComplete: isSampleFinished(sample.status),
         };
       });
 
       return progressMap;
     },
     enabled: !!projectId && scope.enabled,
+    // Other departments may complete a sample without changing any result visible to this actor.
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
   });
 }
 

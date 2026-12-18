@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import UserManagement from './UserManagement';
 
 const fixture = vi.hoisted(() => ({
-  staff: [] as Array<{id:string; email:string; full_name:string; created_at:string; roles:Array<{id:string; role:string; department_id:string|null; lab_section:string|null}>}>,
+  staff: [] as Array<{id:string; email:string; full_name:string; created_at:string; deactivated_at?:string|null; roles:Array<{id:string; role:string; department_id:string|null; lab_section:string|null}>}>,
   fetching: false,
   mutate: vi.fn(),
 }));
@@ -65,5 +65,19 @@ describe('Staff assignment controls (#16)',()=>{
     expect(dialog.getByRole('button',{name:'Assign Role'})).toBeDisabled();
     fireEvent.click(dialog.getByRole('button',{name:'Assign Role'}));
     expect(fixture.mutate).not.toHaveBeenCalled();
+  });
+  it('requires a reason and blocks self-deactivation and inactive staff assignments',()=>{
+    fixture.staff.push({id:'qa',email:'qa@synthetic.test',full_name:'Synthetic QA',created_at:'2026-12-16T00:00:00Z',roles:[{id:'q',role:'qa_officer',department_id:null,lab_section:null}]});
+    const view=render(<UserManagement/>);
+    expect(screen.getByRole('button',{name:'Deactivate Synthetic administrator'})).toBeDisabled();
+    fireEvent.click(screen.getByRole('button',{name:'Deactivate Synthetic QA'}));
+    const dialog=within(screen.getByRole('dialog',{name:'Deactivate staff access'}));
+    expect(dialog.getByRole('button',{name:'Confirm deactivation'})).toBeDisabled();
+    fireEvent.change(dialog.getByRole('textbox'),{target:{value:'Left the laboratory'}});
+    fireEvent.click(dialog.getByRole('button',{name:'Confirm deactivation'}));
+    expect(fixture.mutate).toHaveBeenCalledWith({staffId:'qa',reason:'Left the laboratory'});
+    fixture.staff=[fixture.staff[0],{...fixture.staff[1],deactivated_at:'2026-12-17T00:00:00Z',roles:[]}];
+    view.rerender(<UserManagement/>);
+    expect(dialog.getByRole('button',{name:'Confirm deactivation'})).toBeDisabled();
   });
 });

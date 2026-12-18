@@ -79,7 +79,8 @@ export function NotificationDropdown() {
     markAsRead,
     markAllAsRead,
     dismissNotification,
-    clearAll 
+    clearAll,
+    bulkPending,
   } = useNotifications();
 
   const handleNotificationClick = (notification: Notification) => {
@@ -117,6 +118,7 @@ export function NotificationDropdown() {
                 variant="ghost"
                 size="sm"
                 className="h-7 text-xs"
+                disabled={bulkPending}
                 onClick={() => markAllAsRead()}
               >
                 <CheckCheck className="w-3 h-3 mr-1" />
@@ -128,6 +130,7 @@ export function NotificationDropdown() {
                 variant="ghost"
                 size="sm"
                 className="h-7 text-xs text-destructive hover:text-destructive"
+                disabled={bulkPending}
                 onClick={() => clearAll()}
               >
                 <Trash2 className="w-3 h-3 mr-1" />

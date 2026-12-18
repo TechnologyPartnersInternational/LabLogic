@@ -59,10 +59,26 @@ SELECT throws_ok($$DELETE FROM public.notifications$$,'42501',NULL,'Analyst cann
 SELECT is_empty($$UPDATE public.notifications SET read=true WHERE id IN
  ('f8000000-0000-4000-8000-000000000020','f8000000-0000-4000-8000-000000000021') RETURNING id$$,
  'Same-lab other recipient and cross-laboratory flags cannot be modified');
-SELECT lives_ok($$UPDATE public.notifications SET read=true WHERE NOT dismissed AND NOT read$$,'Bulk mark-read is allowed');
+SELECT throws_ok($sql$SELECT public.update_notification_inbox_for_actor(
+ 'f8000000-0000-4000-8000-000000000002','f8000000-0000-4000-8000-000000000010','dismiss')$sql$,
+ '42501',NULL,'Bulk inbox receipt rejects a different recipient');
+SELECT throws_ok($sql$SELECT public.update_notification_inbox_for_actor(
+ 'f8000000-0000-4000-8000-000000000001','f8000000-0000-4000-8000-000000000011','dismiss')$sql$,
+ '42501',NULL,'Bulk inbox receipt rejects stale laboratory scope');
+SELECT throws_ok($sql$SELECT public.update_notification_inbox_for_actor(
+ 'f8000000-0000-4000-8000-000000000001','f8000000-0000-4000-8000-000000000010','erase')$sql$,
+ '22023',NULL,'Unsupported inbox action refused');
+SELECT is(public.update_notification_inbox_for_actor(
+ 'f8000000-0000-4000-8000-000000000001','f8000000-0000-4000-8000-000000000010','mark_read'),
+ 1150::bigint,'Bulk mark-read confirms all affected rows beyond API cap');
 SELECT is((SELECT count(*) FROM public.notifications WHERE NOT dismissed AND NOT read),0::bigint,'All 1150 unread rows were marked read');
 SELECT is((SELECT count(*) FROM public.notifications WHERE NOT dismissed),1200::bigint,'Mark-read retains every active row');
-SELECT lives_ok($$UPDATE public.notifications SET dismissed=true WHERE NOT dismissed$$,'Bulk clear is a scoped soft dismissal');
+SELECT is(public.update_notification_inbox_for_actor(
+ 'f8000000-0000-4000-8000-000000000001','f8000000-0000-4000-8000-000000000010','dismiss'),
+ 1200::bigint,'Bulk clear confirms every soft dismissal');
+SELECT is(public.update_notification_inbox_for_actor(
+ 'f8000000-0000-4000-8000-000000000001','f8000000-0000-4000-8000-000000000010','dismiss'),
+ 0::bigint,'Repeat clear confirms legitimate zero');
 SELECT is((SELECT count(*) FROM public.notifications WHERE NOT dismissed),0::bigint,'All 1200 active notifications dismissed');
 RESET ROLE;
 
@@ -91,5 +107,15 @@ SELECT lives_ok($$INSERT INTO public.notifications(user_id,organization_id,title
  'Trusted service can still generate a notification');
 RESET ROLE;
 
+SELECT ok(NOT has_function_privilege('anon','public.update_notification_inbox_for_actor(uuid,uuid,text)','EXECUTE'),
+ 'Signed-out clients cannot invoke bulk action');
+UPDATE public.profiles SET deactivated_at=now(),deactivated_by='f8000000-0000-4000-8000-000000000002'
+ WHERE id='f8000000-0000-4000-8000-000000000001';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f8000000-0000-4000-8000-000000000001","role":"authenticated"}';
+SELECT throws_ok($sql$SELECT public.update_notification_inbox_for_actor(
+ 'f8000000-0000-4000-8000-000000000001','f8000000-0000-4000-8000-000000000010','dismiss')$sql$,
+ '42501',NULL,'Suspended actor cannot bulk-dismiss through an old session');
+RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

@@ -27,6 +27,48 @@ describe('permanent certificate content',()=>{
    expect(raw).not.toContain('149.3 mg/L as CaCO3');
    expect(doc.getNumberOfPages()).toBeGreaterThan(0);
  });
+ it('renders actual approval instants in WAT across midnight without changing the recorded release date or source',()=>{
+   const manifest={...source,release_date:'2027-01-01',results:[
+     {...source.results[0],approved_at:'2026-12-31T22:59:59.999999Z'},
+     {...source.results[1],approved_at:'2026-12-31T23:00:00.000001Z'}
+   ]};
+   const original=JSON.stringify(manifest);
+   const text=certificateLines(manifest).join('\n');
+   expect(text).toContain('Approved by: Synthetic QA | 31 Dec 2026, 23:59:59.999999 WAT');
+   expect(text).toContain('Approved by: Synthetic QA | 01 Jan 2027, 00:00:00.000001 WAT');
+   expect(text).toContain('Recorded release date: 2027-01-01');
+   const raw=atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   expect(raw).toContain('31 Dec 2026, 23:59:59.999999 WAT');
+   expect(raw).toContain('01 Jan 2027, 00:00:00.000001 WAT');
+   expect(raw).not.toContain('2026-12-31T23:00:00.000001Z');
+   expect(JSON.stringify(manifest)).toBe(original);
+   expect(()=>certificateLines({...manifest,results:[{...manifest.results[0],approved_at:'2026-12-31T23:00:00'}]})).toThrow('Invalid recorded approval timestamp');
+ });
+ it('prints recorded laboratory identity and contact fields without inventing missing accreditation',()=>{
+   const manifest={...source,lab_name:'Independent synthetic lab',lab_address:'Synthetic address',lab_phone:'+234 555 0100',lab_email:'lab@synthetic.test',lab_accreditation:' '};
+   const lines=certificateLines(manifest).join('\n');
+   expect(lines).toContain('Independent synthetic lab');
+   expect(lines).toContain('Laboratory address: Synthetic address');
+   expect(lines).toContain('Laboratory phone: +234 555 0100');
+   expect(lines).toContain('Laboratory email: lab@synthetic.test');
+   expect(lines).toContain('Recorded accreditation: Not recorded');
+   const raw=atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   expect(raw).toContain('Independent synthetic lab');
+   expect(raw).toContain('lab@synthetic.test');
+   expect(certificateLines(source).join('\n')).not.toContain('Laboratory phone:');
+ });
+ it('prints recorded contacts separately from the authenticated approver, without changing older manifests',()=>{
+   const manifest={...source,lab_manager_name:'Synthetic manager contact',lab_qa_contact_name:'Synthetic QA contact'};
+   const lines=certificateLines(manifest).join('\n');
+   expect(lines).toContain('Recorded laboratory manager (contact): Synthetic manager contact');
+   expect(lines).toContain('Recorded QA contact: Synthetic QA contact');
+   expect(lines).toContain('Authenticated QA issuance authorization: Synthetic QA');
+   expect(lines).not.toContain('Authenticated QA issuance authorization: Synthetic QA contact');
+   const raw=atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   expect(raw).toContain('Synthetic manager contact');
+   expect(raw).toContain('Synthetic QA contact');
+   expect(certificateLines(source).join('\n')).not.toContain('Recorded QA contact:');
+ });
  it('preserves qualifiers and rejects conflicting units',()=>{
    expect(reportValue({...value,entered_value:'<0.5',qualifier:'<'},meta)).toBe('<0.5');
    expect(reportValue({...value,entered_value:'0.2',qualifier:'below_loq'},meta)).toBe('<LOQ');
@@ -96,6 +138,40 @@ describe('permanent certificate content',()=>{
    expect(()=>certificateLines({...manifest,sample_count:1})).toThrow('Certificate sample count mismatch');
    expect(()=>certificateLines({...manifest,results:[a,{...b,sample_record_id:a.sample_record_id}]})).toThrow('Conflicting certificate sample evidence');
    expect(()=>certificateLines({...manifest,results:[a,{...b,sample_record_id:undefined}]})).toThrow('Missing stable certificate sample identity');
+ });
+ it('preserves the micro sign and unambiguous scientific scripts in the issued PDF',()=>{
+   const metadata={...meta,canonical_unit:'μg/m³',parameter_name:'NO₃⁻ and test 10⁻¹²'};
+   const result={...sample,metadata,analytical_value:{...value,entered_unit:'μg/m³',canonical_unit:'μg/m³',entered_value:'7.50×10¹',canonical_value_text:'75'}};
+   const manifest={...source,results:[result]};
+   const lines=certificateLines(manifest).join('\n');
+   expect(lines).toContain('Result: 7.50×10¹ µg/m³');
+   expect(lines).toContain('NO_(3)^(-)');
+   expect(lines).toContain('10^(-12)');
+   const raw=atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   expect(raw).toContain('7.50×10¹ µg/m³');
+   expect(raw).not.toContain('7.50x101');
+ });
+ it('keeps each ordinary analytical record together across a large multi-page PDF',()=>{
+   const results=Array.from({length:35},(_,i)=>({...sample,result_id:'r-'+i,sample_id:'SYN-'+i,
+     metadata:{...meta,parameter_name:('Long analyte name '+i+' ').repeat(8)},
+     analytical_value:{...value,entered_value:String(1000+i),canonical_value_text:String(1000+i)}}));
+   const doc=new jsPDF({unit:'mm',format:'a4',compress:false});
+   const raw=atob(renderCertificateWith({...source,results},doc));
+   expect(doc.getNumberOfPages()).toBeGreaterThan(3);
+   const streams=raw.split('endstream');
+   for(let i=0;i<results.length;i++){
+     const stream=streams.find(s=>s.includes('Sample: SYN-'+i+' |'));
+     expect(stream).toBeDefined();
+     expect(stream).toContain('Result: '+(1000+i)+' mg/L as CaCO3');
+     expect(stream).toContain('Result record '+(i+1)+' of '+results.length);
+   }
+ });
+ it('labels continuation pages for unusually long recorded evidence',()=>{
+   const manifest={...source,results:[{...sample,location:('Long recorded location description ').repeat(550)}]};
+   const raw=atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   expect(raw).toContain('Result record 1 of 1');
+   expect(raw).toContain('Result record 1 of 1 \\(continued\\)');
+   expect(raw).toContain('Result: 174.3 mg/L as CaCO3');
  });
  it('rejects duplicate or unsupported evidence rather than silently corrupting it',()=>{
    expect(()=>certificateLines({...source,results:[sample,sample]})).toThrow();

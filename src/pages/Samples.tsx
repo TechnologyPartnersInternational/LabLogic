@@ -38,19 +38,24 @@ import type { Sample } from '@/hooks/useSamples';
 
 export default function Samples() {
   const {labels:matrixLabels}=useMatrixRegistry();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const urlQuery = searchParams.get('q') ?? '';
   const [searchQuery, setSearchQuery] = useState(urlQuery);
   const [page, setPage] = useState(0);
   useEffect(() => setSearchQuery(urlQuery), [urlQuery]);
   const [statusFilter, setStatusFilter] = useState<string>('all');
-  const urlProject = searchParams.get('project') ?? 'all';
-  const [projectFilter, setProjectFilter] = useState<string>(urlProject);
+  // The selected project belongs to the URL so shortcuts, refresh and browser
+  // navigation all use the same project for the rows and status counts.
+  const projectFilter = searchParams.get('project') || 'all';
+  const setProjectFilter = (value: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (value === 'all') next.delete('project'); else next.set('project', value);
+    setSearchParams(next);
+  };
   const [matrixFilter, setMatrixFilter] = useState('all');
   const [qcFilter, setQcFilter] = useState('all');
-  useEffect(() => setProjectFilter(urlProject), [urlProject]);
-  const { data: samples, isLoading, error } = useSamples();
-  const { data: projects, isError: projectsError } = useProjects();
+  const { data: samples, isLoading, error } = useSamples(true);
+  const { data: projects, isError: projectsError } = useProjects(true);
 
   const statusStyles: Record<string, string> = {
     received: 'status-draft',
@@ -128,7 +133,7 @@ export default function Samples() {
               <SelectTrigger aria-label="Status" className="w-[132px]"><SelectValue/></SelectTrigger>
               <SelectContent>{statusOptions.map(([v,l]) => <SelectItem key={v} value={v}>{v === 'all' ? 'All statuses' : l}</SelectItem>)}</SelectContent>
             </Select>
-            <Button variant="ghost" size="sm" onClick={() => { setSearchQuery(''); setStatusFilter('all'); setProjectFilter('all'); setMatrixFilter('all'); setQcFilter('all'); }}>Clear filters</Button>
+            <Button variant="ghost" size="sm" onClick={() => { setSearchQuery(''); setStatusFilter('all'); setMatrixFilter('all'); setQcFilter('all'); const next = new URLSearchParams(searchParams); next.delete('project'); next.delete('q'); setSearchParams(next); }}>Clear filters</Button>
           </RegisterHeader>
           {isLoading ? (
             <div className="p-4 space-y-2">
@@ -146,8 +151,8 @@ export default function Samples() {
                   <TableHead>Project</TableHead>
                   <TableHead>Matrix / station</TableHead>
                   <TableHead>Collection Date</TableHead>
-                  <TableHead>Results entered</TableHead>
-                  <TableHead>Approved</TableHead>
+                  <TableHead>Visible results entered</TableHead>
+                  <TableHead>Visible results approved</TableHead>
                   <TableHead>Status</TableHead><TableHead className="sr-only">Details</TableHead>
                 </TableRow>
               </TableHeader>
@@ -209,7 +214,7 @@ function SampleTableRow({ sample, allSamples, statusStyles, statusIcons, matrixL
   const approvedResults = results?.filter(r => r.status === 'approved').length || 0;
   const enteredResults = results?.filter(r => r.entered_value !== null && r.entered_value !== '').length || 0;
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const resultProgress = (kind: 'entered' | 'approved') => resultsError ? <span role="alert" className="text-xs text-destructive">Unavailable</span> : resultsLoading || !results ? <Skeleton className="h-3 w-16"/> : totalResults ? <CountProgress value={kind === 'entered' ? enteredResults : approvedResults} total={totalResults} kind={kind}/> : <span className="text-xs text-muted-foreground">No tests</span>;
+  const resultProgress = (kind: 'entered' | 'approved') => resultsError ? <span role="alert" className="text-xs text-destructive">Unavailable</span> : resultsLoading || !results ? <Skeleton className="h-3 w-16"/> : totalResults ? <CountProgress value={kind === 'entered' ? enteredResults : approvedResults} total={totalResults} kind={kind}/> : <span className="text-xs text-muted-foreground">No visible tests</span>;
 
   return (
     <TableRow>
@@ -253,7 +258,7 @@ function SampleTableRow({ sample, allSamples, statusStyles, statusIcons, matrixL
           <DialogHeader><DialogTitle>{sample.sample_id}</DialogTitle><DialogDescription>{sample.field_id || 'No field ID'} · {sample.status.replace('_', ' ')}</DialogDescription></DialogHeader>
           <dl className="grid grid-cols-2 gap-3 text-sm">
             {Object.entries({Project: sample.project?.code ?? '—', Matrix: matrixLabels[sample.matrix] || matrixLabel(sample.matrix), Station: sample.location || '—', Depth: sample.depth || '—', Collected: formatLabDate(sample.collection_date), 'Sample type': sample.sample_type}).map(([label,value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd>{value}</dd></div>)}
-            <div><dt className="text-muted-foreground">Results entered</dt><dd>{resultProgress('entered')}</dd></div><div><dt className="text-muted-foreground">Approved</dt><dd>{resultProgress('approved')}</dd></div>
+            <div><dt className="text-muted-foreground">Visible results entered</dt><dd>{resultProgress('entered')}</dd></div><div><dt className="text-muted-foreground">Visible results approved</dt><dd>{resultProgress('approved')}</dd></div>
           </dl>
           <div className="flex justify-end gap-2"><Button variant="outline" asChild><Link to={`/projects/${sample.project_id}`}>View project</Link></Button><Button asChild><Link to={`/results?sample=${sample.id}`}>Open results</Link></Button></div>
         </DialogContent></Dialog>

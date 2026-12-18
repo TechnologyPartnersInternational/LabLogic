@@ -93,6 +93,18 @@ jobs:
       - name: Verify concurrent administrator retention (local synthetic data only)
         run: bash scripts/ci-local-admin-retention.sh
 
+      - name: Verify concurrent review confirmation (local synthetic data only)
+        run: bash -n scripts/ci-local-review-confirmation.sh && bash scripts/ci-local-review-confirmation.sh
+
+      - name: Verify concurrent draft saves (local synthetic data only)
+        run: bash -n scripts/ci-local-draft-race.sh && bash scripts/ci-local-draft-race.sh
+
+      - name: Verify interrupted authenticated draft saves (local synthetic data only)
+        run: python3 scripts/ci-local-draft-interruption.py
+
+      - name: Verify concurrent explicit project codes (local synthetic data only)
+        run: bash -n scripts/ci-local-project-code-race.sh && bash scripts/ci-local-project-code-race.sh
+
       - name: Stop local Supabase
         if: always()
         run: |

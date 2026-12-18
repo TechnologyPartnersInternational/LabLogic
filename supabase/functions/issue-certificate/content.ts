@@ -1,5 +1,7 @@
 // Server-side renderer. No user-supplied PDF, HTML, images or remote fonts.
 import { recordedConditions } from "./conditions.ts";
+import { formatScientificPdfText } from "../_shared/pdfScientificText.ts";
+import { formatLabTimestamp } from "../_shared/labDates.ts";
 import { countCertificateSampleRecords } from "./sampleIdentity.ts";
 
 type Obj = Record<string, unknown>;
@@ -10,6 +12,11 @@ function obj(value: unknown): Obj {
 function required(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) throw new Error("Missing certificate field");
   return value;
+}
+function approvedTimestamp(value: unknown): string {
+  const display = formatLabTimestamp(required(value));
+  if (display === "Invalid recorded timestamp") throw new Error("Invalid recorded approval timestamp");
+  return display;
 }
 function optional(value: unknown): string {
   return value == null || value === "" ? "Not recorded" : required(value);
@@ -71,15 +78,6 @@ export function reportValue(value: unknown, metadata: unknown): string {
   if (q || !finite(entered) || !numeric.test(canonical) || !Number.isFinite(Number(canonical))) throw new Error("Invalid converted value");
   return canonical;
 }
-// Standard font has limited glyphs. Fail closed on unsupported text instead
-// of silently corrupting sample labels or analyte names. Explicit scientific
-// typographic equivalents are supported.
-function printable(s: string): string {
-  const text = s.replace(/[₀₁₂₃₄₅₆₇₈₉]/g, c => String("₀₁₂₃₄₅₆₇₈₉".indexOf(c)))
-    .replace(/[µμ]/g,"u").replace(/×/g,"x").replace(/°/g," deg ").replace(/[\r\n\t]/g," ");
-  if (/[^\x20-\x7e]/.test(text)) throw new Error("Certificate contains text unsupported by the current PDF font");
-  return text;
-}
 export function certificateLines(source: unknown): string[] {
   const m = obj(source);
   if (m.schema_version !== 1 || typeof m.version !== "number" || !Number.isInteger(m.version) || m.version<1 || m.version>1000 || typeof m.include_calculated !== "boolean" ||
@@ -97,7 +95,12 @@ export function certificateLines(source: unknown): string[] {
       typeof m.amendment_reason!=="string" || !m.amendment_reason.trim() || m.amendment_reason.length>500 ||
       typeof m.amendment_date!=="string" || !/^\d{4}-\d{2}-\d{2}$/.test(m.amendment_date))) throw new Error("Invalid amendment evidence");
   const lines = [
-    required(m.lab_name), "Laboratory address: " + optional(m.lab_address),
+    required(m.lab_name), "Laboratory address: " + recordedText(m.lab_address),
+    ...(Object.prototype.hasOwnProperty.call(m,'lab_phone') ? ["Laboratory phone: " + recordedText(m.lab_phone)] : []),
+    ...(Object.prototype.hasOwnProperty.call(m,'lab_email') ? ["Laboratory email: " + recordedText(m.lab_email)] : []),
+    ...(Object.prototype.hasOwnProperty.call(m,'lab_accreditation') ? ["Recorded accreditation: " + recordedText(m.lab_accreditation)] : []),
+    ...(Object.prototype.hasOwnProperty.call(m,'lab_manager_name') ? ["Recorded laboratory manager (contact): " + recordedText(m.lab_manager_name)] : []),
+    ...(Object.prototype.hasOwnProperty.call(m,'lab_qa_contact_name') ? ["Recorded QA contact: " + recordedText(m.lab_qa_contact_name)] : []),
     "Certificate of analysis: " + required(m.certificate_number) + " | Version " + m.version,
     ...(amended ? ["AMENDED CERTIFICATE - supersedes version " + m.amends_version,
       "Original certificate: " + required(m.original_certificate_number) + " | Version 1",
@@ -144,8 +147,8 @@ export function certificateLines(source: unknown): string[] {
       required(md.parameter_name) + " (" + required(md.parameter_abbr) + ") - " + (v.is_calculated ? "calculated" : "measured"),
       "Result: " + reportValue(v,md) + " " + required(v.canonical_unit),
       "MDL: " + mdl + " | LOQ: " + loq + " | Method: " + required(md.method_code),
-      "Approved by: " + required(r.approver_name) + " | " + required(r.approved_at), ""
+      "Approved by: " + required(r.approver_name) + " | " + approvedTimestamp(r.approved_at), ""
     );
   }
-  return lines.map(printable);
+  return lines.map(formatScientificPdfText);
 }

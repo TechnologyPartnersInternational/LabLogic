@@ -25,7 +25,7 @@ BEGIN {
     state=3; next
   }
   if (/^Approved by:/) {
-    if (state!=3 || index($0,"Approved by: " approver " | ")!=1) bad=1
+    if (state!=3 || index($0,"Approved by: " approver " | ")!=1 || $0 !~ /[0-9][0-9]:[0-9][0-9]:[0-9][0-9](\.[0-9]+)? WAT$/) bad=1
     state=0; approvals++; next
   }
 }

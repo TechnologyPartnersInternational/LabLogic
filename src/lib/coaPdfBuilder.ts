@@ -6,19 +6,9 @@ import type { LabSettings } from '@/hooks/useLabSettings';
 import { matrixLabel } from '@/constants/matrices';
 import { workingCopyTables } from './workingCopyTables';
 
-// Replace unicode subscripts/superscripts with ASCII so jsPDF's built-in
-// Helvetica renders cleanly (no missing glyph boxes).
-const SUB_MAP: Record<string, string> = {
-  '₀':'0','₁':'1','₂':'2','₃':'3','₄':'4','₅':'5','₆':'6','₇':'7','₈':'8','₉':'9',
-  '⁰':'0','¹':'1','²':'2','³':'3','⁴':'4','⁵':'5','⁶':'6','⁷':'7','⁸':'8','⁹':'9',
-  '⁻':'-','₊':'+','⁺':'+','µ':'u','°':'deg ',
-};
-const sanitize = (s: string | null | undefined): string => {
-  if (s == null) return '';
-  let out = '';
-  for (const ch of s) out += SUB_MAP[ch] ?? ch;
-  return out;
-};
+import { formatScientificPdfText } from '../../supabase/functions/_shared/pdfScientificText';
+
+const sanitize = (s: string | null | undefined): string => s == null ? '' : formatScientificPdfText(s);
 
 export interface COAPdfOptions {
   includeMethodInfo: boolean;
@@ -96,8 +86,8 @@ function drawHeader(
   // Logo (left)
   let textX = 14;
   if (logo) {
-    const targetH = 14;
-    const targetW = (logo.w / logo.h) * targetH;
+    const targetW = Math.min(60, (logo.w / logo.h) * 14);
+    const targetH = targetW * logo.h / logo.w;
     try {
       doc.addImage(logo.data, 'PNG', 14, 4, targetW, targetH);
       textX = 14 + targetW + 5;
@@ -107,11 +97,14 @@ function drawHeader(
   doc.setTextColor(...COLORS.white);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.text(labName, textX, 11);
+  // The full laboratory name is retained in the paginated cover. Never
+  // let a long name overwrite the working-copy status in the page header.
+  const labelWidth = pageW - 14 - doc.getTextWidth('ANALYTICAL WORKING COPY') - textX - 16;
+  doc.text(doc.getTextWidth(labName) <= labelWidth ? labName : 'Laboratory details on cover', textX, 11);
   if (accred) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
-    doc.text(accred, textX, 17);
+    doc.text(doc.getTextWidth(accred) <= labelWidth ? accred : 'Accreditation details on cover', textX, 17);
   }
 
   // Right: COA title
@@ -123,9 +116,8 @@ function drawHeader(
   doc.text('Not an issued certificate', pageW - 14, 17, { align: 'right' });
 }
 
-function drawFooter(doc: jsPDF, pageW: number, pageH: number, opts: COAPdfOptions, legacyWorkingCopy: boolean) {
+function drawFooter(doc: jsPDF, pageW: number, pageH: number, legacyWorkingCopy: boolean) {
   const totalPages = doc.getNumberOfPages();
-  const lab = sanitize(getSetting(opts.labSettings, 'lab_name', opts.organization?.name || ''));
   for (let i = 1; i <= totalPages; i++) {
     doc.setPage(i);
     doc.setDrawColor(...COLORS.border);
@@ -134,7 +126,7 @@ function drawFooter(doc: jsPDF, pageW: number, pageH: number, opts: COAPdfOption
     doc.setFontSize(7.5);
     doc.setTextColor(...COLORS.muted);
     doc.setFont('helvetica', 'normal');
-    doc.text(legacyWorkingCopy ? 'UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED' : `${lab} | WORKING COPY - NOT ISSUED`, 14, pageH - 9);
+    doc.text(legacyWorkingCopy ? 'UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED' : 'WORKING COPY - NOT ISSUED', 14, pageH - 9);
     doc.text(`Page ${i} of ${totalPages}`, pageW - 14, pageH - 9, { align: 'right' });
     // small disclaimer on page 1 footer area only
     if (i === 1) {
@@ -147,160 +139,78 @@ function drawFooter(doc: jsPDF, pageW: number, pageH: number, opts: COAPdfOption
   }
 }
 
-function drawCoverPage(
-  doc: jsPDF,
-  data: ProjectReportData,
-  opts: COAPdfOptions,
-  pageW: number,
-  pageH: number
-) {
-  let y = 36;
+const HEADER_RESERVE = 30;
+const FOOTER_RESERVE = 18;
+const lastTableY = (doc: jsPDF): number =>
+  (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? HEADER_RESERVE;
 
-  // Project title block
-  doc.setTextColor(...COLORS.muted);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.text('PROJECT', 14, y);
-
-  y += 6;
-  doc.setTextColor(...COLORS.primary);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.text(sanitize(data.project.title), 14, y, { maxWidth: pageW - 28 });
-
-  y += 7;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
-  doc.setTextColor(...COLORS.accent);
-  doc.text(`Project Code: ${sanitize(data.project.code)}`, 14, y);
-
-  y += 10;
-
-  if (data.summary.legacyWorkingCopy) {
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.text('Unverified historical working copy - approval-time metadata missing; current catalogue used.', 14, y);
-    y += 8;
+function nextTableY(doc: jsPDF, reserve = 24): number {
+  const y = lastTableY(doc) + 8;
+  if (y > doc.internal.pageSize.getHeight() - FOOTER_RESERVE - reserve) {
+    doc.addPage();
+    return HEADER_RESERVE + 6;
   }
+  return y;
+}
 
-  // Two-column info boxes (Client | Project Info)
-  const colW = (pageW - 28 - 6) / 2;
-  const boxTop = y;
-
-  const drawInfoBox = (
-    title: string,
-    rows: Array<[string, string]>,
-    x: number,
-    width: number
-  ): number => {
-    // header
-    doc.setFillColor(...COLORS.primary);
-    doc.rect(x, y, width, 7, 'F');
-    doc.setTextColor(...COLORS.white);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.text(title, x + 3, y + 5);
-
-    let by = y + 7;
-    doc.setDrawColor(...COLORS.border);
-    doc.setLineWidth(0.3);
-    rows.forEach(([k, v], i) => {
-      const rowH = 7;
-      if (i % 2 === 0) {
-        doc.setFillColor(...COLORS.light);
-        doc.rect(x, by, width, rowH, 'F');
-      }
-      doc.setTextColor(...COLORS.muted);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8);
-      doc.text(k.toUpperCase(), x + 3, by + 4.7);
-      doc.setTextColor(...COLORS.text);
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(9);
-      const val = sanitize(v) || '-';
-      doc.text(val, x + width - 3, by + 4.7, { align: 'right', maxWidth: width * 0.6 });
-      by += rowH;
-    });
-    doc.setDrawColor(...COLORS.border);
-    doc.rect(x, y, width, by - y);
-    return by;
-  };
-
-  const clientRows: Array<[string, string]> = [
-    ['Client', data.client?.name || '-'],
-    ['Contact', data.client?.contact_name || '-'],
-    ['Email', data.client?.email || '-'],
-    ['Address', data.client?.address || '-'],
-  ];
-  const projectRows: Array<[string, string]> = [
-    ['Location', data.project.location || '-'],
+function drawCoverPage(doc: jsPDF, data: ProjectReportData, opts: COAPdfOptions) {
+  // Fixed-height boxes previously allowed wrapped titles/addresses to overlap
+  // the next record. AutoTable measures actual lines and paginates long fields.
+  const metadata: Array<[string,string]> = [
+    ['Laboratory', sanitize(getSetting(opts.labSettings, 'lab_name', opts.organization?.name || 'Laboratory'))],
+    ['Accreditation', sanitize(opts.organization?.accreditation || getSetting(opts.labSettings, 'lab_accreditation', '')) || '-'],
+    ['Recorded laboratory manager (contact)', sanitize(getSetting(opts.labSettings, 'lab_manager_name')) || 'Not recorded'],
+    ['Recorded QA contact', sanitize(getSetting(opts.labSettings, 'lab_qa_contact_name')) || 'Not recorded'],
+    ['Document status', data.summary.legacyWorkingCopy
+      ? 'UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED'
+      : 'ANALYTICAL WORKING COPY - NOT ISSUED'],
+    ['Project', sanitize(data.project.title)],
+    ['Project Code', sanitize(data.project.code)],
+    ['Client', sanitize(data.client?.name) || '-'],
+    ['Contact', sanitize(data.client?.contact_name) || '-'],
+    ['Email', sanitize(data.client?.email) || '-'],
+    ['Address', sanitize(data.client?.address) || '-'],
+    ['Location', sanitize(data.project.location) || '-'],
     ['Collection', formatDate(data.project.sample_collection_date)],
     ['Receipt', formatDate(data.project.sample_receipt_date)],
-    ['Analysis', `${formatDate(data.project.analysis_start_date)} - ${formatDate(data.project.analysis_end_date)}`],
-    ['Program', data.project.regulatory_program || '-'],
+    ['Analysis', formatDate(data.project.analysis_start_date) + ' - ' + formatDate(data.project.analysis_end_date)],
+    ['Regulatory Program', sanitize(data.project.regulatory_program) || '-'],
     ['Recorded release date', data.project.results_issued_date || 'Not recorded'],
+    ['Samples', String(data.summary.totalSamples)],
+    ['Approved Results', String(data.summary.approvedResults)],
+    ['Parameters', String(new Set(data.results.map(r => r.parameter_abbr)).size)],
+    ['Methods', String(new Set(data.results.map(r => r.method_code)).size)],
   ];
-
-  const leftBottom = drawInfoBox('CLIENT INFORMATION', clientRows, 14, colW);
-  // reset y for second column
-  y = boxTop;
-  const rightBottom = drawInfoBox('PROJECT DETAILS', projectRows, 14 + colW + 6, colW);
-
-  y = Math.max(leftBottom, rightBottom) + 12;
-
-  // Summary stats strip
-  const stats = [
-    { label: 'Samples', value: String(data.summary.totalSamples) },
-    { label: 'Approved Results', value: String(data.summary.approvedResults) },
-    { label: 'Parameters', value: String(new Set(data.results.map(r => r.parameter_abbr)).size) },
-    { label: 'Methods', value: String(new Set(data.results.map(r => r.method_code)).size) },
-  ];
-  const statW = (pageW - 28 - 9) / 4;
-  stats.forEach((s, i) => {
-    const sx = 14 + i * (statW + 3);
-    doc.setFillColor(...COLORS.light);
-    doc.setDrawColor(...COLORS.border);
-    doc.roundedRect(sx, y, statW, 18, 2, 2, 'FD');
-    doc.setTextColor(...COLORS.muted);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.text(s.label.toUpperCase(), sx + 3, y + 6);
-    doc.setTextColor(...COLORS.primary);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(15);
-    doc.text(s.value, sx + 3, y + 14);
+  autoTable(doc,{
+    startY: HEADER_RESERVE + 6,
+    head: [['Project and client information','Recorded value']],
+    body: metadata,
+    theme: 'grid',
+    headStyles: { fillColor: COLORS.primary, textColor: COLORS.white, fontStyle:'bold' },
+    bodyStyles: { fontSize: 9, textColor: COLORS.text, cellPadding: 2 },
+    alternateRowStyles: { fillColor: COLORS.light },
+    styles: { lineColor: COLORS.border, lineWidth: 0.2, overflow:'linebreak' },
+    columnStyles: { 0: { cellWidth: 54, fontStyle:'bold' } },
+    rowPageBreak:'avoid',
+    margin: { left:14, right:14, top:HEADER_RESERVE, bottom:FOOTER_RESERVE },
   });
-  y += 26;
 
-  // Sample inventory table
-  doc.setTextColor(...COLORS.primary);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.text('Sample Inventory', 14, y);
-  y += 3;
-
-  const sampleRows = data.samples.map(s => [
-    sanitize(s.sample_id),
-    sanitize(s.field_id || '-'),
-    sanitize(matrixLabel(s.matrix)),
-    sanitize(s.location || '-'),
-    sanitize(s.depth || '-'),
-    formatDate(s.collection_date),
+  const sampleRows = data.samples.map(sample => [
+    sanitize(sample.sample_id), sanitize(sample.field_id || '-'),
+    sanitize(matrixLabel(sample.matrix)), sanitize(sample.location || '-'),
+    sanitize(sample.depth || '-'), formatDate(sample.collection_date),
   ]);
-
   autoTable(doc, {
-    startY: y + 2,
+    startY: nextTableY(doc),
     head: [['Lab ID', 'Field ID', 'Matrix', 'Location', 'Depth', 'Collected']],
     body: sampleRows,
     theme: 'grid',
-    headStyles: {
-      fillColor: COLORS.primary, textColor: COLORS.white,
-      fontStyle: 'bold', fontSize: 8.5, halign: 'left',
-    },
+    headStyles: { fillColor: COLORS.primary, textColor: COLORS.white, fontStyle: 'bold', fontSize: 8.5, halign: 'left' },
     bodyStyles: { fontSize: 8, textColor: COLORS.text, cellPadding: 2 },
     alternateRowStyles: { fillColor: COLORS.light },
-    styles: { lineColor: COLORS.border, lineWidth: 0.2 },
-    margin: { left: 14, right: 14 },
+    styles: { lineColor: COLORS.border, lineWidth: 0.2, overflow:'linebreak' },
+    rowPageBreak: 'avoid',
+    margin: { left:14, right:14, top:HEADER_RESERVE, bottom:FOOTER_RESERVE },
   });
 }
 
@@ -344,23 +254,10 @@ function drawResultsTable(
   params: ParamMeta[],
   samples: ProjectReportData['samples'],
   bySample: Map<string, Map<string, ApprovedResultData>>,
-  opts: COAPdfOptions,
-  pageW: number,
-  logo: { data: string; w: number; h: number } | null
+  opts: COAPdfOptions
 ) {
-  const HEADER_RESERVE = 30;
-  const FOOTER_RESERVE = 18;
-  const lastTable = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable;
-  const pageH = doc.internal.pageSize.getHeight();
-  // After autotable runs, the doc's current page IS the page where the table ended.
-  // So lastAutoTable.finalY is always relative to the current page. Just check if there's room.
-  let startY = lastTable?.finalY ? lastTable.finalY + 10 : HEADER_RESERVE + 6;
-  if (startY > pageH - FOOTER_RESERVE - 50) {
-    doc.addPage();
-    drawHeader(doc, opts, logo, pageW);
-    startY = HEADER_RESERVE + 6;
-  }
-
+  // Reserve space for the section heading, table header and first result.
+  let startY = nextTableY(doc, 50);
   // Section title
   doc.setFontSize(12);
   doc.setFont('helvetica', 'bold');
@@ -420,12 +317,7 @@ function drawResultsTable(
       3: { halign: 'left', cellWidth: 17 },
     },
     margin: { left: 8, right: 8, top: HEADER_RESERVE, bottom: FOOTER_RESERVE },
-    didDrawPage: (data) => {
-      // Redraw header on each page autotable spills onto (skip first which already has header)
-      if (data.pageNumber > 1) {
-        drawHeader(doc, opts, logo, pageW);
-      }
-    },
+    rowPageBreak: 'avoid',
     didParseCell: (cellData) => {
       if (cellData.section === 'head' && cellData.row.index > 0) {
         cellData.cell.styles.fillColor = COLORS.light as unknown as string;
@@ -442,47 +334,24 @@ function drawResultsTable(
   });
 }
 
-function drawSignatureBlock(doc: jsPDF, pageW: number, data: ProjectReportData) {
-  const lastTable = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable;
-  let y = (lastTable?.finalY ?? 100) + 14;
-  const pageH = doc.internal.pageSize.getHeight();
-  if (y > pageH - 65) {
-    doc.addPage();
-    y = 40;
-  }
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(...COLORS.primary);
-  doc.text('Release record (not a certificate signature)', 14, y);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.text(sanitize('Recorded release by: ' + (data.project.released_by_name || 'Not recorded')), 14, y + 7, { maxWidth: pageW - 28 });
-  doc.text('Recorded release date: ' + (data.project.results_issued_date || 'Not recorded'), 14, y + 20);
-
-  // Notes / legend
-  y += 42;
-  doc.setFillColor(...COLORS.light);
-  doc.setDrawColor(...COLORS.border);
-  doc.roundedRect(14, y, pageW - 28, 22, 2, 2, 'FD');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(...COLORS.primary);
-  doc.text('NOTES', 18, y + 6);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.setTextColor(...COLORS.muted);
-  doc.text(
-    'MDL: Method Detection Limit. LOQ: Limit of Quantification. ND: recorded non-detect. <LOQ: below quantitation.',
-    18, y + 11
-  );
-  doc.text(
-    '<MDL and <LOQ denote recorded qualifiers; explicit numeric reporting bounds are preserved.',
-    18, y + 15
-  );
-  doc.text(
-    'Uncertainty of measurement is available on request.',
-    18, y + 19
-  );
+function drawSignatureBlock(doc: jsPDF, data: ProjectReportData) {
+  // Keep long releaser names and notes out of the footer margin.
+  autoTable(doc, {
+    startY: nextTableY(doc),
+    head: [['Release record (not a certificate signature)']],
+    body: [
+      [sanitize('Recorded release by: ' + (data.project.released_by_name || 'Not recorded'))],
+      ['Recorded release date: ' + (data.project.results_issued_date || 'Not recorded')],
+      ['MDL: Method Detection Limit. LOQ: Limit of Quantification. ND: recorded non-detect. <LOQ: below quantitation.'],
+      ['<MDL and <LOQ denote recorded qualifiers; explicit numeric reporting bounds are preserved.'],
+    ],
+    theme: 'grid',
+    headStyles: { fillColor:COLORS.primary, textColor:COLORS.white },
+    bodyStyles: { fontSize:9, textColor:COLORS.text, cellPadding:2 },
+    styles: { overflow:'linebreak', lineColor:COLORS.border },
+    rowPageBreak:'avoid',
+    margin: { left:14, right:14, top:HEADER_RESERVE, bottom:FOOTER_RESERVE },
+  });
 }
 
 export async function buildCOAPdf(
@@ -500,9 +369,8 @@ export async function buildCOAPdf(
     logo = await loadImageAsDataUrl(opts.organization.logo_url);
   }
 
-  // Page 1: Cover
-  drawHeader(doc, opts, logo, pageW);
-  drawCoverPage(doc, data, opts, pageW, pageH);
+  // The cover and subsequent tables may span any number of pages.
+  drawCoverPage(doc, data, opts);
 
   // Each matrix has its own method/limit metadata and depth-specific rows.
   for (const table of tables) {
@@ -519,16 +387,21 @@ export async function buildCOAPdf(
       for (let i = 0; i < params.length; i += 10) chunks.push(params.slice(i, i + 10));
       chunks.forEach((chunk, idx) => {
         const t = chunks.length > 1 ? title + ' (Part ' + (idx+1) + ' of ' + chunks.length + ')' : title;
-        drawResultsTable(doc,t,chunk,table.samples,bySample,opts,pageW,logo);
+        drawResultsTable(doc,t,chunk,table.samples,bySample,opts);
       });
     }
   }
 
   // Signature & notes
-  drawSignatureBlock(doc, pageW, data);
+  drawSignatureBlock(doc, data);
 
-  // Footer (with page numbers) — drawn last so totalPages is final
-  drawFooter(doc, pageW, pageH, opts, data.summary.legacyWorkingCopy === true);
+  // Decorate every physical page once after pagination, including inventory,
+  // long metadata and release-record pages created by AutoTable.
+  for (let page=1; page<=doc.getNumberOfPages(); page++) {
+    doc.setPage(page);
+    drawHeader(doc, opts, logo, pageW);
+  }
+  drawFooter(doc, pageW, pageH, data.summary.legacyWorkingCopy === true);
 
   return doc;
 }

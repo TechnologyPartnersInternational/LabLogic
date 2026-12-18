@@ -678,6 +678,8 @@ export type Database = {
         Row: {
           avatar_url: string | null
           created_at: string
+          deactivated_at: string | null
+          deactivated_by: string | null
           email: string
           full_name: string | null
           has_completed_tour: boolean
@@ -689,6 +691,8 @@ export type Database = {
         Insert: {
           avatar_url?: string | null
           created_at?: string
+          deactivated_at?: string | null
+          deactivated_by?: string | null
           email: string
           full_name?: string | null
           has_completed_tour?: boolean
@@ -699,6 +703,8 @@ export type Database = {
         Update: {
           avatar_url?: string | null
           created_at?: string
+          deactivated_at?: string | null
+          deactivated_by?: string | null
           email?: string
           full_name?: string | null
           has_completed_tour?: boolean
@@ -1582,6 +1588,18 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      update_notification_inbox_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _action: string }
+        Returns: number
+      }
+      save_lab_setting_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _key: string; _value: string }
+        Returns: string
+      }
+      deactivate_laboratory_staff: {
+        Args: { _expected_actor: string; _expected_lab: string; _staff_id: string; _reason: string }
+        Returns: string
+      }
       department_analysis_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _department_id: string }
         Returns: Json
@@ -1768,6 +1786,10 @@ export type Database = {
       review_result_evidence_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _result_ids: string[] }
         Returns: { result_id: string; result_updated_at: string; analyst_name: string | null; flag_count: number; flags: Json; proof: Json }[]
+      }
+      approve_confirmed_review_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _stage: Database['public']['Enums']['result_status']; _items: Json; _snapshot: Json }
+        Returns: number
       }
       transition_review_results_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _stage: Database['public']['Enums']['result_status']; _action: string; _items: Json }

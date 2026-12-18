@@ -42,6 +42,11 @@ const row=(id:string,name:string,value:number,calculated=false,status='approved'
   calculation_provenance_id:calculated?'provenance':null,
   parameter_config:{id:'cfg-'+id,mdl:0,loq:0,matrix:'surface_water',canonical_unit:'mg/L as CaCO3',parameter:{id:'p-'+id,name,abbreviation:id,analyte_group:'Physico-Chemical',lab_section:'wet_chemistry',department_id:'wet'}},
 });
+const evidenceFor=(r:Record<string,unknown>)=>({
+      result_id:r.id,result_updated_at:r.updated_at,analyst_name:'Synthetic Analyst',flag_count:r.id==='pending'?1:0,
+      flags:r.id==='pending'?[{id:'flag',code:'SYN',message:'Synthetic advisory record',severity:'warning',resolved:false,reason:null,created_at:updated,resolved_by:null,resolved_at:null,resolved_by_name:null,resolved_result_updated_at:null}]:[],
+      proof:r.is_calculated?{id:r.calculation_provenance_id,rule_id:'CALC_TH',formula_version:'hardness-v1',calculated_at:updated,output_value:'174.3',output_unit:'mg/L as CaCO3',inputs:[{result_id:'ca',parameter:'Calcium',value:'50',unit:'mg/L',approved_at:approved}]}:null,
+});
 function mount(){
   const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
   const component=()=> <QueryClientProvider client={client}><ReviewQueue/></QueryClientProvider>;
@@ -57,14 +62,10 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   state.samples=[{id:'sample',sample_id:'SYN-1',matrix:'surface_water',status:'completed'}];
   state.rows=[row('measured','Measured hardness',150),row('calculated','Calculated hardness',174.3,true),row('pending','Other analyte',2,false,'reviewed')];
   state.evidenceRpc.mockReset();state.evidenceRpc.mockImplementation(async(_name:string,args:{_result_ids:string[]})=>({
-    data:state.rows.filter(r=>args._result_ids.includes(String(r.id))).map(r=>({
-      result_id:r.id,result_updated_at:r.updated_at,analyst_name:'Synthetic Analyst',flag_count:r.id==='pending'?1:0,
-      flags:r.id==='pending'?[{id:'flag',code:'SYN',message:'Synthetic advisory record',severity:'warning',resolved:false,reason:null,created_at:updated,resolved_by:null,resolved_at:null,resolved_by_name:null,resolved_result_updated_at:null}]:[],
-      proof:r.is_calculated?{id:r.calculation_provenance_id,rule_id:'CALC_TH',formula_version:'hardness-v1',calculated_at:updated,output_value:'174.3',output_unit:'mg/L as CaCO3',inputs:[{result_id:'ca',parameter:'Calcium',value:'50',unit:'mg/L',approved_at:approved}]}:null,
-    })),error:null,
+    data:state.rows.filter(r=>args._result_ids.includes(String(r.id))).map(evidenceFor),error:null,
   }));
   vi.clearAllMocks();
-  state.rpc.mockReset();state.rpc.mockImplementation(async(name:string)=>({data:name==='transition_review_results_for_actor'?1:null,error:null}));
+  state.rpc.mockReset();state.rpc.mockImplementation(async(name:string)=>({data:['transition_review_results_for_actor','approve_confirmed_review_for_actor'].includes(name)?1:null,error:null}));
   state.from.mockReset();state.from.mockImplementation((table:string)=>{
     let ids:string[]|undefined;
     const chain={select:()=>chain,eq:()=>chain,in:(_column:string,values:string[])=>{ids=values;return chain;},order:()=>chain,
@@ -149,9 +150,14 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Final Approve Selected'}));
   expect(await screen.findByText(/99 complete samples, 1 incomplete samples/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button',{name:'Confirm approval'}));
-  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('transition_review_results_for_actor',{
-   _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_stage:'reviewed',_action:'approve',
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('approve_confirmed_review_for_actor',{
+   _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_stage:'reviewed',
    _items:[{id:'sample-0-p0',expectedUpdatedAt:updated},{id:'sample-10-p0',expectedUpdatedAt:updated}],
+   _snapshot:{samples:state.samples.map(({id,status,matrix})=>({id,status,matrix})),
+     results:state.rows.map(r=>({id:r.id,sample_id:r.sample_id,updated_at:r.updated_at,status:r.status,
+       entered_value:r.entered_value,entered_by:r.entered_by,reviewed_by:r.reviewed_by,
+       parameter_config_id:(r.parameter_config as {id:string}).id})),
+     evidence:state.rows.filter(r=>['sample-0-p0','sample-10-p0'].includes(String(r.id))).map(evidenceFor)},
   }));
  },30000);
  it('sends only selected result feedback, retains returned analyst notes and identifies each specific reason',async()=>{
@@ -195,9 +201,25 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
   fireEvent.click(screen.getByRole('button',{name:'Final Approve Selected'}));
   fireEvent.click(await screen.findByRole('button',{name:'Confirm approval'}));
-  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('transition_review_results_for_actor',{
-   _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_stage:'reviewed',_action:'approve',_items:[{id:'pending',expectedUpdatedAt:updated}],
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('approve_confirmed_review_for_actor',{
+   _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_stage:'reviewed',_items:[{id:'pending',expectedUpdatedAt:updated}],
+   _snapshot:{samples:state.samples.map(({id,status,matrix})=>({id,status,matrix})),
+     results:state.rows.map(r=>({id:r.id,sample_id:r.sample_id,updated_at:r.updated_at,status:r.status,
+       entered_value:r.entered_value,entered_by:r.entered_by,reviewed_by:r.reviewed_by,
+       parameter_config_id:(r.parameter_config as {id:string}).id})),
+     evidence:state.rows.filter(r=>r.id==='pending').map(evidenceFor)},
   }));
+ });
+ it('requires renewed confirmation on the server conflict without falling back to the old approval route',async()=>{
+  state.rpc.mockResolvedValue({data:null,error:{code:'PT409',message:'Review confirmation expired'}});
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
+  fireEvent.click(screen.getByRole('button',{name:'Final Approve Selected'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Confirm approval'}));
+  await waitFor(()=>expect(toast.error).toHaveBeenCalledWith('Review data changed or could not be refreshed. Review the current results and confirm approval again.'));
+  expect(state.rpc).toHaveBeenCalledTimes(1);
+  expect(state.rpc.mock.calls[0][0]).toBe('approve_confirmed_review_for_actor');
+  await waitFor(()=>expect(screen.queryByRole('button',{name:'Confirm approval'})).not.toBeInTheDocument());
  });
  it('requires renewed confirmation when an unselected result changes after the completeness preview',async()=>{
   mount();await project();
@@ -218,6 +240,21 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   state.samples=[...state.samples,{id:'new-sample',sample_id:'SYN-2',matrix:'surface_water',status:'received'}];
   fireEvent.click(confirm);
   await waitFor(()=>expect(state.evidenceRpc.mock.calls.length).toBeGreaterThanOrEqual(2));
+  await waitFor(()=>expect(toast.error).toHaveBeenCalledWith('Review data changed or could not be refreshed. Review the current results and confirm approval again.'));
+  expect(state.rpc).not.toHaveBeenCalled();
+ });
+ it('requires new confirmation when selected recorded evidence changes without an analytical revision change',async()=>{
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
+  fireEvent.click(screen.getByRole('button',{name:'Final Approve Selected'}));
+  const confirm=await screen.findByRole('button',{name:'Confirm approval'});
+  state.evidenceRpc.mockImplementation(async(_name:string,args:{_result_ids:string[]})=>({
+    data:state.rows.filter(r=>args._result_ids.includes(String(r.id))).map(r=>{
+      const e=evidenceFor(r);
+      return r.id==='pending'?{...e,flags:e.flags.map(flag=>({...flag,resolved:true,reason:'Recorded QA acknowledgement'}))}:e;
+    }),error:null,
+  }));
+  fireEvent.click(confirm);
   await waitFor(()=>expect(toast.error).toHaveBeenCalledWith('Review data changed or could not be refreshed. Review the current results and confirm approval again.'));
   expect(state.rpc).not.toHaveBeenCalled();
  });
