@@ -99,6 +99,8 @@ export function certificateLines(source: unknown): string[] {
     ...(Object.prototype.hasOwnProperty.call(m,'lab_phone') ? ["Laboratory phone: " + recordedText(m.lab_phone)] : []),
     ...(Object.prototype.hasOwnProperty.call(m,'lab_email') ? ["Laboratory email: " + recordedText(m.lab_email)] : []),
     ...(Object.prototype.hasOwnProperty.call(m,'lab_accreditation') ? ["Recorded accreditation: " + recordedText(m.lab_accreditation)] : []),
+    ...(Object.prototype.hasOwnProperty.call(m,'lab_manager_name') ? ["Recorded laboratory manager (contact): " + recordedText(m.lab_manager_name)] : []),
+    ...(Object.prototype.hasOwnProperty.call(m,'lab_qa_contact_name') ? ["Recorded QA contact: " + recordedText(m.lab_qa_contact_name)] : []),
     "Certificate of analysis: " + required(m.certificate_number) + " | Version " + m.version,
     ...(amended ? ["AMENDED CERTIFICATE - supersedes version " + m.amends_version,
       "Original certificate: " + required(m.original_certificate_number) + " | Version 1",

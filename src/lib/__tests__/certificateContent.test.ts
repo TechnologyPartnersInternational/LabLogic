@@ -57,6 +57,18 @@ describe('permanent certificate content',()=>{
    expect(raw).toContain('lab@synthetic.test');
    expect(certificateLines(source).join('\n')).not.toContain('Laboratory phone:');
  });
+ it('prints recorded contacts separately from the authenticated approver, without changing older manifests',()=>{
+   const manifest={...source,lab_manager_name:'Synthetic manager contact',lab_qa_contact_name:'Synthetic QA contact'};
+   const lines=certificateLines(manifest).join('\n');
+   expect(lines).toContain('Recorded laboratory manager (contact): Synthetic manager contact');
+   expect(lines).toContain('Recorded QA contact: Synthetic QA contact');
+   expect(lines).toContain('Authenticated QA issuance authorization: Synthetic QA');
+   expect(lines).not.toContain('Authenticated QA issuance authorization: Synthetic QA contact');
+   const raw=atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   expect(raw).toContain('Synthetic manager contact');
+   expect(raw).toContain('Synthetic QA contact');
+   expect(certificateLines(source).join('\n')).not.toContain('Recorded QA contact:');
+ });
  it('preserves qualifiers and rejects conflicting units',()=>{
    expect(reportValue({...value,entered_value:'<0.5',qualifier:'<'},meta)).toBe('<0.5');
    expect(reportValue({...value,entered_value:'0.2',qualifier:'below_loq'},meta)).toBe('<LOQ');

@@ -23,6 +23,11 @@ SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-
 SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_address','Updated address'),'Updated address','Existing contact row can be changed');
 SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_accreditation','Recorded synthetic reference'),'Recorded synthetic reference','Accreditation records agree');
 SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_accreditation',''),'','Accreditation can be cleared explicitly');
+SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_manager_name',' Synthetic manager '),'Synthetic manager','Manager designation recorded');
+SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_qa_contact_name','Synthetic contact'),'Synthetic contact','QA contact recorded');
+SELECT is((SELECT value->>'setting_value' FROM jsonb_array_elements(public.export_laboratory_records()::jsonb->'lab_settings') WHERE value->>'setting_key'='lab_manager_name'),'Synthetic manager','Full archive retains recorded manager');
+SELECT is((SELECT value->'record'->>'setting_value' FROM jsonb_array_elements(public.export_laboratory_archive_page(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_settings',NULL,200)::jsonb->'records') WHERE value->'record'->>'setting_key'='lab_qa_contact_name'),'Synthetic contact','Paged archive retains recorded QA contact');
+SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_qa_contact_name',''),'','QA contact can be cleared');
 SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_name',' ')$$,'23514','Invalid laboratory setting','Blank name refused');
 SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','invalid_key','x')$$,'23514','Invalid laboratory setting','Unknown key refused');
 SELECT throws_ok($$SELECT public.save_lab_setting_for_actor('f6100000-0000-4000-8000-000000000003','f6100000-0000-4000-8000-000000000001','lab_name','Wrong actor')$$,'42501','Current laboratory administrator required','Stale actor refused');
@@ -30,7 +35,9 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000003"
 SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_name','QA overwrite')$$,'42501','Current laboratory administrator required','QA only cannot edit branding');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_address','External overwrite')$$,'42501','Current laboratory administrator required','External administrator cannot edit another laboratory');
+SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_manager_name','External manager')$$,'42501','Current laboratory administrator required','Cross-laboratory contact overwrite refused');
 RESET ROLE;
+SELECT is((SELECT count(*) FROM public.user_roles WHERE user_id='f6100000-0000-4000-8000-000000000002'),1::bigint,'Informational designations do not grant roles');
 SELECT is((SELECT name FROM public.organizations WHERE id='f6100000-0000-4000-8000-000000000001'),'Renamed synthetic lab','Canonical registered name updated');
 SELECT is((SELECT setting_value FROM public.lab_settings WHERE organization_id='f6100000-0000-4000-8000-000000000001' AND setting_key='lab_name'),'Renamed synthetic lab','Legacy key agrees with canonical name');
 SELECT is((SELECT setting_value FROM public.lab_settings WHERE organization_id='f6100000-0000-4000-8000-000000000001' AND setting_key='lab_address'),'Updated address','Authorized contact write retained');

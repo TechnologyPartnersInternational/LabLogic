@@ -13,11 +13,14 @@ export interface LabSettings {
   lab_accreditation: string;
   lab_tagline: string;
   lab_type: string;
+  lab_manager_name?: string;
+  lab_qa_contact_name?: string;
 }
 
 const defaultSettings: LabSettings = {
   lab_name: '', lab_short_name: '', lab_address: '', lab_phone: '',
   lab_email: '', lab_accreditation: '', lab_tagline: '', lab_type: '',
+  lab_manager_name: '', lab_qa_contact_name: '',
 };
 
 export function useLabSettings() {

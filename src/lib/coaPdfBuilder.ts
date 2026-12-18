@@ -159,6 +159,8 @@ function drawCoverPage(doc: jsPDF, data: ProjectReportData, opts: COAPdfOptions)
   const metadata: Array<[string,string]> = [
     ['Laboratory', sanitize(getSetting(opts.labSettings, 'lab_name', opts.organization?.name || 'Laboratory'))],
     ['Accreditation', sanitize(opts.organization?.accreditation || getSetting(opts.labSettings, 'lab_accreditation', '')) || '-'],
+    ['Recorded laboratory manager (contact)', sanitize(getSetting(opts.labSettings, 'lab_manager_name')) || 'Not recorded'],
+    ['Recorded QA contact', sanitize(getSetting(opts.labSettings, 'lab_qa_contact_name')) || 'Not recorded'],
     ['Document status', data.summary.legacyWorkingCopy
       ? 'UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED'
       : 'ANALYTICAL WORKING COPY - NOT ISSUED'],

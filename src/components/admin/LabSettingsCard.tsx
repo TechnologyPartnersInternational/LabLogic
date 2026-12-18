@@ -168,6 +168,20 @@ function LabSettingsSession() {
 
         <Separator />
 
+        <div className="space-y-4">
+          <h3 className="text-sm font-semibold text-foreground">Recorded laboratory contacts</h3>
+          <p className="text-xs text-muted-foreground">Informational designations only. These names do not grant permissions or authorize or sign a certificate.</p>
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="p-3 rounded-lg bg-muted/50">
+              {renderField('lab_manager_name', 'Laboratory Manager', settings?.lab_manager_name || '')}
+            </div>
+            <div className="p-3 rounded-lg bg-muted/50">
+              {renderField('lab_qa_contact_name', 'QA Contact', settings?.lab_qa_contact_name || '')}
+            </div>
+          </div>
+        </div>
+        <Separator />
+
         {/* Contact Information Section */}
         <div className="space-y-4">
           <h3 className="text-sm font-semibold text-foreground">Contact Information</h3>

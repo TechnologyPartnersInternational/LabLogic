@@ -43,6 +43,22 @@ describe('administrator laboratory branding',()=>{
    fireEvent.click(screen.getByRole('button',{name:'Save Laboratory Name'}));
    await screen.findByText('Renamed Laboratory');
  });
+ it('saves and clears informational designations without changing authorization',async()=>{
+   mount();await screen.findByText('Registered Laboratory');
+   for(const [label,key,value] of [['Laboratory Manager','lab_manager_name','Synthetic Manager'],['QA Contact','lab_qa_contact_name','Synthetic Contact']]){
+     fireEvent.click(screen.getByRole('button',{name:'Edit '+label}));
+     fireEvent.change(screen.getByLabelText(label),{target:{value}});
+     fireEvent.click(screen.getByRole('button',{name:'Save '+label}));
+     await screen.findByText(value);
+     expect(state.rpc).toHaveBeenCalledWith('save_lab_setting_for_actor',{_expected_actor:'admin',_expected_lab:'lab-a',_key:key,_value:value});
+   }
+   fireEvent.click(screen.getByRole('button',{name:'Edit QA Contact'}));
+   fireEvent.change(screen.getByLabelText('QA Contact'),{target:{value:''}});
+   fireEvent.click(screen.getByRole('button',{name:'Save QA Contact'}));
+   await waitFor(()=>expect(screen.getByRole('button',{name:'Edit QA Contact'})).toBeEnabled());
+   expect(screen.queryByText('Synthetic Contact')).not.toBeInTheDocument();
+   expect(state.rpc).toHaveBeenCalledWith('save_lab_setting_for_actor',{_expected_actor:'admin',_expected_lab:'lab-a',_key:'lab_qa_contact_name',_value:''});
+ });
  it('does not carry a draft across laboratory or actor changes and hides admin controls after demotion',async()=>{
    const view=mount();await screen.findByText('Registered Laboratory');
    fireEvent.click(screen.getByRole('button',{name:'Edit Address'}));

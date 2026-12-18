@@ -104,6 +104,26 @@ describe('actual working-copy renderers retain matrix and revision evidence',()=
   });
 });
 
+describe('recorded laboratory contacts in working copies',()=>{
+  it('includes both contacts in actual PDF and Excel artifacts without implying issuance',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async()=>{throw new Error('No logo in synthetic fixture')}));
+    try {
+      const labSettings={lab_name:'Synthetic lab',lab_short_name:'',lab_address:'',lab_phone:'',lab_email:'',lab_accreditation:'',lab_tagline:'',lab_type:'',lab_manager_name:'Synthetic manager contact',lab_qa_contact_name:'Synthetic QA contact'};
+      const pdf=(await buildCOAPdf(data,{...options,labSettings})).output();
+      expect(pdf).toContain('Synthetic manager contact');
+      expect(pdf).toContain('Synthetic QA contact');
+      expect(pdf).toContain('ANALYTICAL WORKING COPY');
+      const workbook=await buildCOAWorkbook(data,{...options,labSettings});
+      const restored=new ExcelJS.Workbook();
+      await restored.xlsx.load(await workbook.xlsx.writeBuffer());
+      const cells=JSON.stringify(restored.getWorksheet('Cover Page')!.getSheetValues());
+      expect(cells).toContain('RECORDED LABORATORY CONTACTS (NOT AUTHORIZATION)');
+      expect(cells).toContain('Synthetic manager contact');
+      expect(cells).toContain('Synthetic QA contact');
+    } finally {vi.unstubAllGlobals();}
+  });
+});
+
 describe('SEC-10: actual report output treats formula and markup text as data',()=>{
   afterEach(()=>vi.unstubAllGlobals());
   it('round-trips literal cells, neutralizes CSV formulas and renders PDF text without actions',async()=>{

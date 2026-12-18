@@ -283,6 +283,13 @@ async function createCoverSheet(workbook: ExcelJS.Workbook, reportData: ProjectR
     row++;
   };
 
+  if (labSettings?.lab_manager_name || labSettings?.lab_qa_contact_name) {
+    addSection('RECORDED LABORATORY CONTACTS (NOT AUTHORIZATION)', [
+      ['Laboratory Manager:', labSettings.lab_manager_name ?? null],
+      ['QA Contact:', labSettings.lab_qa_contact_name ?? null],
+    ]);
+  }
+
   // Project Information
   addSection('PROJECT INFORMATION', [
     ['Project Code:', reportData.project.code],
