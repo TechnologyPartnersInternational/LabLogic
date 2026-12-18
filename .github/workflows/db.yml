@@ -91,6 +91,9 @@ jobs:
       - name: Verify real browser password recovery, expiry and sign-out (synthetic data only)
         run: python3 -m py_compile scripts/ci-local-password-recovery.py scripts/ci_local_webdriver.py && python3 scripts/ci-local-password-recovery.py
 
+      - name: Verify actual browser laboratory registration and duplicate-slug recovery (synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-browser-registration.py && python3 scripts/ci-local-browser-registration.py
+
       - name: Check local restore control flow (no database access)
         run: bash scripts/ci-local-restore-control-test.sh
 
