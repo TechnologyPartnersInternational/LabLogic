@@ -146,10 +146,53 @@ COMMIT;
             browser.expect_text("Authorize 4000 selected results.")
             browser.expect_text("100 complete samples, 0 incomplete samples.")
             check(count(before) == "4000", "confirmation did not mutate results")
+            # Capture only status/SQLSTATE from the loopback approval request,
+            # never response bodies, authentication headers or analytical values.
+            browser.command("POST", "/execute/sync", {"args": [], "script": """
+              window.__reviewProbe = [];
+              const original = Response.prototype.text;
+              Response.prototype.text = async function (...args) {
+                const value = await original.apply(this, args);
+                const url = new URL(this.url || location.href);
+                if (['127.0.0.1', 'localhost'].includes(url.hostname) &&
+                    url.pathname.endsWith('/rpc/approve_confirmed_review_for_actor')) {
+                  let code = null;
+                  try { const parsed = JSON.parse(value);
+                        if (typeof parsed?.code === 'string' &&
+                            /^[A-Z0-9]{5}$/.test(parsed.code)) code = parsed.code; } catch {}
+                  window.__reviewProbe.push({status: this.status, code});
+                }
+                return value;
+              };
+            """})
             start = time.monotonic()
             browser.button("Confirm approval")
-            wait_for(lambda: "No results pending review" in browser.text(), "actual review mutation and grid refresh", seconds=120)
+            def settled():
+                body = browser.text()
+                if "No results pending review" in body:
+                    return "success"
+                if ("Review batch failed or acknowledgement was lost" in body
+                    or "Review data changed or could not be refreshed" in body
+                    or "Complete review data and evidence could not be verified" in body):
+                    return "refused"
+                return None
+
+            outcome = "timeout"
+            try:
+                outcome = wait_for(settled, "actual review mutation and grid refresh", seconds=120)
+            except AssertionError:
+                pass
             action_time = time.monotonic() - start
+            probe = browser.command("POST", "/execute/sync", {"args": [], "script": """
+              return {responses: window.__reviewProbe,
+                requests: performance.getEntriesByType('resource')
+                  .filter(e => e.name.includes('/rpc/approve_confirmed_review_for_actor'))
+                  .map(e => ({durationMs: Math.round(e.duration), status: e.responseStatus || null}))};
+            """})
+            before_count, after_count = count(before), count(after)
+            print(f"REV-15 {role}: outcome={outcome} after {action_time:.2f}s; "
+                  f"before={before_count}, after={after_count}; approval probe={json.dumps(probe)}", flush=True)
+            check(outcome == "success", "actual review mutation and grid refresh: " + outcome)
             check(count(after) == "4000" and count(before) == "0", "exact committed transition")
             print(f"REV-15 {role}: 4000-result grid loaded in {load_time:.2f}s; authorization and refresh in {action_time:.2f}s.", flush=True)
 
