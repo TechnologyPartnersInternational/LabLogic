@@ -7,6 +7,7 @@ import functools
 import http.server
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -66,6 +67,11 @@ class Browser:
                 ("127.0.0.1", 3000),
                 functools.partial(SpaHandler, directory=str(Path("dist").resolve())))
             threading.Thread(target=self.server.serve_forever, daemon=True).start()
+            # Independently confirm the loopback application server before starting Chrome.
+            with self.opener.open(ORIGIN + "/", timeout=5) as response:
+                if response.status != 200 or b"<html" not in response.read().lower():
+                    raise AssertionError("local application server did not serve the bundle")
+            print("Local application server ready.", flush=True)
             driver = shutil.which("chromedriver")
             if not driver and os.environ.get("CHROMEWEBDRIVER"):
                 driver = str(Path(os.environ["CHROMEWEBDRIVER"]) / "chromedriver")
@@ -98,7 +104,7 @@ class Browser:
                     "--no-sandbox",
                     "--disable-dev-shm-usage", "--disable-background-networking",
                     "--no-proxy-server",
-                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost",
+                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
                 ]}}}}
             if chrome:
                 capabilities["capabilities"]["alwaysMatch"]["goog:chromeOptions"]["binary"] = chrome
@@ -147,6 +153,9 @@ class Browser:
                          "user data directory", "invalid argument", "net::err_",
                          "no chrome binary", "cannot find chrome binary")
                 hint = next((h for h in hints if h in message), "")
+                network_error = re.search(r"\bnet::err_[a-z0-9_]+\b", message)
+                if network_error:
+                    hint = network_error.group(0)
                 suffix = path.rsplit("/", 1)[-1]
                 operation = method + " " + (suffix if suffix in (
                     "session", "status", "timeouts", "url", "element", "displayed",
