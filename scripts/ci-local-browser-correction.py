@@ -307,6 +307,19 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         check(all(cleared['QENT-5'][field] is None for field in
                   ('entered_value', 'canonical_value', 'entered_unit', 'canonical_unit', 'qualifier', 'entered_at'))
               and cleared['QENT-5']['is_below_mdl'] is False, 'clear removes quantitative evidence')
+        # Save a note independently of the numerical value before submission.
+        ordinary_note = 'Synthetic quantitation comment before review'
+        browser.click('button[aria-label="Comment for QENT-2 / QENTRY"]')
+        browser.fill('textarea[aria-label="Analyst comment"]', ordinary_note)
+        browser.button('Save All changes')
+        wait_for(lambda: rows()['QENT-2']['analyst_notes'] == ordinary_note, 'ordinary note persisted')
+        browser.expect_text('All changes saved')
+        noted = rows()
+        check(all(noted['QENT-2'][k] == cleared['QENT-2'][k] for k in
+                  ('entered_by', 'entered_at', 'entered_value', 'canonical_value', 'status')),
+              'note-only save preserves numerical evidence and entry time')
+        check(all(noted[k] == cleared[k] for k in cleared if k != 'QENT-2'), 'note does not edit any other row')
+        browser.click('button[aria-label="Comment for QENT-2 / QENTRY"]')
         browser.click("//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')
         browser.expect_text('Submit Results for Review')
         browser.expect_text('4 of your own saved result(s)')
@@ -319,6 +332,88 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
     check(final['QENT-5'] == cleared['QENT-5'] and final['QENT-6'] == original['QENT-6'],
           'blank and colleague drafts excluded without revision changes')
     print('Actual browser: range/grammar feedback, atomic invalid batch refusal, numeric/ND/limit qualifiers, exact stored precision, guarded project switch, clear and selective submission verified.', flush=True)
+
+    # #29: prove an actual independent reviewer rejection, stored analyst reply
+    # and resubmission with accessible immutable feedback history. Use only one
+    # selected result and compare all other rows at each step.
+    general = 'Synthetic supervisor clarification required'
+    specific = 'Confirm the recorded quantitation result'
+    reply = 'Synthetic analyst response: original instrument record checked'
+    entry_route = ORIGIN + '/results/scale-chemistry?project=' + project
+    target = 'QENT-2'
+    cell_feedback = 'button[aria-label^="QENT-2 · "]'
+    analyst_feedback = 'button[aria-label="Feedback for QENT-2 / QENTRY"]'
+
+    def open_review(browser):
+        browser.go(ORIGIN + '/review')
+        browser.expect_text(project_title)
+        browser.click("//tr[.//span[normalize-space(.)='" + project_title + "']]//button[normalize-space(.)='Open review']", 'xpath')
+
+    def others_unchanged(before, after, label):
+        check(all(before[k] == after[k] for k in before if k != target), label)
+
+    with Browser() as supervisor:
+        sign_in(supervisor, 'supervisor')
+        open_review(supervisor)
+        supervisor.click('input[aria-label^="Select QENT-2 / "]')
+        supervisor.click(cell_feedback)
+        supervisor.expect_text(ordinary_note)
+        supervisor.fill('textarea[aria-label="Feedback draft"]', specific)
+        supervisor.button('Save draft')
+        supervisor.button('Reject Selected')
+        supervisor.expect_text('This will send 1 selected results back')
+        supervisor.fill('textarea[aria-label="General rejection reason"]', general)
+        supervisor.button('Reject Selected Results')
+        wait_for(lambda: rows()[target]['status'] == 'draft', 'only selected result returned')
+    rejected = rows()
+    check(general in rejected[target]['rejection_reason'] and specific in rejected[target]['rejection_reason']
+          and rejected[target]['analyst_notes'] == ordinary_note
+          and rejected[target]['entered_by'] == actors['analyst'], 'rejection is bound to the original analyst and exact result')
+    others_unchanged(final, rejected, 'unselected results unchanged after rejection')
+
+    with Browser() as analyst:
+        sign_in(analyst, 'analyst')
+        analyst.go(entry_route)
+        analyst.element(selector(2))
+        analyst.click(analyst_feedback)
+        analyst.expect_text(general)
+        analyst.expect_text(specific)
+        analyst.button('Load feedback history')
+        analyst.expect_text('Returned by reviewer')
+        analyst.fill('textarea[aria-label="Analyst response"]', reply)
+        analyst.button('Save All changes')
+        wait_for(lambda: rows()[target]['analyst_notes'] == reply, 'analyst reply persisted')
+        analyst.expect_text('All changes saved')
+        replied = rows()
+        check(all(replied[target][k] == rejected[target][k] for k in
+                  ('entered_by', 'entered_at', 'entered_value', 'canonical_value', 'status', 'rejection_reason')),
+              'reply changes neither the numerical record nor rejection evidence')
+        others_unchanged(rejected, replied, 'unselected results unchanged by reply')
+        analyst.click(analyst_feedback)
+        analyst.click("//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')
+        analyst.expect_text('1 of your own saved result(s)')
+        analyst.click("//*[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", 'xpath')
+        wait_for(lambda: rows()[target]['status'] == 'pending_review', 'returned result resubmitted')
+    resubmitted = rows()
+    check(resubmitted[target]['analyst_notes'] == reply and resubmitted[target]['rejection_reason'] == rejected[target]['rejection_reason'],
+          'reply and rejection retained at resubmission')
+    others_unchanged(replied, resubmitted, 'other result revisions unchanged on resubmission')
+
+    with Browser() as supervisor:
+        sign_in(supervisor, 'supervisor')
+        open_review(supervisor)
+        wait_for(lambda: supervisor.command('POST', '/execute/sync', {'args': [cell_feedback],
+                 'script': 'return !!document.querySelector(arguments[0])?.querySelector("[aria-label=\\"Has comment\\"]");'}),
+                 'reviewer sees comment indicator on resubmitted result')
+        supervisor.click(cell_feedback)
+        supervisor.expect_text(reply)
+        supervisor.expect_text(general)
+        supervisor.button('Load feedback history')
+        supervisor.expect_text('Returned by reviewer')
+        supervisor.expect_text('Analyst note saved')
+        supervisor.expect_text('Resubmitted — note at submission')
+        supervisor.expect_text(specific)
+    print('RES-19/21 REV-04/05: actual note-only save, independent selective rejection, analyst reply and resubmission, exact reviewer comment indicator and durable history verified.', flush=True)
 
 
 if __name__ == '__main__':
