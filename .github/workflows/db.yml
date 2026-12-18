@@ -131,6 +131,9 @@ jobs:
       - name: Verify concurrent laboratory registration and recovery (local synthetic data only)
         run: bash -n scripts/ci-local-registration-race.sh && bash scripts/ci-local-registration-race.sh
 
+      - name: Verify concurrent calculated correction and release (local synthetic data only)
+        run: bash -n scripts/ci-local-release-correction-race.sh && bash scripts/ci-local-release-correction-race.sh
+
       - name: Stop local Supabase
         if: always()
         run: |
