@@ -104,7 +104,7 @@ UPDATE public.result_approval_snapshots a SET metadata=t.metadata FROM legacy_re
  WHERE a.result_id=t.result_id AND a.approved_at=t.approved_at;
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002","role":"authenticated"}';
-SELECT lives_ok($q$SELECT public.release_project('f3300000-0000-4000-8000-000000000008')$q$,'Release only after all results approved');
+SELECT lives_ok($q$SELECT public.release_project('f3300000-0000-4000-8000-000000000008','Synthetic authorized release for browser retrieval')$q$,'Release only after all results approved');
 SELECT ok((SELECT canonical_value=150 AND status='approved' AND is_calculated IS FALSE FROM public.results WHERE id='f3300000-0000-4000-8000-000000000022'),'Measured hardness remains distinct after corrected calculation and release');
 SELECT ok((SELECT analytical_value->>'is_calculated'='false' AND (analytical_value->>'canonical_value')::numeric=150 FROM public.result_approval_snapshots WHERE result_id='f3300000-0000-4000-8000-000000000022'),'Measured hardness approval carries its own analytical value');
 -- Certificate source must select only the final approval revision and preserve measured hardness.
