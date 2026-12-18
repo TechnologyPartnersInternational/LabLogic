@@ -53,7 +53,7 @@ BEGIN
     FROM public.user_roles ur JOIN public.profiles u ON u.id=ur.user_id AND u.organization_id=lab AND u.deactivated_at IS NULL
     WHERE ur.organization_id=lab AND ur.role='admin'
       AND ur.user_id IS DISTINCT FROM NEW.approved_by AND ur.user_id IS DISTINCT FROM NEW.entered_by;
-  ELSIF (NEW.status='draft' AND OLD.status IN ('pending_review','reviewed') AND NEW.rejected_by IS NOT NULL)
+  ELSIF (NEW.status='draft' AND OLD.status IN ('pending_review','reviewed','approved') AND NEW.rejected_by IS NOT NULL)
       OR (NEW.status='rejected' AND OLD.status<>'rejected') THEN
     INSERT INTO public.notifications(user_id,title,message,type,source_user_id,entity_type,entity_id,link,organization_id)
     SELECT u.id,'Result returned for correction','Your result for sample '||sample_label||' was returned. Reason: '||coalesce(NEW.rejection_reason,'No reason provided'),
@@ -63,7 +63,6 @@ BEGIN
   RETURN NEW;
 END;
 $$;
-
 
 CREATE OR REPLACE FUNCTION public.notify_validation_error()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
