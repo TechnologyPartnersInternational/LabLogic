@@ -26,11 +26,12 @@ function openClient(name:string){
   return dialog;
 }
 beforeEach(()=>{
+  vi.stubGlobal('ResizeObserver',class { observe(){} unobserve(){} disconnect(){} });
   fixture.create.mockReset().mockResolvedValue(saved);
   fixture.refresh.mockReset().mockResolvedValue({isError:false,data:[...fixture.clients,saved]});
   fixture.warn.mockReset();fixture.success.mockReset();fixture.error.mockReset();
 });
-afterEach(cleanup);
+afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 describe('client creation and duplicate review (#21)',()=>{
   it('warns before and after saving a distinct same-name client with all contact fields',async()=>{
     const dialog=openClient('Existing client');
@@ -66,13 +67,18 @@ describe('project code collision recovery (#21 PRJ-04)',()=>{
     fixture.createProject.mockReset()
       .mockRejectedValueOnce({code:'23505',message:'duplicate key value violates unique constraint',details:'Internal database detail'})
       .mockResolvedValueOnce({id:'f2100000-0000-4000-8000-000000000010'});
-    const dialog=openClient('Existing client');
-    fireEvent.click(within(dialog).getByRole('button',{name:'Add Client'}));
-    await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    render(<MemoryRouter><CreateProject/></MemoryRouter>);
     if(mode==='full'){
       fireEvent.mouseDown(screen.getByRole('tab',{name:'Full Details'}),{button:0,ctrlKey:false});
     }
     const panel=screen.getByRole('tabpanel');
+    // Radix's native form control dispatches the real controlled selection.
+    // Select a client present in the fixture, rather than a mocked newly saved
+    // client absent from the Select options.
+    const clientId=fixture.clients[0].id;
+    const clientSelect=Array.from(panel.querySelectorAll('select')).find(select=>Array.from(select.options).some(option=>option.value===clientId));
+    if(!clientSelect)throw new Error('Client form control not mounted');
+    fireEvent.change(clientSelect,{target:{value:clientId}});
     const code=within(panel).getByLabelText('Project Code');
     const title=within(panel).getByLabelText('Project Title');
     fireEvent.change(code,{target:{value:'CI-RACE-001'}});
@@ -90,7 +96,7 @@ describe('project code collision recovery (#21 PRJ-04)',()=>{
     fireEvent.click(within(panel).getByRole('button',{name:'Create Project'}));
     await waitFor(()=>expect(fixture.success).toHaveBeenCalledWith('Project created successfully'));
     expect(fixture.createProject).toHaveBeenCalledTimes(2);
-    expect(fixture.createProject).toHaveBeenNthCalledWith(1,expect.objectContaining({code:'CI-RACE-001',title:'Synthetic collision recovery project',client_id:saved.id}));
-    expect(fixture.createProject).toHaveBeenNthCalledWith(2,expect.objectContaining({code:'CI-RACE-002',title:'Synthetic collision recovery project',client_id:saved.id}));
+    expect(fixture.createProject).toHaveBeenNthCalledWith(1,expect.objectContaining({code:'CI-RACE-001',title:'Synthetic collision recovery project',client_id:clientId}));
+    expect(fixture.createProject).toHaveBeenNthCalledWith(2,expect.objectContaining({code:'CI-RACE-002',title:'Synthetic collision recovery project',client_id:clientId}));
   });
 });
