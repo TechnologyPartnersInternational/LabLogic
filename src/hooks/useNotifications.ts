@@ -88,21 +88,24 @@ export function useNotifications() {
     },
   });
 
+  const updateInbox = async (action: 'mark_read' | 'dismiss') => {
+    const scope = requireScope();
+    const {data, error} = await supabase.rpc('update_notification_inbox_for_actor', {
+      _expected_actor: scope.userId, _expected_lab: scope.orgId, _action: action,
+    });
+    if (error) throw error;
+    if (typeof data !== 'number' || !Number.isSafeInteger(data) || data < 0) {
+      throw new Error('Notification update count was not confirmed.');
+    }
+    return data;
+  };
+  const refreshInbox = () => queryClient.invalidateQueries({ queryKey: ['notifications', orgId, user?.id] });
   const markAllAsRead = useMutation({
-    mutationFn: async () => {
-      const scope = requireScope();
-      
-      const { error } = await supabase
-        .from('notifications')
-        .update({ read: true })
-        .eq('organization_id', scope.orgId).eq('user_id', scope.userId)
-        .eq('read', false).eq('dismissed', false);
-      
-      if (error) throw error;
-    },
+    mutationFn: () => updateInbox('mark_read'),
     onError: onMutationError,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications', orgId, user?.id] });
+    onSuccess: async count => {
+      await refreshInbox();
+      toast.success(count === 0 ? 'No unread notifications remained.' : `${count} notification(s) marked as read.`);
     },
   });
 
@@ -115,20 +118,11 @@ export function useNotifications() {
   });
 
   const clearAll = useMutation({
-    mutationFn: async () => {
-      const scope = requireScope();
-      
-      const { error } = await supabase
-        .from('notifications')
-        .update({ dismissed: true })
-        .eq('organization_id', scope.orgId).eq('user_id', scope.userId)
-        .eq('dismissed', false);
-      
-      if (error) throw error;
-    },
+    mutationFn: () => updateInbox('dismiss'),
     onError: onMutationError,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications', orgId, user?.id] });
+    onSuccess: async count => {
+      await refreshInbox();
+      toast.success(count === 0 ? 'No active notifications remained.' : `${count} notification(s) cleared.`);
     },
   });
 
@@ -143,5 +137,6 @@ export function useNotifications() {
     markAllAsRead: markAllAsRead.mutate,
     dismissNotification: dismissNotification.mutate,
     clearAll: clearAll.mutate,
+    bulkPending: markAllAsRead.isPending || clearAll.isPending,
   };
 }

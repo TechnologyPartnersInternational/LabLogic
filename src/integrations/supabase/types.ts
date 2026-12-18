@@ -1588,6 +1588,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      update_notification_inbox_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _action: string }
+        Returns: number
+      }
       save_lab_setting_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _key: string; _value: string }
         Returns: string
