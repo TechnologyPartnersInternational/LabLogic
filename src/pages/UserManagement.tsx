@@ -116,6 +116,7 @@ export default function UserManagement() {
   const [deactivationTargetId, setDeactivationTargetId] = useState<string | null>(null);
   const [deactivationReason, setDeactivationReason] = useState('');
   const [showInviteDialog, setShowInviteDialog] = useState(false);
+  const [inviteIdentity, setInviteIdentity] = useState<{ userId: string; orgId: string } | null>(null);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [selectedRole, setSelectedRole] = useState<SimpleRole | ''>('');
   const [selectedDepartmentId, setSelectedDepartmentId] = useState('');
@@ -123,6 +124,14 @@ export default function UserManagement() {
   const [inviteRoles, setInviteRoles] = useState<Array<{ role: SimpleRole; department_id?: string }>>([]);
   const [tempRole, setTempRole] = useState<SimpleRole | ''>('');
   const [tempDepartmentId, setTempDepartmentId] = useState('');
+  const inviteScopeCurrent = !!inviteIdentity && scope.enabled && isAdmin &&
+    inviteIdentity.userId === scope.userId && inviteIdentity.orgId === scope.orgId;
+  const openInvitationDialog = () => {
+    if (!isAdmin || !scope.enabled || !scope.orgId || !scope.userId) return;
+    setInviteIdentity({ userId: scope.userId, orgId: scope.orgId });
+    setInviteEmail(''); setInviteRoles([]); setTempRole(''); setTempDepartmentId('');
+    setShowInviteDialog(true);
+  };
 
   const { data: users, isLoading, isFetching: usersFetching, isError: usersError } = useQuery({
     queryKey: ['users-with-roles', ...scope.key],
@@ -290,20 +299,23 @@ export default function UserManagement() {
   });
 
   const sendInvitationMutation = useMutation({
-    mutationFn: async ({ email, roles }: { email: string; roles: Array<{ role: string; lab_section?: string; department_id?: string }> }) => {
+    mutationFn: async ({ email, roles, expectedIdentity }: { email: string; roles: Array<{ role: string; lab_section?: string; department_id?: string }>; expectedIdentity: { userId: string; orgId: string } }) => {
       if (!isAdmin) throw new Error('Administrator access required');
-      await requireCommercialIdentity(scope);
+      const { userId, orgId } = await requireCommercialIdentity(scope);
+      if (expectedIdentity.userId !== userId || expectedIdentity.orgId !== orgId)
+        throw new Error('Laboratory session changed. Reopen the invitation form.');
       const { data, error } = await supabase.functions.invoke('send-invitation', {
-        body: { email, roles },
+        body: { email, roles, expected_actor: expectedIdentity.userId, expected_lab: expectedIdentity.orgId },
       });
 
       if (error) throw error;
-      if (data?.error) throw new Error('Invitation delivery was not confirmed.');
+      if (data?.success !== true || typeof data.invitation_id !== 'string' || !data.invitation_id || data.error)
+        throw new Error('Invitation delivery was not confirmed.');
       return data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pending-invitations'] });
-      toast.success('Invitation sent successfully');
+      toast.success('Invitation submitted for email delivery');
       setShowInviteDialog(false);
       setInviteEmail('');
       setInviteRoles([]);
@@ -377,12 +389,21 @@ export default function UserManagement() {
   };
 
   const handleSendInvitation = () => {
+    if (!inviteScopeCurrent || !inviteIdentity) {
+      toast.error('Laboratory session changed. Reopen the invitation form.');
+      return;
+    }
     if (!inviteEmail) {
       toast.error('Email is required');
       return;
     }
     if (inviteRoles.length === 0) {
       toast.error('At least one role is required');
+      return;
+    }
+
+    if (inviteRoles.some(r => requiresDepartment(r.role) && !departments?.some(d => d.id === r.department_id && d.is_active))) {
+      toast.error('A selected department is unavailable. Refresh and update the invitation roles.');
       return;
     }
 
@@ -402,6 +423,7 @@ export default function UserManagement() {
     sendInvitationMutation.mutate({
       email: inviteEmail,
       roles: mappedRoles,
+      expectedIdentity: { ...inviteIdentity },
     });
   };
 
@@ -435,7 +457,7 @@ export default function UserManagement() {
   return (
     <>
       <div className="lab-workspace">
-        <WorkspaceHeading title="User Management" description="Invite laboratory staff and manage role and department assignments." actions={<Button onClick={() => setShowInviteDialog(true)}><Mail className="w-4 h-4 mr-2"/>Invite User</Button>}/>
+        <WorkspaceHeading title="User Management" description="Invite laboratory staff and manage role and department assignments." actions={<Button onClick={openInvitationDialog}><Mail className="w-4 h-4 mr-2"/>Invite User</Button>}/>
         <MetricStrip label="Staff access" metrics={[
           {label:'All staff',value:usersError?'—':users?.length ?? 0,active:staffFilter==='all',onSelect:()=>setStaffFilter('all')},
           {label:'Role assigned',value:usersError?'—':users?.filter(u=>!u.deactivated_at && u.roles.length>0).length ?? 0,active:staffFilter==='assigned',onSelect:()=>setStaffFilter('assigned')},
@@ -797,7 +819,7 @@ export default function UserManagement() {
                         <SelectValue placeholder="Select department" />
                       </SelectTrigger>
                       <SelectContent>
-                        {departments?.map(dept => (
+                        {departments?.filter(dept => dept.is_active).map(dept => (
                           <SelectItem key={dept.id} value={dept.id}>{dept.name}</SelectItem>
                         ))}
                       </SelectContent>
@@ -832,7 +854,7 @@ export default function UserManagement() {
               </Button>
               <Button 
                 onClick={handleSendInvitation}
-                disabled={!inviteEmail || inviteRoles.length === 0 || sendInvitationMutation.isPending}
+                disabled={!inviteScopeCurrent || !inviteEmail || inviteRoles.length === 0 || sendInvitationMutation.isPending}
               >
                 {sendInvitationMutation.isPending ? (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />

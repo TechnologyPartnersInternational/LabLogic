@@ -6,10 +6,11 @@ import UserManagement from './UserManagement';
 const fixture = vi.hoisted(() => ({
   staff: [] as Array<{id:string; email:string; full_name:string; created_at:string; deactivated_at?:string|null; roles:Array<{id:string; role:string; department_id:string|null; lab_section:string|null}>}>,
   fetching: false,
+  identity: { userId: 'admin', orgId: 'lab' },
   mutate: vi.fn(),
 }));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({isAdmin:true,refreshProfile:vi.fn()})}));
-vi.mock('@/hooks/useCommercialScope',()=>({useCommercialScope:()=>({enabled:true,orgId:'lab',userId:'admin',key:['admin','lab']}),requireCommercialIdentity:vi.fn()}));
+vi.mock('@/hooks/useCommercialScope',()=>({useCommercialScope:()=>({enabled:true,...fixture.identity,key:[fixture.identity.userId,fixture.identity.orgId]}),requireCommercialIdentity:vi.fn()}));
 vi.mock('@/hooks/useDepartments',()=>({useDepartments:()=>({data:[
   {id:'wet',slug:'wet-chemistry',name:'Wet chemistry',is_active:true},
   {id:'custom',slug:'custom-mining-lab',name:'Mining',is_active:true},
@@ -35,7 +36,7 @@ vi.mock('@/components/ui/select',()=>({
 
 describe('Staff assignment controls (#16)',()=>{
   beforeEach(()=>{
-    fixture.fetching=false;fixture.mutate.mockReset();
+    fixture.fetching=false;fixture.mutate.mockReset();fixture.identity={userId:'admin',orgId:'lab'};
     fixture.staff=[{id:'admin',email:'admin@synthetic.test',full_name:'Synthetic administrator',created_at:'2026-12-16T00:00:00Z',
       roles:[{id:'a',role:'admin',department_id:null,lab_section:null},{id:'w',role:'wet_chemistry_analyst',department_id:'wet',lab_section:'wet_chemistry'}]}];
   });
@@ -79,5 +80,39 @@ describe('Staff assignment controls (#16)',()=>{
     fixture.staff=[fixture.staff[0],{...fixture.staff[1],deactivated_at:'2026-12-17T00:00:00Z',roles:[]}];
     view.rerender(<UserManagement/>);
     expect(dialog.getByRole('button',{name:'Confirm deactivation'})).toBeDisabled();
+  });
+});
+
+describe('Invitation draft identity (#12)',()=>{
+  beforeEach(()=>{
+    fixture.fetching=false;fixture.mutate.mockReset();fixture.identity={userId:'admin',orgId:'lab'};
+    fixture.staff=[];
+  });
+  afterEach(()=>cleanup());
+  it('dispatches an immutable caller/laboratory binding and refuses a stale dialog',()=>{
+    const view=render(<UserManagement/>);
+    fireEvent.click(screen.getByRole('button',{name:'Invite User'}));
+    const dialog=within(screen.getByRole('dialog',{name:'Invite New User'}));
+    fireEvent.change(dialog.getByPlaceholderText('user@example.com'),{target:{value:'staff@synthetic.test'}});
+    fireEvent.change(dialog.getByRole('combobox'),{target:{value:'qa_officer'}});
+    fireEvent.click(dialog.getByRole('button',{name:'Add Role to Invitation'}));
+    const send=dialog.getByRole('button',{name:'Send Invitation'});
+    expect(send).toBeEnabled();
+    fireEvent.click(send);
+    expect(fixture.mutate).toHaveBeenCalledWith({
+      email:'staff@synthetic.test',roles:[{role:'qa_officer',lab_section:undefined,department_id:undefined}],
+      expectedIdentity:{userId:'admin',orgId:'lab'},
+    });
+    fixture.mutate.mockClear();
+    fixture.identity={userId:'another-admin',orgId:'another-lab'};
+    view.rerender(<UserManagement/>);
+    expect(send).toBeDisabled();
+    fireEvent.click(send);
+    expect(fixture.mutate).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByRole('button',{name:'Cancel'}));
+    fireEvent.click(screen.getByRole('button',{name:'Invite User'}));
+    const reopened=within(screen.getByRole('dialog',{name:'Invite New User'}));
+    expect(reopened.getByPlaceholderText('user@example.com')).toHaveValue('');
+    expect(reopened.getByRole('button',{name:'Send Invitation'})).toBeDisabled();
   });
 });

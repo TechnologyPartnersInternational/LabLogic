@@ -49,6 +49,27 @@ describe('single authenticated invitation workflow (#12)',()=>{
     expect(mock.signUp).not.toHaveBeenCalled();
     expect(mock.signIn).not.toHaveBeenCalled();
   });
+  it('shows the authoritative custom department instead of the legacy analyst enum',async()=>{
+    mock.rpc.mockResolvedValue({data:[{...invite,roles:[
+      {role:'wet_chemistry_analyst',department_id:'custom',department_name:'Mining <Lab> & QA'},
+      {role:'lab_supervisor',department_id:'custom',department_name:'Mining <Lab> & QA'},
+      {role:'qa_officer'},
+    ]}],error:null});
+    start();
+    await screen.findByText('Analyst (Mining <Lab> & QA)');
+    expect(screen.getByText('Lab Supervisor (Mining <Lab> & QA)')).toBeInTheDocument();
+    expect(screen.getByText('QA Officer')).toBeInTheDocument();
+    expect(screen.queryByText('Wet Chemistry Analyst')).not.toBeInTheDocument();
+  });
+  it('does not invent a department label for an unresolved scoped invitation',async()=>{
+    mock.rpc.mockResolvedValue({data:[{...invite,roles:[
+      {role:'wet_chemistry_analyst',department_id:'unresolved'},
+      {role:'microbiology_analyst'},
+    ]}],error:null});
+    start();
+    await screen.findByText('Analyst (Department unavailable)');
+    expect(screen.getByText('Microbiology Analyst')).toBeInTheDocument();
+  });
   it('requires a different signed-in account to sign out',async()=>{
     mock.user={id:'wrong',email:'different@example.test'};start();
     await screen.findByRole('button',{name:'Sign out of this account'});
@@ -76,6 +97,14 @@ describe('single authenticated invitation workflow (#12)',()=>{
     mock.user=account;start('/auth?invitation=token');
     await screen.findByRole('button',{name:'Accept invitation'});
     expect(mock.rpc).toHaveBeenCalledWith('get_invitation_context',{_token:'token'});
+  });
+  it('explains a department that became inactive without reporting acceptance',async()=>{
+    mock.user=account;
+    mock.rpc.mockImplementation(async(name:string)=>name==='get_invitation_context'?{data:[invite],error:null}:{data:null,error:{code:'LL012',message:'internal department details'}});
+    start();fireEvent.click(await screen.findByRole('button',{name:'Accept invitation'}));
+    await screen.findByText('An invited department is no longer active. Contact your laboratory administrator to review the invitation.');
+    expect(screen.queryByText('internal department details')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link',{name:'Open laboratory'})).not.toBeInTheDocument();
   });
   it('does not report a rejected server acceptance as success',async()=>{
     mock.user=account;mock.rpc.mockImplementation(async(name:string)=>name==='get_invitation_context'?{data:[invite],error:null}:{data:false,error:null});

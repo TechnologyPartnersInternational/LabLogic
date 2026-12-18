@@ -17,7 +17,15 @@ const roleLabels: Record<string,string> = {
   microbiology_analyst: 'Microbiology Analyst', lab_supervisor: 'Lab Supervisor',
   qa_officer: 'QA Officer', admin: 'Administrator',
 };
-type Invitation = {id:string; email:string; roles:{role:string}[]; organization_id:string; name:string; slug:string};
+type InvitationRole = {role:string; departmentId?:string; departmentName?:string};
+type Invitation = {id:string; email:string; roles:InvitationRole[]; organization_id:string; name:string; slug:string};
+function invitedRoleLabel(r: InvitationRole): string {
+  if (r.departmentId) {
+    const role = r.role.endsWith('_analyst') ? 'Analyst' : roleLabels[r.role] || r.role;
+    return role + ' (' + (r.departmentName || 'Department unavailable') + ')';
+  }
+  return roleLabels[r.role] || r.role;
+}
 const matchingEmail = (a:string|null|undefined,b:string) => a?.trim().toLowerCase() === b.trim().toLowerCase();
 
 export default function JoinOrganization() {
@@ -70,7 +78,14 @@ function JoinSession({slug,token}:{slug?:string;token:string|null}) {
             setError(invalidInvitation);
             return;
           }
-          roles.push({ role: item.role });
+          roles.push({
+            role: item.role,
+            ...(typeof item.department_id === 'string' && item.department_id ? {
+              departmentId: item.department_id,
+              departmentName: typeof item.department_name === 'string' && item.department_name.trim()
+                ? item.department_name : undefined,
+            } : {}),
+          });
         }
         setInvite({ id: row.id, email: row.email, roles, organization_id: row.organization_id, name: row.name, slug: row.slug });
         setName(row.name);
@@ -141,7 +156,7 @@ function JoinSession({slug,token}:{slug?:string;token:string|null}) {
               {notice&&<p role="status">{notice}</p>}
               {!invite?<Button asChild variant="outline"><Link to="/auth">Go to sign in</Link></Button>:
                 <>
-                  <div className="flex flex-wrap gap-1">{invite.roles.map((r,i)=><Badge key={i} variant="secondary">{roleLabels[r.role]||r.role}</Badge>)}</div>
+                  <div className="flex flex-wrap gap-1">{invite.roles.map((r,i)=><Badge key={i} variant="secondary">{invitedRoleLabel(r)}</Badge>)}</div>
                   <p className="text-sm">Invited email: <strong>{invite.email}</strong></p>
                   {user ? matchingEmail(user.email,invite.email) ?
                     <Button className="w-full" disabled={busy} onClick={()=>void run(()=>accept(user.id,user.email),
