@@ -73,8 +73,9 @@ SELECT ok(NOT has_function_privilege('anon','public.transition_review_results(uu
 SELECT throws_ok($batch$SELECT public.transition_review_results('f6000000-0000-4000-8000-000000000010','pending_review','approve',jsonb_build_array(
  jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015')),
  jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'))))$batch$,'22023',NULL,'Set-based review refuses duplicate selection');
+SELECT set_config('lablogic.test_current_review_revision',(SELECT updated_at::text FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),true);
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000006","role":"authenticated"}';
-SELECT throws_ok($batch$SELECT public.transition_review_results('f6000000-0000-4000-8000-000000000010','pending_review','approve',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt','2000-01-01T00:00:00Z')))$batch$,'PT409',NULL,'Unassigned supervisor cannot transition result through set-based RPC');
+SELECT throws_ok($batch$SELECT public.transition_review_results('f6000000-0000-4000-8000-000000000010','pending_review','approve',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',current_setting('lablogic.test_current_review_revision'))))$batch$,'PT409',NULL,'Unassigned supervisor cannot transition result even with exact current revision');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT is((SELECT status::text FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'pending_review','Rejected batch attempts leave row pending');
 
