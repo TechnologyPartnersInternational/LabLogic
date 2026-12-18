@@ -49,6 +49,27 @@ describe('single authenticated invitation workflow (#12)',()=>{
     expect(mock.signUp).not.toHaveBeenCalled();
     expect(mock.signIn).not.toHaveBeenCalled();
   });
+  it('shows the authoritative custom department instead of the legacy analyst enum',async()=>{
+    mock.rpc.mockResolvedValue({data:[{...invite,roles:[
+      {role:'wet_chemistry_analyst',department_id:'custom',department_name:'Mining <Lab> & QA'},
+      {role:'lab_supervisor',department_id:'custom',department_name:'Mining <Lab> & QA'},
+      {role:'qa_officer'},
+    ]}],error:null});
+    start();
+    await screen.findByText('Analyst (Mining <Lab> & QA)');
+    expect(screen.getByText('Lab Supervisor (Mining <Lab> & QA)')).toBeInTheDocument();
+    expect(screen.getByText('QA Officer')).toBeInTheDocument();
+    expect(screen.queryByText('Wet Chemistry Analyst')).not.toBeInTheDocument();
+  });
+  it('does not invent a department label for an unresolved scoped invitation',async()=>{
+    mock.rpc.mockResolvedValue({data:[{...invite,roles:[
+      {role:'wet_chemistry_analyst',department_id:'unresolved'},
+      {role:'microbiology_analyst'},
+    ]}],error:null});
+    start();
+    await screen.findByText('Analyst (Department unavailable)');
+    expect(screen.getByText('Microbiology Analyst')).toBeInTheDocument();
+  });
   it('requires a different signed-in account to sign out',async()=>{
     mock.user={id:'wrong',email:'different@example.test'};start();
     await screen.findByRole('button',{name:'Sign out of this account'});

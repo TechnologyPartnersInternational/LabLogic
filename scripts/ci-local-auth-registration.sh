@@ -80,3 +80,48 @@ http=$(curl "${H[@]}" --output "$work/offboard.json" --write-out '%{http_code}' 
 jq -e 'has("access_token")|not' "$work/offboard.json" >/dev/null
 login "$TEST_EMAIL" "$TEST_PASSWORD" | jq -e '.access_token|type=="string"' >/dev/null
 printf 'Deactivated staff cannot sign in or refresh tokens; prior JWT cannot read laboratory data; staff identity and remaining administrator retained.\n'
+
+# #12: real HTTP invitation acceptance for both existing and new accounts.
+# The disposable local stack never calls an external mail provider.
+department=$(get "$token" "departments?select=id&organization_id=eq.$lab&slug=eq.wet-chemistry" | jq -er 'if length==1 then .[0].id else error("expected department") end')
+reserve_invitation() {
+  local mail="$1" ticket="$2"
+  local data
+  data=$(jq -nc --arg e "$mail" --arg t "$ticket" --arg a "$actor" --arg l "$lab" --arg d "$department" '{email:$e,token:$t,invited_by:$a,organization_id:$l,roles:[{role:"wet_chemistry_analyst",department_id:$d,lab_section:"wet_chemistry"}]}')
+  curl "${H[@]}" --fail -H "Authorization: Bearer $token" -H 'Prefer: return=representation' --data "$data" "$api/rest/v1/pending_invitations" | jq -er 'if length==1 then .[0].id else error("expected invitation") end'
+}
+invite_context() {
+  curl "${H[@]}" --fail --data "$(jq -nc --arg t "$1" --arg s "$2" '{_token:$t,_slug:$s}')" "$api/rest/v1/rpc/get_invitation_context"
+}
+accept_invitation_http() {
+  curl "${H[@]}" --fail -H "Authorization: Bearer $1" --data "$(jq -nc --arg t "$2" --arg u "$3" '{_token:$t,_user_id:$u}')" "$api/rest/v1/rpc/accept_invitation"
+}
+verify_invited_account() {
+  local jwt="$1" id="$2"
+  get "$jwt" "profiles?select=id,organization_id&id=eq.$id" | jq -e --arg u "$id" --arg l "$lab" '.==[{id:$u,organization_id:$l}]' >/dev/null
+  get "$jwt" "user_roles?select=role,department_id,organization_id&user_id=eq.$id" | jq -e --arg d "$department" --arg l "$lab" '.==[{role:"wet_chemistry_analyst",department_id:$d,organization_id:$l}]' >/dev/null
+}
+existing_ticket=ci-local-existing-invitation-only
+reserve_invitation "$outsider_email" "$existing_ticket" >/dev/null
+invite_context "$existing_ticket" ci-laboratory | jq -e --arg e "$outsider_email" --arg d "$department" 'length==1 and .[0].email==$e and .[0].name=="CI Laboratory" and .[0].roles[0].department_id==$d and .[0].roles[0].department_name=="Wet Chemistry"' >/dev/null
+invite_context "$existing_ticket" wrong-laboratory | jq -e '.==[]' >/dev/null
+outsider_token=$(login "$outsider_email" "$TEST_PASSWORD" | jq -er '.access_token')
+accept_invitation_http "$outsider_token" "$existing_ticket" "$outsider_id" | jq -e '.==true' >/dev/null
+accept_invitation_http "$outsider_token" "$existing_ticket" "$outsider_id" | jq -e '.==false' >/dev/null
+invite_context "$existing_ticket" ci-laboratory | jq -e '.==[]' >/dev/null
+verify_invited_account "$(login "$outsider_email" "$TEST_PASSWORD" | jq -er '.access_token')" "$outsider_id"
+new_email=ci-invited-new@lablogic.test
+new_ticket=ci-local-new-invitation-only
+cancel_ticket=ci-local-cancelled-invitation-only
+cancel_id=$(reserve_invitation "$new_email" "$cancel_ticket")
+invite_context "$cancel_ticket" ci-laboratory | jq -e 'length==1' >/dev/null
+curl "${H[@]}" --fail -X DELETE -H "Authorization: Bearer $token" -H 'Prefer: return=representation' "$api/rest/v1/pending_invitations?organization_id=eq.$lab&id=eq.$cancel_id&accepted_at=is.null" | jq -e --arg id "$cancel_id" 'length==1 and .[0].id==$id' >/dev/null
+invite_context "$cancel_ticket" ci-laboratory | jq -e '.==[]' >/dev/null
+reserve_invitation "$new_email" "$new_ticket" >/dev/null
+new_account=$(post auth/v1/signup "$(credentials "$new_email" "$TEST_PASSWORD")")
+new_id=$(jq -er '.user.id // .id' <<<"$new_account")
+new_jwt=$(login "$new_email" "$TEST_PASSWORD" | jq -er '.access_token')
+accept_invitation_http "$new_jwt" "$cancel_ticket" "$new_id" | jq -e '.==false' >/dev/null
+accept_invitation_http "$new_jwt" "$new_ticket" "$new_id" | jq -e '.==true' >/dev/null
+verify_invited_account "$(login "$new_email" "$TEST_PASSWORD" | jq -er '.access_token')" "$new_id"
+printf 'Real local new/existing account invitation acceptance, exact role and department, wrong slug, used and cancelled link refusal verified.\n'

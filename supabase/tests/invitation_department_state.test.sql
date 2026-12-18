@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(10);
+SELECT plan(14);
 INSERT INTO auth.users(id,email) VALUES
  ('a1220000-0000-4000-8000-000000000001','owner@invite-dept.test'),
  ('a1220000-0000-4000-8000-000000000002','member@invite-dept.test'),
@@ -12,11 +12,22 @@ INSERT INTO public.departments(id,name,slug,organization_id,is_active) VALUES
  ('a1240000-0000-4000-8000-000000000001','Custom Invite Department','custom-invite-a','a1230000-0000-4000-8000-000000000001',true),
  ('a1240000-0000-4000-8000-000000000002','Other Invite Department','custom-invite-b','a1230000-0000-4000-8000-000000000002',true);
 INSERT INTO public.pending_invitations(email,token,roles,invited_by,organization_id) VALUES
- ('member@invite-dept.test','dept-state-token','[{"role":"qa_officer"},{"role":"wet_chemistry_analyst","department_id":"a1240000-0000-4000-8000-000000000001"}]',
+ ('member@invite-dept.test','dept-state-token','[{"role":"qa_officer"},{"role":"wet_chemistry_analyst","department_id":"a1240000-0000-4000-8000-000000000001","department_name":"Forged name"}]',
  'a1220000-0000-4000-8000-000000000001','a1230000-0000-4000-8000-000000000001'),
- ('foreign@invite-dept.test','dept-foreign-token','[{"role":"wet_chemistry_analyst","department_id":"a1240000-0000-4000-8000-000000000002"}]',
+ ('foreign@invite-dept.test','dept-foreign-token','[{"role":"wet_chemistry_analyst","department_id":"a1240000-0000-4000-8000-000000000002","department_name":"Forged foreign name"}]',
  'a1220000-0000-4000-8000-000000000001','a1230000-0000-4000-8000-000000000001');
 UPDATE public.departments SET is_active=false WHERE id='a1240000-0000-4000-8000-000000000001';
+SET LOCAL ROLE anon;
+SELECT set_config('request.jwt.claims','{"role":"anon"}',true);
+SELECT is((SELECT roles->1->>'department_name' FROM public.get_invitation_context('dept-state-token','invite-dept-a')),
+ 'Custom Invite Department','Token resolves the exact department, overriding a forged label');
+SELECT is((SELECT roles->0->>'department_name' FROM public.get_invitation_context('dept-state-token','invite-dept-a')),
+ NULL,'Unscoped QA role has no invented department');
+SELECT is((SELECT roles->0->>'department_name' FROM public.get_invitation_context('dept-foreign-token','invite-dept-a')),
+ NULL,'Foreign department name and forged label are not exposed');
+SELECT is_empty($check$SELECT * FROM public.get_invitation_context('dept-state-token','invite-dept-b')$check$,
+ 'Wrong laboratory cannot resolve invited department');
+RESET ROLE;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims','{"sub":"a1220000-0000-4000-8000-000000000002","role":"authenticated"}',true);
 SELECT throws_ok($check$SELECT public.accept_invitation('dept-state-token','a1220000-0000-4000-8000-000000000002')$check$,'LL012','Invitation department is no longer active','Inactive department refuses the entire invitation');
