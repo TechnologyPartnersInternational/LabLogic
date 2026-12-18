@@ -165,6 +165,160 @@ COMMIT;""", admin=actors['admin'])
         check(qa.command('POST', '/execute/sync', {'args': [], 'script': "return document.querySelector('#approved-correction-result')===null;"}) is True, 'released project correction absent')
     check(result() == new and snapshots() == final_history, 'released analytical values and both approvals immutable')
     print('REV-12: actual QA reasoned correction, original analyst edit/resubmit, independent supervisor/QA reapproval, retained old snapshot, sample status and post-release browser safeguard verified.', flush=True)
+    verify_entry_batch(sql, sign_in, actors, status)
+
+
+def verify_entry_batch(sql, sign_in, actors, status):
+    """Actual browser coverage for #19/#25/#27/#29 on an independent project."""
+    import http.client
+    endpoint = urlsplit(status['API_URL'])
+    check(endpoint.scheme == 'http' and endpoint.hostname in ('127.0.0.1', 'localhost')
+          and endpoint.port and not endpoint.username and not endpoint.password
+          and not endpoint.path.strip('/'), 'local API only')
+    project = 'f3504200-0000-4000-8000-000000000001'
+    project_title = 'CI Browser Quantitation Project'
+    conn = http.client.HTTPConnection(endpoint.hostname, endpoint.port, timeout=20)
+    try:
+        conn.request('POST', '/auth/v1/signup', json.dumps({
+            'email': 'ci-scale-colleague@lablogic.test', 'password': PASSWORD,
+        }), {'apikey': status.get('ANON_KEY') or status['PUBLISHABLE_KEY'], 'Content-Type': 'application/json'})
+        response = conn.getresponse()
+        check(response.status == 200, 'synthetic colleague signup')
+        payload = json.loads(response.read())
+    finally:
+        conn.close()
+    colleague = (payload.get('user') or payload).get('id')
+    check(isinstance(colleague, str) and bool(re.fullmatch(r'[0-9a-f-]{36}', colleague))
+          and colleague not in actors.values(), 'independent colleague')
+    sql("""
+BEGIN;
+UPDATE public.profiles SET organization_id=:'lab',full_name='Synthetic Entry Colleague',has_completed_tour=true WHERE id=:'colleague';
+INSERT INTO public.user_roles(user_id,role,department_id,organization_id)
+ VALUES(:'colleague','wet_chemistry_analyst','f3504000-0000-4000-8000-000000000002',:'lab');
+INSERT INTO public.projects(id,code,title,client_id,organization_id)
+ VALUES(:'entry_project','CI-ENTRY-BATCH',:'entry_title','f3504000-0000-4000-8000-000000000003',:'lab');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type)
+ VALUES('f3504200-0000-4000-8000-000000000002','Synthetic bounded concentration','QENTRY','wet_chemistry','Physico-Chemical',
+ 'f3504000-0000-4000-8000-000000000002',:'lab','numeric');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,min_value,max_value,organization_id)
+ VALUES('f3504200-0000-4000-8000-000000000003','f3504200-0000-4000-8000-000000000002','surface_water',
+ 'f3504000-0000-4000-8000-000000000005','mg/L',0.1,0.5,3,0,10,:'lab');
+INSERT INTO public.samples(project_id,sample_id,matrix,collection_date,organization_id)
+ SELECT :'entry_project','QENT-'||i,'surface_water',current_date,:'lab' FROM generate_series(1,6) i;
+INSERT INTO public.results(sample_id,parameter_config_id,organization_id,status,entered_by,entered_value,canonical_value,entered_unit,canonical_unit,entered_at,is_below_mdl)
+ SELECT id,'f3504200-0000-4000-8000-000000000003',organization_id,'draft',
+ CASE WHEN sample_id='QENT-6' THEN :'colleague'::uuid ELSE :'analyst'::uuid END,
+ CASE WHEN sample_id='QENT-6' THEN '3.2' END,
+ CASE WHEN sample_id='QENT-6' THEN 3.2 END,
+ CASE WHEN sample_id='QENT-6' THEN 'mg/L' END,
+ CASE WHEN sample_id='QENT-6' THEN 'mg/L' END,
+ CASE WHEN sample_id='QENT-6' THEN now() END,false
+ FROM public.samples WHERE project_id=:'entry_project'::uuid AND organization_id=:'lab'::uuid;
+COMMIT;
+""", entry_project=project, entry_title=project_title, colleague=colleague, analyst=actors['analyst'])
+
+    def rows():
+        data = json.loads(sql("""
+SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
+ FROM public.results r JOIN public.samples s ON s.id=r.sample_id AND s.organization_id=r.organization_id
+ WHERE s.project_id=:'entry_project'::uuid AND s.organization_id=:'lab'::uuid;
+""", entry_project=project))
+        check(set(data) == {'QENT-' + str(i) for i in range(1, 7)}, 'exact entry fixture')
+        return data
+
+    def selector(i):
+        return 'input[aria-label="QENT-' + str(i) + ' / QENTRY"]'
+
+    def cell_value(browser, i):
+        return browser.command('POST', '/execute/sync', {'args': [selector(i)],
+            'script': 'return document.querySelector(arguments[0])?.value;'})
+
+    def choose(browser, title):
+        browser.click('[aria-label="Project"]')
+        browser.click("//*[@role='option' and contains(normalize-space(.),'" + title + "')]", 'xpath')
+
+    original = rows()
+    check(all(original['QENT-' + str(i)]['entered_value'] is None for i in range(1, 6))
+          and original['QENT-6']['entered_by'] == colleague and original['QENT-6']['canonical_value'] == 3.2,
+          'five blank own drafts and one filled colleague draft')
+    with Browser() as browser:
+        sign_in(browser, 'analyst')
+        browser.go(ORIGIN + '/results/scale-chemistry?project=' + project)
+        browser.element(selector(1))
+        check(browser.command('POST', '/execute/sync', {'args': [selector(6)],
+              'script': 'return document.querySelector(arguments[0]).disabled;'}) is True, 'colleague entry is read-only')
+        browser.fill(selector(1), '0.05')
+        for invalid, message in [('12,5', 'Enter a complete number'), ('abc', 'Enter a complete number'),
+                                 ('-1', 'Result is below the configured minimum.'), ('11', 'Result exceeds the configured maximum.'),
+                                 ('9007199254740992', 'Enter a complete number')]:
+            browser.fill(selector(2), invalid)
+            browser.expect_text(message)
+            check(browser.command('POST', '/execute/sync', {'args': [selector(2)],
+                  'script': 'return document.querySelector(arguments[0]).getAttribute("aria-invalid");'}) == 'true',
+                  'invalid current value identified')
+            browser.button('Save All')
+            browser.expect_text('Correct the listed results before saving. Nothing was submitted.')
+            check(rows() == original and cell_value(browser, 1) == '0.05' and cell_value(browser, 2) == invalid,
+                  'invalid batch does not persist even its valid row, and both edits survive')
+        browser.fill(selector(2), '0.2')
+        browser.fill(selector(3), 'ND')
+        browser.fill(selector(4), '<0.1')
+        browser.fill(selector(5), '1.23456')
+        browser.expect_text('Below MDL')
+        browser.expect_text('Below LOQ')
+        choose(browser, TITLE)
+        browser.expect_text('Discard unsaved changes?')
+        browser.button('Stay here')
+        check(cell_value(browser, 1) == '0.05' and cell_value(browser, 5) == '1.23456'
+              and rows() == original, 'cancelling project switch preserves all pending edits')
+        browser.button('Save All')
+        wait_for(lambda: rows()['QENT-5']['canonical_value'] == 1.23456, 'valid batch persisted')
+        browser.expect_text('All changes saved')
+        saved = rows()
+        for i, raw, number, qualifier, below in [
+            (1, '0.05', 0.05, 'below_mdl', True), (2, '0.2', 0.2, 'below_loq', False),
+            (3, 'ND', None, 'ND', True), (4, '<0.1', None, '<', True),
+            (5, '1.23456', 1.23456, None, False),
+        ]:
+            row = saved['QENT-' + str(i)]
+            check(row['entered_value'] == raw and row['canonical_value'] == number and row['qualifier'] == qualifier
+                  and row['is_below_mdl'] is below and row['entered_unit'] == row['canonical_unit'] == 'mg/L'
+                  and row['entered_by'] == actors['analyst'] and row['status'] == 'draft'
+                  and row['updated_at'] != original['QENT-' + str(i)]['updated_at'], 'exact result evidence row ' + str(i))
+        check(saved['QENT-6'] == original['QENT-6'], 'colleague unchanged after batch save')
+        # Explicit discard must not leak an edit into the next selected project.
+        browser.fill(selector(5), '2.7')
+        choose(browser, TITLE)
+        browser.expect_text('Discard unsaved changes?')
+        browser.button('Discard and continue')
+        browser.element('input[aria-label="CORR-S1 / SP1"]')
+        choose(browser, project_title)
+        browser.element(selector(5))
+        check(cell_value(browser, 5) == '1.23456' and rows() == saved, 'confirmed discard does not persist')
+        # Clear one saved result via actual keyboard events in the controlled input.
+        cell = browser.element(selector(5))
+        browser.command('POST', '/element/' + cell + '/value', {'text': '\ue009a\ue000\ue003',
+            'value': ['\ue009', 'a', '\ue000', '\ue003']})
+        wait_for(lambda: cell_value(browser, 5) == '', 'cleared input')
+        browser.button('Save All')
+        wait_for(lambda: rows()['QENT-5']['entered_value'] is None, 'cleared stored result')
+        browser.expect_text('All changes saved')
+        cleared = rows()
+        check(all(cleared['QENT-5'][field] is None for field in
+                  ('entered_value', 'canonical_value', 'entered_unit', 'canonical_unit', 'qualifier', 'entered_at'))
+              and cleared['QENT-5']['is_below_mdl'] is False, 'clear removes quantitative evidence')
+        browser.click("//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')
+        browser.expect_text('Submit Results for Review')
+        browser.expect_text('4 of your own saved result(s)')
+        browser.expect_text('Visible blank drafts: 1.')
+        browser.expect_text('Visible filled drafts owned by other users: 1.')
+        browser.click("//*[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", 'xpath')
+        wait_for(lambda: all(rows()['QENT-' + str(i)]['status'] == 'pending_review' for i in range(1, 5)),
+                 'only selected valid drafts submitted')
+    final = rows()
+    check(final['QENT-5'] == cleared['QENT-5'] and final['QENT-6'] == original['QENT-6'],
+          'blank and colleague drafts excluded without revision changes')
+    print('Actual browser: range/grammar feedback, atomic invalid batch refusal, numeric/ND/limit qualifiers, exact stored precision, guarded project switch, clear and selective submission verified.', flush=True)
 
 
 if __name__ == '__main__':
