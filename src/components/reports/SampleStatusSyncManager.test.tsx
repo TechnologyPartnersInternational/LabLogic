@@ -29,9 +29,9 @@ describe('Reports read-only subscription (#8/#36)',()=>{
   it('filters events and coalesces current-scope reads without writes',()=>{
     render(<ReportLiveRefresh/>);
     const ch=subscriptions[0];
-    expect(ch.events).toHaveLength(6);
+    expect(ch.events).toHaveLength(2);
     expect(ch.events.every(e=>e.filter.filter==='organization_id=eq.lab-a'&&['INSERT','UPDATE'].includes(e.filter.event))).toBe(true);
-    expect(new Set(ch.events.map(e=>e.filter.table))).toEqual(new Set(['results','samples','projects']));
+    expect(new Set(ch.events.map(e=>e.filter.table))).toEqual(new Set(['report_refresh_signals']));
     for(const e of ch.events){e.callback({new:{organization_id:'lab-b'}});e.callback({new:{}});}
     tick();expect(mock.client.invalidateQueries).not.toHaveBeenCalled();
     ch.status?.('SUBSCRIBED');for(const e of ch.events)e.callback({new:{organization_id:'lab-a'}});

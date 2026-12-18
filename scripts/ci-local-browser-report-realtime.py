@@ -47,13 +47,16 @@ class ReportBrowser(Browser):
                 continue
             if event == 'phx_reply' and payload.get('status') == 'ok':
                 bindings = payload.get('response', {}).get('postgres_changes', [])
-                if any(x.get('table') == 'results' and x.get('event') == 'UPDATE' for x in bindings):
+                if any(x.get('table') == 'report_refresh_signals' and x.get('event') == 'UPDATE' for x in bindings):
                     events.append(('joined', topic, None, None, None))
             if event == 'postgres_changes':
                 data = payload.get('data', {})
                 record = data.get('record') or data.get('new') or {}
-                if data.get('table') == 'results' and data.get('type') == 'UPDATE':
-                    events.append(('result', topic, record.get('id'), record.get('organization_id'), record.get('status')))
+                if data.get('table') == 'report_refresh_signals' and data.get('type') in ('INSERT', 'UPDATE'):
+                    check(set(record) == {'project_id', 'organization_id', 'revision'}, 'only opaque invalidation metadata delivered')
+                    events.append(('signal', topic, record.get('project_id'), record.get('organization_id'), record.get('revision')))
+                elif data.get('table') in ('results', 'samples', 'projects'):
+                    raise AssertionError('raw analytical or project row delivered to Reports')
         return events
 
 
@@ -77,8 +80,8 @@ def main():
         return subprocess.check_output(args, input=source, text=True, timeout=30).strip()
 
     check(sql("SELECT count(*) FROM public.organizations WHERE slug='ci-laboratory' AND name='CI Laboratory';") == '1', 'disposable registration required')
-    check(sql("SELECT count(*) FROM pg_publication_tables WHERE pubname='supabase_realtime' AND schemaname='public' AND tablename='results';") == '1',
-          'TEN-13: results not in local realtime publication; cannot prove actual event delivery')
+    check(sql("SELECT count(*) FROM pg_publication_tables WHERE pubname='supabase_realtime' AND schemaname='public' AND tablename='report_refresh_signals';") == '1',
+          'TEN-13: refresh signals not in local realtime publication; cannot prove actual event delivery')
     scale = 'f3504000-0000-4000-8000-000000000001'
     workflow = 'f6000000-0000-4000-8000-000000000001'
 
@@ -147,6 +150,9 @@ SELECT public.transition_review_results_for_actor(auth.uid(),public.get_my_org_i
  jsonb_build_array(jsonb_build_object('id',:'result','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id=:'result'::uuid))));
 COMMIT;""", **x)
         check(sql("SELECT count(*) FROM public.results WHERE id=:'result'::uuid AND status='approved' AND approved_by=:'qa'::uuid;", **x) == '1', 'committed independent QA approval')
+        revision = sql("SELECT revision FROM public.report_refresh_signals WHERE project_id=:'project'::uuid AND organization_id=:'lab'::uuid;", **x)
+        check(bool(re.fullmatch(r'[0-9a-f-]{36}', revision)), 'committed opaque refresh revision')
+        return revision
 
     with ReportBrowser() as lab_a, ReportBrowser(serve_application=False) as lab_b:
         signin(lab_a, 'ci-scale-qa@lablogic.test', 'ci-scale-review-Only-9z!', a, b)
@@ -166,16 +172,16 @@ COMMIT;""", **x)
         wait_for(joined, 'both actual reports subscriptions acknowledged', seconds=30)
         check('Pending' in row_text(lab_a, a) and 'Pending' in row_text(lab_b, b), 'initial pending report rows')
 
-        def positive(x, events, browser):
+        def positive(x, events, browser, revision):
             drain()
-            return (any(e[0] == 'result' and e[2:] == (x['result'], x['lab'], 'approved') for e in events)
+            return (any(e[0] == 'signal' and e[2:] == (x['project'], x['lab'], revision) for e in events)
                     and 'Ready' in row_text(browser, x))
 
-        approve(a)
-        wait_for(lambda: positive(a, seen_a, lab_a), 'own Lab A approval received via actual websocket and Reports refreshed', seconds=20)
+        revision_a = approve(a)
+        wait_for(lambda: positive(a, seen_a, lab_a, revision_a), 'own Lab A approval signal received via actual websocket and Reports refreshed', seconds=20)
         check('Pending' in row_text(lab_b, b), 'Lab B report unaffected by A approval')
-        approve(b)
-        wait_for(lambda: positive(b, seen_b, lab_b), 'own Lab B approval received via actual websocket and Reports refreshed', seconds=20)
+        revision_b = approve(b)
+        wait_for(lambda: positive(b, seen_b, lab_b, revision_b), 'own Lab B approval signal received via actual websocket and Reports refreshed', seconds=20)
         # Positive B control is committed after A; drain late frames in both
         # clients. Never count an inactive/unsubscribed listener as isolation.
         until = time.monotonic() + 3
@@ -183,10 +189,10 @@ COMMIT;""", **x)
             drain()
             time.sleep(0.2)
         for x, foreign, events, browser in ((a, b, seen_a, lab_a), (b, a, seen_b, lab_b)):
-            check(not any(e[0] == 'result' and (e[2] == foreign['result'] or e[3] != x['lab']) for e in events),
-                  'foreign result never delivered to active reports socket')
+            check(not any(e[0] == 'signal' and (e[2] == foreign['project'] or e[3] != x['lab']) for e in events),
+                  'foreign refresh signal never delivered to active reports socket')
             check(foreign['title'] not in browser.text() and 'Ready' in row_text(browser, x), 'reports retain own data only')
-    print('TEN-13: both reports subscriptions acknowledged; independent approvals delivered as own result frames, refreshed own report rows, and no foreign result frame or report row delivered.', flush=True)
+    print('TEN-13: both reports subscriptions acknowledged; independent approvals delivered as exact own opaque refresh revisions, refreshed own report rows, and no foreign signal or report row delivered.', flush=True)
 
 
 if __name__ == '__main__':

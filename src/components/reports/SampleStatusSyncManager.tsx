@@ -44,7 +44,8 @@ function ScopedLiveRefresh({view}: {view: 'reports' | 'dashboard'}) {
     const channel = supabase.channel(`${view}-read-${orgId}-${userId}-${roleKey}-${++subscriptionSequence}`);
     // DELETE events cannot be reliably tenant-filtered. Reports already poll;
     // the dashboard gets a bounded, visible-tab fallback for missed events.
-    const tables = view === 'reports' ? ['results', 'samples', 'projects'] : ['results', 'samples', 'projects', 'validation_errors'];
+    // Reports need only an invalidation token, never raw analytical records.
+    const tables = view === 'reports' ? ['report_refresh_signals'] : ['results', 'samples', 'projects', 'validation_errors'];
     for (const table of tables) {
       const filter = {schema:'public', table, filter:`organization_id=eq.${orgId}`};
       const onUpdate = (payload: {new: unknown}) => {
