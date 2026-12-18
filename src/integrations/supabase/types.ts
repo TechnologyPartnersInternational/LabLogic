@@ -887,6 +887,33 @@ export type Database = {
           },
         ]
       }
+      report_refresh_signals: {
+        Row: {
+          organization_id: string
+          project_id: string
+          revision: string
+        }
+        ComputedFields: never
+        Insert: {
+          organization_id: string
+          project_id: string
+          revision?: string
+        }
+        Update: {
+          organization_id?: string
+          project_id?: string
+          revision?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "report_refresh_signals_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: true
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       results: {
         Row: {
           analysis_date: string | null
