@@ -77,6 +77,14 @@ describe('single authenticated invitation workflow (#12)',()=>{
     await screen.findByRole('button',{name:'Accept invitation'});
     expect(mock.rpc).toHaveBeenCalledWith('get_invitation_context',{_token:'token'});
   });
+  it('explains a department that became inactive without reporting acceptance',async()=>{
+    mock.user=account;
+    mock.rpc.mockImplementation(async(name:string)=>name==='get_invitation_context'?{data:[invite],error:null}:{data:null,error:{code:'LL012',message:'internal department details'}});
+    start();fireEvent.click(await screen.findByRole('button',{name:'Accept invitation'}));
+    await screen.findByText('An invited department is no longer active. Contact your laboratory administrator to review the invitation.');
+    expect(screen.queryByText('internal department details')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link',{name:'Open laboratory'})).not.toBeInTheDocument();
+  });
   it('does not report a rejected server acceptance as success',async()=>{
     mock.user=account;mock.rpc.mockImplementation(async(name:string)=>name==='get_invitation_context'?{data:[invite],error:null}:{data:false,error:null});
     start();fireEvent.click(await screen.findByRole('button',{name:'Accept invitation'}));
