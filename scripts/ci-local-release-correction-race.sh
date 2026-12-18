@@ -83,7 +83,22 @@ evidence_hash() {
   run_sql -c "SELECT md5(coalesce((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.result_id,a.approved_at)::text FROM public.result_approval_snapshots a WHERE a.organization_id='$lab'),'[]') || coalesce((SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id)::text FROM public.result_calculation_provenance c WHERE c.organization_id='$lab'),'[]'))"
 }
 assert_ready() {
-  test "$(run_sql -c "SELECT all_approved FROM public.project_release_evidence('$project','$lab')")" = t
+  # The calculation provenance predicate intentionally fails closed without
+  # an authenticated laboratory identity. Use the real reporting RPC rather
+  # than calling its internal evidence helper as the fixture database user.
+  local readiness
+  readiness=$(run_sql -v actor="$admin" -v lab="$lab" -v project="$project" <<'SQL'
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3730000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT public.get_project_release_readiness_for_actor(:'actor'::uuid,:'lab'::uuid,:'project'::uuid);
+ROLLBACK;
+SQL
+)
+  if ! python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["all_approved"] is True and d["is_ready_for_release"] is True and d["total_results"] == d["approved_results"] == 4 and d["total_samples"] == d["completed_samples"] == 1' <<<"$readiness"; then
+    printf 'Authenticated release readiness failed: %s\n' "$readiness" >&2
+    return 1
+  fi
 }
 assert_ready
 test "$(run_sql -c "SELECT count(*) FROM public.results WHERE id='$derived' AND status='approved' AND canonical_value=149.3 AND calculation_provenance_id IS NOT NULL")" = 1
