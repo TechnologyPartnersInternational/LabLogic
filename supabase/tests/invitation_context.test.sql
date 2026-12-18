@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(13);
+SELECT plan(17);
 INSERT INTO auth.users(id,email) VALUES
 ('a1200000-0000-0000-0000-000000000001','owner@invite.test'),
 ('a1200000-0000-0000-0000-000000000002','existing@invite.test'),
@@ -43,5 +43,20 @@ SELECT set_config('request.jwt.claims','{"sub":"a1200000-0000-0000-0000-00000000
 SELECT is(public.accept_invitation('new-token','a1200000-0000-0000-0000-000000000004'),true,'Existing unassigned or newly confirmed account can join');
 RESET ROLE;
 SELECT is((SELECT count(*) FROM public.user_roles WHERE user_id='a1200000-0000-0000-0000-000000000004' AND role='qa_officer' AND organization_id='a1210000-0000-0000-0000-000000000001'),1::bigint,'Exact invited role assigned');
+-- The invitation edge reserves through the authenticated user's current RLS
+-- context; a service-role insert would bypass these checks.
+INSERT INTO public.user_roles(user_id,role,organization_id) VALUES
+('a1200000-0000-0000-0000-000000000001','admin','a1210000-0000-0000-0000-000000000001');
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"sub":"a1200000-0000-0000-0000-000000000001","role":"authenticated"}',true);
+SELECT lives_ok($INSERT INTO public.pending_invitations(email,token,roles,invited_by,organization_id)
+ VALUES('newstaff@invite.test','caller-reserved','[{"role":"qa_officer"}]','a1200000-0000-0000-0000-000000000001','a1210000-0000-0000-0000-000000000001') RETURNING id$,'Current administrator can reserve an invitation under RLS');
+SELECT throws_ok($INSERT INTO public.pending_invitations(email,token,roles,invited_by,organization_id)
+ VALUES('newstaff@invite.test','foreign-reservation','[{"role":"qa_officer"}]','a1200000-0000-0000-0000-000000000001','a1210000-0000-0000-0000-000000000002')$,'42501',NULL,'Administrator cannot reserve an invitation for another laboratory');
+SELECT set_config('request.jwt.claims','{"sub":"a1200000-0000-0000-0000-000000000002","role":"authenticated"}',true);
+SELECT throws_ok($INSERT INTO public.pending_invitations(email,token,roles,invited_by,organization_id)
+ VALUES('newstaff@invite.test','nonadmin-reservation','[{"role":"qa_officer"}]','a1200000-0000-0000-0000-000000000002','a1210000-0000-0000-0000-000000000001')$,'42501',NULL,'Nonadministrator cannot reserve an invitation');
+RESET ROLE;
+SELECT is((SELECT count(*) FROM public.pending_invitations WHERE token IN ('caller-reserved','foreign-reservation','nonadmin-reservation')),1::bigint,'Only authorized reservation persisted');
 SELECT * FROM finish();
 ROLLBACK;
