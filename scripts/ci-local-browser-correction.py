@@ -166,6 +166,7 @@ COMMIT;""", admin=actors['admin'])
     check(result() == new and snapshots() == final_history, 'released analytical values and both approvals immutable')
     print('REV-12: actual QA reasoned correction, original analyst edit/resubmit, independent supervisor/QA reapproval, retained old snapshot, sample status and post-release browser safeguard verified.', flush=True)
     verify_entry_batch(sql, sign_in, actors, status)
+    verify_department_work(sql, sign_in, actors)
 
 
 def verify_entry_batch(sql, sign_in, actors, status):
@@ -415,6 +416,148 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         supervisor.expect_text(specific)
     print('RES-19/21 REV-04/05: actual note-only save, independent selective rejection, analyst reply and resubmission, exact reviewer comment indicator and durable history verified.', flush=True)
 
+
+
+def verify_department_work(sql, sign_in, actors):
+    """RES-22/23: actual department-specific work orders and commencement."""
+    project = 'f3504400-0000-4000-8000-000000000001'
+    dept_a = 'f3504000-0000-4000-8000-000000000002'
+    dept_b = 'f3504400-0000-4000-8000-000000000002'
+    sql("""
+BEGIN;
+INSERT INTO public.departments(id,name,slug,organization_id)
+ VALUES(:'dept_b','Scale Instrumentation','scale-instrumentation',:'lab');
+INSERT INTO public.projects(id,code,title,client_id,organization_id)
+ VALUES(:'work_project','CI-WORK-DEPTS','CI Department Work Project','f3504000-0000-4000-8000-000000000003',:'lab');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type)
+ VALUES('f3504400-0000-4000-8000-000000000003','Synthetic instrumental assignment','WOB','instrumentation','Physico-Chemical',:'dept_b',:'lab','numeric');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,organization_id)
+ VALUES('f3504400-0000-4000-8000-000000000004','f3504400-0000-4000-8000-000000000003','surface_water',
+ 'f3504000-0000-4000-8000-000000000005','mg/L',0.1,0.5,:'lab');
+INSERT INTO public.samples(project_id,sample_id,matrix,collection_date,organization_id)
+ SELECT :'work_project',v,'surface_water',current_date,:'lab' FROM unnest(ARRAY['WORK-A','WORK-B','WORK-AB','WORK-NONE']) v;
+INSERT INTO public.results(sample_id,parameter_config_id,organization_id,entered_by,status)
+ SELECT s.id,c.id,s.organization_id,:'admin','draft'
+ FROM public.samples s JOIN public.parameter_configs c ON c.organization_id=s.organization_id AND c.matrix=s.matrix
+ JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=c.organization_id
+ WHERE s.project_id=:'work_project'::uuid AND (
+   (s.sample_id IN ('WORK-A','WORK-AB') AND p.abbreviation='SP1' AND p.department_id=:'dept_a'::uuid)
+   OR (s.sample_id IN ('WORK-B','WORK-AB') AND p.abbreviation='WOB' AND p.department_id=:'dept_b'::uuid));
+COMMIT;
+""", work_project=project, dept_a=dept_a, dept_b=dept_b, admin=actors['admin'])
+
+    def samples():
+        return json.loads(sql("""
+SELECT jsonb_object_agg(sample_id,to_jsonb(s)) FROM public.samples s
+ WHERE project_id=:'work_project'::uuid AND organization_id=:'lab'::uuid;
+""", work_project=project))
+
+    def results():
+        return json.loads(sql("""
+SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM public.results r
+ JOIN public.samples s ON s.id=r.sample_id AND s.organization_id=r.organization_id
+ WHERE s.project_id=:'work_project'::uuid AND s.organization_id=:'lab'::uuid;
+""", work_project=project))
+
+    original = samples()
+    evidence = results()
+    check(set(original) == {'WORK-A','WORK-B','WORK-AB','WORK-NONE'} and len(evidence) == 4,
+          'four independent synthetic assignments across two departments')
+    check(all(s['status'] == 'received' and s['department_analysis_starts'] == {} for s in original.values()),
+          'no prior commencement')
+
+    def route(browser, slug):
+        browser.go(ORIGIN + '/results/' + slug + '?project=' + project)
+        browser.expect_text('Results Entry')
+        browser.expect_text('CI Department Work Project')
+
+    def table_rows(browser, label):
+        return browser.command('POST', '/execute/sync', {'args': [label], 'script':
+            'return Array.from(document.querySelectorAll("table")).filter(t=>t.getAttribute("aria-label")===arguments[0]).flatMap(t=>Array.from(t.querySelectorAll("tbody tr")).map(r=>Array.from(r.cells).map(c=>c.innerText)));'})
+
+    def work_order(browser, expected, parameter):
+        browser.button('Work Order')
+        browser.expect_text('2 samples · 2 assigned tests')
+        data = table_rows(browser, 'Department work order assignments')
+        check(len(data) == 2 and {row[0].splitlines()[0] for row in data} == expected
+              and all(parameter in row[2] and 'CI-SCALE-M' in row[3] and 'mg/L' in row[3] for row in data),
+              'complete department-only work order assignments, method and unit')
+        # Exercise the actual print-document path with a disposable in-page
+        # document and a stub printer: no OS print dialog or physical printing.
+        browser.command('POST', '/execute/sync', {'args': [], 'script': """
+            window.__ciPrintEvidence = null;
+            window.__ciOriginalOpen = window.open;
+            window.open = () => {
+              const doc = document.implementation.createHTMLDocument('Synthetic print');
+              return {document:doc, opener:null, closed:false, focus(){},
+                print(){window.__ciPrintEvidence = Array.from(doc.querySelectorAll('tbody tr')).map(r=>Array.from(r.cells).map(c=>c.textContent));},
+                close(){this.closed=true;}};
+            };
+        """})
+        try:
+            browser.button('Print')
+            captured = wait_for(lambda: browser.command('POST', '/execute/sync',
+                {'args': [], 'script': 'return window.__ciPrintEvidence;'}), 'department print document produced')
+            check(len(captured) == 2 and all(any(row[0].startswith(x) for row in captured) for x in expected)
+                  and all(parameter in row[2] and 'CI-SCALE-M' in row[3] for row in captured),
+                  'printed document contains only the intended assignments')
+        finally:
+            browser.command('POST', '/execute/sync', {'args': [], 'script':
+                'window.open=window.__ciOriginalOpen;delete window.__ciOriginalOpen;delete window.__ciPrintEvidence;'})
+        browser.click("//div[@role='dialog']//button[normalize-space(.)='Close']", 'xpath')
+
+    def start(browser, expected):
+        browser.button('Start Analysis')
+        browser.expect_text('2 eligible sample(s) in this department.')
+        data = table_rows(browser, 'Department analysis commencement')
+        check(len(data) == 2 and {row[0] for row in data} == expected and all('Ready to start' in row[1] for row in data),
+              'exact department-specific eligible sample set')
+        browser.button('Start 2 Sample(s)')
+        browser.expect_text('Start recorded')
+        wait_for(lambda: all('Start recorded' in row[1] and row[2] != '—'
+                            for row in table_rows(browser, 'Department analysis commencement'))
+                 and len(table_rows(browser, 'Department analysis commencement')) == 2,
+                 'recorded commencement and visible dates')
+
+    with Browser() as analyst:
+        sign_in(analyst, 'analyst')
+        route(analyst, 'scale-chemistry')
+        check(not analyst.command('POST', '/execute/sync', {'args': [], 'script':
+              "return [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Start Analysis');"}),
+              'analyst-only has no supervisor commencement action')
+        work_order(analyst, {'WORK-A','WORK-AB'}, 'SP1')
+    check(samples() == original and results() == evidence, 'work order does not mutate sample or result evidence')
+
+    with Browser() as supervisor:
+        sign_in(supervisor, 'supervisor')
+        route(supervisor, 'scale-chemistry')
+        start(supervisor, {'WORK-A','WORK-AB'})
+    first = samples()
+    for key in ('WORK-A','WORK-AB'):
+        doc = first[key]['department_analysis_starts']
+        check(set(doc) == {dept_a} and doc[dept_a]['started_by'] == actors['supervisor']
+              and bool(doc[dept_a]['started_at']) and first[key]['status'] == 'in_progress',
+              'A commencement exact actor, time and sample status')
+    check(first['WORK-B'] == original['WORK-B'] and first['WORK-NONE'] == original['WORK-NONE'],
+          'B-only and unassigned samples unaffected by A')
+    check(results() == evidence, 'commencement does not change analytical evidence')
+
+    with Browser() as admin:
+        sign_in(admin, 'admin')
+        route(admin, 'scale-instrumentation')
+        work_order(admin, {'WORK-B','WORK-AB'}, 'WOB')
+        start(admin, {'WORK-B','WORK-AB'})
+    second = samples()
+    check(second['WORK-A'] == first['WORK-A'] and second['WORK-NONE'] == original['WORK-NONE'],
+          'B commencement leaves A-only and unassigned samples untouched')
+    for key in ('WORK-B','WORK-AB'):
+        doc = second[key]['department_analysis_starts']
+        check(set(doc) == ({dept_a,dept_b} if key == 'WORK-AB' else {dept_b})
+              and doc[dept_b]['started_by'] == actors['admin'] and bool(doc[dept_b]['started_at'])
+              and second[key]['status'] == 'in_progress', 'B commencement independent actor and date')
+    check(second['WORK-AB']['department_analysis_starts'][dept_a] == first['WORK-AB']['department_analysis_starts'][dept_a]
+          and results() == evidence, 'shared sample preserves A start and all analytical records')
+    print('RES-22/23: actual department work order and generated print document, role-specific start action, exact independent commencement dates and preserved analytical evidence verified.', flush=True)
 
 if __name__ == '__main__':
     try:
