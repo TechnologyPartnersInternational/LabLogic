@@ -23,6 +23,58 @@ def check(condition, label):
         raise AssertionError(label)
 
 
+def profile_failed_transition(sql, actors, role, before, after):
+    # Diagnostic only, on the same isolated synthetic fixture. Neither the
+    # extra time budget nor the direct SQL route is available to app users.
+    print(f"REV-15 profiling {role} after a fully rolled-back request", flush=True)
+    try:
+        profile = sql(r"""
+BEGIN;
+SET LOCAL statement_timeout='150s';
+SET LOCAL track_functions='all';
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'actor','role','authenticated')::text,true);
+SELECT public.lock_project_for_review_confirmation(:'actor'::uuid,
+ 'f3504000-0000-4000-8000-000000000001','f3504000-0000-4000-8000-000000000004',:'before'::public.result_status);
+SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at))::text AS diagnostic_items
+ FROM public.results r JOIN public.samples s ON s.id=r.sample_id AND s.organization_id=r.organization_id
+ WHERE s.project_id='f3504000-0000-4000-8000-000000000004'
+ AND r.organization_id='f3504000-0000-4000-8000-000000000001' AND r.status=:'before'::public.result_status
+\gset
+\echo REV-15 selected evidence profile
+EXPLAIN (ANALYZE, BUFFERS, TIMING ON, SUMMARY ON)
+WITH selected AS (
+ SELECT x.id,(row_number() OVER(ORDER BY x.id)-1)/200 AS batch
+ FROM jsonb_to_recordset(:'diagnostic_items'::jsonb) AS x(id uuid)
+), chunks AS (
+ SELECT array_agg(id ORDER BY id) AS ids FROM selected GROUP BY batch
+)
+SELECT e.* FROM chunks c CROSS JOIN LATERAL public.review_result_evidence_for_actor(:'actor'::uuid,
+ 'f3504000-0000-4000-8000-000000000001','f3504000-0000-4000-8000-000000000004',c.ids) e;
+\echo REV-15 direct transition plan and per-trigger timings
+EXPLAIN (ANALYZE, BUFFERS, TIMING ON, SUMMARY ON)
+UPDATE public.results r SET status=:'after'::public.result_status,rejection_reason=r.rejection_reason
+ FROM jsonb_to_recordset(:'diagnostic_items'::jsonb) AS i(id uuid,"expectedUpdatedAt" timestamptz,reason text), public.samples s
+ WHERE r.id=i.id AND r.organization_id='f3504000-0000-4000-8000-000000000001'
+ AND r.status=:'before'::public.result_status AND r.updated_at=i."expectedUpdatedAt"
+ AND s.id=r.sample_id AND s.organization_id=r.organization_id AND s.project_id='f3504000-0000-4000-8000-000000000004';
+RESET ROLE;
+SELECT funcname,calls,round(total_time::numeric,2),round(self_time::numeric,2)
+ FROM pg_stat_xact_user_functions WHERE schemaname='public' AND calls>0
+ ORDER BY self_time DESC LIMIT 25;
+ROLLBACK;
+""", {"actor": actors[role], "before": before, "after": after})
+        print(profile, flush=True)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        # Keep any completed plan even if a later diagnostic statement times out.
+        partial = exc.output
+        if isinstance(partial, bytes):
+            partial = partial.decode("utf-8", errors="replace")
+        if partial:
+            print(partial, flush=True)
+        print("REV-15 rollback-only profiler did not complete: " + type(exc).__name__, flush=True)
+
+
 def main():
     check(os.environ.get("CI") == os.environ.get("GITHUB_ACTIONS") == "true", "CI only")
     status = json.loads(subprocess.check_output(["supabase", "status", "-o", "json"], stderr=subprocess.DEVNULL))
@@ -146,10 +198,56 @@ COMMIT;
             browser.expect_text("Authorize 4000 selected results.")
             browser.expect_text("100 complete samples, 0 incomplete samples.")
             check(count(before) == "4000", "confirmation did not mutate results")
+            # Capture only status/SQLSTATE from the loopback approval request,
+            # never response bodies, authentication headers or analytical values.
+            browser.command("POST", "/execute/sync", {"args": [], "script": """
+              window.__reviewProbe = [];
+              const original = Response.prototype.text;
+              Response.prototype.text = async function (...args) {
+                const value = await original.apply(this, args);
+                const url = new URL(this.url || location.href);
+                if (['127.0.0.1', 'localhost'].includes(url.hostname) &&
+                    url.pathname.endsWith('/rpc/approve_confirmed_review_for_actor')) {
+                  let code = null;
+                  try { const parsed = JSON.parse(value);
+                        if (typeof parsed?.code === 'string' &&
+                            /^[A-Z0-9]{5}$/.test(parsed.code)) code = parsed.code; } catch {}
+                  window.__reviewProbe.push({status: this.status, code});
+                }
+                return value;
+              };
+            """})
             start = time.monotonic()
             browser.button("Confirm approval")
-            wait_for(lambda: "No results pending review" in browser.text(), "actual review mutation and grid refresh", seconds=120)
+            def settled():
+                body = browser.text()
+                if "No results pending review" in body:
+                    return "success"
+                if ("Review batch failed or acknowledgement was lost" in body
+                    or "Review data changed or could not be refreshed" in body
+                    or "Complete review data and evidence could not be verified" in body):
+                    return "refused"
+                return None
+
+            outcome = "timeout"
+            try:
+                outcome = wait_for(settled, "actual review mutation and grid refresh", seconds=120)
+            except AssertionError:
+                pass
             action_time = time.monotonic() - start
+            probe = browser.command("POST", "/execute/sync", {"args": [], "script": """
+              return {responses: window.__reviewProbe,
+                requests: performance.getEntriesByType('resource')
+                  .filter(e => e.name.includes('/rpc/approve_confirmed_review_for_actor'))
+                  .map(e => ({durationMs: Math.round(e.duration), status: e.responseStatus || null}))};
+            """})
+            before_count, after_count = count(before), count(after)
+            print(f"REV-15 {role}: outcome={outcome} after {action_time:.2f}s; "
+                  f"before={before_count}, after={after_count}; approval probe={json.dumps(probe)}", flush=True)
+            if outcome != "success" and before_count == "4000" and after_count == "0":
+                profile_failed_transition(sql, actors, role, before, after)
+                check(count(before) == "4000" and count(after) == "0", "diagnostic rolled back")
+            check(outcome == "success", "actual review mutation and grid refresh: " + outcome)
             check(count(after) == "4000" and count(before) == "0", "exact committed transition")
             print(f"REV-15 {role}: 4000-result grid loaded in {load_time:.2f}s; authorization and refresh in {action_time:.2f}s.", flush=True)
 
