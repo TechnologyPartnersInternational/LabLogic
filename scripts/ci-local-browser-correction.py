@@ -123,6 +123,7 @@ COMMIT;
     check(reopened['entered_by'] == actors['analyst'] and reopened['canonical_value'] == 1.2
           and reopened['revision_reason'] == REASON and reopened['revision_number'] == 1 and reopened['approved_at'] is None
           and reopened['updated_at'] != old['updated_at'] and snapshots() == history and sample_status() == 'in_progress', 'return reason, analyst ownership, exact historical evidence and sample rollback')
+    verify_status_views(sign_in, 'in_progress', False)
     with Browser() as analyst:
         sign_in(analyst, 'analyst')
         analyst.go(ORIGIN + '/results/scale-chemistry?project=' + PROJECT)
@@ -174,12 +175,14 @@ COMMIT;
     check(new['canonical_value'] == 1.5 and new['entered_by'] == actors['analyst'] and new['reviewed_by'] == actors['supervisor'] and new['approved_by'] == actors['qa']
           and new['approved_at'] != old['approved_at'] and len(final_history) == 2 and final_history[0] == history[0]
           and sample_status() == 'completed', 'new independent approval, original snapshot retained, completion without Reports')
+    verify_status_views(sign_in, 'completed', True)
     # Release only the synthetic project via the independently bound admin RPC.
     sql("""BEGIN; SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'admin','role','authenticated')::text,true);
 SELECT public.release_project_for_actor(:'admin',:'lab',:'project','Synthetic release after corrected independent approval');
 COMMIT;""", admin=actors['admin'])
     check(sample_status() == 'released', 'corrected project released')
+    verify_status_views(sign_in, 'released', False, released=True)
     with Browser() as qa:
         sign_in(qa, 'qa')
         review(qa)
@@ -191,6 +194,72 @@ COMMIT;""", admin=actors['admin'])
     verify_department_work(sql, sign_in, actors)
     verify_qc_evidence(sql, sign_in, actors)
     verify_project_register(sql, sign_in, actors)
+
+
+def verify_status_views(sign_in, sample_state, ready, released=False):
+    """REV-10/PRJ-08/REP-01: compare recorded lifecycle and ready actions across actual views."""
+    finished = int(sample_state in ('completed', 'released'))
+    status_label = sample_state.replace('_', ' ')
+    project_state = 'completed' if released else 'active'
+    with Browser() as admin:
+        sign_in(admin, 'admin')
+        admin.go(ORIGIN + '/')
+        def dashboard_ready():
+            return admin.command('POST', '/execute/sync', {'args': [], 'script': r"""
+const d=[...document.querySelectorAll('section[aria-label="Current workflow totals"] dt')]
+ .find(e=>e.textContent.trim()==='Projects ready for release');
+const n=d?.nextElementSibling?.textContent?.trim().replaceAll(',','');
+return n && /^\d+$/.test(n) ? {count:Number(n)} : null;
+"""})
+        ready_count = wait_for(dashboard_ready, 'dashboard authoritative ready count')['count']
+        if not released:
+            admin.fill('input[aria-label="Search active projects"]', 'CI-BROWSER-CORR')
+            wait_for(lambda: admin.command('POST', '/execute/sync', {'args': [TITLE, finished], 'script': r"""
+const row=[...document.querySelectorAll('section[aria-label="Active work"] tbody tr')]
+ .find(r=>r.querySelector('a')?.textContent.trim()===arguments[0]);
+const progress=row?.querySelector('.wfc-progress-label');
+return progress?.textContent.replace(/\s/g,'')===String(arguments[1])+'/1'+String(100*arguments[1])+'%';
+"""}), 'dashboard target sample completion')
+        admin.go(ORIGIN + '/projects')
+        admin.fill('input[aria-label="Search projects"]', 'CI-BROWSER-CORR')
+        wait_for(lambda: admin.command('POST', '/execute/sync', {'args': [TITLE, finished, project_state], 'script': r"""
+const row=[...document.querySelectorAll('tbody tr')].find(r=>r.querySelector('a')?.textContent.trim()===arguments[0]);
+return row?.querySelector('.workspace-progress .font-medium')?.textContent.trim()===String(arguments[1])+' / 1'
+ && row?.querySelector('.status-badge')?.textContent.trim().toLowerCase()===arguments[2];
+"""}), 'project register agrees with lifecycle')
+        admin.go(ORIGIN + '/projects/' + PROJECT)
+        admin.expect_text(f'{finished}/1 completed / released (recorded sample status)')
+        wait_for(lambda: admin.command('POST', '/execute/sync', {'args': [status_label], 'script': r"""
+const row=[...document.querySelectorAll('tbody tr')].find(r=>r.cells[0]?.textContent.trim()==='CORR-S1');
+return row?.querySelector('.status-badge')?.textContent.trim().toLowerCase()===arguments[0];
+"""}), 'project detail sample status')
+        admin.go(ORIGIN + '/samples?project=' + PROJECT)
+        wait_for(lambda: admin.command('POST', '/execute/sync', {'args': [status_label], 'script': r"""
+const row=[...document.querySelectorAll('tbody tr')].find(r=>r.querySelector('button.workspace-identity')?.textContent.trim()==='CORR-S1');
+return row?.querySelector('.status-badge')?.textContent.trim().toLowerCase()===arguments[0];
+"""}), 'sample register agrees with lifecycle')
+        admin.go(ORIGIN + '/reports')
+        wait_for(lambda: admin.command('POST', '/execute/sync', {'args': [TITLE, ready_count, ready, released], 'script': r"""
+const metrics=[...document.querySelectorAll('[aria-label="Release readiness"] button strong')];
+if(metrics.length!==3 || !metrics.every(m=>/^\d+$/.test(m.textContent.trim())))return false;
+const rows=[...document.querySelectorAll('tbody tr')];
+if(rows.length!==Number(metrics[0].textContent))return false;
+const buttons=rows.flatMap(r=>[...r.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Release to Client'));
+const target=rows.find(r=>r.cells[0]?.querySelector('span')?.textContent.trim()===arguments[0]);
+if(Number(metrics[1].textContent)!==arguments[1] || buttons.length!==rows.length || buttons.filter(b=>!b.disabled).length!==arguments[1])return false;
+if(arguments[3])return !target;
+const action=[...(target?.querySelectorAll('button')||[])].find(b=>b.textContent.trim()==='Release to Client');
+return !!action && action.disabled===!arguments[2];
+"""}), 'report count and enabled release actions agree with dashboard and target lifecycle')
+    with Browser() as analyst:
+        sign_in(analyst, 'analyst')
+        analyst.go(ORIGIN + '/results/scale-chemistry?project=' + PROJECT)
+        analyst.element('input[aria-label="CORR-S1 / SP1"]')
+        analyst.click("//summary[normalize-space(.)='Sample status and visible approval progress']", 'xpath')
+        analyst.expect_text(f'{finished}/1 visible samples completed / released')
+        analyst.expect_text(f'{100 * finished}% of visible results approved')
+        check(analyst.command('POST', '/execute/sync', {'args': [], 'script': "return document.querySelector('input[aria-label=\"CORR-S1 / SP1\"]').disabled;"}) == bool(finished), 'assigned analyst editability agrees with workflow')
+    print('REV-10/PRJ-08/REP-01: cross-view sample and release status verified for ' + sample_state, flush=True)
 
 
 def verify_entry_batch(sql, sign_in, actors, status):
