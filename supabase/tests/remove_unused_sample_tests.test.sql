@@ -98,6 +98,35 @@ SELECT throws_ok($q$SELECT public.correct_sample_registration_labels(auth.uid(),
  FROM public.samples WHERE sample_id='SYN-RM-002'$q$,'42501',NULL,'Foreign lab refused');
 SELECT throws_ok($q$UPDATE public.samples SET field_id='Rewrite history' WHERE sample_id='SYN-RM-001'$q$,
  '42501',NULL,'Direct update cannot relabel sample with prior analytical history');
+-- Prior relationships must remain protected even when the current parent is NULL.
+INSERT INTO public.samples(id,project_id,sample_id,field_id,matrix,collection_date,organization_id,sample_type) VALUES
+ ('f2410000-0000-4000-8000-000000000021','f2410000-0000-4000-8000-000000000006','SYN-RM-NATIVE','Native original','surface_water',current_date,'f2410000-0000-4000-8000-000000000001','grab'),
+ ('f2410000-0000-4000-8000-000000000022','f2410000-0000-4000-8000-000000000006','SYN-RM-DUP','Duplicate original','surface_water',current_date,'f2410000-0000-4000-8000-000000000001','DUP');
+SELECT lives_ok($q$SELECT public.set_qc_parent_sample_at_revision(auth.uid(),public.get_my_org_id(),
+ 'f2410000-0000-4000-8000-000000000022',NULL,NULL,'f2410000-0000-4000-8000-000000000021','Synthetic documented pairing')$q$,
+ 'Actual revision-bound QC pairing recorded before analysis');
+SELECT throws_ok($q$UPDATE public.samples SET field_id='Rewrite active parent' WHERE sample_id='SYN-RM-NATIVE'$q$,
+ '42501',NULL,'Current native relationship blocks direct relabel');
+SELECT lives_ok($q$SELECT public.set_qc_parent_sample_at_revision(auth.uid(),public.get_my_org_id(),id,qc_parent_sample_id,qc_paired_at,NULL,'Synthetic documented unpairing')
+ FROM public.samples WHERE sample_id='SYN-RM-DUP'$q$,'Actual revision-bound unpairing recorded');
+SELECT ok((SELECT qc_parent_sample_id IS NULL AND qc_paired_at IS NOT NULL AND qc_pair_reason='Synthetic documented unpairing'
+ FROM public.samples WHERE sample_id='SYN-RM-DUP'),'Unpaired child retains metadata');
+SELECT is((SELECT count(*) FROM public.audit_logs WHERE entity_type='samples' AND action='update'
+ AND previous_value->>'qc_parent_sample_id'='f2410000-0000-4000-8000-000000000021'
+ AND new_value->>'qc_parent_sample_id' IS NULL),1::bigint,'Unpairing retains former native relationship in audit');
+SELECT throws_ok($q$SELECT public.correct_sample_registration_labels(auth.uid(),public.get_my_org_id(),
+ 'f2410000-0000-4000-8000-000000000006',id,updated_at,'Rewrite unpaired duplicate','New','3 m')
+ FROM public.samples WHERE sample_id='SYN-RM-DUP'$q$,'42501',NULL,'Unpaired child cannot be relabelled by RPC');
+SELECT throws_ok($q$SELECT public.correct_sample_registration_labels(auth.uid(),public.get_my_org_id(),
+ 'f2410000-0000-4000-8000-000000000006',id,updated_at,'Rewrite former native','New','3 m')
+ FROM public.samples WHERE sample_id='SYN-RM-NATIVE'$q$,'42501',NULL,'Former native cannot be relabelled after last child unpaired');
+SELECT throws_ok($q$UPDATE public.samples SET location='Rewrite unpaired' WHERE sample_id='SYN-RM-DUP'$q$,
+ '42501',NULL,'Direct update cannot bypass former child protection');
+SELECT throws_ok($q$UPDATE public.samples SET depth='3 m' WHERE sample_id='SYN-RM-NATIVE'$q$,
+ '42501',NULL,'Direct update cannot bypass former native protection');
+SELECT ok((SELECT field_id='Native original' AND location IS NULL AND depth IS NULL FROM public.samples WHERE sample_id='SYN-RM-NATIVE')
+ AND (SELECT field_id='Duplicate original' AND location IS NULL AND depth IS NULL FROM public.samples WHERE sample_id='SYN-RM-DUP'),
+ 'Both historical labels remain unchanged');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f2410000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT throws_ok($q$SELECT public.correct_sample_registration_labels(auth.uid(),public.get_my_org_id(),
  'f2410000-0000-4000-8000-000000000006',id,updated_at,'QA rewrite','New','3 m')

@@ -17,8 +17,24 @@ BEGIN
    RAISE EXCEPTION 'Active laboratory registration access required' USING ERRCODE='42501';
  END IF;
  IF OLD.status<>'received' OR NEW.status IS DISTINCT FROM OLD.status
-   OR OLD.qc_parent_sample_id IS NOT NULL
-   OR EXISTS (SELECT 1 FROM public.samples s WHERE s.qc_parent_sample_id=OLD.id)
+   -- Removing a pair does not erase the child's retained pairing metadata
+   -- or the former native sample's historical relationship.
+   OR OLD.qc_parent_sample_id IS NOT NULL OR OLD.qc_pair_reason IS NOT NULL
+   OR OLD.qc_paired_by IS NOT NULL OR OLD.qc_paired_at IS NOT NULL
+   OR NEW.qc_parent_sample_id IS NOT NULL OR NEW.qc_pair_reason IS NOT NULL
+   OR NEW.qc_paired_by IS NOT NULL OR NEW.qc_paired_at IS NOT NULL
+   OR EXISTS (SELECT 1 FROM public.samples s WHERE s.organization_id=lab AND s.qc_parent_sample_id=OLD.id)
+   OR EXISTS (SELECT 1 FROM public.audit_logs a WHERE a.organization_id=lab
+       AND a.entity_type='samples' AND (
+         a.previous_value->>'qc_parent_sample_id'=OLD.id::text
+         OR a.new_value->>'qc_parent_sample_id'=OLD.id::text
+         OR (a.entity_id=OLD.id AND (
+           a.previous_value->>'qc_parent_sample_id' IS NOT NULL OR a.new_value->>'qc_parent_sample_id' IS NOT NULL
+           OR a.previous_value->>'qc_pair_reason' IS NOT NULL OR a.new_value->>'qc_pair_reason' IS NOT NULL
+           OR a.previous_value->>'qc_paired_by' IS NOT NULL OR a.new_value->>'qc_paired_by' IS NOT NULL
+           OR a.previous_value->>'qc_paired_at' IS NOT NULL OR a.new_value->>'qc_paired_at' IS NOT NULL
+         ))
+       ))
    OR EXISTS (SELECT 1 FROM public.results r WHERE r.sample_id=OLD.id
        AND public.result_assignment_has_evidence(to_jsonb(r)))
    OR EXISTS (SELECT 1 FROM public.audit_logs a WHERE a.organization_id=lab
