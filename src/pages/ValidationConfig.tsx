@@ -1,6 +1,7 @@
 import { providerErrorMessage } from '@/lib/errorMessage';
 import { MetricStrip } from '@/components/workspace/Workspace';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
 
@@ -24,7 +25,7 @@ import {
   Save,
   Loader2
 } from 'lucide-react';
-import { useValidationRuleConfigs, useUpdateValidationRuleConfig, ValidationRuleConfig } from '@/hooks/useValidationRuleConfigs';
+import { useValidationRuleConfigs, useUpdateValidationRuleConfig, ValidationRuleConfig, useInitializeValidationRules, VALIDATION_RULE_IDS } from '@/hooks/useValidationRuleConfigs';
 import { Skeleton } from '@/components/ui/skeleton';
 
 const categoryIcons: Record<string, React.ElementType> = {
@@ -73,7 +74,10 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
   const [hasChanges, setHasChanges] = useState(false);
 
   const Icon = categoryIcons[config.category] || Settings;
-  const thresholdKeys = Object.keys(config.thresholds || {});
+  // Contextual EC checks use the configured matrix-specific calculation
+  // profile, not the legacy generic validation ratio fields.
+  const ecRule = config.rule_id === 'tds_conductivity';
+  const thresholdKeys = ecRule ? [] : Object.keys(config.thresholds || {});
 
   const handleThresholdChange = (key: string, value: string) => {
     setLocalThresholds(prev => ({ ...prev, [key]: value }));
@@ -119,6 +123,7 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
               {config.enabled ? 'Active' : 'Disabled'}
             </Badge>
             <Switch
+              aria-label={"Enable "+config.rule_name}
               checked={config.enabled}
               onCheckedChange={handleToggle}
               disabled={isUpdating || hasChanges}
@@ -127,6 +132,10 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
         </div>
       </CardHeader>
       
+      {ecRule && <CardContent className="p-4 pt-0 text-sm text-muted-foreground">
+        TDS/conductivity assessment uses the water-type factor and tolerance in <Link className="underline" to="/config/calculations">Calculation Rules</Link>.
+        Without an applicable configured profile this advisory is not evaluated.
+      </CardContent>}
       {thresholdKeys.length > 0 && (
         <CardContent className="p-4 pt-0">
           <Separator className="mb-4" />
@@ -175,7 +184,9 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
 }
 
 function ValidationConfigContent() {
-  const { data: configs, isLoading, error } = useValidationRuleConfigs();
+  const { data: configs, isLoading, isFetching, isSuccess, error } = useValidationRuleConfigs();
+  const initialize = useInitializeValidationRules();
+  const missing = isSuccess ? VALIDATION_RULE_IDS.filter(id => !configs?.some(c => c.rule_id === id)) : [];
   const [ruleFilter, setRuleFilter] = useState('all');
   const [ruleSearch, setRuleSearch] = useState('');
   const matchesRule = (config: ValidationRuleConfig) => (ruleFilter === 'all' || (ruleFilter === 'active') === config.enabled) &&
@@ -214,6 +225,14 @@ function ValidationConfigContent() {
             Configure which validation rules are active and adjust their thresholds
           </p>
         </div>
+
+        {missing.length > 0 && <section className="lab-section-card p-4 space-y-2" aria-label="Initialize validation rules">
+          <p className="font-medium">{missing.length} existing engine rules have no saved laboratory settings.</p>
+          <p className="text-sm text-muted-foreground">The engine uses its advisory defaults for missing rules. Initialize their editable settings without replacing existing rules. These defaults are not approved laboratory acceptance limits.</p>
+          <Button onClick={() => initialize.mutate()} disabled={initialize.isPending || isFetching || !isSuccess}>
+            {initialize.isPending ? 'Initializing…' : 'Initialize missing rules'}
+          </Button>
+        </section>}
 
         {/* Stats */}
         {configs && <MetricStrip label="Rule status" metrics={[
@@ -255,11 +274,11 @@ function ValidationConfigContent() {
                 </h2>
                 <div className="workspace-rule-grid">
                   {categoryConfigs.map((config) => (
-                    <div key={config.id} hidden={!matchesRule(config)}><RuleCard
+                    <div key={config.id} data-rule-id={config.rule_id} hidden={!matchesRule(config)}><RuleCard
                       key={JSON.stringify([config.id, config.updated_at, config.enabled, config.thresholds])}
                       config={config}
                       onUpdate={handleUpdate}
-                      isUpdating={updateMutation.isPending}
+                      isUpdating={updateMutation.isPending || initialize.isPending || isFetching}
                     /></div>
                   ))}
                 </div>
