@@ -176,6 +176,15 @@ SET LOCAL "request.jwt.claims" TO '{}';
 UPDATE public.profiles SET full_name='Synthetic Release Officer' WHERE id='f3800000-0000-4000-8000-000000000002';
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000002","role":"authenticated"}';
+-- PRJ-02: an otherwise releasable project must not be issued before its recorded
+-- analysis end date. The failed release must roll back both parent and children.
+SELECT lives_ok($q$UPDATE public.projects SET analysis_end_date=(clock_timestamp() AT TIME ZONE 'Africa/Lagos')::date+2
+ WHERE id='f3800000-0000-4000-8000-000000000010'$q$,'Future planned analysis end can be recorded before release');
+SELECT throws_ok($q$SELECT public.release_project_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010','Premature issue')$q$,'23514',NULL,'Release before recorded analysis end refused');
+SELECT ok((SELECT status='active' AND results_issued_date IS NULL AND released_at IS NULL AND released_by IS NULL
+ FROM public.projects WHERE id='f3800000-0000-4000-8000-000000000010'),'Premature issue leaves project and release provenance unchanged');
+SELECT is((SELECT count(*) FROM public.samples WHERE project_id='f3800000-0000-4000-8000-000000000010' AND status='released'),0::bigint,'Premature issue leaves every sample unreleased');
+SELECT lives_ok($q$UPDATE public.projects SET analysis_end_date=NULL WHERE id='f3800000-0000-4000-8000-000000000010'$q$,'Restore originally unrecorded analysis end in synthetic fixture');
 SELECT lives_ok($q$SELECT public.release_project_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010','Synthetic release note')$q$,'Authorized bound release of complete project');
 SELECT is((SELECT status FROM public.projects WHERE id='f3800000-0000-4000-8000-000000000010'),'completed','Project completed');
 SELECT is((SELECT count(*) FROM public.samples WHERE project_id='f3800000-0000-4000-8000-000000000010' AND status='released'),2::bigint,'All samples released together');
