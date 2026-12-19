@@ -89,6 +89,14 @@ def main():
     check(account_count(email) == account_count(second) == "0", "fresh synthetic accounts")
     first_name, first_slug = "CI Browser Environmental Lab", "ci-browser-environmental"
     with Browser() as browser:
+        browser.go(ORIGIN + "/register-lab")
+        browser.fill("#register-full-name", "CI Browser Founder")
+        browser.fill("#register-email", email)
+        for weak in ("password", "12345678"):
+            browser.fill("#register-password", weak)
+            browser.button("Next")
+            browser.expect_text("Choose a less common password")
+            check(account_count(email) == "0", "weak registration created no account")
         start(browser, email, first_name, first_slug)
         browser.expect_text("Your laboratory and selected starter departments have been created.")
         browser.click("//a[normalize-space(.)='Open laboratory']", "xpath")
