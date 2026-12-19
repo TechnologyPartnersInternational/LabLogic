@@ -5,7 +5,7 @@ import { AddParameterDialog } from './AddParameterDialog';
 import { ParameterLibrary } from './ParameterLibrary';
 import { RegisterSamplesDialog } from '@/components/samples/RegisterSamplesDialog';
 
-const fixture = vi.hoisted(() => ({ configs: [] as unknown[], error: false, fetching: false, create: vi.fn(), restore: vi.fn(), refresh: vi.fn(), batch: vi.fn(), matrices: vi.fn() }));
+const fixture = vi.hoisted(() => ({ configs: [] as unknown[], customCollision: false, error: false, fetching: false, create: vi.fn(), restore: vi.fn(), refresh: vi.fn(), batch: vi.fn(), matrices: vi.fn() }));
 const customDepartment = {id:'f9700000-0000-4000-8000-000000000041',name:'Custom spectroscopy',slug:'custom-spectroscopy',is_active:true};
 const inactiveDepartment = {id:'f9700000-0000-4000-8000-000000000042',name:'Inactive department',slug:'inactive',is_active:false};
 vi.mock('@/hooks/useDepartments',()=>({useDepartments:()=>({data:[customDepartment],isSuccess:true,isFetching:false,isError:false}),useAllDepartments:()=>({data:[customDepartment,inactiveDepartment],isLoading:false,isError:false})}));
@@ -14,7 +14,7 @@ const method = {id:'f9700000-0000-4000-8000-000000000031',code:'SYN',name:'Synth
 const config = {id:'cfg1',parameter_id:parameter.id,matrix:'surface_water',parameter,method,canonical_unit:'mg/L',mdl:0.1,loq:0.2};
 vi.mock('@/hooks/useStarterCatalogue',()=>({useCreateParameterWithMatrices:()=>({mutateAsync:fixture.create,isPending:false}),useRestoreStarterCatalogue:()=>({mutateAsync:fixture.restore,isPending:false}),useConfigureStarterMatrixTests:()=>({mutateAsync:fixture.batch,isPending:false}),useConfigureParameterMatrices:()=>({mutateAsync:fixture.matrices,isPending:false})}));
 vi.mock('@/hooks/useMethods',()=>({ useMethods:()=>({data:[method],isSuccess:true,isFetching:false,isError:false}) }));
-vi.mock('@/hooks/useParameters',()=>({useParameters:()=>({data:[parameter],isLoading:false,isError:false})}));
+vi.mock('@/hooks/useParameters',()=>({useParameters:()=>({data:fixture.customCollision?[parameter,{...parameter,id:'custom-p1',abbreviation:'CUSTOM-N',department_id:customDepartment.id}]:[parameter],isLoading:false,isError:false})}));
 vi.mock('@/hooks/useParameterConfigs',()=>({useParameterConfigs:()=>({data:fixture.error ? undefined : fixture.configs,isSuccess:!fixture.error&&!fixture.fetching,isError:fixture.error,isLoading:fixture.fetching,isFetching:fixture.fetching,refetch:fixture.refresh})}));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({isAdmin:true,isLabSupervisor:false})}));
 vi.mock('@/hooks/useProjects',()=>({useProjects:()=>({data:[]})}));
@@ -34,7 +34,7 @@ const mountRegistration = () => {
   fireEvent.click(screen.getByRole('button',{name:'Generate Series'}));
   return {view};
 };
-beforeEach(()=>{fixture.configs=[];fixture.error=false;fixture.fetching=false;fixture.create.mockReset().mockResolvedValue('created');fixture.restore.mockReset().mockResolvedValue({methods:7,parameters:50,configurations:159});fixture.refresh.mockReset();fixture.batch.mockReset().mockResolvedValue(1);fixture.matrices.mockReset().mockResolvedValue(2);});
+beforeEach(()=>{fixture.customCollision=false;fixture.configs=[];fixture.error=false;fixture.fetching=false;fixture.create.mockReset().mockResolvedValue('created');fixture.restore.mockReset().mockResolvedValue({methods:7,parameters:50,configurations:159});fixture.refresh.mockReset();fixture.batch.mockReset().mockResolvedValue(1);fixture.matrices.mockReset().mockResolvedValue(2);});
 beforeEach(()=>vi.stubGlobal("ResizeObserver",class { observe(){} unobserve(){} disconnect(){} }));
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 
@@ -47,6 +47,14 @@ describe('Starter catalogue and matrix association',()=>{
     expect(screen.getByText('Groundwater reference profiles')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button',{name:'Configure matrices for Total Nitrogen'}));
     expect(screen.getByText('Configure p1 for groundwater')).toBeInTheDocument();
+  });
+  it('does not treat a same-name custom department analyte as a standard starter test',()=>{
+    fixture.customCollision=true;
+    render(wrap(<ParameterLibrary/>));
+    fireEvent.click(screen.getByRole('button',{name:/Groundwater 0 configured/}));
+    expect(screen.queryByRole('button',{name:'Configure starter tests (2)'})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Configure starter tests (1)'}));
+    expect(screen.getAllByRole('checkbox',{name:'Total Nitrogen'})).toHaveLength(1);
   });
   it('configures selected starter tests in one batch with explicit laboratory limits',async()=>{
     render(wrap(<ParameterLibrary/>));
