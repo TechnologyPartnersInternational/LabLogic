@@ -21,7 +21,7 @@ export function TestPackageCard() {
   const [matrix,setMatrix]=useState('');
   const [ids,setIds]=useState<string[]>([]);
   if(!isAdmin) return null;
-  const available=(configs.data??[]).filter(c=>c.parameter?.department_id===department && c.matrix===matrix && c.method);
+  const available=(configs.data??[]).filter(c=>c.parameter?.department_id===department && c.matrix===matrix && c.method && !c.method.description?.startsWith('Setup reference only.'));
   const ready=registry.ready && departments.isSuccess && !departments.isFetching && configs.isSuccess && !configs.isFetching;
   const submit=async()=>{
     if(!ready || !ids.length || !ids.every(id=>available.some(c=>c.id===id))) return;

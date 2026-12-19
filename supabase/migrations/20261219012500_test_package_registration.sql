@@ -28,7 +28,7 @@ BEGIN
  FROM public.test_package_parameters pp
  JOIN public.parameters p ON p.id=pp.parameter_id AND p.organization_id=lab AND p.department_id=pkg.department_id
  JOIN public.parameter_configs c ON c.parameter_id=p.id AND c.organization_id=lab AND c.matrix=_matrix
- JOIN public.methods m ON m.id=c.method_id AND m.organization_id=lab
+ JOIN public.methods m ON m.id=c.method_id AND m.organization_id=lab AND coalesce(m.description,'') NOT LIKE 'Setup reference only.%'
  WHERE pp.test_package_id=pkg.id AND pp.organization_id=lab;
  IF matched<>members OR coalesce(cardinality(ids),0)<>members OR
     (SELECT count(DISTINCT i) FROM unnest(ids) i)<>members THEN
@@ -63,7 +63,7 @@ BEGIN
  INTO parameter_ids,sections,chosen
  FROM public.parameter_configs c
  JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=lab AND p.department_id=_department_id
- JOIN public.methods m ON m.id=c.method_id AND m.organization_id=lab
+ JOIN public.methods m ON m.id=c.method_id AND m.organization_id=lab AND coalesce(m.description,'') NOT LIKE 'Setup reference only.%'
  WHERE c.organization_id=lab AND c.matrix=_matrix AND c.id=ANY(_config_ids);
  IF coalesce(cardinality(chosen),0)<>cardinality(_config_ids)
    OR (SELECT count(DISTINCT i) FROM unnest(parameter_ids) i)<>cardinality(chosen)
