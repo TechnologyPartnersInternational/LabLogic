@@ -62,7 +62,7 @@ export function AppSidebar() {
       { name: 'Reports & Release', href: '/reports', icon: Send },
       { name: 'Completed Projects', href: '/completed', icon: Archive },
     ]},
-    { name: 'Configuration', href: '/config/parameters', icon: Settings, children: [
+    { name: 'Configuration', href: '/config/departments', icon: Settings, children: [
       { name: 'Departments', href: '/config/departments', icon: LayoutGrid },
       { name: 'Parameter Library', href: '/config/parameters', icon: Database },
       { name: 'Methods Library', href: '/config/methods', icon: FlaskConical },

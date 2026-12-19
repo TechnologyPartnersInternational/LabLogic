@@ -1,4 +1,5 @@
 import { MetricStrip } from '@/components/workspace/Workspace';
+import { MatrixTestCoverage } from '@/components/config/MatrixTestCoverage';
 import { useState, useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -93,6 +94,7 @@ export default function MatrixConfig() {
         {label:'Matrix types with depths', value:matrices.filter(m=>config[m.value]?.length).length},
         {label:'Depth options', value:matrices.reduce((sum,m)=>sum+(config[m.value]?.length ?? 0),0)},
       ]}/>
+      {activeTab && matrices.some(m => m.value === activeTab) && <MatrixTestCoverage matrix={activeTab} label={registry.label(activeTab)} />}
       <Card className="shadow-none">
         <CardHeader>
           <CardTitle>Depth Options by Matrix Type</CardTitle>
