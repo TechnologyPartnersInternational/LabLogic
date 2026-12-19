@@ -113,13 +113,22 @@ def main():
         created = department_row("ci-temporary-department")
         check(len(created) == 1 and created[0]["organization_id"] == first_lab and created[0]["is_active"]
               and created[0]["analyte_groups"] == [{"key":"synthetic_group","label":"Synthetic group"}], "exact department persisted")
-        browser.click('button[aria-label="Edit CI Temporary Department"]')
+        # Wait for the modal's exit animation and refreshed register, then
+        # reacquire the actual row action on each retry (React may replace it).
+        def dialog_closed():
+            return browser.command("POST", "/execute/sync", {"args": [], "script":
+                "return !document.querySelector('[role=dialog]') && getComputedStyle(document.body).pointerEvents !== 'none';"})
+        def fresh_click(selector, using="css selector"):
+            wait_for(lambda: browser._click(browser.element(selector, using)), "fresh click failed: " + selector)
+        wait_for(dialog_closed, "department create dialog fully closed")
+        fresh_click('button[aria-label="Edit CI Temporary Department"]')
         browser.fill('input[placeholder="e.g. Wet Chemistry"]', "CI Renamed Department")
         browser.button("Update")
         browser.expect_text("CI Renamed Department")
         renamed = department_row("ci-renamed-department")
         check(len(renamed) == 1 and renamed[0]["id"] == created[0]["id"] and department_row("ci-temporary-department") == [], "rename preserves department identity")
-        browser.click("//tr[.//span[normalize-space(.)='CI Renamed Department']]//button[normalize-space(.)='Deactivate']", "xpath")
+        wait_for(dialog_closed, "department edit dialog fully closed")
+        fresh_click("//tr[.//span[normalize-space(.)='CI Renamed Department']]//button[normalize-space(.)='Deactivate']", "xpath")
         browser.command("POST", "/alert/accept", {})
         browser.element("//tr[.//span[normalize-space(.)='CI Renamed Department']]//button[normalize-space(.)='Reactivate']", "xpath")
         deactivated = department_row("ci-renamed-department")
@@ -161,7 +170,7 @@ COMMIT;
             check(code == 200 and isinstance(data, list), "package administrator data")
             return data
         def select_native(selector, value):
-            browser.click(selector + ' option[value="' + value + '"]')
+            fresh_click(selector + ' option[value="' + value + '"]')
             check(browser.command("GET", "/element/" + browser.element(selector) + "/property/value") == value,
                   "selected exact option " + selector)
 
@@ -190,6 +199,7 @@ COMMIT;
         select_native("#package-registration-matrix", "surface_water")
         select_native("#package-registration-choice", package[0]["id"])
         browser.expect_text("CI Package Analyte · CI-PKG-M · mg/L")
+        wait_for(lambda: browser.command("GET", "/element/" + browser.element("//button[normalize-space(.)='Apply package tests']", "xpath") + "/enabled"), "resolved package ready")
         browser.button("Apply package tests")
         browser.expect_text("Assign Parameters (1 selected)")
         browser.button("Register 1 Sample(s)")
@@ -217,7 +227,8 @@ COMMIT;
             return admin_rows("parameter_configs?select=id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id&parameter_id=eq." + parameter_id + "&order=matrix")
         original_config = config_rows()
         check(len(original_config) == 1 and original_config[0]["id"] == config_id, "one preexisting assigned configuration")
-        browser.click('button[aria-label="Configure multiple matrices for CI Package Analyte"]')
+        wait_for(dialog_closed, "cancelled configuration dialog fully closed")
+        fresh_click('button[aria-label="Configure multiple matrices for CI Package Analyte"]')
         browser.expect_text("Configure matrices — CI Package Analyte")
         method_id = "f1801000-0000-4000-8000-000000000003"
         for matrix, mdl, loq, unit, places in (
@@ -255,7 +266,7 @@ COMMIT;
         browser.go(ORIGIN + "/config/parameters")
         browser.fill('input[aria-label="Search parameters"]', "CI Package Analyte")
         gw_row = "//tr[.//span[normalize-space(.)='CI Package Analyte'] and .//td[normalize-space(.)='Groundwater']]"
-        browser.click(gw_row + "//button[normalize-space(.)='Edit limits']", "xpath")
+        fresh_click(gw_row + "//button[normalize-space(.)='Edit limits']", "xpath")
         browser.expect_text("Edit Parameter Configuration")
         browser.fill('input[name=mdl]', "0.24")
         browser.fill('input[name=loq]', "0.7")
