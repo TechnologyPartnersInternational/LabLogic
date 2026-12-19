@@ -503,11 +503,11 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                         ) : col.config.parameter?.result_type === 'cfu' || col.config.parameter?.result_type === 'mpn' ? (
                           <>
                             <span className="text-[10px] text-muted-foreground">{col.config.parameter.result_type === 'cfu' ? 'Colony count (CFU)' : 'Most probable number (MPN)'}</span>
-                            <span className="text-[10px] text-muted-foreground">MDL {col.config.mdl ?? '—'}</span>
+                            <span className="text-[10px] text-muted-foreground">MDL {col.config.mdl ?? '—'} · LOQ {col.config.loq ?? '—'}</span>
                           </>
                         ) : col.config.parameter?.result_type === 'text' ? (
                           <span className="text-[10px] text-muted-foreground">Text result</span>
-                        ) : <span className="text-[10px] text-muted-foreground">MDL {col.config.mdl ?? '—'}</span>}
+                        ) : <span className="text-[10px] text-muted-foreground">MDL {col.config.mdl ?? '—'} · LOQ {col.config.loq ?? '—'}</span>}
                       </div>
                     </th>
                   ))}
