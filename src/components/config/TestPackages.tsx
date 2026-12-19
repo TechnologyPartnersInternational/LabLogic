@@ -57,7 +57,7 @@ export function ApplyTestPackage({matrices,configs,selected,onApply}:{matrices:s
   const [matrix,setMatrix]=useState('');
   const [packageId,setPackage]=useState('');
   const currentMatrix=matrices.includes(matrix)?matrix:'';
-  const eligible=(packages.data??[]).filter(p=>p.matrices.includes(currentMatrix));
+  const eligible=(packages.isSuccess&&!packages.isFetching?packages.data??[]:[]).filter(p=>p.matrices.includes(currentMatrix));
   const currentPackage=eligible.some(p=>p.id===packageId)?packageId:'';
   const resolved=useResolvedTestPackage(currentPackage,currentMatrix);
   const ids=resolved.data??[];

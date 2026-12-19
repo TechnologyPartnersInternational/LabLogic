@@ -94,7 +94,37 @@ def main():
         browser.click("//a[normalize-space(.)='Open laboratory']", "xpath")
         browser.element("#nav-projects")
         wait_for(lambda: browser.path() != "/register-lab", "registered workspace opens")
-    first_lab, first_jwt = verify_workspace(email, first_name, first_slug)
+        first_lab, first_jwt = verify_workspace(email, first_name, first_slug)
+        # Exercise the real Configuration navigation and department lifecycle
+        # on the registered admin, not a combined-role or service account.
+        browser.click("#nav-configuration")
+        wait_for(lambda: browser.path() == "/config/departments", "Configuration opens Departments")
+        browser.expect_text("Department Management")
+        browser.expect_text("Wet Chemistry")
+        browser.button("Add Department")
+        browser.fill('input[placeholder="e.g. Wet Chemistry"]', "CI Temporary Department")
+        browser.fill('input[placeholder="e.g. Heavy Metals, Hydrocarbons, Organics"]', "Synthetic group")
+        browser.button("Create")
+        browser.expect_text("CI Temporary Department")
+        def department_row(slug):
+            code, data = request("/rest/v1/departments?select=id,name,slug,is_active,organization_id,analyte_groups&slug=eq." + slug, jwt=first_jwt)
+            check(code == 200 and isinstance(data, list), "administrator department read")
+            return data
+        created = department_row("ci-temporary-department")
+        check(len(created) == 1 and created[0]["organization_id"] == first_lab and created[0]["is_active"]
+              and created[0]["analyte_groups"] == [{"key":"synthetic_group","label":"Synthetic group"}], "exact department persisted")
+        browser.click('button[aria-label="Edit CI Temporary Department"]')
+        browser.fill('input[placeholder="e.g. Wet Chemistry"]', "CI Renamed Department")
+        browser.button("Update")
+        browser.expect_text("CI Renamed Department")
+        renamed = department_row("ci-renamed-department")
+        check(len(renamed) == 1 and renamed[0]["id"] == created[0]["id"] and department_row("ci-temporary-department") == [], "rename preserves department identity")
+        browser.click("//tr[.//span[normalize-space(.)='CI Renamed Department']]//button[normalize-space(.)='Deactivate']", "xpath")
+        browser.command("POST", "/alert/accept", {})
+        browser.element("//tr[.//span[normalize-space(.)='CI Renamed Department']]//button[normalize-space(.)='Reactivate']", "xpath")
+        deactivated = department_row("ci-renamed-department")
+        check(len(deactivated) == 1 and deactivated[0]["id"] == created[0]["id"] and deactivated[0]["is_active"] is False, "deactivation preserves historical identity")
+        print("Configuration opened Departments; actual create, rename and deactivate verified against authenticated persisted rows.", flush=True)
     check(account_count(email) == "1", "one new founder account")
     print("Browser wizard created a laboratory, exact administrator, three departments and selected starter data.", flush=True)
 
