@@ -63,6 +63,41 @@ SELECT funcname,calls,round(total_time::numeric,2),round(self_time::numeric,2)
  FROM pg_stat_xact_user_functions WHERE schemaname='public' AND calls>0
  ORDER BY self_time DESC LIMIT 25;
 ROLLBACK;
+BEGIN;
+SET LOCAL statement_timeout='150s';
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'actor','role','authenticated')::text,true);
+SELECT public.lock_project_for_review_confirmation(:'actor'::uuid,
+ 'f3504000-0000-4000-8000-000000000001','f3504000-0000-4000-8000-000000000004',:'before'::public.result_status);
+WITH samples AS (
+ SELECT s.id,s.status::text AS status,s.matrix::text AS matrix FROM public.samples s
+ WHERE s.project_id='f3504000-0000-4000-8000-000000000004'
+ AND s.organization_id='f3504000-0000-4000-8000-000000000001'
+), results AS (
+ SELECT r.id,r.sample_id,r.updated_at,r.status::text AS status,r.entered_value,r.entered_by,r.reviewed_by,r.parameter_config_id
+ FROM public.results r JOIN samples s ON s.id=r.sample_id
+ WHERE r.organization_id='f3504000-0000-4000-8000-000000000001'
+), selected AS (
+ SELECT r.id,r.updated_at,(row_number() OVER(ORDER BY r.id)-1)/200 AS batch
+ FROM results r WHERE r.status=:'before'
+), chunks AS (
+ SELECT array_agg(id ORDER BY id) AS ids FROM selected GROUP BY batch
+), evidence AS (
+ SELECT e.* FROM chunks c CROSS JOIN LATERAL public.review_result_evidence_for_actor(:'actor'::uuid,
+ 'f3504000-0000-4000-8000-000000000001','f3504000-0000-4000-8000-000000000004',c.ids) e
+)
+SELECT (SELECT jsonb_agg(jsonb_build_object('id',id,'expectedUpdatedAt',updated_at)) FROM selected)::text AS full_items,
+ jsonb_build_object('samples',(SELECT jsonb_agg(to_jsonb(s)) FROM samples s),
+ 'results',(SELECT jsonb_agg(to_jsonb(r)) FROM results r),
+ 'evidence',(SELECT jsonb_agg(to_jsonb(e)) FROM evidence e))::text AS full_snapshot
+\gset
+\echo REV-15 complete confirmed RPC profile (synthetic snapshot, rolled back)
+\timing on
+SELECT public.approve_confirmed_review_for_actor(:'actor'::uuid,
+ 'f3504000-0000-4000-8000-000000000001','f3504000-0000-4000-8000-000000000004',
+ :'before'::public.result_status,:'full_items'::jsonb,:'full_snapshot'::jsonb);
+ROLLBACK;
+\timing off
 """, {"actor": actors[role], "before": before, "after": after})
         print(profile, flush=True)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
@@ -264,6 +299,49 @@ SELECT count(*) FROM public.results r
     check(evidence == "4000", "exact independent approval evidence for all measured results")
     check(sql("SELECT count(*) FROM public.samples WHERE project_id='f3504000-0000-4000-8000-000000000004' AND status='completed';") == "100",
           "all sample completion states derived without reports page")
+    # Each result must retain its own audit and inbox evidence after batching.
+    # Verify exact recipients/actors and total rows, not merely visible inbox counts.
+    evidence_counts = sql("""
+WITH lab_results AS (
+ SELECT id FROM public.results WHERE organization_id='f3504000-0000-4000-8000-000000000001'
+), audit AS (
+ SELECT count(*) AS total,
+   count(*) FILTER (WHERE a.user_id=:'analyst'::uuid AND a.previous_value->>'status'='draft'
+     AND a.new_value->>'status'='pending_review' AND a.actor_source='authenticated') AS submitted,
+   count(*) FILTER (WHERE a.user_id=:'supervisor'::uuid AND a.previous_value->>'status'='pending_review'
+     AND a.new_value->>'status'='reviewed' AND a.new_value->>'reviewed_by'=:'supervisor'
+     AND a.actor_source='authenticated') AS reviewed,
+   count(*) FILTER (WHERE a.user_id=:'qa'::uuid AND a.previous_value->>'status'='reviewed'
+     AND a.new_value->>'status'='approved' AND a.new_value->>'approved_by'=:'qa'
+     AND a.actor_source='authenticated') AS approved,
+   count(DISTINCT (a.entity_id,a.user_id)) AS distinct_events
+ FROM public.audit_logs a JOIN lab_results r ON r.id=a.entity_id
+ WHERE a.entity_type='results' AND a.action='update'
+   AND a.organization_id='f3504000-0000-4000-8000-000000000001'
+), notices AS (
+ SELECT count(*) AS total,
+   count(*) FILTER (WHERE n.user_id=:'supervisor'::uuid AND n.source_user_id=:'analyst'::uuid
+     AND n.title='Result awaiting review' AND n.link='/review' AND n.type='info') AS submission,
+   count(*) FILTER (WHERE n.user_id=:'qa'::uuid AND n.source_user_id=:'supervisor'::uuid
+     AND n.title='Result awaiting QA approval' AND n.link='/review' AND n.type='info') AS qa_review,
+   count(*) FILTER (WHERE n.user_id=:'analyst'::uuid AND n.source_user_id=:'supervisor'::uuid
+     AND n.title='Result Reviewed' AND n.link='/results' AND n.type='info') AS analyst_review,
+   count(*) FILTER (WHERE n.user_id=:'analyst'::uuid AND n.source_user_id=:'qa'::uuid
+     AND n.title='Result Approved' AND n.link='/results' AND n.type='success') AS analyst_approval,
+   count(*) FILTER (WHERE n.user_id=:'admin'::uuid AND n.source_user_id=:'qa'::uuid
+     AND n.title='Result Approved' AND n.link='/reports' AND n.type='success') AS admin_approval,
+   count(DISTINCT (n.entity_id,n.user_id,n.title)) AS distinct_notices
+ FROM public.notifications n JOIN lab_results r ON r.id=n.entity_id
+ WHERE n.entity_type='result'
+)
+SELECT audit.total,audit.submitted,audit.reviewed,audit.approved,audit.distinct_events,
+ notices.total,notices.submission,notices.qa_review,notices.analyst_review,
+ notices.analyst_approval,notices.admin_approval,notices.distinct_notices
+FROM audit CROSS JOIN notices;
+""", actors)
+    check(evidence_counts == "12000|4000|4000|4000|12000|20000|4000|4000|4000|4000|4000|20000",
+          "exact per-result audit and addressed workflow notification evidence: " + evidence_counts)
+    print("REV-15 retained 12000 individual audited transitions and 20000 exact recipient notices.", flush=True)
     print("REV-15 browser load, cross-page selection, both actual authorizations and exact 4000 immutable snapshots verified. No staff SLA acceptance claimed.", flush=True)
 
 

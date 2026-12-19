@@ -115,6 +115,41 @@ SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_or
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000005","role":"authenticated"}';
 SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010','reviewed','approve',(SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at) ORDER BY r.id) FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.project_id='f3800000-0000-4000-8000-000000000010')),2,'Independent QA creates new approval evidence');
 SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE organization_id=public.get_my_org_id()),2::bigint,'Only real reapprovals created snapshots');
+
+-- Both rows of a single approval statement retain the complete original
+-- metadata and analytical evidence; counts alone cannot detect mispairing.
+SELECT is((SELECT count(*) FROM public.result_approval_snapshots ap
+ JOIN public.results n ON n.id=ap.result_id
+ JOIN public.parameter_configs c ON c.id=n.parameter_config_id
+ JOIN public.parameters p ON p.id=c.parameter_id
+ JOIN public.methods m ON m.id=c.method_id
+ WHERE ap.organization_id=public.get_my_org_id()
+   AND ap.sample_id=n.sample_id AND ap.approved_at=n.approved_at
+   AND ap.approved_by=auth.uid() AND ap.approved_by=n.approved_by
+   AND ap.approver_name='Synthetic QA'
+   AND ap.metadata=jsonb_build_object(
+    'parameter_config_id', c.id, 'parameter_id', p.id, 'method_id', m.id,
+    'config_updated_at', c.updated_at, 'matrix', c.matrix,
+    'canonical_unit', c.canonical_unit, 'mdl', c.mdl, 'loq', c.loq,
+    'decimal_places', c.decimal_places, 'report_below_mdl_as', c.report_below_mdl_as,
+    'parameter_name', p.name, 'parameter_abbr', p.abbreviation,
+    'lab_section', p.lab_section, 'analyte_group', p.analyte_group,
+    'method_code', m.code, 'method_name', m.name
+  )
+   AND ap.analytical_value=jsonb_build_object(
+      'entered_value', n.entered_value, 'entered_unit', n.entered_unit,
+      'canonical_value', n.canonical_value, 'canonical_unit', n.canonical_unit,
+      'is_below_mdl', n.is_below_mdl, 'qualifier', n.qualifier,
+      'is_calculated', n.is_calculated, 'calculation_provenance_id', n.calculation_provenance_id, 'entered_by', n.entered_by,
+      'entered_at', n.entered_at, 'reviewed_by', n.reviewed_by,
+      'reviewed_at', n.reviewed_at, 'revision_number', n.revision_number
+    )),2::bigint,
+ 'Batch snapshots preserve exact per-result analytical and catalogue evidence');
+SELECT ok(NOT has_function_privilege('authenticated','public.capture_result_approval_snapshot()','EXECUTE'),
+ 'Authenticated callers cannot invoke the batch snapshot trigger');
+SELECT ok(NOT has_function_privilege('service_role','public.capture_result_approval_snapshot()','EXECUTE'),
+ 'Service API cannot invoke the batch snapshot trigger');
+
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT is((public.get_project_release_readiness_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010')->>'is_ready_for_release'),'true','Reapproved results have release evidence');
 RESET ROLE;

@@ -165,7 +165,431 @@ COMMIT;""", admin=actors['admin'])
         check(qa.command('POST', '/execute/sync', {'args': [], 'script': "return document.querySelector('#approved-correction-result')===null;"}) is True, 'released project correction absent')
     check(result() == new and snapshots() == final_history, 'released analytical values and both approvals immutable')
     print('REV-12: actual QA reasoned correction, original analyst edit/resubmit, independent supervisor/QA reapproval, retained old snapshot, sample status and post-release browser safeguard verified.', flush=True)
+    verify_entry_batch(sql, sign_in, actors, status)
+    verify_department_work(sql, sign_in, actors)
 
+
+def verify_entry_batch(sql, sign_in, actors, status):
+    """Actual browser coverage for #19/#25/#27/#29 on an independent project."""
+    import http.client
+    endpoint = urlsplit(status['API_URL'])
+    check(endpoint.scheme == 'http' and endpoint.hostname in ('127.0.0.1', 'localhost')
+          and endpoint.port and not endpoint.username and not endpoint.password
+          and not endpoint.path.strip('/'), 'local API only')
+    project = 'f3504200-0000-4000-8000-000000000001'
+    project_title = 'CI Browser Quantitation Project'
+    conn = http.client.HTTPConnection(endpoint.hostname, endpoint.port, timeout=20)
+    try:
+        conn.request('POST', '/auth/v1/signup', json.dumps({
+            'email': 'ci-scale-colleague@lablogic.test', 'password': PASSWORD,
+        }), {'apikey': status.get('ANON_KEY') or status['PUBLISHABLE_KEY'], 'Content-Type': 'application/json'})
+        response = conn.getresponse()
+        check(response.status == 200, 'synthetic colleague signup')
+        payload = json.loads(response.read())
+    finally:
+        conn.close()
+    colleague = (payload.get('user') or payload).get('id')
+    check(isinstance(colleague, str) and bool(re.fullmatch(r'[0-9a-f-]{36}', colleague))
+          and colleague not in actors.values(), 'independent colleague')
+    sql("""
+BEGIN;
+UPDATE public.profiles SET organization_id=:'lab',full_name='Synthetic Entry Colleague',has_completed_tour=true WHERE id=:'colleague';
+INSERT INTO public.user_roles(user_id,role,department_id,organization_id)
+ VALUES(:'colleague','wet_chemistry_analyst','f3504000-0000-4000-8000-000000000002',:'lab');
+INSERT INTO public.projects(id,code,title,client_id,organization_id)
+ VALUES(:'entry_project','CI-ENTRY-BATCH',:'entry_title','f3504000-0000-4000-8000-000000000003',:'lab');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type)
+ VALUES('f3504200-0000-4000-8000-000000000002','Synthetic bounded concentration','QENTRY','wet_chemistry','Physico-Chemical',
+ 'f3504000-0000-4000-8000-000000000002',:'lab','numeric');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,min_value,max_value,organization_id)
+ VALUES('f3504200-0000-4000-8000-000000000003','f3504200-0000-4000-8000-000000000002','surface_water',
+ 'f3504000-0000-4000-8000-000000000005','mg/L',0.1,0.5,3,0,10,:'lab');
+INSERT INTO public.samples(project_id,sample_id,matrix,collection_date,organization_id)
+ SELECT :'entry_project','QENT-'||i,'surface_water',current_date,:'lab' FROM generate_series(1,6) i;
+INSERT INTO public.results(sample_id,parameter_config_id,organization_id,status,entered_by,entered_value,canonical_value,entered_unit,canonical_unit,entered_at,is_below_mdl)
+ SELECT id,'f3504200-0000-4000-8000-000000000003',organization_id,'draft',
+ CASE WHEN sample_id='QENT-6' THEN :'colleague'::uuid ELSE :'analyst'::uuid END,
+ CASE WHEN sample_id='QENT-6' THEN '3.2' END,
+ CASE WHEN sample_id='QENT-6' THEN 3.2 END,
+ CASE WHEN sample_id='QENT-6' THEN 'mg/L' END,
+ CASE WHEN sample_id='QENT-6' THEN 'mg/L' END,
+ CASE WHEN sample_id='QENT-6' THEN now() END,false
+ FROM public.samples WHERE project_id=:'entry_project'::uuid AND organization_id=:'lab'::uuid;
+COMMIT;
+""", entry_project=project, entry_title=project_title, colleague=colleague, analyst=actors['analyst'])
+
+    def rows():
+        data = json.loads(sql("""
+SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
+ FROM public.results r JOIN public.samples s ON s.id=r.sample_id AND s.organization_id=r.organization_id
+ WHERE s.project_id=:'entry_project'::uuid AND s.organization_id=:'lab'::uuid;
+""", entry_project=project))
+        check(set(data) == {'QENT-' + str(i) for i in range(1, 7)}, 'exact entry fixture')
+        return data
+
+    def selector(i):
+        return 'input[aria-label="QENT-' + str(i) + ' / QENTRY"]'
+
+    def cell_value(browser, i):
+        return browser.command('GET', '/element/' + browser.element(selector(i)) + '/property/value')
+
+    def cell_text(browser, i):
+        target = browser.element('//td[.//input[@aria-label="QENT-' + str(i) + ' / QENTRY"]]', 'xpath')
+        return browser.command('GET', '/element/' + target + '/text')
+
+    def choose(browser, title):
+        browser.click('[aria-label="Project"]')
+        browser.click("//*[@role='option' and contains(normalize-space(.),'" + title + "')]", 'xpath')
+
+    original = rows()
+    check(all(original['QENT-' + str(i)]['entered_value'] is None for i in range(1, 6))
+          and original['QENT-6']['entered_by'] == colleague and original['QENT-6']['canonical_value'] == 3.2,
+          'five blank own drafts and one filled colleague draft')
+    with Browser() as other:
+        sign_in(other, 'colleague')
+        other.go(ORIGIN + '/results/scale-chemistry?project=' + project)
+        check(cell_value(other, 6) == '3.2', 'colleague independently retrieves own recorded draft')
+    with Browser() as browser:
+        sign_in(browser, 'analyst')
+        browser.go(ORIGIN + '/results/scale-chemistry?project=' + project)
+        browser.element(selector(1))
+        # Existing read RLS deliberately exposes own entered values and assigned
+        # empty placeholders, not another analyst's filled draft. Do not widen
+        # the read policy merely to satisfy an incorrect UI assumption.
+        check(browser.command('POST', '/execute/sync', {'args': [selector(6)],
+              'script': 'return document.querySelector(arguments[0]) === null;'}) is True,
+              'colleague filled draft is not exposed to this analyst')
+        print('Entry browser: five own draft cells loaded; colleague filled draft excluded by read policy.', flush=True)
+        browser.fill(selector(1), '0.05')
+        for invalid, message in [('12,5', 'Enter a complete number'), ('abc', 'Enter a complete number'),
+                                 ('-1', 'Result is below the configured minimum.'), ('11', 'Result exceeds the configured maximum.'),
+                                 ('9007199254740992', 'Enter a complete number')]:
+            browser.fill(selector(2), invalid)
+            wait_for(lambda: message in cell_text(browser, 2), 'current cell error: ' + message)
+            check(browser.command('GET', '/element/' + browser.element(selector(2)) + '/attribute/aria-invalid') == 'true',
+                  'invalid current value identified')
+            browser.button('Save All')
+            browser.expect_text('Correct the listed results before saving. Nothing was submitted.')
+            check(rows() == original and cell_value(browser, 1) == '0.05' and cell_value(browser, 2) == invalid,
+                  'invalid batch does not persist even its valid row, and both edits survive')
+        browser.fill(selector(2), '0.2')
+        browser.fill(selector(3), 'ND')
+        browser.fill(selector(4), '<0.1')
+        browser.fill(selector(5), '1.23456')
+        wait_for(lambda: 'Below MDL' in cell_text(browser, 1) and 'Below LOQ' in cell_text(browser, 2)
+                 and 'Below MDL' in cell_text(browser, 3) and 'Below MDL' in cell_text(browser, 4)
+                 and 'Below MDL' not in cell_text(browser, 5) and 'Below LOQ' not in cell_text(browser, 5),
+                 'qualifiers belong to exact current cells, not the grid legend')
+        print('Entry browser: invalid batch refusal and current per-cell qualifiers verified.', flush=True)
+        choose(browser, TITLE)
+        browser.expect_text('Discard unsaved changes?')
+        browser.button('Stay here')
+        check(cell_value(browser, 1) == '0.05' and cell_value(browser, 5) == '1.23456'
+              and rows() == original, 'cancelling project switch preserves all pending edits')
+        browser.button('Save All')
+        wait_for(lambda: rows()['QENT-5']['canonical_value'] == 1.23456, 'valid batch persisted')
+        browser.expect_text('All changes saved')
+        print('Entry browser: valid batch persisted after cancelling project switch.', flush=True)
+        saved = rows()
+        for i, raw, number, qualifier, below in [
+            (1, '0.05', 0.05, 'below_mdl', True), (2, '0.2', 0.2, 'below_loq', False),
+            (3, 'ND', None, 'ND', True), (4, '<0.1', None, '<', True),
+            (5, '1.23456', 1.23456, None, False),
+        ]:
+            row = saved['QENT-' + str(i)]
+            check(row['entered_value'] == raw and row['canonical_value'] == number and row['qualifier'] == qualifier
+                  and row['is_below_mdl'] is below and row['entered_unit'] == row['canonical_unit'] == 'mg/L'
+                  and row['entered_by'] == actors['analyst'] and row['status'] == 'draft'
+                  and row['updated_at'] != original['QENT-' + str(i)]['updated_at'], 'exact result evidence row ' + str(i))
+        check(saved['QENT-6'] == original['QENT-6'], 'colleague unchanged after batch save')
+        # Explicit discard must not leak an edit into the next selected project.
+        browser.fill(selector(5), '2.7')
+        choose(browser, TITLE)
+        browser.expect_text('Discard unsaved changes?')
+        browser.button('Discard and continue')
+        browser.element('input[aria-label="CORR-S1 / SP1"]')
+        choose(browser, project_title)
+        browser.element(selector(5))
+        check(cell_value(browser, 5) == '1.23456' and rows() == saved, 'confirmed discard does not persist')
+        # Clear one saved result via actual keyboard events in the controlled input.
+        cell = browser.element(selector(5))
+        browser.command('POST', '/element/' + cell + '/value', {'text': '\ue009a\ue000\ue003',
+            'value': ['\ue009', 'a', '\ue000', '\ue003']})
+        wait_for(lambda: cell_value(browser, 5) == '', 'cleared input')
+        browser.button('Save All')
+        wait_for(lambda: rows()['QENT-5']['entered_value'] is None, 'cleared stored result')
+        browser.expect_text('All changes saved')
+        cleared = rows()
+        check(all(cleared['QENT-5'][field] is None for field in
+                  ('entered_value', 'canonical_value', 'entered_unit', 'canonical_unit', 'qualifier', 'entered_at'))
+              and cleared['QENT-5']['is_below_mdl'] is False, 'clear removes quantitative evidence')
+        # Save a note independently of the numerical value before submission.
+        ordinary_note = 'Synthetic quantitation comment before review'
+        browser.click('button[aria-label="Comment for QENT-2 / QENTRY"]')
+        browser.fill('textarea[aria-label="Analyst comment"]', ordinary_note)
+        browser.button('Save All changes')
+        wait_for(lambda: rows()['QENT-2']['analyst_notes'] == ordinary_note, 'ordinary note persisted')
+        browser.expect_text('All changes saved')
+        noted = rows()
+        check(all(noted['QENT-2'][k] == cleared['QENT-2'][k] for k in
+                  ('entered_by', 'entered_at', 'entered_value', 'canonical_value', 'status')),
+              'note-only save preserves numerical evidence and entry time')
+        check(all(noted[k] == cleared[k] for k in cleared if k != 'QENT-2'), 'note does not edit any other row')
+        browser.click('button[aria-label="Comment for QENT-2 / QENTRY"]')
+        browser.click("//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')
+        browser.expect_text('Submit Results for Review')
+        browser.expect_text('4 of your own saved result(s)')
+        browser.expect_text('Visible blank drafts: 1.')
+        browser.expect_text('Visible filled drafts owned by other users: 0.')
+        browser.click("//*[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", 'xpath')
+        wait_for(lambda: all(rows()['QENT-' + str(i)]['status'] == 'pending_review' for i in range(1, 5)),
+                 'only selected valid drafts submitted')
+    final = rows()
+    check(final['QENT-5'] == cleared['QENT-5'] and final['QENT-6'] == original['QENT-6'],
+          'blank and colleague drafts excluded without revision changes')
+    print('Actual browser: range/grammar feedback, atomic invalid batch refusal, numeric/ND/limit qualifiers, exact stored precision, guarded project switch, clear and selective submission verified.', flush=True)
+
+    # #29: prove an actual independent reviewer rejection, stored analyst reply
+    # and resubmission with accessible immutable feedback history. Use only one
+    # selected result and compare all other rows at each step.
+    general = 'Synthetic supervisor clarification required'
+    specific = 'Confirm the recorded quantitation result'
+    reply = 'Synthetic analyst response: original instrument record checked'
+    entry_route = ORIGIN + '/results/scale-chemistry?project=' + project
+    target = 'QENT-2'
+    cell_feedback = 'button[aria-label^="QENT-2 · "]'
+    analyst_feedback = 'button[aria-label="Feedback for QENT-2 / QENTRY"]'
+
+    def open_review(browser):
+        browser.go(ORIGIN + '/review')
+        browser.expect_text(project_title)
+        browser.click("//tr[.//span[normalize-space(.)='" + project_title + "']]//button[normalize-space(.)='Open review']", 'xpath')
+
+    def others_unchanged(before, after, label):
+        check(all(before[k] == after[k] for k in before if k != target), label)
+
+    with Browser() as supervisor:
+        sign_in(supervisor, 'supervisor')
+        open_review(supervisor)
+        supervisor.click('input[aria-label^="Select QENT-2 / "]')
+        supervisor.click(cell_feedback)
+        supervisor.expect_text(ordinary_note)
+        supervisor.fill('textarea[aria-label="Feedback draft"]', specific)
+        supervisor.button('Save draft')
+        supervisor.button('Reject Selected')
+        supervisor.expect_text('This will send 1 selected results back')
+        supervisor.fill('textarea[aria-label="General rejection reason"]', general)
+        supervisor.button('Reject Selected Results')
+        wait_for(lambda: rows()[target]['status'] == 'draft', 'only selected result returned')
+    rejected = rows()
+    check(general in rejected[target]['rejection_reason'] and specific in rejected[target]['rejection_reason']
+          and rejected[target]['analyst_notes'] == ordinary_note
+          and rejected[target]['entered_by'] == actors['analyst'], 'rejection is bound to the original analyst and exact result')
+    others_unchanged(final, rejected, 'unselected results unchanged after rejection')
+
+    with Browser() as analyst:
+        sign_in(analyst, 'analyst')
+        analyst.go(entry_route)
+        analyst.element(selector(2))
+        # Re-resolve a potentially refreshed grid trigger on each native click attempt.
+        wait_for(lambda: analyst._click(analyst.element(analyst_feedback)), 'open returned analyst feedback')
+        analyst.expect_text(general)
+        print('Entry browser: returned feedback opened.', flush=True)
+        analyst.expect_text(specific)
+        analyst.button('Load feedback history')
+        analyst.expect_text('Returned by reviewer')
+        print('Entry browser: recorded return history loaded.', flush=True)
+        analyst.fill('textarea[aria-label="Analyst response"]', reply)
+        analyst.button('Save All changes')
+        wait_for(lambda: rows()[target]['analyst_notes'] == reply, 'analyst reply persisted')
+        analyst.expect_text('All changes saved')
+        replied = rows()
+        check(all(replied[target][k] == rejected[target][k] for k in
+                  ('entered_by', 'entered_at', 'entered_value', 'canonical_value', 'status', 'rejection_reason')),
+              'reply changes neither the numerical record nor rejection evidence')
+        others_unchanged(rejected, replied, 'unselected results unchanged by reply')
+        print('Entry browser: exact returned-result reply persisted.', flush=True)
+        # Expanded history can position the popover over its own trigger. Close
+        # through the actual Escape key on the focused dialog rather than
+        # retrying a click on an obscured trigger; verify it really closes.
+        expanded = lambda: analyst.command('POST', '/execute/sync', {
+            'args': [analyst_feedback], 'script': 'return document.querySelector(arguments[0])?.getAttribute("aria-expanded") === "true";'})
+        if expanded():
+            active = analyst.command('GET', '/element/active')
+            active_id = next(iter(active.values()))
+            analyst.command('POST', '/element/' + active_id + '/value', {'text': '\ue00c', 'value': ['\ue00c']})
+        wait_for(lambda: not expanded(), 'returned feedback popover closed')
+        analyst.click("//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')
+        analyst.expect_text('1 of your own saved result(s)')
+        analyst.click("//*[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", 'xpath')
+        wait_for(lambda: rows()[target]['status'] == 'pending_review', 'returned result resubmitted')
+    resubmitted = rows()
+    check(resubmitted[target]['analyst_notes'] == reply and resubmitted[target]['rejection_reason'] == rejected[target]['rejection_reason'],
+          'reply and rejection retained at resubmission')
+    others_unchanged(replied, resubmitted, 'other result revisions unchanged on resubmission')
+
+    with Browser() as supervisor:
+        sign_in(supervisor, 'supervisor')
+        open_review(supervisor)
+        wait_for(lambda: supervisor.command('POST', '/execute/sync', {'args': [cell_feedback, '[aria-label="Has comment"]'],
+                 'script': 'return !!document.querySelector(arguments[0])?.querySelector(arguments[1]);'}),
+                 'reviewer sees comment indicator on resubmitted result')
+        supervisor.click(cell_feedback)
+        supervisor.expect_text(reply)
+        supervisor.expect_text(general)
+        supervisor.button('Load feedback history')
+        supervisor.expect_text('Returned by reviewer')
+        supervisor.expect_text('Analyst note saved')
+        supervisor.expect_text('Resubmitted — note at submission')
+        supervisor.expect_text(specific)
+    print('RES-19/21 REV-04/05: actual note-only save, independent selective rejection, analyst reply and resubmission, exact reviewer comment indicator and durable history verified.', flush=True)
+
+
+
+def verify_department_work(sql, sign_in, actors):
+    """RES-22/23: actual department-specific work orders and commencement."""
+    project = 'f3504400-0000-4000-8000-000000000001'
+    dept_a = 'f3504000-0000-4000-8000-000000000002'
+    dept_b = 'f3504400-0000-4000-8000-000000000002'
+    sql("""
+BEGIN;
+INSERT INTO public.departments(id,name,slug,organization_id)
+ VALUES(:'dept_b','Scale Instrumentation','scale-instrumentation',:'lab');
+INSERT INTO public.projects(id,code,title,client_id,organization_id)
+ VALUES(:'work_project','CI-WORK-DEPTS','CI Department Work Project','f3504000-0000-4000-8000-000000000003',:'lab');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type)
+ VALUES('f3504400-0000-4000-8000-000000000003','Synthetic instrumental assignment','WOB','instrumentation','Physico-Chemical',:'dept_b',:'lab','numeric');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,organization_id)
+ VALUES('f3504400-0000-4000-8000-000000000004','f3504400-0000-4000-8000-000000000003','surface_water',
+ 'f3504000-0000-4000-8000-000000000005','mg/L',0.1,0.5,:'lab');
+INSERT INTO public.samples(project_id,sample_id,matrix,collection_date,organization_id)
+ SELECT :'work_project',v,'surface_water',current_date,:'lab' FROM unnest(ARRAY['WORK-A','WORK-B','WORK-AB','WORK-NONE']) v;
+INSERT INTO public.results(sample_id,parameter_config_id,organization_id,entered_by,status)
+ SELECT s.id,c.id,s.organization_id,:'admin','draft'
+ FROM public.samples s JOIN public.parameter_configs c ON c.organization_id=s.organization_id AND c.matrix=s.matrix
+ JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=c.organization_id
+ WHERE s.project_id=:'work_project'::uuid AND (
+   (s.sample_id IN ('WORK-A','WORK-AB') AND p.abbreviation='SP1' AND p.department_id=:'dept_a'::uuid)
+   OR (s.sample_id IN ('WORK-B','WORK-AB') AND p.abbreviation='WOB' AND p.department_id=:'dept_b'::uuid));
+COMMIT;
+""", work_project=project, dept_a=dept_a, dept_b=dept_b, admin=actors['admin'])
+
+    def samples():
+        return json.loads(sql("""
+SELECT jsonb_object_agg(sample_id,to_jsonb(s)) FROM public.samples s
+ WHERE project_id=:'work_project'::uuid AND organization_id=:'lab'::uuid;
+""", work_project=project))
+
+    def results():
+        return json.loads(sql("""
+SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM public.results r
+ JOIN public.samples s ON s.id=r.sample_id AND s.organization_id=r.organization_id
+ WHERE s.project_id=:'work_project'::uuid AND s.organization_id=:'lab'::uuid;
+""", work_project=project))
+
+    original = samples()
+    evidence = results()
+    check(set(original) == {'WORK-A','WORK-B','WORK-AB','WORK-NONE'} and len(evidence) == 4,
+          'four independent synthetic assignments across two departments')
+    check(all(s['status'] == 'received' and s['department_analysis_starts'] == {} for s in original.values()),
+          'no prior commencement')
+
+    def route(browser, slug):
+        browser.go(ORIGIN + '/results/' + slug + '?project=' + project)
+        browser.expect_text('Results Entry')
+        browser.expect_text('CI Department Work Project')
+
+    def table_rows(browser, label):
+        return browser.command('POST', '/execute/sync', {'args': [label], 'script':
+            'return Array.from(document.querySelectorAll("table")).filter(t=>t.getAttribute("aria-label")===arguments[0]).flatMap(t=>Array.from(t.querySelectorAll("tbody tr")).map(r=>Array.from(r.cells).map(c=>c.innerText)));'})
+
+    def work_order(browser, expected, parameter):
+        browser.button('Work Order')
+        browser.expect_text('2 samples · 2 assigned tests')
+        data = table_rows(browser, 'Department work order assignments')
+        check(len(data) == 2 and {row[0].splitlines()[0] for row in data} == expected
+              and all(parameter in row[2] and 'CI-SCALE-M' in row[3] and 'mg/L' in row[3] for row in data),
+              'complete department-only work order assignments, method and unit')
+        # Exercise the actual print-document path with a disposable in-page
+        # document and a stub printer: no OS print dialog or physical printing.
+        browser.command('POST', '/execute/sync', {'args': [], 'script': """
+            window.__ciPrintEvidence = null;
+            window.__ciOriginalOpen = window.open;
+            const frame = document.createElement('iframe');
+            frame.hidden = true;
+            document.body.appendChild(frame);
+            window.__ciPrintFrame = frame;
+            window.open = () => {
+              const doc = frame.contentDocument;
+              return {document:doc, opener:null, closed:false, focus(){},
+                print(){window.__ciPrintEvidence = Array.from(doc.querySelectorAll('tbody tr')).map(r=>Array.from(r.cells).map(c=>c.textContent));},
+                close(){this.closed=true;}};
+            };
+        """})
+        try:
+            browser.button('Print')
+            captured = wait_for(lambda: browser.command('POST', '/execute/sync',
+                {'args': [], 'script': 'return window.__ciPrintEvidence;'}), 'department print document produced')
+            check(len(captured) == 2 and {row[0] for row in captured} == {x + '—' for x in expected}
+                  and all(parameter in row[2] and 'CI-SCALE-M' in row[3] for row in captured),
+                  'printed document contains only the intended assignments')
+        finally:
+            browser.command('POST', '/execute/sync', {'args': [], 'script':
+                'window.open=window.__ciOriginalOpen;window.__ciPrintFrame?.remove();delete window.__ciPrintFrame;delete window.__ciOriginalOpen;delete window.__ciPrintEvidence;'})
+        browser.click("//div[@role='dialog']//button[normalize-space(.)='Close']", 'xpath')
+
+    def start(browser, expected):
+        browser.button('Start Analysis')
+        browser.expect_text('2 eligible sample(s) in this department.')
+        data = table_rows(browser, 'Department analysis commencement')
+        check(len(data) == 2 and {row[0] for row in data} == expected and all('Ready to start' in row[1] for row in data),
+              'exact department-specific eligible sample set')
+        browser.button('Start 2 Sample(s)')
+        browser.expect_text('Start recorded')
+        wait_for(lambda: all('Start recorded' in row[1] and row[2] != '—'
+                            for row in table_rows(browser, 'Department analysis commencement'))
+                 and len(table_rows(browser, 'Department analysis commencement')) == 2,
+                 'recorded commencement and visible dates')
+
+    with Browser() as analyst:
+        sign_in(analyst, 'analyst')
+        route(analyst, 'scale-chemistry')
+        check(not analyst.command('POST', '/execute/sync', {'args': [], 'script':
+              "return [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Start Analysis');"}),
+              'analyst-only has no supervisor commencement action')
+        work_order(analyst, {'WORK-A','WORK-AB'}, 'SP1')
+    check(samples() == original and results() == evidence, 'work order does not mutate sample or result evidence')
+
+    with Browser() as supervisor:
+        sign_in(supervisor, 'supervisor')
+        route(supervisor, 'scale-chemistry')
+        start(supervisor, {'WORK-A','WORK-AB'})
+    first = samples()
+    for key in ('WORK-A','WORK-AB'):
+        doc = first[key]['department_analysis_starts']
+        check(set(doc) == {dept_a} and doc[dept_a]['started_by'] == actors['supervisor']
+              and bool(doc[dept_a]['started_at']) and first[key]['status'] == 'in_progress',
+              'A commencement exact actor, time and sample status')
+    check(first['WORK-B'] == original['WORK-B'] and first['WORK-NONE'] == original['WORK-NONE'],
+          'B-only and unassigned samples unaffected by A')
+    check(results() == evidence, 'commencement does not change analytical evidence')
+
+    with Browser() as admin:
+        sign_in(admin, 'admin')
+        route(admin, 'scale-instrumentation')
+        work_order(admin, {'WORK-B','WORK-AB'}, 'WOB')
+        start(admin, {'WORK-B','WORK-AB'})
+    second = samples()
+    check(second['WORK-A'] == first['WORK-A'] and second['WORK-NONE'] == original['WORK-NONE'],
+          'B commencement leaves A-only and unassigned samples untouched')
+    for key in ('WORK-B','WORK-AB'):
+        doc = second[key]['department_analysis_starts']
+        check(set(doc) == ({dept_a,dept_b} if key == 'WORK-AB' else {dept_b})
+              and doc[dept_b]['started_by'] == actors['admin'] and bool(doc[dept_b]['started_at'])
+              and second[key]['status'] == 'in_progress', 'B commencement independent actor and date')
+    check(second['WORK-AB']['department_analysis_starts'][dept_a] == first['WORK-AB']['department_analysis_starts'][dept_a]
+          and results() == evidence, 'shared sample preserves A start and all analytical records')
+    print('RES-22/23: actual department work order and generated print document, role-specific start action, exact independent commencement dates and preserved analytical evidence verified.', flush=True)
 
 if __name__ == '__main__':
     try:
