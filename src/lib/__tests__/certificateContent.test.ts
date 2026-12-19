@@ -57,6 +57,22 @@ describe('permanent certificate content',()=>{
    expect(raw).toContain('lab@synthetic.test');
    expect(certificateLines(source).join('\n')).not.toContain('Laboratory phone:');
  });
+ it('repeats the registered laboratory and exact certificate identity on every page, regardless of optional branding fields',()=>{
+   const manifest={...source,lab_name:'Independent synthetic lab',lab_phone:'+234 555 0100',
+     lab_email:'lab@synthetic.test',lab_manager_name:'Recorded manager',lab_qa_contact_name:'Recorded QA contact',
+     results:Array.from({length:30},(_,i)=>({...sample,result_id:'footer-'+i,sample_id:'FOOTER-'+i}))};
+   const doc=new jsPDF({unit:'mm',format:'a4',compress:false});
+   const raw=atob(renderCertificateWith(manifest,doc));
+   const count=doc.getNumberOfPages();
+   expect(count).toBeGreaterThan(1);
+   for(let page=1;page<=count;page++){
+     const stream=raw.split('endstream').find(s=>s.includes('Page '+page+' of '+count+')'));
+     expect(stream).toBeDefined();
+     expect(stream).toContain('Laboratory: Independent synthetic lab');
+     expect(stream).toContain('Certificate of analysis: COA-SYNTHETIC | Version 1 | Page '+page+' of '+count);
+     expect(stream).not.toContain('Laboratory phone: +234 555 0100 | Page');
+   }
+ });
  it('prints recorded contacts separately from the authenticated approver, without changing older manifests',()=>{
    const manifest={...source,lab_manager_name:'Synthetic manager contact',lab_qa_contact_name:'Synthetic QA contact'};
    const lines=certificateLines(manifest).join('\n');

@@ -106,8 +106,8 @@ export function SampleIdGenerator({ onGenerate }: SampleIdGeneratorProps) {
               />
             </div>
             <div className="space-y-2">
-              <Label>Count</Label>
-              <Input
+              <Label htmlFor="sample-series-count">Count</Label>
+              <Input id="sample-series-count"
                 type="text"
                 inputMode="numeric"
                 value={count}

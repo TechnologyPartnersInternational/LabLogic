@@ -164,6 +164,17 @@ retrieve() {
 retrieve "$work/first.pdf"
 pdftotext "$work/first.pdf" "$work/text.txt"
 grep -Fq "$registered_name" "$work/text.txt"
+# Poppler extracts every page of the actual issued artifact. Every page must
+# identify the registered lab and certificate, not an optional contact field.
+python3 - "$work/text.txt" "$registered_name" <<'PY'
+import pathlib, sys
+pages = [p for p in pathlib.Path(sys.argv[1]).read_text().split("\f") if p.strip()]
+assert pages
+for page in pages:
+    text = " ".join(page.split())
+    assert "Laboratory: " + sys.argv[2] in text, "Registered lab footer missing"
+    assert "Certificate of analysis: COA-F3300000000040008000000000000008 | Version 1 | Page " in text, "Certificate footer missing"
+PY
 grep -Fq 'Laboratory address: Synthetic laboratory address' "$work/text.txt"
 grep -Fq 'Laboratory phone: +234 555 0100' "$work/text.txt"
 grep -Fq 'Laboratory email: certificate@synthetic.test' "$work/text.txt"

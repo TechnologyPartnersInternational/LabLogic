@@ -12,8 +12,19 @@ interface CertificatePdf {
 export function renderCertificateWith(source: unknown, doc: CertificatePdf): string {
   const lines = certificateLines(source);
   doc.setFont("helvetica","normal");
+  // Contact fields are optional, so their positions cannot identify the
+  // certificate. The validated first line is the registered laboratory.
+  const identity = lines[0];
+  const certificate = lines.slice(1).find(line => line.startsWith("Certificate of analysis: "));
+  if (!certificate) throw new Error("Certificate identity unavailable");
+  doc.setFontSize(8);
+  const nameFooter = doc.splitTextToSize("Laboratory: " + identity,180);
+  const reservedFooterLines = nameFooter.length +
+    doc.splitTextToSize(certificate + " | Page 999999 of 999999",180).length;
+  const footerTop = 288 - (reservedFooterLines - 1) * 4;
+  if (footerTop < 220) throw new Error("Certificate identity too long to render safely");
   doc.setFontSize(10);
-  const top=17, bottom=277, step=5;
+  const top=17, bottom=footerTop-7, step=5;
   let y=top;
   const nextPage=()=>{doc.addPage();y=top;};
   const draw=(line:string)=>{doc.text(line,15,y);y+=step;};
@@ -42,7 +53,9 @@ export function renderCertificateWith(source: unknown, doc: CertificatePdf): str
   const pages=doc.getNumberOfPages();
   for(let i=1;i<=pages;i++) {
     doc.setPage(i); doc.setFontSize(8);
-    doc.text(lines[2]+" | Page "+i+" of "+pages,15,288);
+    const footer = [...nameFooter, ...doc.splitTextToSize(certificate+" | Page "+i+" of "+pages,180)];
+    if (footer.length > reservedFooterLines) throw new Error("Certificate footer overflow");
+    for (let j=0;j<footer.length;j++) doc.text(footer[j],15,footerTop+j*4);
   }
   const uri=doc.output("datauristring");
   const comma=uri.indexOf(",");

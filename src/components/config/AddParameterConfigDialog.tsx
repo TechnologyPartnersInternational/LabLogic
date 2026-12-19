@@ -96,6 +96,7 @@ export function AddParameterConfigDialog({
     },
   });
   const { reset } = form;
+  const parameterChosen = !!form.watch('parameter_id');
   useEffect(() => {
     if (!open) return;
     reset({
@@ -131,7 +132,7 @@ export function AddParameterConfigDialog({
       onOpenChange(false);
     } catch (error: unknown) {
       const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
-      const message = code === '23514' ? 'Configuration is invalid or already assigned to results. Review the fields and use a controlled revision for assigned configurations.' : code === '23505' ? 'This parameter and method already have a configuration for the selected matrix.' : providerErrorMessage(error, 'Unable to save configuration. Check the fields, permissions and current assignments, then refresh before retrying.');
+      const message = code === '23514' ? 'Configuration is invalid or already assigned to results. Review the fields and use a controlled revision for assigned configurations.' : code === '23505' ? 'A configuration already exists for this parameter and matrix. Review the existing method before adding another.' : providerErrorMessage(error, 'Unable to save configuration. Check the fields, permissions and current assignments, then refresh before retrying.');
       toast.error(message);
     }
   };
@@ -218,6 +219,8 @@ export function AddParameterConfigDialog({
               />
             </div>
 
+            {!parameterChosen && <p role="status" className="text-sm text-muted-foreground">Select a parameter before entering its reporting unit and limits. No detection limits are assumed; the decimal-place suggestion is editable.</p>}
+            {parameterChosen && <>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
@@ -367,11 +370,12 @@ export function AddParameterConfigDialog({
               />
             </div>
 
+            </>}
             <div className="flex justify-end gap-2 pt-4">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={!registry.ready || createConfig.isPending || updateConfig.isPending}>
+              <Button type="submit" disabled={!parameterChosen || !registry.ready || createConfig.isPending || updateConfig.isPending}>
                 {(createConfig.isPending || updateConfig.isPending) && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                 {configuration ? 'Save configuration' : 'Create configuration'}
               </Button>
