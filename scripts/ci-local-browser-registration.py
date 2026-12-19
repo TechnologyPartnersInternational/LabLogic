@@ -459,6 +459,7 @@ COMMIT;
             for name, value in [('name','CI Compact Analyte'),('abbreviation','CIC-A'),
                                 ('analyte_group','Synthetic compact group'),('cas_number','CI-CAS-001')]:
                 browser.fill('[role=dialog] input[name="'+name+'"]', value)
+            select_native('[role=dialog] select[name="department_id"]', dept)
             select_native('[role=dialog] select[name="configs.0.matrix"]', 'surface_water')
             select_native('[role=dialog] select[name="configs.0.method_id"]', method_id)
             for name,value in [('canonical_unit','mg/L'),('mdl','0.13'),('loq','0.39'),
@@ -466,12 +467,12 @@ COMMIT;
                 browser.fill('[role=dialog] input[name="configs.0.'+name+'"]',value)
             fresh_click("//button[normalize-space(.)='Create Parameter & Matrices']", 'xpath')
             wait_for(dialog_closed, 'compact create form closed after save')
-            created_parameter = admin_rows('parameters?select=id,name,abbreviation,analyte_group,lab_section,result_type,cas_number,organization_id&name=eq.CI%20Compact%20Analyte')
+            created_parameter = admin_rows('parameters?select=id,name,abbreviation,analyte_group,lab_section,department_id,result_type,cas_number,organization_id&name=eq.CI%20Compact%20Analyte')
             check(len(created_parameter)==1, 'one compact parameter persisted')
             new_param = created_parameter[0]
             check({k:v for k,v in new_param.items() if k!='id'} == {
                 'name':'CI Compact Analyte','abbreviation':'CIC-A','analyte_group':'Synthetic compact group',
-                'lab_section':'wet_chemistry','result_type':'numeric','cas_number':'CI-CAS-001','organization_id':first_lab},
+                'lab_section':'wet_chemistry','department_id':dept,'result_type':'numeric','cas_number':'CI-CAS-001','organization_id':first_lab},
                 'all entered parameter fields and exact tenant persisted')
             configs = admin_rows('parameter_configs?select=matrix,method_id,canonical_unit,mdl,loq,min_value,max_value,decimal_places,organization_id&parameter_id=eq.'+new_param['id'])
             check(configs == [{'matrix':'surface_water','method_id':method_id,'canonical_unit':'mg/L','mdl':0.13,'loq':0.39,

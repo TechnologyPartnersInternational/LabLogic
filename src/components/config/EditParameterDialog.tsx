@@ -29,6 +29,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useUpdateParameter } from '@/hooks/useParameters';
+import { useAllDepartments } from '@/hooks/useDepartments';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import { ChemicalFormula } from '@/components/ui/chemical-formula';
@@ -39,7 +40,6 @@ type Parameter = Database['public']['Tables']['parameters']['Row'];
 const parameterSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters').max(100),
   abbreviation: z.string().min(1, 'Abbreviation is required').max(20),
-  lab_section: z.enum(['wet_chemistry', 'instrumentation', 'microbiology']),
   analyte_group: z.string().min(1, 'Analyte group is required').max(50),
   result_type: z.enum(['numeric', 'presence_absence', 'mpn', 'cfu', 'text']),
   cas_number: z.string().max(50).optional(),
@@ -55,13 +55,14 @@ interface EditParameterDialogProps {
 
 export function EditParameterDialog({ open, onOpenChange, parameter }: EditParameterDialogProps) {
   const updateParameter = useUpdateParameter();
+  const departments = useAllDepartments();
+  const department = departments.data?.find(d => d.id === parameter?.department_id);
   
   const form = useForm<ParameterFormData>({
     resolver: zodResolver(parameterSchema),
     defaultValues: {
       name: '',
       abbreviation: '',
-      lab_section: 'wet_chemistry',
       analyte_group: '',
       result_type: 'numeric',
       cas_number: '',
@@ -74,7 +75,6 @@ export function EditParameterDialog({ open, onOpenChange, parameter }: EditParam
       form.reset({
         name: parameter.name,
         abbreviation: parameter.abbreviation,
-        lab_section: parameter.lab_section as 'wet_chemistry' | 'instrumentation' | 'microbiology',
         analyte_group: parameter.analyte_group,
         result_type: parameter.result_type as 'numeric' | 'presence_absence' | 'mpn' | 'cfu' | 'text',
         cas_number: parameter.cas_number || '',
@@ -90,7 +90,6 @@ export function EditParameterDialog({ open, onOpenChange, parameter }: EditParam
         id: parameter.id,
         name: data.name,
         abbreviation: data.abbreviation,
-        lab_section: data.lab_section,
         analyte_group: data.analyte_group,
         result_type: data.result_type,
         cas_number: data.cas_number || null,
@@ -104,7 +103,7 @@ export function EditParameterDialog({ open, onOpenChange, parameter }: EditParam
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Edit Parameter</DialogTitle>
           <DialogDescription>
@@ -114,7 +113,7 @@ export function EditParameterDialog({ open, onOpenChange, parameter }: EditParam
         
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
                 name="name"
@@ -147,29 +146,12 @@ export function EditParameterDialog({ open, onOpenChange, parameter }: EditParam
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <FormField
-                control={form.control}
-                name="lab_section"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Lab Section</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select section" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value="wet_chemistry">Wet Chemistry</SelectItem>
-                        <SelectItem value="instrumentation">Instrumentation</SelectItem>
-                        <SelectItem value="microbiology">Microbiology</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <label htmlFor="parameter-department" className="text-sm font-medium">Department</label>
+                <Input id="parameter-department" readOnly value={parameter?.department_id ? (department ? department.name + (department.is_active ? '' : ' (inactive)') : 'Department unavailable') : 'Legacy assignment: ' + (parameter?.lab_section ?? '').replaceAll('_', ' ')} />
+                <p className="text-xs text-muted-foreground">Department identity cannot be edited here. Create a new parameter for a different department to preserve existing assignments.</p>
+              </div>
 
               <FormField
                 control={form.control}
@@ -186,7 +168,7 @@ export function EditParameterDialog({ open, onOpenChange, parameter }: EditParam
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
                 name="result_type"

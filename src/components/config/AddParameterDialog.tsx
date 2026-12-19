@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/select';
 import { useCreateParameterWithMatrices } from '@/hooks/useStarterCatalogue';
 import { useMethods } from '@/hooks/useMethods';
+import { useDepartments } from '@/hooks/useDepartments';
 import { matrixCodePattern, type MatrixType } from '@/constants/matrices';
 import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import { validateParameterConfig } from '@/lib/parameterConfigValidation';
@@ -52,7 +53,7 @@ const matrixConfigSchema = z.object({
 const parameterSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters').max(100),
   abbreviation: z.string().min(1, 'Abbreviation is required').max(20),
-  lab_section: z.enum(['wet_chemistry', 'instrumentation', 'microbiology']),
+  department_id: z.string().uuid('Select an active department'),
   analyte_group: z.string().min(1, 'Analyte group is required').max(50),
   result_type: z.enum(['numeric', 'presence_absence', 'mpn', 'cfu', 'text']),
   cas_number: z.string().max(50).optional(),
@@ -79,6 +80,7 @@ interface AddParameterDialogProps {
 export function AddParameterDialog({ open, onOpenChange, preselectedMatrix }: AddParameterDialogProps) {
   const createParameter = useCreateParameterWithMatrices();
   const methods = useMethods();
+  const departments = useDepartments();
   const registry=useMatrixRegistry();
   const {matrices,defaultMatrix}=registry;
   const initialMatrix=preselectedMatrix && matrices.some(m=>m.value===preselectedMatrix) ? preselectedMatrix : defaultMatrix;
@@ -88,7 +90,7 @@ export function AddParameterDialog({ open, onOpenChange, preselectedMatrix }: Ad
     defaultValues: {
       name: '',
       abbreviation: '',
-      lab_section: 'wet_chemistry',
+      department_id: '',
       analyte_group: '',
       result_type: 'numeric',
       cas_number: '',
@@ -99,11 +101,14 @@ export function AddParameterDialog({ open, onOpenChange, preselectedMatrix }: Ad
   const { fields, append, remove } = useFieldArray({ control: form.control, name: 'configs' });
   const { reset } = form;
   useEffect(() => {
-    if (open) reset({name:'', abbreviation:'', lab_section:'wet_chemistry', analyte_group:'', result_type:'numeric', cas_number:'', configs:[blankConfig(initialMatrix)]});
+    if (open) reset({name:'', abbreviation:'', department_id:'', analyte_group:'', result_type:'numeric', cas_number:'', configs:[blankConfig(initialMatrix)]});
   }, [open, initialMatrix, reset]);
   const selectedMatrices = form.watch('configs').map(c => c.matrix);
 
   const onSubmit = async ({configs, ...parameter}: ParameterFormData) => {
+    const department = departments.data?.find(d => d.id === parameter.department_id && d.is_active);
+    if (!departments.isSuccess || departments.isFetching || !department) { toast.error('Choose an active laboratory department before saving.'); return; }
+    const legacySection = department.slug === 'instrumentation' ? 'instrumentation' : department.slug === 'microbiology' ? 'microbiology' : 'wet_chemistry';
     if (!registry.ready || !configs.every(c=>matrices.some(m=>m.value===c.matrix))) {toast.error('Verify each registered matrix before saving.'); return;}
     if (!methods.isSuccess || methods.isFetching || !configs.every(c => methods.data.some(m => m.id === c.method_id && !m.description?.startsWith('Setup reference only.')))) {
       toast.error('Verify the laboratory methods before saving.');
@@ -115,7 +120,7 @@ export function AddParameterDialog({ open, onOpenChange, preselectedMatrix }: Ad
     });
     if (validated.some(c => c === null)) return;
     try {
-      await createParameter.mutateAsync({parameter:{...parameter, cas_number:parameter.cas_number || null}, configs:validated.filter(c => c !== null)});
+      await createParameter.mutateAsync({parameter:{...parameter, lab_section:legacySection, cas_number:parameter.cas_number || null}, configs:validated.filter(c => c !== null)});
       toast.success(`Parameter created with ${configs.length} matrix configuration(s)`);
       onOpenChange(false);
     } catch (error: unknown) {
@@ -135,7 +140,7 @@ export function AddParameterDialog({ open, onOpenChange, preselectedMatrix }: Ad
         
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
                 name="name"
@@ -168,25 +173,20 @@ export function AddParameterDialog({ open, onOpenChange, preselectedMatrix }: Ad
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
-                name="lab_section"
+                name="department_id"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Lab Section</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select section" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value="wet_chemistry">Wet Chemistry</SelectItem>
-                        <SelectItem value="instrumentation">Instrumentation</SelectItem>
-                        <SelectItem value="microbiology">Microbiology</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <FormLabel>Department</FormLabel>
+                    <FormControl>
+                      <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm" {...field} disabled={!departments.isSuccess || departments.isFetching}>
+                        <option value="">Select department</option>
+                        {departments.data?.filter(d => d.is_active).map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                      </select>
+                    </FormControl>
+                    {departments.isError && <FormDescription>Unable to load departments. <Button type="button" variant="link" onClick={() => departments.refetch()}>Retry</Button></FormDescription>}
                     <FormMessage />
                   </FormItem>
                 )}
@@ -207,7 +207,7 @@ export function AddParameterDialog({ open, onOpenChange, preselectedMatrix }: Ad
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
                 name="result_type"
@@ -278,7 +278,7 @@ export function AddParameterDialog({ open, onOpenChange, preselectedMatrix }: Ad
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={!registry.ready || !matrices.length || createParameter.isPending || !methods.isSuccess || methods.isFetching || !methods.data?.length}>
+              <Button type="submit" disabled={!departments.isSuccess || departments.isFetching || !departments.data?.some(d => d.is_active && d.id === form.watch('department_id')) || !registry.ready || !matrices.length || createParameter.isPending || !methods.isSuccess || methods.isFetching || !methods.data?.length}>
                 {createParameter.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                 Create Parameter & Matrices
               </Button>

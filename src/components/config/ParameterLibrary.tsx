@@ -22,6 +22,7 @@ import {
 import { Plus, Search, Filter, Settings2, Loader2, Pencil, Download } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useParameters } from '@/hooks/useParameters';
+import { useAllDepartments } from '@/hooks/useDepartments';
 import { useParameterConfigs, ParameterConfigWithRelations } from '@/hooks/useParameterConfigs';
 import { AddParameterDialog } from './AddParameterDialog';
 import { EditParameterDialog } from './EditParameterDialog';
@@ -76,6 +77,13 @@ export function ParameterLibrary() {
   const [selectedConfig, setSelectedConfig] = useState<ParameterConfigWithRelations | null>(null);
   
   const { data: parameters = [], isLoading, isError: parametersError } = useParameters();
+  const { data: departments = [], isError: departmentsError, isLoading: departmentsLoading } = useAllDepartments();
+  const departmentKey = (p: Parameter) => p.department_id ?? departments.find(d => d.slug.replaceAll('-', '_') === p.lab_section)?.id ?? `legacy:${p.lab_section}`;
+  const departmentCategories = new Map(departments.map(d => [d.id, d.name + (d.is_active ? '' : ' (inactive)')]));
+  for (const p of parameters) {
+    const key = departmentKey(p);
+    if (!departmentCategories.has(key)) departmentCategories.set(key, p.department_id ? 'Department unavailable' : `Legacy: ${categoryLabels[p.lab_section] ?? p.lab_section}`);
+  }
   const { data: configs = [], isLoading: configsLoading, isError: configsError } = useParameterConfigs();
   
   const configsByParameter = new Map<string, ParameterConfigWithRelations[]>();
@@ -89,7 +97,7 @@ export function ParameterLibrary() {
     const matchesSearch = 
       param.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       param.abbreviation.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory = categoryFilter === 'all' || param.lab_section === categoryFilter;
+    const matchesCategory = categoryFilter === 'all' || departmentKey(param) === categoryFilter;
     const matchesMatrix = !selectedMatrix || configsByParameter.get(param.id)?.some(c => c.matrix === selectedMatrix)
       || !!starterForParameter(selectedMatrix, param);
     return matchesSearch && matchesCategory && matchesMatrix;
@@ -133,8 +141,8 @@ export function ParameterLibrary() {
   };
 
   if (registry.error) return <p role="alert" className="text-destructive">Matrix registry unavailable. <Button variant="link" onClick={()=>registry.refresh()}>Retry</Button></p>;
-  if (parametersError || configsError) return <p role="alert" className="text-destructive">Unable to load the parameter library. Refresh or check your laboratory access.</p>;
-  if (!registry.ready || isLoading || configsLoading) {
+  if (parametersError || configsError || departmentsError) return <p role="alert" className="text-destructive">Unable to load the parameter library. Refresh or check your laboratory access.</p>;
+  if (!registry.ready || isLoading || configsLoading || departmentsLoading) {
     return (
       <div className="flex items-center justify-center h-64">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
@@ -168,7 +176,7 @@ export function ParameterLibrary() {
 
       <MetricStrip label="Parameter categories" metrics={[
         {label:'All parameters', value:parameters.length, active:categoryFilter === 'all', onSelect:()=>setCategoryFilter('all')},
-        ...Object.entries(categoryLabels).map(([key,label])=>({label,value:parameters.filter(p=>p.lab_section===key).length,active:categoryFilter===key,onSelect:()=>setCategoryFilter(key)})),
+        ...Array.from(departmentCategories, ([key,label])=>({label,value:parameters.filter(p=>departmentKey(p)===key).length,active:categoryFilter===key,onSelect:()=>setCategoryFilter(key)})),
       ]}/>
       <section className="lab-section-card p-4 space-y-3" aria-label="Matrix catalogue coverage">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Matrix coverage</h2><span className="text-sm text-muted-foreground">{matrixCounts.filter(m => m.count > 0).length} of {matrices.length} matrices configured</span></div>
@@ -203,9 +211,7 @@ export function ParameterLibrary() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Categories</SelectItem>
-            <SelectItem value="wet_chemistry">Wet Chemistry</SelectItem>
-            <SelectItem value="instrumentation">Instrumentation</SelectItem>
-            <SelectItem value="microbiology">Microbiology</SelectItem>
+            {Array.from(departmentCategories, ([key,label]) => <SelectItem key={key} value={key}>{label}</SelectItem>)}
           </SelectContent>
         </Select>
 
@@ -219,7 +225,7 @@ export function ParameterLibrary() {
           <TableHeader>
             <TableRow>
               <TableHead>Parameter</TableHead>
-              <TableHead>Category</TableHead>
+              <TableHead>Department</TableHead>
               <TableHead>Analyte Group</TableHead>
               <TableHead>Matrix</TableHead>
               <TableHead>Method</TableHead>
@@ -264,9 +270,9 @@ export function ParameterLibrary() {
                     <TableCell>
                       <Badge 
                         variant="outline" 
-                        className={cn('text-xs', categoryStyles[param.lab_section] || '')}
+                        className={cn('text-xs', !param.department_id ? categoryStyles[param.lab_section] || '' : '')}
                       >
-                        {categoryLabels[param.lab_section] || param.lab_section}
+                        {departmentCategories.get(departmentKey(param)) ?? 'Department unavailable'}
                       </Badge>
                     </TableCell>
                     <TableCell className="text-muted-foreground">

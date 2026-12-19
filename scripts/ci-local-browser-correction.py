@@ -694,18 +694,48 @@ def verify_department_work(sql, sign_in, actors, status):
     """RES-22/23: actual department-specific work orders and commencement."""
     project = 'f3504400-0000-4000-8000-000000000001'
     dept_a = 'f3504000-0000-4000-8000-000000000002'
-    dept_b = 'f3504400-0000-4000-8000-000000000002'
+    # Create the actual custom department and its analytical parameter through
+    # the authenticated admin UI, then use those exact persisted IDs downstream.
+    with Browser() as admin:
+        sign_in(admin, 'admin')
+        admin.go(ORIGIN + '/config/departments')
+        admin.expect_text('Department Management')
+        admin.button('Add Department')
+        admin.fill('input[placeholder="e.g. Wet Chemistry"]', 'Scale Instrumentation')
+        admin.fill('input[placeholder="e.g. Heavy Metals, Hydrocarbons, Organics"]', 'Physico-Chemical')
+        admin.button('Create')
+        admin.expect_text('Scale Instrumentation')
+        dept_b = sql("SELECT id FROM public.departments WHERE organization_id=:'lab'::uuid AND slug='scale-instrumentation' AND is_active;")
+        check(bool(re.fullmatch(r'[0-9a-f-]{36}', dept_b)), 'actual custom department persisted')
+        admin.go(ORIGIN + '/config/parameters')
+        admin.expect_text('Parameter Library')
+        admin.button('Add Parameter')
+        admin.expect_text('Add New Parameter')
+        for name, value in [('name','Synthetic instrumental assignment'),('abbreviation','WOB'),('analyte_group','Physico-Chemical')]:
+            admin.fill('[role=dialog] input[name="'+name+'"]', value)
+        for name, value in [('department_id',dept_b),('configs.0.matrix','surface_water'),
+                            ('configs.0.method_id','f3504000-0000-4000-8000-000000000005')]:
+            wait_for(lambda: admin.command('POST','/execute/sync',{'args':['[role=dialog] select[name="'+name+'"]',value], 'script':
+                "const [s,v]=arguments,e=document.querySelector(s);if(!e||e.disabled||!Array.from(e.options).some(o=>o.value===v&&!o.disabled))return false;Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return e.value===v;"}), 'exact native configuration selection '+name)
+        for name, value in [('canonical_unit','mg/L'),('mdl','0.1'),('loq','0.5')]:
+            admin.fill('[role=dialog] input[name="configs.0.'+name+'"]',value)
+        admin.button('Create Parameter & Matrices')
+        wait_for(lambda: admin.command('POST','/execute/sync',{'args':[], 'script':
+            "return !document.querySelector('[role=dialog]');"}), 'custom parameter creation completed')
+        admin.fill('input[aria-label="Search parameters"]','Synthetic instrumental assignment')
+        admin.expect_text('Synthetic instrumental assignment')
+        admin.expect_text('Scale Instrumentation')
+    config_b = sql("""
+SELECT c.id FROM public.parameter_configs c JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=c.organization_id
+ WHERE c.organization_id=:'lab'::uuid AND p.department_id=:'dept_b'::uuid AND p.name='Synthetic instrumental assignment'
+ AND p.abbreviation='WOB' AND p.lab_section='wet_chemistry' AND c.matrix='surface_water'
+ AND c.method_id='f3504000-0000-4000-8000-000000000005' AND c.canonical_unit='mg/L' AND c.mdl=0.1 AND c.loq=0.5;
+""", dept_b=dept_b)
+    check(bool(re.fullmatch(r'[0-9a-f-]{36}', config_b)), 'exact UI-created custom department parameter and method/limits persisted')
     sql("""
 BEGIN;
-INSERT INTO public.departments(id,name,slug,organization_id)
- VALUES(:'dept_b','Scale Instrumentation','scale-instrumentation',:'lab');
 INSERT INTO public.projects(id,code,title,client_id,organization_id)
  VALUES(:'work_project','CI-WORK-DEPTS','CI Department Work Project','f3504000-0000-4000-8000-000000000003',:'lab');
-INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type)
- VALUES('f3504400-0000-4000-8000-000000000003','Synthetic instrumental assignment','WOB','instrumentation','Physico-Chemical',:'dept_b',:'lab','numeric');
-INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,organization_id)
- VALUES('f3504400-0000-4000-8000-000000000004','f3504400-0000-4000-8000-000000000003','surface_water',
- 'f3504000-0000-4000-8000-000000000005','mg/L',0.1,0.5,:'lab');
 INSERT INTO public.samples(project_id,sample_id,matrix,collection_date,organization_id)
  SELECT :'work_project',v,'surface_water',current_date,:'lab' FROM unnest(ARRAY['WORK-A','WORK-B','WORK-AB','WORK-NONE']) v;
 INSERT INTO public.results(sample_id,parameter_config_id,organization_id,entered_by,status)
@@ -853,8 +883,8 @@ SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM public.results r
         finally:
             conn.close()
 
-    # Custom slug maps to the generic legacy analyst role, but access is
-    # exclusively controlled by the explicit assigned department ID.
+    # Give the custom analyst a different legacy role from the parameter
+    # to prove authorization uses the explicit department ID.
     credentials = {'email':'ci-scale-custom-analyst@lablogic.test','password':PASSWORD}
     code, account = request('/auth/v1/signup', credentials)
     custom_actor = (account.get('user') or account).get('id')
@@ -864,7 +894,7 @@ SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM public.results r
 UPDATE public.profiles SET organization_id=:'lab',full_name='Synthetic Custom Department Analyst',has_completed_tour=true
  WHERE id=:'actor'::uuid AND organization_id IS NULL;
 INSERT INTO public.user_roles(user_id,role,department_id,organization_id)
- SELECT id,'wet_chemistry_analyst',:'dept_b',organization_id FROM public.profiles
+ SELECT id,'instrumentation_analyst',:'dept_b',organization_id FROM public.profiles
  WHERE id=:'actor'::uuid AND organization_id=:'lab'::uuid;
 COMMIT;""", actor=custom_actor, dept_b=dept_b)
     check(sql("SELECT count(*) FROM public.user_roles WHERE user_id=:'actor'::uuid AND department_id=:'dept_b'::uuid;", actor=custom_actor, dept_b=dept_b)=='1',
@@ -872,7 +902,7 @@ COMMIT;""", actor=custom_actor, dept_b=dept_b)
     # Use the real authenticated RPC, not service-role impersonation.
     code, auth = request('/auth/v1/token?grant_type=password', credentials)
     check(code == 200 and auth.get('access_token') and auth['user']['id']==custom_actor, 'custom analyst sign-in')
-    forbidden = next(r for r in evidence if r['parameter_config_id'] != 'f3504400-0000-4000-8000-000000000004')
+    forbidden = next(r for r in evidence if r['parameter_config_id'] != config_b)
     response_code, response_body = request('/rest/v1/rpc/save_draft_results_for_actor', {
         '_expected_actor':custom_actor,'_expected_lab':LAB,'_project_id':project,
         '_updates':[{'id':forbidden['id'],'expectedUpdatedAt':forbidden['updated_at'], 'patch':{
@@ -903,7 +933,7 @@ COMMIT;""", actor=custom_actor, dept_b=dept_b)
               "return [...document.querySelectorAll('details[open]')].some(d=>d.innerText.includes('By visible department:')&&d.innerText.includes('Scale Instrumentation')&&d.querySelector('[role=progressbar]')&&!d.innerText.includes('Scale Chemistry'));"}),
               'custom department progress visible without foreign department breakdown')
     current = {r['id']:r for r in results()}
-    check(all(current[r['id']]==r for r in evidence if r['parameter_config_id']!='f3504400-0000-4000-8000-000000000004'),
+    check(all(current[r['id']]==r for r in evidence if r['parameter_config_id']!=config_b),
           'custom department workflow preserved foreign analytical records')
     with Browser() as admin:
         sign_in(admin, 'admin')

@@ -6,6 +6,9 @@ import { ParameterLibrary } from './ParameterLibrary';
 import { RegisterSamplesDialog } from '@/components/samples/RegisterSamplesDialog';
 
 const fixture = vi.hoisted(() => ({ configs: [] as unknown[], error: false, fetching: false, create: vi.fn(), restore: vi.fn(), refresh: vi.fn(), batch: vi.fn(), matrices: vi.fn() }));
+const customDepartment = {id:'f9700000-0000-4000-8000-000000000041',name:'Custom spectroscopy',slug:'custom-spectroscopy',is_active:true};
+const inactiveDepartment = {id:'f9700000-0000-4000-8000-000000000042',name:'Inactive department',slug:'inactive',is_active:false};
+vi.mock('@/hooks/useDepartments',()=>({useDepartments:()=>({data:[customDepartment],isSuccess:true,isFetching:false,isError:false}),useAllDepartments:()=>({data:[customDepartment,inactiveDepartment],isLoading:false,isError:false})}));
 const parameter = {id:'p1',name:'Total Nitrogen',abbreviation:'N',lab_section:'wet_chemistry',analyte_group:'Nutrients',result_type:'numeric'};
 const method = {id:'f9700000-0000-4000-8000-000000000031',code:'SYN',name:'Synthetic lab method'};
 const config = {id:'cfg1',parameter_id:parameter.id,matrix:'surface_water',parameter,method,canonical_unit:'mg/L',mdl:0.1,loq:0.2};
@@ -71,6 +74,9 @@ describe('Starter catalogue and matrix association',()=>{
   });
   it('creates two matrix-specific tests in one request, without assuming MDL or LOQ',async()=>{
     render(wrap(<AddParameterDialog open onOpenChange={vi.fn()} preselectedMatrix="groundwater"/>));
+    expect(screen.getByRole('button',{name:'Create Parameter & Matrices'})).toBeDisabled();
+    expect(screen.queryByRole('option',{name:'Inactive department'})).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Department'),{target:{value:customDepartment.id}});
     fireEvent.change(screen.getByLabelText('Parameter Name'),{target:{value:'Synthetic nutrient'}});
     fireEvent.change(screen.getByLabelText('Abbreviation'),{target:{value:'SN'}});
     fireEvent.change(screen.getByLabelText('Analyte Group'),{target:{value:'Nutrients'}});
@@ -87,7 +93,7 @@ describe('Starter catalogue and matrix association',()=>{
       fireEvent.change(within(group).getByLabelText('LOQ',{exact:true}),{target:{value:loq}});
     }
     fireEvent.click(screen.getByRole('button',{name:'Create Parameter & Matrices'}));
-    await waitFor(()=>expect(fixture.create).toHaveBeenCalledWith(expect.objectContaining({parameter:expect.objectContaining({name:'Synthetic nutrient'}),configs:[expect.objectContaining({matrix:'groundwater',mdl:0.1,loq:0.2}),expect.objectContaining({matrix:'surface_water',mdl:0.3,loq:0.5})]})));
+    await waitFor(()=>expect(fixture.create).toHaveBeenCalledWith(expect.objectContaining({parameter:expect.objectContaining({name:'Synthetic nutrient',department_id:customDepartment.id,lab_section:'wet_chemistry'}),configs:[expect.objectContaining({matrix:'groundwater',mdl:0.1,loq:0.2}),expect.objectContaining({matrix:'surface_water',mdl:0.3,loq:0.5})]})));
     expect(fixture.create).toHaveBeenCalledTimes(1);
   });
   it('adds multiple matrices to an existing parameter atomically with independent limits',async()=>{
