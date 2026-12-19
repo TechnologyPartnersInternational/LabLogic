@@ -57,8 +57,8 @@ export function ConfigureParameterMatricesDialog({parameter,onClose}:{parameter:
       <div className="space-y-3">
         {available.map(m=><fieldset key={m.value} className="rounded-lg border p-3 space-y-3" disabled={!ready||mutation.isPending}>
           <legend className="font-medium text-sm">{m.label}</legend>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={!!drafts[m.value]} onChange={e=>{const checked=e.target.checked;setDrafts(prev=>{const next={...prev};if(checked)next[m.value]=empty();else delete next[m.value];return next;});}}/>Configure {m.label}</label>
-          {drafts[m.value]&&<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="flex items-center gap-2"><input type="checkbox" checked={selected.includes(m.value)} onChange={e=>{const checked=e.target.checked;setDrafts(prev=>{const next={...prev};if(checked)next[m.value]=empty();else delete next[m.value];return next;});}}/>Configure {m.label}</label>
+          {selected.includes(m.value)&&<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="text-sm">Analytical method<select className="block w-full h-10 border rounded bg-background" value={drafts[m.value].method_id} onChange={e=>update(m.value,{method_id:e.target.value})}><option value="">Select method</option>{usableMethods.map(method=><option key={method.id} value={method.id}>{method.code} — {method.name}</option>)}</select></label>
             {labels.map(([key,label])=><label key={key} className="text-sm">{label}<Input value={drafts[m.value][key]} onChange={e=>update(m.value,{[key]:e.target.value})} inputMode={key==='canonical_unit'?'text':'decimal'}/></label>)}
             <label className="text-sm">Below MDL display<select className="block w-full h-10 border rounded bg-background" value={drafts[m.value].report_below_mdl_as} onChange={e=>update(m.value,{report_below_mdl_as:e.target.value as Draft['report_below_mdl_as']})}><option value="<MDL">&lt;MDL</option><option value="ND">ND</option><option value="value">Value</option></select></label>
