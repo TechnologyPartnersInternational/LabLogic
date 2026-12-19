@@ -466,3 +466,56 @@ echo 'Local browser retrieval RPC: supervisor-only original, amended and latest 
 # Exercise one complete synthetic report spanning all three departments.
 source scripts/ci-local-three-department-certificate.sh
 
+# CFG-06: carry the exact browser-created APHA configuration through separate
+# authenticated review, QA approval, release and the actual immutable PDF.
+verify_browser_apha_certificate() {
+  local p=f1801000-0000-4000-8000-000000000006
+  local l a d result reviewer qa reviewer_email qa_address token body retrieval
+  l=$("${db[@]}" psql "${psql_args[@]}" -c "SELECT o.id FROM public.organizations o JOIN public.projects p ON p.organization_id=o.id WHERE o.slug='ci-browser-environmental' AND p.id='$p' AND p.code='CI-APHA'")
+  [[ "$l" =~ ^[a-f0-9-]{36}$ ]]
+  a=$("${db[@]}" psql "${psql_args[@]}" -c "SELECT p.id FROM public.profiles p JOIN public.user_roles u ON u.user_id=p.id JOIN auth.users au ON au.id=p.id WHERE p.organization_id='$l' AND u.organization_id='$l' AND u.role='admin' AND au.email='ci-browser-founder@lablogic.test'")
+  d=$("${db[@]}" psql "${psql_args[@]}" -c "SELECT id FROM public.departments WHERE organization_id='$l' AND slug='wet-chemistry'")
+  [[ "$a" =~ ^[a-f0-9-]{36}$ && "$d" =~ ^[a-f0-9-]{36}$ ]]
+  result=$("${db[@]}" psql "${psql_args[@]}" -c "SELECT r.id FROM public.results r JOIN public.samples s ON s.id=r.sample_id JOIN public.parameter_configs c ON c.id=r.parameter_config_id JOIN public.parameters pa ON pa.id=c.parameter_id JOIN public.methods m ON m.id=c.method_id JOIN auth.users au ON au.id=r.entered_by WHERE s.project_id='$p' AND r.organization_id='$l' AND c.organization_id='$l' AND pa.organization_id='$l' AND m.organization_id='$l' AND r.status='pending_review' AND r.canonical_value=1.23 AND pa.abbreviation='CIC-A' AND pa.department_id='$d' AND m.code='APHA 4500 CI' AND c.mdl=0.14 AND c.loq=0.42 AND au.email='ci-browser-invited-analyst@lablogic.test'")
+  [[ "$result" =~ ^[a-f0-9-]{36}$ ]]
+  reviewer_email=ci-apha-reviewer@lablogic.test
+  qa_address=ci-apha-qa@lablogic.test
+  reviewer=$(curl "${H[@]}" --fail "$api/auth/v1/signup" --data "$(jq -nc --arg e "$reviewer_email" --arg p "$password" '{email:$e,password:$p,data:{full_name:"CI APHA Reviewer"}}')" | jq -er '.user.id // .id')
+  qa=$(curl "${H[@]}" --fail "$api/auth/v1/signup" --data "$(jq -nc --arg e "$qa_address" --arg p "$password" '{email:$e,password:$p,data:{full_name:"CI APHA QA"}}')" | jq -er '.user.id // .id')
+  [[ "$reviewer" =~ ^[a-f0-9-]{36}$ && "$qa" =~ ^[a-f0-9-]{36}$ ]]
+  test "$reviewer" != "$qa"
+  "${db[@]}" psql "${psql_args[@]}" -v l="$l" -v d="$d" -v a="$a" -v reviewer="$reviewer" -v qa="$qa" -v r="$result" -v p="$p" <<'APHA_SQL' >/dev/null
+BEGIN;
+UPDATE public.profiles SET organization_id=:'l'::uuid,full_name='CI APHA Reviewer'
+ WHERE id=:'reviewer'::uuid AND organization_id IS NULL AND EXISTS (SELECT 1 FROM auth.users WHERE id=:'reviewer'::uuid AND email='ci-apha-reviewer@lablogic.test');
+UPDATE public.profiles SET organization_id=:'l'::uuid,full_name='CI APHA QA'
+ WHERE id=:'qa'::uuid AND organization_id IS NULL AND EXISTS (SELECT 1 FROM auth.users WHERE id=:'qa'::uuid AND email='ci-apha-qa@lablogic.test');
+INSERT INTO public.user_roles(user_id,role,organization_id,department_id)
+ SELECT id,'lab_supervisor',organization_id,:'d'::uuid FROM public.profiles WHERE id=:'reviewer'::uuid AND organization_id=:'l'::uuid;
+INSERT INTO public.user_roles(user_id,role,organization_id)
+ SELECT id,'qa_officer',organization_id FROM public.profiles WHERE id=:'qa'::uuid AND organization_id=:'l'::uuid;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'reviewer','role','authenticated')::text,true);
+UPDATE public.results SET status='reviewed' WHERE id=:'r'::uuid AND organization_id=:'l'::uuid AND status='pending_review';
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'qa','role','authenticated')::text,true);
+UPDATE public.results SET status='approved' WHERE id=:'r'::uuid AND organization_id=:'l'::uuid AND status='reviewed';
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'a','role','authenticated')::text,true);
+SELECT public.release_project_for_actor(:'a',:'l',:'p','Synthetic APHA configuration propagation');
+COMMIT;
+APHA_SQL
+  test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.user_roles WHERE user_id='$reviewer'")" = 1
+  test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.user_roles WHERE user_id='$qa'")" = 1
+  test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.results r JOIN public.samples s ON s.id=r.sample_id JOIN public.projects p ON p.id=s.project_id WHERE r.id='$result' AND r.reviewed_by='$reviewer' AND r.approved_by='$qa' AND r.entered_by NOT IN ('$reviewer','$qa') AND r.status='approved' AND s.status='released' AND p.status='completed' AND p.released_at IS NOT NULL")" = 1
+  token=$(login "$qa_address" "$password")
+  body=$(jq -nc --arg p "$p" --arg a "$qa" --arg l "$l" '{projectId:$p,includeCalculated:false,confirmAuthorization:true,expectedActor:$a,expectedLab:$l}')
+  request "$token" functions/v1/issue-certificate "$body" 200
+  retrieval=$(jq -nc --arg p "$p" --arg a "$qa" --arg l "$l" '{_project_id:$p,_expected_actor:$a,_expected_lab:$l,_version:1}')
+  request "$token" rest/v1/rpc/get_issued_certificate_for_actor "$retrieval" 200
+  jq -er --arg p "$p" --arg l "$l" 'fromjson | select(.project_id==$p and .organization_id==$l and .version==1 and .issuer_name=="CI APHA QA") | .pdf_base64' "$work/response.json" | base64 --decode > "$work/apha.pdf"
+  pdftotext "$work/apha.pdf" "$work/apha.txt"
+  grep -Fq 'CI Compact Analyte (CIC-A) - measured' "$work/apha.txt"
+  grep -Fq 'Result: 1.23 mg/L' "$work/apha.txt"
+  grep -Eq 'MDL: 0\.140* \| LOQ: 0\.420* \| Method: APHA 4500 CI' "$work/apha.txt"
+  echo 'CFG-06: exact UI-created and edited APHA configuration propagated through independent authenticated approval and actual edge-issued PDF.'
+}
+verify_browser_apha_certificate
