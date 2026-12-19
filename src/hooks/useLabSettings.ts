@@ -22,7 +22,7 @@ export interface LabSettings {
 const defaultSettings: LabSettings = {
   lab_name: '', lab_short_name: '', lab_address: '', lab_phone: '',
   lab_email: '', lab_accreditation: '', lab_tagline: '', lab_type: '',
-  lab_manager_name: '', lab_qa_contact_name: '', lab_certificate_logo_rgb: '',
+  lab_manager_name: '', lab_qa_contact_name: '', lab_certificate_logo_rgb: undefined,
 };
 
 export function useLabSettings() {

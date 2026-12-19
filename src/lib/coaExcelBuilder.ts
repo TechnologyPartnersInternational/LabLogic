@@ -3,6 +3,7 @@ import { ProjectReportData } from '@/hooks/useReportData';
 import { LabSettings } from '@/hooks/useLabSettings';
 import appLogoUrl from '@/assets/lablogic-logo.png';
 import { workingCopyTables } from './workingCopyTables';
+import { certificateLogoPng } from './certificateLogoBrowser';
 
 interface SampleInfo {
   id: string;
@@ -157,8 +158,14 @@ async function createCoverSheet(workbook: ExcelJS.Workbook, reportData: ProjectR
     { width: 50 },
   ];
 
-  // Add logo - fetch and embed
-  try {
+  // Use the same configured laboratory raster as the issued PDF. Explicit
+  // removal must not fall back to unrelated branding. The prior application
+  // logo is retained only for unconfigured legacy working copies.
+  const configuredLogo=labSettings?.lab_certificate_logo_rgb;
+  if (configuredLogo) {
+    const imageId=workbook.addImage({base64:certificateLogoPng(configuredLogo),extension:'png'});
+    sheet.addImage(imageId,{tl:{col:0,row:0},ext:{width:160,height:80}});
+  } else if (configuredLogo===undefined) try {
     const response = await fetch(appLogoUrl);
     const blob = await response.blob();
     const arrayBuffer = await blob.arrayBuffer();

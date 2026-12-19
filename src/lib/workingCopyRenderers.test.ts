@@ -3,6 +3,8 @@ import ExcelJS from 'exceljs';
 import { buildCOAWorkbook } from './coaExcelBuilder';
 import { buildCOAPdf } from './coaPdfBuilder';
 import { workingCopyCSV } from './workingCopyTables';
+import { certificateLogoPng } from './certificateLogoBrowser';
+vi.mock('./certificateLogoBrowser',async importOriginal=>({ ...await importOriginal<typeof import('./certificateLogoBrowser')>(), certificateLogoPng:vi.fn() }));
 import type { ProjectReportData, ApprovedResultData } from '@/hooks/useReportData';
 
 const samples: ProjectReportData['samples'] = [
@@ -101,6 +103,35 @@ describe('actual working-copy renderers retain matrix and revision evidence',()=
     expect(raw).toContain('(mg/kg) Tj');
     expect(raw).toContain('(mg/L) Tj');
     expect(raw).toContain('ANALYTICAL WORKING COPY');
+  });
+});
+
+describe('configured certificate branding in working copies',()=>{
+  afterEach(()=>{vi.unstubAllGlobals();vi.mocked(certificateLogoPng).mockReset();});
+  it('uses the recorded lab logo rather than fetching the legacy logo and embeds it in XLSX',async()=>{
+    const red='/wAA'.repeat(240*120);
+    const labSettings={lab_name:'Synthetic lab',lab_short_name:'',lab_address:'',lab_phone:'',lab_email:'',lab_accreditation:'',lab_tagline:'',lab_type:'',lab_certificate_logo_rgb:red};
+    const request=vi.fn(async()=>{throw new Error('Unexpected logo network fetch')});
+    vi.stubGlobal('fetch',request);
+    // Browser canvas conversion is tested by the actual upload/reload rehearsal.
+    // Here the ExcelJS integration uses a valid synthetic PNG returned by it.
+    vi.mocked(certificateLogoPng).mockReturnValue('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j4AAAAABJRU5ErkJggg==');
+    const pdf=(await buildCOAPdf(data,{...options,labSettings,organization:{name:'Synthetic lab',logo_url:'https://synthetic.test/old.png'}})).output();
+    expect(pdf).toContain('/Subtype /Image');
+    expect(pdf).toContain('/Width 240');
+    expect(pdf).toContain('/Height 120');
+    const workbook=await buildCOAWorkbook(data,{...options,labSettings});
+    const restored=new ExcelJS.Workbook();
+    await restored.xlsx.load(await workbook.xlsx.writeBuffer());
+    expect(vi.mocked(certificateLogoPng)).toHaveBeenCalledWith(red);
+    expect(restored.getWorksheet('Cover Page')!.getImages()).toHaveLength(1);
+    expect(request).not.toHaveBeenCalled();
+    const removed={...labSettings,lab_certificate_logo_rgb:''};
+    const plain=(await buildCOAPdf(data,{...options,labSettings:removed,organization:{name:'Synthetic lab',logo_url:'https://synthetic.test/old.png'}})).output();
+    expect(plain).not.toContain('/Subtype /Image');
+    const noLogo=await buildCOAWorkbook(data,{...options,labSettings:removed});
+    expect(noLogo.getWorksheet('Cover Page')!.getImages()).toHaveLength(0);
+    expect(request).not.toHaveBeenCalled();
   });
 });
 

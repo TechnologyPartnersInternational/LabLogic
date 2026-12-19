@@ -5,6 +5,7 @@ import type { ProjectReportData, ApprovedResultData } from '@/hooks/useReportDat
 import type { LabSettings } from '@/hooks/useLabSettings';
 import { matrixLabel } from '@/constants/matrices';
 import { workingCopyTables } from './workingCopyTables';
+import { decodeCertificateLogo, type CertificateLogoRaster } from '../../supabase/functions/_shared/certificateLogo';
 
 import { formatScientificPdfText } from '../../supabase/functions/_shared/pdfScientificText';
 
@@ -31,6 +32,8 @@ const COLORS = {
   text:    [15, 23, 41] as [number, number, number],
   white:   [255, 255, 255] as [number, number, number],
 };
+
+type WorkingLogo = { data: string; w: number; h: number; format:'PNG' } | { data: CertificateLogoRaster; w: number; h: number; format:'RGBA' };
 
 const getSetting = (
   settings: COAPdfOptions['labSettings'],
@@ -71,7 +74,7 @@ const formatValue = (r: ApprovedResultData): string => {
 function drawHeader(
   doc: jsPDF,
   opts: COAPdfOptions,
-  logo: { data: string; w: number; h: number } | null,
+  logo: WorkingLogo | null,
   pageW: number
 ) {
   // Top accent bar
@@ -88,10 +91,17 @@ function drawHeader(
   if (logo) {
     const targetW = Math.min(60, (logo.w / logo.h) * 14);
     const targetH = targetW * logo.h / logo.w;
-    try {
-      doc.addImage(logo.data, 'PNG', 14, 4, targetW, targetH);
+    if (logo.format==='RGBA') {
+      // A configured certificate logo is authoritative; fail the export if
+      // it cannot be rendered rather than silently showing the wrong brand.
+      doc.addImage(logo.data, 'RGBA', 14, 4, targetW, targetH, 'certificate-brand-v1');
       textX = 14 + targetW + 5;
-    } catch { /* ignore bad image */ }
+    } else {
+      try {
+        doc.addImage(logo.data, 'PNG', 14, 4, targetW, targetH);
+        textX = 14 + targetW + 5;
+      } catch { /* legacy working-copy logo unavailable */ }
+    }
   }
 
   doc.setTextColor(...COLORS.white);
@@ -364,9 +374,16 @@ export async function buildCOAPdf(
   const pageH = doc.internal.pageSize.getHeight();
 
   // Logo
-  let logo: { data: string; w: number; h: number } | null = null;
-  if (opts.organization?.logo_url) {
-    logo = await loadImageAsDataUrl(opts.organization.logo_url);
+  let logo: WorkingLogo | null = null;
+  const configuredLogo=opts.labSettings?.lab_certificate_logo_rgb;
+  if (configuredLogo) {
+    const raster=decodeCertificateLogo(configuredLogo);
+    logo={data:raster,w:raster.width,h:raster.height,format:'RGBA'};
+  } else if (configuredLogo===undefined && opts.organization?.logo_url) {
+    // Existing organization logo remains a legacy working-copy fallback.
+    // An explicit empty certificate logo suppresses this fallback.
+    const legacy=await loadImageAsDataUrl(opts.organization.logo_url);
+    if(legacy)logo={...legacy,format:'PNG'};
   }
 
   // The cover and subsequent tables may span any number of pages.
