@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import { renderCertificateWith } from '../../../supabase/functions/issue-certificate/pdf';
-import { describe,expect,it } from 'vitest';
+import { describe,expect,it,vi } from 'vitest';
 import { reportValue,certificateLines } from '../../../supabase/functions/issue-certificate/content';
 const meta={canonical_unit:'mg/L as CaCO3',mdl_text:'0.1',loq_text:'0.5',parameter_name:'Total hardness',parameter_abbr:'TH',method_code:'CALC_TH'};
 const value={entered_value:'174.3',entered_unit:'mg/L as CaCO3',canonical_unit:'mg/L as CaCO3',canonical_value_text:'174.3',is_calculated:true,is_below_mdl:false,qualifier:null};
@@ -16,6 +16,24 @@ describe('permanent certificate content',()=>{
    expect(text).toContain('Total hardness (TH) - measured');
    expect(text).toContain('Recorded release date: 2026-12-12');
    expect(text).toContain('Authenticated QA issuance authorization: Synthetic QA');
+ });
+ it('retains the recorded release date when rendered on a later calendar day',()=>{
+   // Pure renderer regression only: actual immutable retrieval is checked by
+   // the local edge/browser test. PDF creation metadata need not be identical
+   // for two independently generated documents.
+   vi.useFakeTimers({toFake:['Date']});
+   try {
+     vi.setSystemTime(new Date('2026-12-12T10:00:00Z'));
+     const initial=certificateLines(source);
+     const first=atob(renderCertificateWith(source,new jsPDF({unit:'mm',format:'a4',compress:false})));
+     vi.setSystemTime(new Date('2027-01-02T10:00:00Z'));
+     const later=atob(renderCertificateWith(source,new jsPDF({unit:'mm',format:'a4',compress:false})));
+     expect(certificateLines(source)).toEqual(initial);
+     for(const raw of [first,later]){
+       expect(raw).toContain('Recorded release date: 2026-12-12');
+       expect(raw).not.toContain('Recorded release date: 2027-01-02');
+     }
+   } finally { vi.useRealTimers(); }
  });
  it('renders the actual shared drawing code to a PDF containing both analytical values',()=>{
    const doc=new jsPDF({unit:'mm',format:'a4',compress:false});
