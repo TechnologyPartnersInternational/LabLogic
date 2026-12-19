@@ -245,15 +245,21 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
     check(all(original['QENT-' + str(i)]['entered_value'] is None for i in range(1, 6))
           and original['QENT-6']['entered_by'] == colleague and original['QENT-6']['canonical_value'] == 3.2,
           'five blank own drafts and one filled colleague draft')
+    with Browser() as other:
+        sign_in(other, 'colleague')
+        other.go(ORIGIN + '/results/scale-chemistry?project=' + project)
+        check(cell_value(other, 6) == '3.2', 'colleague independently retrieves own recorded draft')
     with Browser() as browser:
         sign_in(browser, 'analyst')
         browser.go(ORIGIN + '/results/scale-chemistry?project=' + project)
         browser.element(selector(1))
-        other_cell = browser.element(selector(6))
-        check(browser.command('GET', '/element/' + other_cell + '/enabled') is False,
-              'colleague entry is visible and read-only')
-        check(cell_value(browser, 6) == '3.2', 'colleague value visible')
-        print('Entry browser: six-row project loaded; colleague draft is read-only.', flush=True)
+        # Existing read RLS deliberately exposes own entered values and assigned
+        # empty placeholders, not another analyst's filled draft. Do not widen
+        # the read policy merely to satisfy an incorrect UI assumption.
+        check(browser.command('POST', '/execute/sync', {'args': [selector(6)],
+              'script': 'return document.querySelector(arguments[0]) === null;'}) is True,
+              'colleague filled draft is not exposed to this analyst')
+        print('Entry browser: five own draft cells loaded; colleague filled draft excluded by read policy.', flush=True)
         browser.fill(selector(1), '0.05')
         for invalid, message in [('12,5', 'Enter a complete number'), ('abc', 'Enter a complete number'),
                                  ('-1', 'Result is below the configured minimum.'), ('11', 'Result exceeds the configured maximum.'),
@@ -334,7 +340,7 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         browser.expect_text('Submit Results for Review')
         browser.expect_text('4 of your own saved result(s)')
         browser.expect_text('Visible blank drafts: 1.')
-        browser.expect_text('Visible filled drafts owned by other users: 1.')
+        browser.expect_text('Visible filled drafts owned by other users: 0.')
         browser.click("//*[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", 'xpath')
         wait_for(lambda: all(rows()['QENT-' + str(i)]['status'] == 'pending_review' for i in range(1, 5)),
                  'only selected valid drafts submitted')
