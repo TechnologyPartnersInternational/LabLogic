@@ -228,6 +228,7 @@ COMMIT;""", admin=actors['admin'], before_result=RESULT[:-1]).splitlines()[-1])
     verify_qc_evidence(sql, sign_in, actors)
     verify_project_register(sql, sign_in, actors)
     verify_unused_test_removal(sql, sign_in, actors)
+    verify_microbiology_entry(sql, sign_in, actors, status)
 
 
 def verify_status_views(sign_in, sample_state, ready, released=False):
@@ -1149,6 +1150,189 @@ SELECT coalesce(jsonb_object_agg(r.id,to_jsonb(r)),'{}'::jsonb)
  AND new_value->>'field_id'='REM-FIELD-2' AND created_at IS NOT NULL;""",sample_id=sample_id,admin=actors['admin'])=='1',
               'exact correction actor and timestamp audited')
     print('SMP-06/11: actual administrator add/remove, evidence and final test retained, pre-analysis sample correction and audit verified.',flush=True)
+
+
+
+def verify_microbiology_entry(sql, sign_in, actors, status):
+    """RES-09: independently assigned microbiology actor, exact measured and qualitative evidence through real review."""
+    import http.client
+    endpoint = urlsplit(status['API_URL'])
+    check(endpoint.scheme == 'http' and endpoint.hostname in ('127.0.0.1', 'localhost')
+          and endpoint.port and not endpoint.username and not endpoint.password
+          and not endpoint.path.strip('/'), 'local microbiology API only')
+    project = 'f3504600-0000-4000-8000-000000000001'
+    dept = 'f3504600-0000-4000-8000-000000000002'
+    title = 'CI Browser Microbiology Project'
+    email = 'ci-scale-microbiologist@lablogic.test'
+    conn = http.client.HTTPConnection(endpoint.hostname, endpoint.port, timeout=20)
+    try:
+        conn.request('POST', '/auth/v1/signup', json.dumps({'email': email, 'password': PASSWORD}),
+                     {'apikey': status.get('ANON_KEY') or status['PUBLISHABLE_KEY'], 'Content-Type': 'application/json'})
+        response = conn.getresponse()
+        check(response.status == 200, 'synthetic microbiology signup')
+        payload = json.loads(response.read())
+    finally:
+        conn.close()
+    micro = (payload.get('user') or payload).get('id')
+    check(isinstance(micro, str) and bool(re.fullmatch(r'[0-9a-f-]{36}', micro))
+          and micro not in actors.values(), 'independent microbiology analyst identity')
+    sql("""
+BEGIN;
+INSERT INTO public.departments(id,name,slug,organization_id)
+ VALUES(:'dept','Scale Microbiology','scale-microbiology',:'lab');
+UPDATE public.profiles SET organization_id=:'lab',full_name='Synthetic Microbiology Analyst',has_completed_tour=true
+ WHERE id=:'micro' AND organization_id IS NULL
+ AND EXISTS (SELECT 1 FROM auth.users WHERE id=:'micro' AND email=:'micro_email');
+INSERT INTO public.user_roles(user_id,role,department_id,organization_id)
+ SELECT id,'microbiology_analyst',:'dept',organization_id FROM public.profiles
+ WHERE id=:'micro' AND organization_id=:'lab';
+INSERT INTO public.projects(id,code,title,client_id,organization_id)
+ VALUES(:'micro_project','CI-MICRO-ENTRY',:'micro_title','f3504000-0000-4000-8000-000000000003',:'lab');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type)
+ VALUES('f3504600-0000-4000-8000-000000000003','Synthetic Colony Count','MCFU','microbiology','Synthetic microbiology',:'dept',:'lab','cfu'),
+ ('f3504600-0000-4000-8000-000000000004','Synthetic Probable Number','MMPN','microbiology','Synthetic microbiology',:'dept',:'lab','mpn'),
+ ('f3504600-0000-4000-8000-000000000005','Synthetic Presence Test','MPA','microbiology','Synthetic microbiology',:'dept',:'lab','presence_absence');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,organization_id)
+ VALUES('f3504600-0000-4000-8000-000000000006','f3504600-0000-4000-8000-000000000003','surface_water',
+ 'f3504000-0000-4000-8000-000000000005','CFU/100 mL',1,2,:'lab'),
+ ('f3504600-0000-4000-8000-000000000007','f3504600-0000-4000-8000-000000000004','surface_water',
+ 'f3504000-0000-4000-8000-000000000005','MPN/100 mL',1,2,:'lab'),
+ ('f3504600-0000-4000-8000-000000000008','f3504600-0000-4000-8000-000000000005','surface_water',
+ 'f3504000-0000-4000-8000-000000000005','Presence/Absence',0,0,:'lab');
+INSERT INTO public.samples(project_id,sample_id,matrix,collection_date,organization_id)
+ SELECT :'micro_project',v,'surface_water',current_date,:'lab' FROM unnest(ARRAY['MICRO-1','MICRO-2']) v;
+INSERT INTO public.results(sample_id,parameter_config_id,organization_id,entered_by,status)
+ SELECT s.id,c.id,s.organization_id,:'micro','draft' FROM public.samples s
+ JOIN public.parameter_configs c ON c.organization_id=s.organization_id AND c.matrix=s.matrix
+ JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=c.organization_id
+ WHERE s.project_id=:'micro_project'::uuid AND p.department_id=:'dept'::uuid;
+COMMIT;
+""", dept=dept, micro=micro, micro_email=email, micro_project=project, micro_title=title)
+    check(sql("SELECT count(*) FROM public.user_roles WHERE user_id=:'micro'::uuid;", micro=micro) == '1',
+          'microbiology analyst has exactly one assigned role')
+
+    def rows():
+        return json.loads(sql("""
+SELECT jsonb_object_agg(s.sample_id || '/' || p.abbreviation,to_jsonb(r)) FROM public.results r
+ JOIN public.samples s ON s.id=r.sample_id AND s.organization_id=r.organization_id
+ JOIN public.parameter_configs c ON c.id=r.parameter_config_id AND c.organization_id=r.organization_id
+ JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=c.organization_id
+ WHERE s.project_id=:'micro_project'::uuid AND s.organization_id=:'lab'::uuid;
+""", micro_project=project))
+
+    values = {
+        'MICRO-1/MCFU': ('7.50x10^1',75,None,False,'CFU/100 mL'),
+        'MICRO-2/MCFU': ('<1',None,'<',True,'CFU/100 mL'),
+        'MICRO-1/MMPN': ('TNTC',None,'TNTC',False,'MPN/100 mL'),
+        'MICRO-2/MMPN': ('12',12,None,False,'MPN/100 mL'),
+        'MICRO-1/MPA': ('Present',None,'present',False,'Presence/Absence'),
+        'MICRO-2/MPA': ('Absent',None,'absent',False,'Presence/Absence'),
+    }
+
+    def selector(key):
+        return 'input[aria-label="' + key.replace('/', ' / ') + '"]'
+
+    initial = rows()
+    check(set(initial) == set(values) and all(r['entered_value'] is None for r in initial.values()),
+          'six exact blank microbiology assignments')
+    with Browser() as browser:
+        sign_in(browser, 'microbiologist')
+        browser.go(ORIGIN + '/results/scale-microbiology?project=' + project)
+        browser.element(selector('MICRO-1/MCFU'))
+        for key, hint in [('MICRO-1/MCFU','Count / ND / TNTC'),('MICRO-1/MMPN','Count / ND / TNTC'),
+                          ('MICRO-1/MPA','Present / Absent')]:
+            check(browser.command('GET','/element/' + browser.element(selector(key)) + '/attribute/placeholder') == hint,
+                  'configured result type guides the actual entry cell')
+        browser.fill(selector('MICRO-1/MCFU'), values['MICRO-1/MCFU'][0])
+        for key, invalid in [('MICRO-1/MMPN','-2'),('MICRO-1/MPA','Nil')]:
+            browser.fill(selector(key), invalid)
+            wait_for(lambda: browser.command('GET','/element/' + browser.element(selector(key)) + '/attribute/aria-invalid') == 'true',
+                     'invalid microbiology value identified on the correct cell')
+            browser.button('Save All')
+            browser.expect_text('Correct the listed results before saving. Nothing was submitted.')
+            check(rows() == initial, 'invalid microbiology batch writes nothing')
+            browser.fill(selector(key), values[key][0])
+        for key, (raw,_,_,_,_) in values.items():
+            browser.fill(selector(key), raw)
+        browser.button('Save All')
+        wait_for(lambda: all(rows()[key]['entered_value'] == value[0] for key,value in values.items()),
+                 'six exact microbiology values saved')
+        browser.expect_text('All changes saved')
+        saved = rows()
+        for key, (raw,number,qualifier,below,unit) in values.items():
+            r = saved[key]
+            check(r['entered_value'] == raw and r['canonical_value'] == number
+                  and r['qualifier'] == qualifier and r['is_below_mdl'] is below
+                  and r['entered_unit'] == unit and r['canonical_unit'] == unit
+                  and r['entered_by'] == micro and r['status'] == 'draft',
+                  'exact microbiology analytical evidence: ' + key)
+        browser.click("//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')
+        browser.expect_text('6 of your own saved result(s)')
+        browser.click("//*[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", 'xpath')
+        wait_for(lambda: all(r['status'] == 'pending_review' for r in rows().values()), 'all six assigned results submitted')
+
+    # A separately authenticated supervisor is department-scoped. Grant
+    # the existing single-role supervisor a temporary assignment only if it
+    # is independently authorized; instead here exercise the assigned
+    # reviewer path using a new actor with exactly one role.
+    supervisor_email = 'ci-scale-micro-supervisor@lablogic.test'
+    conn = http.client.HTTPConnection(endpoint.hostname, endpoint.port, timeout=20)
+    try:
+        conn.request('POST', '/auth/v1/signup', json.dumps({'email': supervisor_email, 'password': PASSWORD}),
+                     {'apikey': status.get('ANON_KEY') or status['PUBLISHABLE_KEY'], 'Content-Type': 'application/json'})
+        response = conn.getresponse()
+        check(response.status == 200, 'synthetic microbiology supervisor signup')
+        payload = json.loads(response.read())
+    finally:
+        conn.close()
+    supervisor = (payload.get('user') or payload).get('id')
+    check(isinstance(supervisor,str) and bool(re.fullmatch(r'[0-9a-f-]{36}',supervisor))
+          and supervisor != micro and supervisor not in actors.values(), 'independent assigned supervisor')
+    sql("""
+BEGIN;
+UPDATE public.profiles SET organization_id=:'lab',full_name='Synthetic Microbiology Supervisor',has_completed_tour=true
+ WHERE id=:'supervisor' AND organization_id IS NULL
+ AND EXISTS (SELECT 1 FROM auth.users WHERE id=:'supervisor' AND email=:'supervisor_email');
+INSERT INTO public.user_roles(user_id,role,department_id,organization_id)
+ SELECT id,'lab_supervisor',:'dept',organization_id FROM public.profiles
+ WHERE id=:'supervisor' AND organization_id=:'lab';
+COMMIT;
+""", dept=dept, supervisor=supervisor, supervisor_email=supervisor_email)
+    for role, stage, button in [('micro-supervisor','reviewed','Approve Selected for QA'),('qa','approved','Final Approve Selected')]:
+        with Browser() as browser:
+            sign_in(browser,role)
+            browser.go(ORIGIN + '/review')
+            browser.expect_text(title)
+            browser.click("//tr[.//span[normalize-space(.)='" + title + "']]//button[normalize-space(.)='Open review']", 'xpath')
+            for key,(raw,_,_,_,unit) in values.items():
+                sample = key.split('/')[0]
+                # Confirm each exact recorded value in a result-specific
+                # feedback/detail button, not incidental page text.
+                wait_for(lambda: browser.command('POST','/execute/sync',{'args':[sample,raw,unit],
+                    'script':"return [...document.querySelectorAll('button[aria-label]')].some(b=>b.getAttribute('aria-label').startsWith(arguments[0]+' · ')&&b.getAttribute('aria-label').includes(' · '+arguments[1]+' · Feedback')&&b.textContent.includes(arguments[2]));"}),
+                    'independent reviewer sees recorded microbiology value ' + key)
+            browser.button('Select eligible (6)')
+            browser.button(button)
+            browser.expect_text('Authorize 6 selected results.')
+            browser.button('Confirm approval')
+            wait_for(lambda: all(r['status'] == stage for r in rows().values()), 'independent microbiology ' + stage)
+    final = rows()
+    snapshots = json.loads(sql("""
+SELECT jsonb_object_agg(s.sample_id||'/'||p.abbreviation,a.analytical_value)
+ FROM public.result_approval_snapshots a JOIN public.results r ON r.id=a.result_id AND r.organization_id=a.organization_id
+ JOIN public.samples s ON s.id=r.sample_id AND s.organization_id=r.organization_id
+ JOIN public.parameter_configs c ON c.id=r.parameter_config_id AND c.organization_id=r.organization_id
+ JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=c.organization_id
+ WHERE s.project_id=:'micro_project'::uuid AND s.organization_id=:'lab'::uuid;
+""", micro_project=project))
+    check(set(snapshots) == set(values), 'immutable snapshots for all six result types')
+    for key,(raw,number,qualifier,below,unit) in values.items():
+        r=final[key]; a=snapshots[key]
+        check(r['entered_by']==micro and r['reviewed_by']==supervisor and r['approved_by']==actors['qa']
+              and a['entered_value']==raw and a['canonical_value']==number and a['qualifier']==qualifier
+              and a['is_below_mdl'] is below and a['entered_unit']==a['canonical_unit']==unit,
+              'approved immutable microbiology evidence ' + key)
+    print('RES-09: actual typed microbiology input, invalid batch refusal, exact saved and independently approved evidence verified.', flush=True)
 
 
 if __name__ == '__main__':

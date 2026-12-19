@@ -498,7 +498,16 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                         <ChemicalFormula formula={col.abbreviation} />
                         <span className="text-[10px] text-muted-foreground">{col.config.canonical_unit}</span>
                         <span className="text-[10px] text-muted-foreground">{col.config.matrix} · {col.config.method?.code || 'Method unavailable'}</span>
-                        <span className="text-[10px] text-muted-foreground">MDL {col.config.mdl ?? '—'}</span>
+                        {col.config.parameter?.result_type === 'presence_absence' ? (
+                          <span className="text-[10px] text-muted-foreground">Qualitative · Present or Absent</span>
+                        ) : col.config.parameter?.result_type === 'cfu' || col.config.parameter?.result_type === 'mpn' ? (
+                          <>
+                            <span className="text-[10px] text-muted-foreground">{col.config.parameter.result_type === 'cfu' ? 'Colony count (CFU)' : 'Most probable number (MPN)'}</span>
+                            <span className="text-[10px] text-muted-foreground">MDL {col.config.mdl ?? '—'}</span>
+                          </>
+                        ) : col.config.parameter?.result_type === 'text' ? (
+                          <span className="text-[10px] text-muted-foreground">Text result</span>
+                        ) : <span className="text-[10px] text-muted-foreground">MDL {col.config.mdl ?? '—'}</span>}
                       </div>
                     </th>
                   ))}
@@ -608,7 +617,10 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                                 isPendingOrReviewed && 'bg-muted/50 text-muted-foreground cursor-not-allowed',
                                 isApproved && 'bg-success/10 text-success border-success/30 cursor-not-allowed',
                               )}
-                              placeholder={canEdit ? `< ${config.mdl}` : ''}
+                              placeholder={!canEdit ? '' : config.parameter?.result_type === 'presence_absence'
+                                ? 'Present / Absent' : config.parameter?.result_type === 'cfu' || config.parameter?.result_type === 'mpn'
+                                ? 'Count / ND / TNTC' : config.parameter?.result_type === 'text'
+                                ? 'Text result' : `< ${config.mdl}`}
                             />
                           );
                           

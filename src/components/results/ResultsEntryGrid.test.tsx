@@ -8,13 +8,13 @@ const state=vi.hoisted(()=>({
   owner:'analyst',value:'3' as string|null,canonical:3 as number|null,
   role:'wet_chemistry_analyst',department:'dept',version:'v1',configVersion:'c1',
   qualifier:null as string|null,belowMdl:false,
-  unavailable:false,group:'Physico-Chemical',status:'draft',
+  unavailable:false,group:'Physico-Chemical',status:'draft',resultType:'numeric',
 }));
 const sample={id:'sample',sample_id:'S-01',field_id:'F-01',matrix:'surface_water',depth:'2 m',location:null,collection_date:'2026-12-01'};
 const config=()=>({
   id:'config',updated_at:state.configVersion,parameter_id:'p',matrix:'surface_water',method_id:'m',
   canonical_unit:'mg/L',mdl:0.1,loq:0.5,min_value:0,max_value:100,decimal_places:2,report_below_mdl_as:'ND',
-  parameter:{id:'p',name:'Calcium',abbreviation:'Ca',department_id:'dept',analyte_group:state.group,lab_section:'wet_chemistry',result_type:'numeric'},
+  parameter:{id:'p',name:'Calcium',abbreviation:'Ca',department_id:'dept',analyte_group:state.group,lab_section:'wet_chemistry',result_type:state.resultType},
   method:{code:'MEASURED',name:'Measured calcium'},
 });
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({user:{id:'analyst'},profile:{id:'analyst',organization_id:'lab'},roles:[{role:state.role,department_id:state.department,lab_section:null}],loading:false})}));
@@ -39,7 +39,7 @@ const quantitationCell=()=>within(cell().closest('td')!);
 const save=()=>screen.getByRole('button',{name:'Save All'});
 beforeEach(()=>{
   state.owner='analyst';state.value='3';state.canonical=3;state.role='wet_chemistry_analyst';state.department='dept';
-  state.version='v1';state.configVersion='c1';state.qualifier=null;state.belowMdl=false;state.unavailable=false;state.group='Physico-Chemical';state.status='draft';
+  state.version='v1';state.configVersion='c1';state.qualifier=null;state.belowMdl=false;state.unavailable=false;state.group='Physico-Chemical';state.status='draft';state.resultType='numeric';
   state.save.mockReset().mockResolvedValue(1);state.errorToast.mockReset();state.successToast.mockReset();state.activity.mockReset();
 });
 afterEach(cleanup);
@@ -125,6 +125,27 @@ describe('manual analytical entry transaction (#27)',()=>{
     expect(cell()).toHaveValue(value);
     fireEvent.change(cell(),{target:{value:'1.2'}});
     expect(cell()).not.toHaveAttribute('aria-invalid');
+  });
+  it.each([
+    ['presence_absence','Present / Absent','Present',null,'present','Qualitative · Present or Absent'],
+    ['presence_absence','Present / Absent','Absent',null,'absent','Qualitative · Present or Absent'],
+    ['cfu','Count / ND / TNTC','7.50x10^1',75,null,'Colony count (CFU)'],
+    ['mpn','Count / ND / TNTC','TNTC',null,'TNTC','Most probable number (MPN)'],
+  ] as const)('uses the configured %s entry type and preserves the measured evidence (#25)',async(type,placeholder,raw,number,qualifier,hint)=>{
+    state.resultType=type;state.value=null;state.canonical=null;
+    render(component());
+    expect(cell()).toHaveAttribute('placeholder',placeholder);
+    expect(screen.getByText(hint)).toBeInTheDocument();
+    fireEvent.change(cell(),{target:{value:type==='presence_absence'?'Nil':'-5'}});
+    expect(cell()).toHaveAttribute('aria-invalid','true');
+    fireEvent.click(save());expect(state.save).not.toHaveBeenCalled();
+    fireEvent.change(cell(),{target:{value:raw}});
+    expect(cell()).not.toHaveAttribute('aria-invalid');
+    fireEvent.click(save());
+    await waitFor(()=>expect(state.save).toHaveBeenCalledWith([expect.objectContaining({
+      id:'result',expectedUpdatedAt:'v1',entered_value:raw,canonical_value:number,
+      qualifier,is_below_mdl:false,entered_unit:'mg/L',canonical_unit:'mg/L',
+    })]));
   });
   it('renders the Other tab for a parameter with no configured analyte group',()=>{
     state.group='';render(component('Other'));expect(cell()).toBeEnabled();

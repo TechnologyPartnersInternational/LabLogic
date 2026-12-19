@@ -23,5 +23,11 @@ describe('result entry parser',()=>{
     expect(parseResultEntry('TNTC',cfg).ok).toBe(false);
     expect(parseResultEntry('Nil',{...cfg,type:'presence_absence'}).ok).toBe(false);
   });
+  it('rejects loss of precision in the current numeric(12,6) storage contract',()=>{
+    const unrestricted: EntryConfig = {type:'cfu',mdl:1,loq:2};
+    for(const raw of ['1e-7','0.12345600000000001','1000000','7.50x10^-8','0e999']) expect(parseResultEntry(raw,unrestricted).ok).toBe(false);
+    for(const raw of ['0.1234560000','1e-6','999999.999999','<0.0000001']) expect(parseResultEntry(raw,unrestricted).ok).toBe(true);
+    expect(parseResultEntry('0.29x10^1',unrestricted)).toMatchObject({ok:true,value:2.9});
+  });
   it('allows signed values when explicitly permitted',()=>expect(parseResultEntry('-5',{...cfg,min:-10,mdl:0,loq:0})).toMatchObject({ok:true,value:-5}));
 });
