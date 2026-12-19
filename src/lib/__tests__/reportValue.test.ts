@@ -19,6 +19,20 @@ describe('report value and unit integrity (#25, #39, #40)', () => {
   it('preserves recorded qualifiers and uses the correct numeric basis', () => {
     for (const [patch, expected] of valid) expect(formatReportValue({...r,...patch})).toBe(expected);
   });
+  it('preserves typed microbiology notation and qualitative evidence without inventing numeric points', () => {
+    const entries: [string, string, number | null, string | null, boolean][] = [
+      ['7.50x10^1','CFU/100 mL',75,null,false],
+      ['<1','CFU/100 mL',null,'<',true],
+      ['12','MPN/100 mL',12,null,false],
+      ['TNTC','MPN/100 mL',null,'TNTC',false],
+      ['Present','Presence/Absence',null,'present',false],
+      ['Absent','Presence/Absence',null,'absent',false],
+    ];
+    for (const [raw,unit,number,qualifier,below] of entries) {
+      expect(formatReportValue({entered_value:raw,entered_unit:unit,canonical_unit:unit,
+        canonical_value:number,qualifier,is_below_mdl:below})).toBe(raw);
+    }
+  });
   it('rejects missing units and contradictory or unverifiable values', () => {
     const invalid: Partial<ReportValue>[] = [
       {entered_unit:null},{entered_value:''},{entered_value:'<0.005',entered_unit:'ug/L',qualifier:'<'},
