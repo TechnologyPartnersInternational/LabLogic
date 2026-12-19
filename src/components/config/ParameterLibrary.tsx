@@ -78,7 +78,7 @@ export function ParameterLibrary() {
   
   const { data: parameters = [], isLoading, isError: parametersError } = useParameters();
   const { data: departments = [], isError: departmentsError, isLoading: departmentsLoading } = useAllDepartments();
-  const departmentKey = (p: Parameter) => p.department_id ?? departments.find(d => d.slug.replaceAll('-', '_') === p.lab_section)?.id ?? `legacy:${p.lab_section}`;
+  const departmentKey = (p: Parameter) => p.department_id ?? departments.find(d => d.slug.replace(/-/g, '_') === p.lab_section)?.id ?? `legacy:${p.lab_section}`;
   const departmentCategories = new Map(departments.map(d => [d.id, d.name + (d.is_active ? '' : ' (inactive)')]));
   for (const p of parameters) {
     const key = departmentKey(p);

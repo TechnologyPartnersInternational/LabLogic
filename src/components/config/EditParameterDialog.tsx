@@ -149,7 +149,7 @@ export function EditParameterDialog({ open, onOpenChange, parameter }: EditParam
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <label htmlFor="parameter-department" className="text-sm font-medium">Department</label>
-                <Input id="parameter-department" readOnly value={parameter?.department_id ? (department ? department.name + (department.is_active ? '' : ' (inactive)') : 'Department unavailable') : 'Legacy assignment: ' + (parameter?.lab_section ?? '').replaceAll('_', ' ')} />
+                <Input id="parameter-department" readOnly value={parameter?.department_id ? (department ? department.name + (department.is_active ? '' : ' (inactive)') : 'Department unavailable') : 'Legacy assignment: ' + (parameter?.lab_section ?? '').replace(/_/g, ' ')} />
                 <p className="text-xs text-muted-foreground">Department identity cannot be edited here. Create a new parameter for a different department to preserve existing assignments.</p>
               </div>
 
