@@ -1089,7 +1089,48 @@ SELECT coalesce(jsonb_object_agg(r.id,to_jsonb(r)),'{}'::jsonb)
         admin.expect_text('Unused test assignment removed.')
         check(rows()=={key:value for key,value in before.items() if key!=unused},'other analytical rows unchanged')
         check(sql("SELECT count(*) FROM public.audit_logs WHERE entity_type='results' AND entity_id=:'unused'::uuid AND organization_id=:'lab'::uuid AND previous_value IS NOT NULL AND new_value IS NULL;",unused=unused)=='1','deletion audit retains original assignment')
-    print('SMP-06: actual administrator removal, measured evidence and final test preserved, deletion audited.',flush=True)
+        # Re-add the previously unused assignment using the existing native UI.
+        admin.go(ORIGIN+'/projects/'+project)
+        admin.button('Add Parameters')
+        admin.click("//label[.//span[normalize-space(.)='REM-S1']]//*[@role='checkbox']", 'xpath')
+        admin.button('Next: Select Parameters')
+        admin.click('button[id="add-param-f3504500-0000-4000-8000-000000000004"]')
+        admin.button('Add 1 Parameter(s)')
+        wait_for(lambda: len(rows())==3,'unused assignment can be added again')
+        after_add=rows()
+        added=[row for ident,row in after_add.items() if ident not in before]
+        check(len(added)==1 and added[0]['sample_id']=='f3504500-0000-4000-8000-000000000006'
+              and added[0]['parameter_config_id']=='f3504500-0000-4000-8000-000000000004'
+              and added[0]['status']=='draft' and added[0]['entered_value'] is None
+              and unused not in after_add,'new assignment distinct from audited deletion')
+        check(all(after_add[ident]==row for ident,row in before.items() if ident!=unused),
+              're-add preserves measured and unrelated assignment')
+        # Correct the other sample's labels through the actual Samples dialog.
+        sample_id='f3504500-0000-4000-8000-000000000007'
+        def sample_record():
+            return json.loads(sql("SELECT to_jsonb(s) FROM public.samples s WHERE id=:'sample_id'::uuid AND organization_id=:'lab'::uuid;",sample_id=sample_id))
+        old_sample=sample_record()
+        admin.go(ORIGIN+'/samples?project='+project)
+        admin.click("//button[normalize-space(.)='REM-S2']", 'xpath')
+        admin.button('Correct registration labels')
+        admin.fill('#correction-field','REM-FIELD-2')
+        admin.fill('#correction-station','Synthetic corrected station')
+        admin.fill('#correction-depth','2 m')
+        admin.button('Confirm correction')
+        wait_for(lambda: sample_record()['field_id']=='REM-FIELD-2','corrected sample field label persisted')
+        admin.expect_text('Sample registration corrected.')
+        updated=sample_record()
+        check(updated['location']=='Synthetic corrected station' and updated['depth']=='2 m'
+              and updated['updated_at']!=old_sample['updated_at']
+              and all(updated[key]==value for key,value in old_sample.items()
+                      if key not in ('field_id','location','depth','updated_at')),
+              'only three labels and revision changed')
+        check(rows()==after_add,'correction preserves every analytical assignment')
+        check(sql("""SELECT count(*) FROM public.audit_logs WHERE entity_type='samples' AND action='update'
+ AND entity_id=:'sample_id'::uuid AND organization_id=:'lab'::uuid AND user_id=:'admin'::uuid
+ AND new_value->>'field_id'='REM-FIELD-2' AND created_at IS NOT NULL;""",sample_id=sample_id,admin=actors['admin'])=='1',
+              'exact correction actor and timestamp audited')
+    print('SMP-06/11: actual administrator add/remove, evidence and final test retained, pre-analysis sample correction and audit verified.',flush=True)
 
 
 if __name__ == '__main__':

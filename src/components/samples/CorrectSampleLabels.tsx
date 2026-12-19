@@ -52,7 +52,7 @@ export function CorrectSampleLabels({sample}: {sample: Sample}) {
       {!current && <p role="alert" className="text-sm">The sample or your access has changed. Cancel and reopen the correction.</p>}
       {(['field','station','depth'] as const).map(key=><label key={key} className="block text-sm">
         {key==='field'?'Corrected field ID':key==='station'?'Corrected station':'Corrected depth'}
-        <Input value={draft[key]} disabled={!current||pending} onChange={e=>setDraft({...draft,[key]:e.target.value})}/>
+        <Input id={"correction-"+key} value={draft[key]} disabled={!current||pending} onChange={e=>setDraft({...draft,[key]:e.target.value})}/>
       </label>)}
       <div className="flex gap-2">
         <Button variant="outline" disabled={pending} onClick={()=>setDraft(null)}>Cancel correction</Button>
