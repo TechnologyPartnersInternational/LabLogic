@@ -1410,6 +1410,12 @@ SELECT jsonb_object_agg(s.sample_id || '/' || p.abbreviation,to_jsonb(r)) FROM p
                           ('MICRO-1/MPA','Present / Absent')]:
             check(browser.command('GET','/element/' + browser.element(selector(key)) + '/attribute/placeholder') == hint,
                   'configured result type guides the actual entry cell')
+        # The work-order dialog has an animated close and returns focus to its
+        # trigger. Wait for the actual editable grid, rather than asking the
+        # WebDriver to clear a field while the dialog is still modal.
+        wait_for(lambda: browser.command('POST', '/execute/sync', {'args': [selector('MICRO-1/MCFU')], 'script':
+            "const e=document.querySelector(arguments[0]);return !!e && !e.disabled && !e.readOnly && !e.closest('[inert]') && !document.querySelector('[role=dialog]') && getComputedStyle(e).pointerEvents!=='none';"}),
+            'microbiology work order closed and analytical entry editable')
         browser.fill(selector('MICRO-1/MCFU'), values['MICRO-1/MCFU'][0])
         for key, invalid in [('MICRO-1/MMPN','-2'),('MICRO-1/MPA','Nil')]:
             browser.fill(selector(key), invalid)
