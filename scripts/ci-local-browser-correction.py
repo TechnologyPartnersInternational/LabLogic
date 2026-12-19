@@ -168,6 +168,7 @@ COMMIT;""", admin=actors['admin'])
     verify_entry_batch(sql, sign_in, actors, status)
     verify_department_work(sql, sign_in, actors)
     verify_qc_evidence(sql, sign_in, actors)
+    verify_project_register(sql, sign_in, actors)
 
 
 def verify_entry_batch(sql, sign_in, actors, status):
@@ -708,6 +709,153 @@ COMMIT;""", qa=actors['qa'], qc_project=project, native=native)
         check('Final added concentration' not in qa.text() and '100.00%' not in qa.text(), 'superseded spike evidence cannot be reused')
     check(snapshots() == history, 'QC views and correction retain immutable approval history')
     print('SMP-09/RES-24: independent QC classifications, browser pairing, QA-only RPD, blank and spike advisory evidence, no inferred limits, source invalidation and immutable approval history verified.', flush=True)
+
+
+def verify_project_register(sql, sign_in, actors):
+    """PRJ-01/02/03/05/06/07/09: real admin project and client workflow."""
+    company = 'CI Browser Commercial Client'
+    full_code, quick_code = 'CI-BROWSER-FULL', 'CI-BROWSER-QUICK'
+    full_title, quick_title = 'CI Commercial Full Project', 'CI Commercial Quick Project'
+    qc_code, qc_project = 'CI-BROWSER-QC', 'f3504400-0000-4000-8000-000000000001'
+
+    def clients():
+        return json.loads(sql("""SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.contact_name),'[]'::jsonb)
+ FROM public.clients c WHERE c.organization_id=:'lab'::uuid AND c.name=:'company';""", company=company))
+
+    def projects():
+        return json.loads(sql("""SELECT coalesce(jsonb_object_agg(code,to_jsonb(p)),'{}'::jsonb)
+ FROM public.projects p WHERE p.organization_id=:'lab'::uuid AND p.code IN (:'full',:'quick');""",
+                               full=full_code, quick=quick_code))
+
+    check(not clients() and not projects(), 'fresh commercial fixtures')
+    with Browser() as admin:
+        sign_in(admin, 'admin')
+        def settled():
+            return admin.command('POST','/execute/sync',{'args':[],'script':
+                "return !document.querySelector('[role=dialog],[role=alertdialog]') && getComputedStyle(document.body).pointerEvents !== 'none';"})
+        def click(selector, using='css selector'):
+            wait_for(lambda: admin._click(admin.element(selector,using)), 'fresh commercial click ' + selector)
+        def fill_field(name, value):
+            admin.fill('input[name="' + name + '"]', value)
+        def set_date(name, value):
+            selector = 'input[type=date][name="' + name + '"]'
+            admin.element(selector)
+            check(admin.command('POST','/execute/sync',{'args':[selector,value],'script':
+                "const e=document.querySelector(arguments[0]); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,arguments[1]); e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return e.value===arguments[1];"}),
+                'date entered in real form: ' + name)
+        def add_client(contact, email, expected_count):
+            click('button[aria-label="Add new client"]')
+            admin.expect_text('Add New Client')
+            fill_field('name', company)
+            fill_field('contact_name', contact)
+            fill_field('email', email)
+            fill_field('phone', '+1 555 0100')
+            fill_field('address', 'Synthetic test address')
+            if expected_count == 2:
+                admin.expect_text('A client with this company name already exists.')
+            admin.button('Add Client')
+            wait_for(lambda: len(clients()) == expected_count, 'client saved')
+            wait_for(settled, 'client dialog closed')
+        admin.go(ORIGIN + '/projects/new')
+        admin.expect_text('Quick Project Setup')
+        admin.expect_text('Create a project with minimal information. You can add more details later.')
+        add_client('Alpha Synthetic', 'alpha@lablogic.test', 1)
+        add_client('Beta Synthetic', 'beta@lablogic.test', 2)
+        saved_clients = clients()
+        check(len({row['id'] for row in saved_clients}) == 2 and all(
+            row['created_by'] == actors['admin'] and row['phone'] == '+1 555 0100'
+            and row['address'] == 'Synthetic test address' for row in saved_clients)
+            and [row['email'] for row in saved_clients] == ['alpha@lablogic.test','beta@lablogic.test'],
+            'both complete client records retained under the same name')
+        click("//*[@role='tab' and contains(normalize-space(.),'Full Details')]", 'xpath')
+        admin.expect_text('Chain of Custody Information')
+        fill_field('code', full_code)
+        fill_field('title', full_title)
+        fill_field('location', 'Synthetic facility')
+        set_date('sample_collection_date','2020-01-02')
+        set_date('sample_receipt_date','2020-01-01')
+        admin.button('Create Project')
+        admin.expect_text('Receipt date cannot be earlier than collection date.')
+        check(not projects(), 'invalid chronology creates no project')
+        set_date('sample_receipt_date','2020-01-03')
+        fill_field('sampler_name','Synthetic sampler')
+        fill_field('sampler_company','Synthetic field team')
+        fill_field('relinquished_by','Synthetic courier')
+        fill_field('received_by','Synthetic receiver')
+        admin.fill('textarea[name="special_instructions"]','Synthetic handling instruction')
+        admin.fill('textarea[name="receipt_discrepancies"]','Synthetic receipt note')
+        admin.fill('textarea[name="notes"]','Synthetic project note')
+        click("//button[@role='combobox' and contains(normalize-space(.),'Select TAT')]",'xpath')
+        click("//*[@role='option' and normalize-space(.)='24 Hours']", 'xpath')
+        admin.button('Create Project')
+        wait_for(lambda: full_code in projects(), 'full project saved')
+        full = projects()[full_code]
+        wait_for(lambda: admin.path() == '/projects/' + full['id'], 'full project opened')
+        check(full['client_id'] == saved_clients[1]['id'] and full['created_by'] == actors['admin']
+              and full['sample_collection_date']=='2020-01-02' and full['sample_receipt_date']=='2020-01-03'
+              and full['tat']=='24h' and full['title']==full_title and full['location']=='Synthetic facility'
+              and full['sampler_name']=='Synthetic sampler' and full['sampler_company']=='Synthetic field team'
+              and full['relinquished_by']=='Synthetic courier' and full['received_by']=='Synthetic receiver'
+              and full['special_instructions']=='Synthetic handling instruction'
+              and full['receipt_discrepancies']=='Synthetic receipt note' and full['notes']=='Synthetic project note',
+              'exact client, chronology, COC metadata and turnaround persisted')
+
+        admin.go(ORIGIN + '/projects/new')
+        admin.expect_text('Quick Project Setup')
+        fill_field('code',full_code)
+        fill_field('title',quick_title)
+        click("//button[@role='combobox' and contains(normalize-space(.),'Select client')]",'xpath')
+        # Use the existing scale fixture client, identified by its unique name.
+        scale_client = sql("SELECT name FROM public.clients WHERE id='f3504000-0000-4000-8000-000000000003' AND organization_id=:'lab'::uuid;")
+        check(bool(scale_client) and "'" not in scale_client,'known synthetic client label')
+        click("//*[@role='option' and normalize-space(.)='" + scale_client + "']", 'xpath')
+        admin.button('Create Project')
+        admin.expect_text('That project code is unavailable.')
+        check(projects()=={full_code:full},'duplicate code creates no replacement')
+        fill_field('code',quick_code)
+        admin.button('Create Project')
+        wait_for(lambda: quick_code in projects(),'corrected explicit code saved')
+        quick=projects()[quick_code]
+        wait_for(lambda:admin.path()=='/projects/'+quick['id'],'quick project opened')
+        check(quick['id']!=full['id'] and quick['title']==quick_title and quick['client_id']=='f3504000-0000-4000-8000-000000000003'
+              and quick['created_by']==actors['admin'],'second distinct project')
+
+        admin.go(ORIGIN+'/projects')
+        admin.expect_text(full_title)
+        row = "//tr[.//a[normalize-space(.)='" + full_title + "']]"
+        check('Overdue (calendar estimate)' in admin.command('GET','/element/'+admin.element(row,'xpath')+'/text'),
+              'elapsed turnaround visible in correct project row')
+        click('a[aria-label="Open project '+full_code+'"]')
+        wait_for(lambda:admin.path()=='/projects/'+full['id'],'open action navigates to exact project')
+        admin.go(ORIGIN+'/projects')
+        click('button[aria-label="Quick view '+qc_code+'"]')
+        admin.expect_text('CI Browser QC Project')
+        click("//div[@role='dialog']//a[normalize-space(.)='View samples']", 'xpath')
+        wait_for(lambda:admin.path()=='/samples','quick view sample action navigates')
+        admin.expect_text('BQC-NATIVE')
+        wait_for(lambda: admin.command('POST','/execute/sync',{'args':[qc_project],'script':
+            "return new URLSearchParams(location.search).get('project')===arguments[0] && document.querySelector('[aria-label=\"Sample status in selected projects\"] button:first-child strong')?.textContent==='4' && document.querySelectorAll('tbody tr').length===4;"}),
+            'project filter limits both table and metric')
+        check(admin.command('POST','/execute/sync',{'args':[],'script':
+            "return [...document.querySelectorAll('tbody tr button.workspace-identity')].map(b=>b.textContent.trim()).sort();"})
+              == ['BQC-DUP','BQC-FB','BQC-MS','BQC-NATIVE'],'exact selected project samples')
+
+        admin.go(ORIGIN+'/projects')
+        click('button[aria-label="Delete project '+qc_code+'"]')
+        admin.expect_text('This project has associated samples and cannot be deleted.')
+        check(admin.command('POST','/execute/sync',{'args':[],'script':
+            "return [...document.querySelectorAll('[role=alertdialog] button')].some(b=>b.textContent.trim()==='Delete'&&b.disabled);"}),
+            'delete disabled for nonempty project')
+        admin.button('Cancel')
+        wait_for(settled,'nonempty delete dialog closed')
+        check(sql("SELECT count(*) FROM public.samples WHERE project_id=:'qc_project'::uuid AND organization_id=:'lab'::uuid;",qc_project=qc_project)=='4',
+              'nonempty project preserved')
+        click('button[aria-label="Delete project '+quick_code+'"]')
+        admin.expect_text('Permanently delete empty project')
+        admin.button('Delete')
+        wait_for(lambda:quick_code not in projects(),'confirmed empty project deleted')
+        check(projects()=={full_code:full},'unrelated full project unchanged')
+    print('PRJ-01/02/03/05/06/07/09: actual browser client creation and duplicate warning, full/quick projects, invalid dates and duplicate code refused, overdue flag, exact action routes and sample counts, nonempty deletion refusal and empty deletion verified.',flush=True)
 
 if __name__ == '__main__':
     try:
