@@ -262,6 +262,38 @@ return !!action && action.disabled===!arguments[2];
     print('REV-10/PRJ-08/REP-01: cross-view sample and release status verified for ' + sample_state, flush=True)
 
 
+def verify_incomplete_review(sign_in, open_review, rows, target, actors, resubmitted, others_unchanged):
+    """REV-02/08 and UX-03: positive and negative confirmation for a partial project."""
+    selection = 'input[aria-label^="Select QENT-2 / "]'
+    before = resubmitted
+    for role, complete, button, next_status in (
+        ('supervisor', 4, 'Approve Selected for QA', 'reviewed'),
+        ('qa', 1, 'Final Approve Selected', 'approved'),
+    ):
+        with Browser() as browser:
+            sign_in(browser, role)
+            open_review(browser)
+            browser.click(selection)
+            browser.button(button)
+            browser.expect_text('Authorize 1 selected results.')
+            browser.expect_text(f'{complete} complete samples, {6-complete} incomplete samples. This is not project release.')
+            browser.click("//*[@role='alertdialog']//button[normalize-space(.)='Cancel']", 'xpath')
+            wait_for(lambda: browser.command('POST', '/execute/sync', {'args': [], 'script': "return !document.querySelector('[role=alertdialog]');"}), 'approval cancellation closes confirmation')
+            check(rows() == before, 'cancelled ' + role + ' approval preserves every result')
+            browser.button(button)
+            browser.expect_text(f'{complete} complete samples, {6-complete} incomplete samples. This is not project release.')
+            browser.button('Confirm approval')
+            wait_for(lambda: rows()[target]['status'] == next_status, 'selected result reaches ' + next_status)
+        after = rows()
+        others_unchanged(before, after, 'unselected records unchanged after ' + role + ' approval')
+        check(after[target]['canonical_value'] == before[target]['canonical_value'] and after[target]['entered_by'] == actors['analyst'], 'review does not change analytical evidence')
+        check(after[target]['reviewed_by'] == actors['supervisor'], 'independent supervisor retained')
+        if role == 'qa':
+            check(after[target]['approved_by'] == actors['qa'], 'independent QA approver recorded')
+        before = after
+    print('REV-02/08 and UX-03: exact incomplete-project warning, cancellation and independent selected approval verified without changing unselected rows.', flush=True)
+
+
 def verify_entry_batch(sql, sign_in, actors, status):
     """Actual browser coverage for #19/#25/#27/#29 on an independent project."""
     import http.client
@@ -536,6 +568,7 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         supervisor.expect_text('Resubmitted — note at submission')
         supervisor.expect_text(specific)
     print('RES-19/21 REV-04/05: actual note-only save, independent selective rejection, analyst reply and resubmission, exact reviewer comment indicator and durable history verified.', flush=True)
+    verify_incomplete_review(sign_in, open_review, rows, target, actors, resubmitted, others_unchanged)
 
 
 
