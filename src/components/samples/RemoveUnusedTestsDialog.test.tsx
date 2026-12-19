@@ -34,7 +34,7 @@ describe('unused test removal',()=>{
     fireEvent.click(screen.getByRole('button',{name:/S-1 — Calcium/}));
     expect(screen.getByRole('button',{name:'Confirm removal'})).toBeEnabled();
     expect(state.rpc).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button',{name:'Close'}));
+    fireEvent.click(screen.getByText('Close',{selector:'button'}));
     expect(state.rpc).not.toHaveBeenCalled();
   });
   it('refuses stale selection, non-admin role and unconfirmed deletion',async()=>{

@@ -78,7 +78,7 @@ function ReleaseProjectDialogContent({
         setOpen(false);setReleaseNotes('');}
     },
     onError: () => {
-      if(active.current)toast.error('Project release was not confirmed. Verify the current session, named user profile and analytical approval evidence before retrying.');
+      if(active.current)toast.error('Project release was not confirmed. Verify the project dates, current session, named user profile and analytical approval evidence before retrying.');
     },
     onSettled:()=>{running.current=false;},
   });

@@ -13,6 +13,13 @@ describe('authoritative release readiness (#36/#38)',()=>{
     expect(read({...ready,completed_samples:23,approved_results:23,all_approved:false,is_ready_for_release:false}).isReadyForRelease).toBe(false);
     expect(read({...ready,released_samples:24,is_ready_for_release:false})).toMatchObject({allApproved:true,isReadyForRelease:false});
   });
+  it('preserves an independent chronological release block without changing analytical counts',()=>{
+    expect(read({...ready,chronology_valid:false,is_ready_for_release:false})).toMatchObject({allApproved:true,chronologyValid:false,isReadyForRelease:false});
+    expect(read({...ready,chronology_valid:true})).toMatchObject({chronologyValid:true,isReadyForRelease:true});
+    expect(read(ready).chronologyValid).toBeNull();
+    expect(()=>read({...ready,chronology_valid:false})).toThrow();
+    expect(()=>read({...ready,chronology_valid:'true'})).toThrow();
+  });
   it('rejects incomplete or contradictory server evidence',()=>{
     for(const value of [null,[],{}, {...split,total_samples:NaN},{...split,total_samples:-1},{...split,total_samples:24.5},
       {...split,total_samples:'24'},{...split,total_samples:1},{...split,released_samples:25},{...split,approved_results:25},
