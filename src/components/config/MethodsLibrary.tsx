@@ -87,7 +87,7 @@ export function MethodsLibrary() {
         <div>
           <h1 className="text-2xl font-semibold text-foreground">Methods Library</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Standard analytical methods from any standards body, and internal methods
+            Standard analytical methods from any standards body, and internal methods. Methods linked to test configurations cannot be deleted.
           </p>
         </div>
         <Button onClick={() => setAddDialogOpen(true)}>

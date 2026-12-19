@@ -173,6 +173,24 @@ def main():
         # create and apply the reusable test package through the real UI.
         wet = department_row("wet-chemistry")
         check(len(wet) == 1 and wet[0]["organization_id"] == first_lab and wet[0]["is_active"], "active synthetic laboratory department")
+        # Renaming a standard display label must not replace its starter key.
+        fresh_click('button[aria-label="Edit Wet Chemistry"]')
+        browser.fill('input[placeholder="e.g. Wet Chemistry"]', "CI Renamed Wet Chemistry")
+        browser.button("Update")
+        browser.expect_text("CI Renamed Wet Chemistry")
+        wait_for(dialog_closed, "standard department rename saved")
+        renamed_wet = department_row("wet-chemistry")
+        check(len(renamed_wet) == 1 and renamed_wet[0]["id"] == wet[0]["id"]
+              and renamed_wet[0]["name"] == "CI Renamed Wet Chemistry"
+              and department_row("ci-renamed-wet-chemistry") == [], "standard display rename preserves starter identity")
+        fresh_click('button[aria-label="Edit CI Renamed Wet Chemistry"]')
+        browser.fill('input[placeholder="e.g. Wet Chemistry"]', "Wet Chemistry")
+        browser.button("Update")
+        wait_for(dialog_closed, "standard department display name restored")
+        restored_wet = department_row("wet-chemistry")
+        check(len(restored_wet) == 1 and restored_wet[0]["id"] == wet[0]["id"]
+              and restored_wet[0]["name"] == "Wet Chemistry", "restored name preserves standard identity")
+        print("Standard department display rename and stable starter slug verified.", flush=True)
         dept = wet[0]["id"]
         check(all(re.fullmatch(r"[0-9a-f-]{36}", value) for value in (first_lab, dept)), "fixture identifiers")
         project_id = "f1801000-0000-4000-8000-000000000002"
@@ -444,6 +462,89 @@ COMMIT;
         check(after_edit["surface_water"] == original_config[0] and after_edit["sediment"] == configured["sediment"],
               "edit preserved other matrix configurations")
         print("Actual browser: multi-matrix configuration, invalid-batch refusal, existing matrix exclusion and exact limit editing verified.", flush=True)
+        # CFG-06: create an APHA-labelled synthetic method through the actual
+        # form. The numbers below test persistence, not an approved SOP.
+        browser.go(ORIGIN + '/config/methods')
+        browser.expect_text('Methods Library')
+        fresh_click("//button[normalize-space(.)='Add Method']", 'xpath')
+        browser.expect_text('Add New Method')
+        browser.fill('[role=dialog] input[name="code"]','APHA 4500 CI')
+        browser.fill('[role=dialog] input[name="name"]','Synthetic APHA 4500 persistence test')
+        fresh_click("//button[normalize-space(.)='Create Method']", 'xpath')
+        wait_for(dialog_closed, 'APHA method created')
+        method_rows = admin_rows('methods?select=id,code,organization,organization_id&code=eq.APHA%204500%20CI')
+        check(len(method_rows)==1 and method_rows[0]['organization']=='APHA'
+              and method_rows[0]['organization_id']==first_lab, 'exact synthetic APHA method')
+        apha_method = method_rows[0]['id']
+        # CFG-04/06/13/22: create an actual parameter in the compact layout, then
+        # navigate from the configuration dialog to the real methods library.
+        old_rect = browser.command('GET', '/window/rect')
+        try:
+            browser.command('POST', '/window/rect', {'width':480, 'height':900})
+            browser.go(ORIGIN + '/config/parameters')
+            browser.expect_text('Parameter Library')
+            fresh_click("//button[normalize-space(.)='Add Parameter']", 'xpath')
+            browser.expect_text('Add New Parameter')
+            check(browser.command('POST', '/execute/sync', {'args':[], 'script':
+                "const d=document.querySelector('[role=dialog]');if(!d)return false;const r=d.getBoundingClientRect();return innerWidth<=550&&r.left>=-1&&r.right<=innerWidth+1&&d.scrollHeight>=d.clientHeight;"}),
+                'parameter form fits compact viewport with scrollable content')
+            for name, value in [('name','CI Compact Analyte'),('abbreviation','CIC-A'),
+                                ('analyte_group','Synthetic compact group'),('cas_number','CI-CAS-001')]:
+                browser.fill('[role=dialog] input[name="'+name+'"]', value)
+            select_native('[role=dialog] select[name="department_id"]', dept)
+            select_native('[role=dialog] select[name="configs.0.matrix"]', 'surface_water')
+            select_native('[role=dialog] select[name="configs.0.method_id"]', apha_method)
+            for name,value in [('canonical_unit','mg/L'),('mdl','0.13'),('loq','0.39'),
+                               ('min_value','0'),('max_value','100')]:
+                browser.fill('[role=dialog] input[name="configs.0.'+name+'"]',value)
+            fresh_click("//button[normalize-space(.)='Create Parameter & Matrices']", 'xpath')
+            wait_for(dialog_closed, 'compact create form closed after save')
+            created_parameter = admin_rows('parameters?select=id,name,abbreviation,analyte_group,lab_section,department_id,result_type,cas_number,organization_id&name=eq.CI%20Compact%20Analyte')
+            check(len(created_parameter)==1, 'one compact parameter persisted')
+            new_param = created_parameter[0]
+            check({k:v for k,v in new_param.items() if k!='id'} == {
+                'name':'CI Compact Analyte','abbreviation':'CIC-A','analyte_group':'Synthetic compact group',
+                'lab_section':'wet_chemistry','department_id':dept,'result_type':'numeric','cas_number':'CI-CAS-001','organization_id':first_lab},
+                'all entered parameter fields and exact tenant persisted')
+            configs = admin_rows('parameter_configs?select=id,matrix,method_id,canonical_unit,mdl,loq,min_value,max_value,decimal_places,organization_id&parameter_id=eq.'+new_param['id'])
+            check(len(configs)==1 and [{k:v for k,v in c.items() if k!='id'} for c in configs] == [{'matrix':'surface_water','method_id':apha_method,'canonical_unit':'mg/L','mdl':0.13,'loq':0.39,
+                               'min_value':0,'max_value':100,'decimal_places':2,'organization_id':first_lab}],
+                  'exact compact parameter configuration persisted')
+            browser.fill('input[aria-label="Search parameters"]','CI Compact Analyte')
+            row = "//tr[.//span[normalize-space(.)='CI Compact Analyte']]"
+            wait_for(lambda: browser.command('POST','/execute/sync',{'args':[row], 'script':
+                "const r=document.evaluate(arguments[0],document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null).singleNodeValue;return !!r&&['CI-CAS-001','Synthetic compact group','Surface Water','APHA 4500 CI','0.13','0.39','mg/L'].every(s=>r.innerText.includes(s));"}),
+                'actual compact library register displays saved fields')
+            apha_config = configs[0]['id']
+            # On compact screens, a success toast can cover the next action and
+            # pause its own timeout while hovered. Exercise the real close control
+            # instead of bypassing the browser hit test with a scripted click.
+            close_toast = "//li[@data-sonner-toast and @data-visible='true']//button[@data-close-button]"
+            if browser.command('POST','/execute/sync',{'args':[], 'script':
+                "return !!document.querySelector('[data-sonner-toast][data-visible=true] [data-close-button]');"}):
+                fresh_click(close_toast, 'xpath')
+            fresh_click(row + "//button[normalize-space(.)='Edit limits']", 'xpath')
+            browser.expect_text('Edit Parameter Configuration')
+            replace_edit_limit("mdl", "0.14")
+            replace_edit_limit("loq", "0.42")
+            browser.button("Save configuration")
+            wait_for(dialog_closed, 'APHA limits edited')
+            edited = admin_rows('parameter_configs?select=id,matrix,method_id,canonical_unit,mdl,loq,min_value,max_value,decimal_places,organization_id&id=eq.'+apha_config)
+            check(edited == [{**configs[0], 'mdl':0.14, 'loq':0.42}],
+                  'same APHA configuration has exact updated limits')
+            wait_for(lambda: browser.command('POST','/execute/sync',{'args':[row], 'script':
+                "const r=document.evaluate(arguments[0],document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null).singleNodeValue;return !!r&&['APHA 4500 CI','0.14','0.42'].every(s=>r.innerText.includes(s));"}),
+                'updated APHA method and limits displayed in library')
+            fresh_click("//button[normalize-space(.)='Add Configuration']", 'xpath')
+            browser.expect_text('Add Parameter Configuration')
+            fresh_click("//a[normalize-space(.)='Manage methods']", 'xpath')
+            wait_for(lambda: browser.path()=='/config/methods','direct method library route')
+            browser.expect_text('Methods Library')
+            browser.fill('input[aria-label="Search methods"]','APHA 4500 CI')
+            browser.expect_text('Synthetic APHA 4500 persistence test')
+            print('CFG-04/13/22: actual compact parameter creation, exact persisted configuration, library row and direct method navigation verified.',flush=True)
+        finally:
+            browser.command('POST','/window/rect',{'width':old_rect['width'],'height':old_rect['height']})
         # CFG-20: actual registered administrator edits all supported certificate
         # identity/contact fields. These names never imply an approval role.
         browser.go(ORIGIN + "/admin/users")
@@ -547,18 +648,71 @@ COMMIT;
         code, foreign = request("/rest/v1/departments?select=id&organization_id=eq." + second_lab, jwt=analyst_jwt)
         check(code == 200 and foreign == [], "invited analyst cannot read foreign laboratory")
         # A fresh browser session after acceptance refreshes the role claims.
+    # Assign the exact browser-created and edited configuration to a separate
+    # synthetic project, using only the registered administrator's API.
+    apha_project = "f1801000-0000-4000-8000-000000000006"
+    code, _ = request("/rest/v1/projects", {"id": apha_project, "code": "CI-APHA",
+        "title": "CI APHA propagation", "client_id":"f1801000-0000-4000-8000-000000000001",
+        "organization_id":first_lab, "created_by":admin_id}, jwt=admin_jwt)
+    check(code == 201, "APHA synthetic project created")
+    from datetime import date
+    code, registered = request("/rest/v1/rpc/register_samples_with_tests", {
+        "_expected_actor":admin_id, "_expected_lab":first_lab, "_project_id":apha_project,
+        "_samples":[{"project_id":apha_project,"sample_id":"CI-APHA-S1","field_id":"CI-APHA-F1",
+                    "matrix":"surface_water","collection_date":date.today().isoformat(),"sample_type":"grab","container_count":1}],
+        "_config_ids":[apha_config]}, jwt=admin_jwt)
+    check(code == 200 and registered == 1, "exact APHA config assigned to synthetic sample")
+    code, samples = request("/rest/v1/samples?select=id&project_id=eq."+apha_project, jwt=admin_jwt)
+    check(code == 200 and len(samples)==1, "one APHA sample")
+    def apha_result():
+        code, rows = request("/rest/v1/results?select=id,status,canonical_value,parameter_config_id,entered_by&sample_id=eq."+samples[0]["id"], jwt=admin_jwt)
+        check(code==200 and len(rows)==1 and rows[0]["parameter_config_id"]==apha_config, "same APHA result configuration")
+        return rows[0]
+    check(apha_result()["status"]=="draft" and apha_result()["canonical_value"] is None, "APHA draft initially empty")
     with Browser() as browser:
         browser.go(ORIGIN + "/auth")
         browser.fill("#login-email", invite_email)
         browser.fill("#login-password", password)
         browser.button("Sign In")
         wait_for(lambda: browser.path() != "/auth", "assigned analyst sign-in")
+        browser.go(ORIGIN + "/")
+        # Complete the new analyst's actual welcome tour before the modal
+        # submission test. The same delayed overlay was handled for the founder.
+        def analyst_tour_status():
+            code, rows = request("/rest/v1/profiles?select=has_completed_tour&id=eq." + analyst_id, jwt=analyst_jwt)
+            check(code == 200 and len(rows) == 1, "analyst tour state")
+            return rows[0]["has_completed_tour"] is True
+        if not analyst_tour_status():
+            browser.button("Skip Tour")
+            wait_for(analyst_tour_status, "analyst tour dismissal persisted")
+        wait_for(lambda: browser.command("POST", "/execute/sync", {"args": [], "script":
+            "return !document.querySelector('.react-joyride__overlay');"}), "analyst welcome overlay removed")
         for route in ("/review", "/reports", "/completed", "/validations", "/audit", "/config/parameters", "/admin/users", "/setup"):
             browser.go(ORIGIN + route)
             browser.expect_text("Access Denied")
             browser.expect_text("Return to dashboard")
         browser.click("//a[normalize-space(.)='Return to dashboard']", "xpath")
         wait_for(lambda: browser.path() == "/", "denied route provides working navigation")
+        browser.go(ORIGIN + "/results/wet-chemistry?project=" + apha_project)
+        apha_cell = 'input[aria-label="CI-APHA-S1 / CIC-A"]'
+        browser.element(apha_cell)
+        check(browser.command("POST","/execute/sync",{"args":[],"script":
+            "return Array.from(document.querySelectorAll('th')).some(t=>['CIC-A','APHA 4500 CI','MDL 0.14','LOQ 0.42','mg/L'].every(x=>t.innerText.includes(x)));"}),
+            "actual entry header shows exact revised method, MDL and LOQ")
+        browser.fill(apha_cell, "0.20")
+        wait_for(lambda: browser.command("POST","/execute/sync",{"args":[apha_cell],"script":
+            "const c=document.querySelector(arguments[0])?.closest('td');return !!c&&c.innerText.includes('Below LOQ')&&!c.innerText.includes('Below MDL');"}),
+            "revised limits applied in actual entry")
+        browser.fill(apha_cell, "1.23")
+        browser.button("Save All")
+        wait_for(lambda: apha_result()["canonical_value"]==1.23 and apha_result()["entered_by"]==analyst_id,
+                 "APHA result saved by independent analyst")
+        browser.expect_text("All changes saved")
+        browser.click("//button[starts-with(normalize-space(.),'Submit for Review')]", "xpath")
+        browser.expect_text("Submit Results for Review")
+        browser.click("//*[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", "xpath")
+        wait_for(lambda: apha_result()["status"]=="pending_review", "APHA result submitted for independent review")
+        print("CFG-06: actual APHA configuration edits propagated to analyst entry and submission.",flush=True)
         browser.go(ORIGIN + "/join/" + first_slug + "?token=" + invite_token)
         browser.expect_text("This invitation is invalid, expired, already used or does not belong to this laboratory.")
     code, consumed = request("/rest/v1/rpc/get_invitation_context", context)
