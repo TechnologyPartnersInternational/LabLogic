@@ -10,7 +10,7 @@ const state=vi.hoisted(()=>({
   qualifier:null as string|null,belowMdl:false,
   unavailable:false,group:'Physico-Chemical',status:'draft',
 }));
-const sample={id:'sample',sample_id:'S-01',field_id:'F-01',matrix:'surface_water',depth:'2 m',location:null};
+const sample={id:'sample',sample_id:'S-01',field_id:'F-01',matrix:'surface_water',depth:'2 m',location:null,collection_date:'2026-12-01'};
 const config=()=>({
   id:'config',updated_at:state.configVersion,parameter_id:'p',matrix:'surface_water',method_id:'m',
   canonical_unit:'mg/L',mdl:0.1,loq:0.5,min_value:0,max_value:100,decimal_places:2,report_below_mdl_as:'ND',
@@ -54,6 +54,17 @@ describe('manual analytical entry transaction (#27)',()=>{
       canonical_value:25,qualifier:null,is_below_mdl:false,analyst_notes:undefined,
     }]));
     await waitFor(()=>expect(state.successToast).toHaveBeenCalledWith('1 result(s) saved'));
+  });
+  it('saves analysis details with the same measured draft revision (#26)',async()=>{
+    render(component());
+    fireEvent.click(screen.getByRole('button',{name:'Analysis details for S-01 / Ca'}));
+    fireEvent.change(screen.getByLabelText('Analysis date'),{target:{value:'2026-12-02'}});
+    fireEvent.change(screen.getByLabelText('Batch ID'),{target:{value:'B-01'}});
+    fireEvent.change(screen.getByLabelText('Instrument ID'),{target:{value:'I-01'}});
+    fireEvent.click(save());
+    await waitFor(()=>expect(state.save).toHaveBeenCalledWith([{
+      id:'result',expectedUpdatedAt:'v1',analysis_date:'2026-12-02',batch_id:'B-01',instrument_id:'I-01',
+    }]));
   });
   it('keeps another analyst’s filled draft read-only, including for admin and QA',()=>{
     state.owner='other';const view=render(component());expect(cell()).toBeDisabled();
