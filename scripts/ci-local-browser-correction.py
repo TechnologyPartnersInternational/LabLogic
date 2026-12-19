@@ -1092,9 +1092,27 @@ SELECT coalesce(jsonb_object_agg(r.id,to_jsonb(r)),'{}'::jsonb)
         # Re-add the previously unused assignment using the existing native UI.
         admin.go(ORIGIN+'/projects/'+project)
         admin.button('Add Parameters')
-        admin.click("//label[.//span[normalize-space(.)='REM-S1']]//*[@role='checkbox']", 'xpath')
+        sample_selector = "//label[.//span[normalize-space(.)='REM-S1']]//*[@role='checkbox']"
+        admin.click(sample_selector, 'xpath')
+        admin.expect_text('1 of 2 samples selected')
+        check(admin.command('GET','/element/'+admin.element(sample_selector,'xpath')+'/attribute/aria-checked')=='true',
+              'exact sample selected before loading parameters')
         admin.button('Next: Select Parameters')
-        admin.click('button[id="add-param-f3504500-0000-4000-8000-000000000004"]')
+        # The scale fixture has many catalogue entries. Scroll the exact
+        # target into the dialog viewport before using a native click.
+        target_id = 'add-param-f3504500-0000-4000-8000-000000000004'
+        try:
+            wait_for(lambda: admin.command('POST','/execute/sync',{'args':[target_id],'script':
+                "const target=document.getElementById(arguments[0]);if(!target)return false;target.scrollIntoView({block:'center',inline:'nearest'});return true;"}),
+                'exact synthetic configuration rendered')
+            selector = '[role="checkbox"][id="'+target_id+'"]'
+            admin.click(selector)
+            check(admin.command('GET','/element/'+admin.element(selector)+'/attribute/aria-checked')=='true',
+                  'exact previously removed configuration selected')
+        except (AssertionError, DriverError):
+            print('SMP-06 add-parameter dialog diagnostic: '+str(admin.command('POST','/execute/sync',{'args':[target_id],'script':
+                "const d=document.querySelector('[role=dialog]');const t=document.getElementById(arguments[0]);return {dialog:d?.innerText?.slice(0,1200),target:!!t,rect:t?.getBoundingClientRect().toJSON(),checkboxes:d?.querySelectorAll('[role=checkbox]').length};"})),flush=True)
+            raise
         admin.button('Add 1 Parameter(s)')
         wait_for(lambda: len(rows())==3,'unused assignment can be added again')
         after_add=rows()
