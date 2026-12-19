@@ -696,7 +696,7 @@ COMMIT;
         # browser check must not treat the previous approval as current.
         sql("""BEGIN; SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'qa','role','authenticated')::text,true);
-SELECT public.reopen_approved_result(:'qc_project',r.id,r.updated_at,r.approved_at,'Synthetic QC source correction')
+SELECT public.reopen_approval_for_actor(:'qa',:'lab',:'qc_project',r.id,r.updated_at,r.approved_at,'Synthetic QC source correction')
  FROM public.results r WHERE r.sample_id=:'native'::uuid AND r.organization_id=:'lab'::uuid;
 COMMIT;""", qa=actors['qa'], qc_project=project, native=native)
         page(qa)
