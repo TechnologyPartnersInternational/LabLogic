@@ -295,6 +295,57 @@ COMMIT;
               "existing registered test unchanged")
         print("SMP-05: unconfigured custom matrix refused in actual browser with targeted library recovery route.", flush=True)
 
+        # SMP-04: a new project receives all three independently selected
+        # standard department tests in one real sample registration.
+        standard = {d['slug']: d['id'] for d in admin_rows('departments?select=id,slug&organization_id=eq.' + first_lab)}
+        check(all(s in standard for s in ('wet-chemistry','instrumentation','microbiology')), 'three standard departments available')
+        three_project = 'f1304000-0000-4000-8000-000000000001'
+        instrument_config = 'f1304000-0000-4000-8000-000000000004'
+        micro_config = 'f1304000-0000-4000-8000-000000000005'
+        three_sql = """
+BEGIN;
+INSERT INTO public.projects(id,code,title,client_id,organization_id)
+ VALUES(:'project','CI-THREE-DEPTS','CI Three Department Registration','f1801000-0000-4000-8000-000000000001',:'lab');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type) VALUES
+ ('f1304000-0000-4000-8000-000000000002','CI Instrumental Test','CI3-I','instrumentation','Synthetic',:'instrument_dept',:'lab','numeric'),
+ ('f1304000-0000-4000-8000-000000000003','CI Microbiology Test','CI3-M','microbiology','Synthetic',:'micro_dept',:'lab','cfu');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id) VALUES
+ (:'instrument_config','f1304000-0000-4000-8000-000000000002','surface_water','f1801000-0000-4000-8000-000000000003','mg/L',0.1,0.5,2,:'lab'),
+ (:'micro_config','f1304000-0000-4000-8000-000000000003','surface_water','f1801000-0000-4000-8000-000000000003','CFU/100 mL',1,2,0,:'lab');
+COMMIT;
+"""
+        subprocess.run(['docker','exec','-i',container,'sh','-c',
+                        'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"','sh',
+                        'psql','-X','-w','-h','/var/run/postgresql','-U','supabase_admin',
+                        '-d','postgres','-v','ON_ERROR_STOP=1','-qAt','-v','lab='+first_lab,
+                        '-v','project='+three_project,'-v','instrument_dept='+standard['instrumentation'],
+                        '-v','micro_dept='+standard['microbiology'],'-v','instrument_config='+instrument_config,
+                        '-v','micro_config='+micro_config],input=three_sql,text=True,check=True,timeout=30,stdout=subprocess.DEVNULL)
+        browser.go(ORIGIN+'/samples')
+        browser.button('Register Samples')
+        fresh_click('button[aria-label="Registration project"]')
+        fresh_click("//*[@role='option' and contains(normalize-space(.),'CI Three Department Registration')]",'xpath')
+        browser.button('Generate Series')
+        browser.fill('input[placeholder="e.g. SW, GW, WW, SL, SD"]','THREE')
+        browser.fill('#sample-series-count','1')
+        browser.button('Generate 1 Sample')
+        fresh_click('button[aria-label="Sample 1 matrix"]')
+        fresh_click("//*[@role='option' and normalize-space(.)='Surface Water']",'xpath')
+        for test_id in (config_id,instrument_config,micro_config):
+            browser.element('button[id="'+test_id+'"]')
+            fresh_click('button[id="'+test_id+'"]')
+            wait_for(lambda: browser.command('GET','/element/'+browser.element('button[id="'+test_id+'"]')+'/attribute/aria-checked')=='true','exact selected department test')
+        browser.expect_text('Assign Parameters (3 selected)')
+        browser.button('Register 1 Sample(s)')
+        browser.expect_text('1 sample(s) registered with their matrix-specific tests')
+        registered = admin_rows('samples?select=id,field_id,matrix,organization_id&project_id=eq.'+three_project)
+        check(len(registered)==1 and registered[0]['field_id']=='THREE-001' and registered[0]['matrix']=='surface_water'
+              and registered[0]['organization_id']==first_lab,'exact three-department sample identity')
+        assigned = admin_rows('results?select=parameter_config_id,status,organization_id&sample_id=eq.'+registered[0]['id'])
+        check(len(assigned)==3 and {v['parameter_config_id'] for v in assigned}=={config_id,instrument_config,micro_config}
+              and all(v['status']=='draft' and v['organization_id']==first_lab for v in assigned),'all three exact departmental assignments persisted')
+        print('SMP-04: actual sample registration with independently selected Wet Chemistry, Instrumentation and Microbiology tests verified.',flush=True)
+
         # CFG-05/09/11: configure one parameter for two additional matrices in
         # the real browser. Invalid entries cannot partially save; the original
         # assigned surface-water configuration must remain unchanged.
