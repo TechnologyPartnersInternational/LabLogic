@@ -349,7 +349,17 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
               and cleared['QENT-5']['is_below_mdl'] is False, 'clear removes quantitative evidence')
         # Save a note independently of the numerical value before submission.
         ordinary_note = 'Synthetic quantitation comment before review'
-        browser.click('button[aria-label="Comment for QENT-2 / QENTRY"]')
+        comment_trigger = 'button[aria-label="Comment for QENT-2 / QENTRY"]'
+
+        def click_current_comment():
+            # Saving invalidates the grid queries; the previous element can
+            # become stale. Center it away from the sticky entry footer and
+            # use a freshly resolved native WebDriver click on each attempt.
+            browser.command('POST', '/execute/sync', {'args': [comment_trigger],
+                'script': "document.querySelector(arguments[0])?.scrollIntoView({block:'center',inline:'nearest'});"})
+            return browser._click(browser.element(comment_trigger))
+
+        wait_for(click_current_comment, 'open current ordinary comment')
         browser.fill('textarea[aria-label="Analyst comment"]', ordinary_note)
         browser.button('Save All changes')
         wait_for(lambda: rows()['QENT-2']['analyst_notes'] == ordinary_note, 'ordinary note persisted')
@@ -359,8 +369,18 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
                   ('entered_by', 'entered_at', 'entered_value', 'canonical_value', 'status')),
               'note-only save preserves numerical evidence and entry time')
         check(all(noted[k] == cleared[k] for k in cleared if k != 'QENT-2'), 'note does not edit any other row')
-        browser.click('button[aria-label="Comment for QENT-2 / QENTRY"]')
-        browser.click("//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')
+        def close_comment():
+            expanded = browser.command('POST', '/execute/sync', {'args': [comment_trigger],
+                'script': "return document.querySelector(arguments[0])?.getAttribute('aria-expanded') ?? null;"})
+            if expanded == 'false':
+                return True
+            if expanded == 'true':
+                click_current_comment()
+            return False
+
+        wait_for(close_comment, 'close saved ordinary comment')
+        wait_for(lambda: browser._click(browser.element(
+            "//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')), 'open current submission')
         browser.expect_text('Submit Results for Review')
         browser.expect_text('4 of your own saved result(s)')
         browser.expect_text('Visible blank drafts: 1.')
