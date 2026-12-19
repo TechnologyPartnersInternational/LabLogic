@@ -224,7 +224,7 @@ COMMIT;""", admin=actors['admin'], before_result=RESULT[:-1]).splitlines()[-1])
     check(result() == new and snapshots() == final_history, 'archive retrieval leaves released evidence unchanged')
     print('DATA-06/08: released and paged archives retain corrected metadata, original approval and revised evidence.', flush=True)
     verify_entry_batch(sql, sign_in, actors, status)
-    verify_department_work(sql, sign_in, actors)
+    verify_department_work(sql, sign_in, actors, status)
     verify_qc_evidence(sql, sign_in, actors)
     verify_project_register(sql, sign_in, actors)
     verify_unused_test_removal(sql, sign_in, actors)
@@ -690,7 +690,7 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
 
 
 
-def verify_department_work(sql, sign_in, actors):
+def verify_department_work(sql, sign_in, actors, status):
     """RES-22/23: actual department-specific work orders and commencement."""
     project = 'f3504400-0000-4000-8000-000000000001'
     dept_a = 'f3504000-0000-4000-8000-000000000002'
@@ -834,6 +834,85 @@ SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM public.results r
     check(second['WORK-AB']['department_analysis_starts'][dept_a] == first['WORK-AB']['department_analysis_starts'][dept_a]
           and results() == evidence, 'shared sample preserves A start and all analytical records')
     print('RES-22/23: actual department work order and generated print document, role-specific start action, exact independent commencement dates and preserved analytical evidence verified.', flush=True)
+
+    import http.client
+    endpoint = urlsplit(status['API_URL'])
+    check(endpoint.scheme == 'http' and endpoint.hostname in ('127.0.0.1', 'localhost')
+          and endpoint.port and not endpoint.username and not endpoint.password
+          and not endpoint.path.strip('/'), 'local department API only')
+
+    def request(path, payload, jwt=None):
+        headers = {'apikey': status.get('ANON_KEY') or status['PUBLISHABLE_KEY'], 'Content-Type': 'application/json'}
+        if jwt:
+            headers['Authorization'] = 'Bearer ' + jwt
+        conn = http.client.HTTPConnection(endpoint.hostname, endpoint.port, timeout=20)
+        try:
+            conn.request('POST', path, json.dumps(payload), headers)
+            response = conn.getresponse()
+            return response.status, json.loads(response.read())
+        finally:
+            conn.close()
+
+    # Custom slug maps to the generic legacy analyst role, but access is
+    # exclusively controlled by the explicit assigned department ID.
+    credentials = {'email':'ci-scale-custom-analyst@lablogic.test','password':PASSWORD}
+    code, account = request('/auth/v1/signup', credentials)
+    custom_actor = (account.get('user') or account).get('id')
+    check(code == 200 and isinstance(custom_actor,str) and bool(re.fullmatch(r'[0-9a-f-]{36}', custom_actor))
+          and custom_actor not in actors.values(), 'independent custom department analyst')
+    sql("""BEGIN;
+UPDATE public.profiles SET organization_id=:'lab',full_name='Synthetic Custom Department Analyst',has_completed_tour=true
+ WHERE id=:'actor'::uuid AND organization_id IS NULL;
+INSERT INTO public.user_roles(user_id,role,department_id,organization_id)
+ SELECT id,'wet_chemistry_analyst',:'dept_b',organization_id FROM public.profiles
+ WHERE id=:'actor'::uuid AND organization_id=:'lab'::uuid;
+COMMIT;""", actor=custom_actor, dept_b=dept_b)
+    check(sql("SELECT count(*) FROM public.user_roles WHERE user_id=:'actor'::uuid AND department_id=:'dept_b'::uuid;", actor=custom_actor, dept_b=dept_b)=='1',
+          'exact custom department assignment')
+    # Use the real authenticated RPC, not service-role impersonation.
+    code, auth = request('/auth/v1/token?grant_type=password', credentials)
+    check(code == 200 and auth.get('access_token') and auth['user']['id']==custom_actor, 'custom analyst sign-in')
+    forbidden = next(r for r in evidence if r['parameter_config_id'] != 'f3504400-0000-4000-8000-000000000004')
+    response_code, response_body = request('/rest/v1/rpc/save_draft_results_for_actor', {
+        '_expected_actor':custom_actor,'_expected_lab':LAB,'_project_id':project,
+        '_updates':[{'id':forbidden['id'],'expectedUpdatedAt':forbidden['updated_at'], 'patch':{
+            'entered_value':'9.1','canonical_value':9.1,'entered_unit':'mg/L','canonical_unit':'mg/L','qualifier':None,'is_below_mdl':False}}]}, auth['access_token'])
+    check(response_code in (400,403,409) and isinstance(response_body,dict) and response_body.get('code')
+          and results()==evidence, 'foreign department write refused with all evidence unchanged')
+    with Browser() as custom:
+        sign_in(custom, 'custom-analyst')
+        custom.go(ORIGIN + '/results/scale-chemistry?project=' + project)
+        custom.expect_text('Department access restricted')
+        check(custom.command('POST','/execute/sync',{'args':[],'script':
+              "return !document.querySelector('input[aria-label=\"WORK-A / SP1\"]');"}), 'foreign entry control absent')
+        route(custom, 'scale-instrumentation')
+        custom.fill('input[aria-label="WORK-B / WOB"]','3.4')
+        custom.fill('input[aria-label="WORK-AB / WOB"]','4.5')
+        custom.button('Save All')
+        wait_for(lambda: sum(r['entered_by']==custom_actor and r['canonical_value'] in (3.4,4.5) for r in results())==2,
+                 'custom department analyst exact entry')
+        custom.expect_text('All changes saved')
+        custom.click("//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')
+        custom.expect_text('2 of your own saved result(s)')
+        custom.click("//*[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", 'xpath')
+        wait_for(lambda: sum(r['entered_by']==custom_actor and r['status']=='pending_review' for r in results())==2,
+                 'custom department submission')
+        custom.click("//summary[normalize-space(.)='Sample status and visible approval progress']", 'xpath')
+        custom.expect_text('By visible department:')
+        check(custom.command('POST','/execute/sync',{'args':[],'script':
+              "return [...document.querySelectorAll('details[open]')].some(d=>d.innerText.includes('By visible department:')&&d.innerText.includes('Scale Instrumentation')&&d.querySelector('[role=progressbar]')&&!d.innerText.includes('Scale Chemistry'));"}),
+              'custom department progress visible without foreign department breakdown')
+    current = {r['id']:r for r in results()}
+    check(all(current[r['id']]==r for r in evidence if r['parameter_config_id']!='f3504400-0000-4000-8000-000000000004'),
+          'custom department workflow preserved foreign analytical records')
+    with Browser() as admin:
+        sign_in(admin, 'admin')
+        admin.go(ORIGIN+'/')
+        admin.click("//summary[.//span[normalize-space(.)=\"Activity and today's summary\"]]", 'xpath')
+        admin.expect_text('Lab Activity, Last 7 Days')
+        wait_for(lambda: admin.command('POST','/execute/sync',{'args':[],'script':
+            "return [...document.querySelectorAll('.recharts-legend-item-text')].some(e=>e.textContent==='Scale Instrumentation');"}), 'custom department activity chart series')
+    print('ROLE-03/04 CFG-03: independent custom department entry, direct foreign route and API refusal, selective submission, scoped progress and chart series verified.', flush=True)
 
 
 def verify_qc_evidence(sql, sign_in, actors):
