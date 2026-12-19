@@ -25,6 +25,7 @@ import {
   useAllDepartments, useCreateDepartment, useUpdateDepartment,
   type Department,
 } from '@/hooks/useDepartments';
+import { TestPackageCard } from '@/components/config/TestPackages';
 import { LabTemplateSelector } from '@/components/config/LabTemplateSelector';
 
 const iconOptions = [
@@ -255,6 +256,7 @@ export default function DepartmentManagement() {
         </div>
       )}
 
+      <TestPackageCard />
       {/* Add/Edit Dialog */}
       <Dialog open={showForm} onOpenChange={setShowForm}>
         <DialogContent>

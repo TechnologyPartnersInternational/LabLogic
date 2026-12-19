@@ -46,6 +46,7 @@ import { SampleIdGenerator } from './SampleIdGenerator';
 import { ControlSampleButton } from './ControlSampleButton';
 import { isQcSampleType, registrationSampleType } from '@/lib/qcSampleTypes';
 import { matrices as environmentalMatrices, matrixCodePattern, type MatrixType } from '@/constants/matrices';
+import { ApplyTestPackage } from '@/components/config/TestPackages';
 import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 
 const preservationTypes = [
@@ -748,6 +749,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
               )}
             </div>
 
+            {configsVerified && registry.ready && <ApplyTestPackage matrices={[...selectedMatrices]} configs={availableConfigs} selected={selectedParams} onApply={ids=>form.setValue('selected_parameters',ids,{shouldValidate:true,shouldDirty:true})} />}
             {/* Parameter Selection */}
             <div className="space-y-4">
               <div className="flex items-center gap-2">
