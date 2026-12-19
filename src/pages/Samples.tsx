@@ -35,6 +35,7 @@ import { QcPairDialog } from '@/components/samples/QcPairDialog';
 import { isQcSampleType, isBlankQcSampleType } from '@/lib/qcSampleTypes';
 import { BlankQcDialog } from '@/components/samples/BlankQcDialog';
 import type { Sample } from '@/hooks/useSamples';
+import { CorrectSampleLabels } from '@/components/samples/CorrectSampleLabels';
 
 export default function Samples() {
   const {labels:matrixLabels}=useMatrixRegistry();
@@ -260,6 +261,7 @@ function SampleTableRow({ sample, allSamples, statusStyles, statusIcons, matrixL
             {Object.entries({Project: sample.project?.code ?? '—', Matrix: matrixLabels[sample.matrix] || matrixLabel(sample.matrix), Station: sample.location || '—', Depth: sample.depth || '—', Collected: formatLabDate(sample.collection_date), 'Sample type': sample.sample_type}).map(([label,value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd>{value}</dd></div>)}
             <div><dt className="text-muted-foreground">Visible results entered</dt><dd>{resultProgress('entered')}</dd></div><div><dt className="text-muted-foreground">Visible results approved</dt><dd>{resultProgress('approved')}</dd></div>
           </dl>
+          <CorrectSampleLabels sample={sample}/>
           <div className="flex justify-end gap-2"><Button variant="outline" asChild><Link to={`/projects/${sample.project_id}`}>View project</Link></Button><Button asChild><Link to={`/results?sample=${sample.id}`}>Open results</Link></Button></div>
         </DialogContent></Dialog>
       </TableCell>

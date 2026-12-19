@@ -79,6 +79,29 @@ SELECT throws_ok($q$SELECT public.remove_unused_sample_test('f2410000-0000-4000-
  FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.sample_id='SYN-RM-001' AND r.parameter_config_id='f2410000-0000-4000-8000-000000000014'$q$,
  '42501',NULL,'Cleared row with analytical history remains protected');
 SELECT is((SELECT count(*) FROM public.results WHERE sample_id=(SELECT id FROM public.samples WHERE sample_id='SYN-RM-001')),2::bigint,'Evidence refusal leaves assignments unchanged');
+-- SMP-11 shares the isolated sample registration fixture and rolls back with it.
+SELECT lives_ok($q$SELECT public.correct_sample_registration_labels(auth.uid(),public.get_my_org_id(),
+ 'f2410000-0000-4000-8000-000000000006',id,updated_at,'W2-corrected','Corrected station','2 m')
+ FROM public.samples WHERE sample_id='SYN-RM-002'$q$,'Admin can correct registration labels before analysis');
+SELECT is((SELECT location FROM public.samples WHERE sample_id='SYN-RM-002'),'Corrected station','Station persisted');
+SELECT is((SELECT field_id FROM public.samples WHERE sample_id='SYN-RM-002'),'W2-corrected','Field label persisted');
+SELECT is((SELECT depth FROM public.samples WHERE sample_id='SYN-RM-002'),'2 m','Depth persisted');
+SELECT is((SELECT count(*) FROM public.audit_logs WHERE entity_type='samples' AND action='update' AND user_id=auth.uid()
+ AND previous_value->>'field_id'='W2' AND new_value->>'field_id'='W2-corrected'
+ AND new_value->>'location'='Corrected station' AND created_at IS NOT NULL),1::bigint,'Correction records old/new labels, actor and time');
+SELECT is((SELECT count(*) FROM public.results WHERE sample_id=(SELECT id FROM public.samples WHERE sample_id='SYN-RM-002')),1::bigint,'Assignment unchanged');
+SELECT throws_ok($q$SELECT public.correct_sample_registration_labels(auth.uid(),public.get_my_org_id(),
+ 'f2410000-0000-4000-8000-000000000006',id,updated_at-interval '1 second','Stale','New','3 m')
+ FROM public.samples WHERE sample_id='SYN-RM-002'$q$,'PT409',NULL,'Stale correction refused');
+SELECT throws_ok($q$SELECT public.correct_sample_registration_labels(auth.uid(),'f2410000-0000-4000-8000-000000000002',
+ 'f2410000-0000-4000-8000-000000000006',id,updated_at,'Foreign','New','3 m')
+ FROM public.samples WHERE sample_id='SYN-RM-002'$q$,'42501',NULL,'Foreign lab refused');
+SELECT throws_ok($q$UPDATE public.samples SET field_id='Rewrite history' WHERE sample_id='SYN-RM-001'$q$,
+ '42501',NULL,'Direct update cannot relabel sample with prior analytical history');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f2410000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT throws_ok($q$SELECT public.correct_sample_registration_labels(auth.uid(),public.get_my_org_id(),
+ 'f2410000-0000-4000-8000-000000000006',id,updated_at,'QA rewrite','New','3 m')
+ FROM public.samples WHERE sample_id='SYN-RM-002'$q$,'42501',NULL,'QA-only correction refused');
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;
