@@ -444,6 +444,54 @@ COMMIT;
         check(after_edit["surface_water"] == original_config[0] and after_edit["sediment"] == configured["sediment"],
               "edit preserved other matrix configurations")
         print("Actual browser: multi-matrix configuration, invalid-batch refusal, existing matrix exclusion and exact limit editing verified.", flush=True)
+        # CFG-04/13/22: create an actual parameter in the compact layout, then
+        # navigate from the configuration dialog to the real methods library.
+        old_rect = browser.command('GET', '/window/rect')
+        try:
+            browser.command('POST', '/window/rect', {'width':480, 'height':900})
+            browser.go(ORIGIN + '/config/parameters')
+            browser.expect_text('Parameter Library')
+            fresh_click("//button[normalize-space(.)='Add Parameter']", 'xpath')
+            browser.expect_text('Add New Parameter')
+            check(browser.command('POST', '/execute/sync', {'args':[], 'script':
+                "const d=document.querySelector('[role=dialog]');if(!d)return false;const r=d.getBoundingClientRect();return innerWidth<=550&&r.left>=-1&&r.right<=innerWidth+1&&d.scrollHeight>=d.clientHeight;"}),
+                'parameter form fits compact viewport with scrollable content')
+            for name, value in [('name','CI Compact Analyte'),('abbreviation','CIC-A'),
+                                ('analyte_group','Synthetic compact group'),('cas_number','CI-CAS-001')]:
+                browser.fill('[role=dialog] input[name="'+name+'"]', value)
+            select_native('[role=dialog] select[name="configs.0.matrix"]', 'surface_water')
+            select_native('[role=dialog] select[name="configs.0.method_id"]', method_id)
+            for name,value in [('canonical_unit','mg/L'),('mdl','0.13'),('loq','0.39'),
+                               ('min_value','0'),('max_value','100')]:
+                browser.fill('[role=dialog] input[name="configs.0.'+name+'"]',value)
+            fresh_click("//button[normalize-space(.)='Create Parameter & Matrices']", 'xpath')
+            wait_for(dialog_closed, 'compact create form closed after save')
+            created_parameter = admin_rows('parameters?select=id,name,abbreviation,analyte_group,lab_section,result_type,cas_number,organization_id&name=eq.CI%20Compact%20Analyte')
+            check(len(created_parameter)==1, 'one compact parameter persisted')
+            new_param = created_parameter[0]
+            check({k:v for k,v in new_param.items() if k!='id'} == {
+                'name':'CI Compact Analyte','abbreviation':'CIC-A','analyte_group':'Synthetic compact group',
+                'lab_section':'wet_chemistry','result_type':'numeric','cas_number':'CI-CAS-001','organization_id':first_lab},
+                'all entered parameter fields and exact tenant persisted')
+            configs = admin_rows('parameter_configs?select=matrix,method_id,canonical_unit,mdl,loq,min_value,max_value,decimal_places,organization_id&parameter_id=eq.'+new_param['id'])
+            check(configs == [{'matrix':'surface_water','method_id':method_id,'canonical_unit':'mg/L','mdl':0.13,'loq':0.39,
+                               'min_value':0,'max_value':100,'decimal_places':2,'organization_id':first_lab}],
+                  'exact compact parameter configuration persisted')
+            browser.fill('input[aria-label="Search parameters"]','CI Compact Analyte')
+            row = "//tr[.//span[normalize-space(.)='CI Compact Analyte']]"
+            wait_for(lambda: browser.command('POST','/execute/sync',{'args':[row], 'script':
+                "const r=document.evaluate(arguments[0],document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null).singleNodeValue;return !!r&&['CI-CAS-001','Synthetic compact group','Surface Water','CI-PKG-M','0.13','0.39','mg/L'].every(s=>r.innerText.includes(s));"}),
+                'actual compact library register displays saved fields')
+            fresh_click("//button[normalize-space(.)='Add Configuration']", 'xpath')
+            browser.expect_text('Add Parameter Configuration')
+            fresh_click("//a[normalize-space(.)='Manage methods']", 'xpath')
+            wait_for(lambda: browser.path()=='/config/methods','direct method library route')
+            browser.expect_text('Methods Library')
+            browser.fill('input[aria-label="Search methods"]','CI-PKG-M')
+            browser.expect_text('Synthetic package method')
+            print('CFG-04/13/22: actual compact parameter creation, exact persisted configuration, library row and direct method navigation verified.',flush=True)
+        finally:
+            browser.command('POST','/window/rect',{'width':old_rect['width'],'height':old_rect['height']})
         # CFG-20: actual registered administrator edits all supported certificate
         # identity/contact fields. These names never imply an approval role.
         browser.go(ORIGIN + "/admin/users")
