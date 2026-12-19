@@ -182,6 +182,7 @@ INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,dep
  (:'parameter','CI Package Analyte','PKG-A','wet_chemistry','Synthetic',:'dept',:'lab','numeric');
 INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id) VALUES
  (:'config',:'parameter','surface_water','f1801000-0000-4000-8000-000000000003','mg/L',0.1,0.5,2,:'lab');
+INSERT INTO public.lab_matrices(organization_id,code,label) VALUES (:'lab','ci_unconfigured','CI Unconfigured Matrix');
 COMMIT;
 """
         subprocess.run(["docker", "exec", "-i", container, "sh", "-c",
@@ -262,6 +263,29 @@ COMMIT;
         check(admin_rows("results?select=parameter_config_id,status,organization_id&sample_id=eq." + samples[0]["id"])
               == [{"parameter_config_id": config_id, "status": "draft", "organization_id": first_lab}], "only exact resolved package test assigned")
         print("Actual admin browser: reusable test package created, resolved and applied to registered sample; exact tenant, member, matrix, method, unit and result assignment verified.", flush=True)
+
+        # SMP-05: a real registered matrix with no tests must show the
+        # configuration route and prevent an orphan sample from being saved.
+        browser.go(ORIGIN + "/samples")
+        browser.button("Register Samples")
+        fresh_click('button[aria-label="Registration project"]')
+        fresh_click("//*[(@role='option') and contains(normalize-space(.),'CI Package Project')]", "xpath")
+        browser.button("Generate Series")
+        browser.fill('input[placeholder="e.g. SW, GW, WW, SL, SD"]', "EMPTY")
+        browser.fill("#sample-series-count", "1")
+        browser.button("Generate 1 Sample")
+        fresh_click('button[aria-label="Sample 1 matrix"]')
+        fresh_click("//*[(@role='option') and normalize-space(.)='CI Unconfigured Matrix']", "xpath")
+        browser.expect_text("No complete test configurations for CI Unconfigured Matrix.")
+        check(browser.command("POST", "/execute/sync", {"args": [], "script":
+            "return [...document.querySelectorAll('[role=dialog] button')].some(b=>b.textContent.trim()==='Register 1 Sample(s)'&&b.disabled) && !!document.querySelector('[role=dialog] a[href=\"/config/parameters?matrix=ci_unconfigured\"]');"}),
+            "unconfigured matrix blocks registration and offers exact library route")
+        check(admin_rows("samples?select=id,field_id,matrix,organization_id&project_id=eq." + project_id)==samples,
+              "unconfigured matrix created no sample")
+        check(admin_rows("results?select=parameter_config_id,status,organization_id&sample_id=eq." + samples[0]["id"])
+              == [{"parameter_config_id": config_id, "status": "draft", "organization_id": first_lab}],
+              "existing registered test unchanged")
+        print("SMP-05: unconfigured custom matrix refused in actual browser with targeted library recovery route.", flush=True)
 
         # CFG-05/09/11: configure one parameter for two additional matrices in
         # the real browser. Invalid entries cannot partially save; the original
