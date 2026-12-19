@@ -15,7 +15,7 @@
         --argjson t "$total" --argjson c "$complete" --argjson r "$released" --argjson n "$results" \
         --argjson v "$approved" --argjson all "$all" --argjson ready "$ready" '
         .=={actor_id:$a,organization_id:$l,project_id:$p,total_samples:$t,completed_samples:$c,
-          released_samples:$r,total_results:$n,approved_results:$v,all_approved:$all,is_ready_for_release:$ready}
+          released_samples:$r,total_results:$n,approved_results:$v,all_approved:$all,is_ready_for_release:$ready,chronology_valid:true}
       ' "$work/response.json" >/dev/null
     done
   }
