@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Browser registration and duplicate-slug recovery on the disposable CI stack."""
 import json
+import base64
+import struct
+import tempfile
+import zlib
 import os
 import re
 import subprocess
@@ -566,6 +570,37 @@ COMMIT;
                      == [{"setting_value": value}], "exact persisted branding setting " + setting)
             wait_for(lambda: browser.command("POST", "/execute/sync", {"args":[selector], "script":
                      "const b=document.querySelector(arguments[0]);return !!b&&!b.disabled;"}), "branding save confirmed in UI")
+        # Upload a fixed-size two-colour PNG through the real file input, not a
+        # database shortcut. The server only receives bounded raw RGB pixels.
+        raw_row = bytes((255, 0, 0)) * 120 + bytes((0, 0, 255)) * 120
+        expected_logo = base64.b64encode(raw_row * 120).decode("ascii")
+        def png_chunk(kind, payload):
+            return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload) & 0xffffffff)
+        with tempfile.NamedTemporaryFile(suffix=".png") as logo:
+            logo.write(bytes.fromhex("89504e470d0a1a0a") +
+                       png_chunk(b"IHDR", struct.pack(">IIBBBBB", 240, 120, 8, 2, 0, 0, 0)) +
+                       png_chunk(b"IDAT", zlib.compress((b"\x00" + raw_row) * 120)) +
+                       png_chunk(b"IEND", b""))
+            logo.flush()
+            ident = browser.element("#certificate-logo-file")
+            browser.command("POST", "/element/" + ident + "/value", {"text": logo.name, "value": list(logo.name)})
+            browser.expect_text("Logo change not saved.")
+            browser.button("Save certificate logo")
+            wait_for(lambda: admin_rows("lab_settings?select=setting_value&setting_key=eq.lab_certificate_logo_rgb")
+                     == [{"setting_value": expected_logo}], "exact uploaded logo raster")
+        browser.go(ORIGIN + "/admin/users")
+        browser.expect_text("Certificate Logo")
+        wait_for(lambda: browser.command("POST", "/execute/sync", {"args": [], "script":
+                 "const c=document.querySelector('canvas[aria-label=\"Certificate logo preview\"]');"
+                 "if(!c)return false;const x=c.getContext('2d');"
+                 "return Array.from(x.getImageData(0,0,1,1).data).join(',')==='255,0,0,255'&&"
+                 "Array.from(x.getImageData(239,0,1,1).data).join(',')==='0,0,255,255';"}),
+                 "saved logo preview restored")
+        browser.button("Remove certificate logo")
+        browser.button("Save certificate logo")
+        wait_for(lambda: admin_rows("lab_settings?select=setting_value&setting_key=eq.lab_certificate_logo_rgb")
+                 == [{"setting_value": ""}], "explicit logo removal")
+        browser.expect_text("No certificate logo configured.")
         browser.go(ORIGIN + "/admin/users")
         for _, _, value in branding:
             browser.expect_text(value)

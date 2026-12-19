@@ -2,11 +2,31 @@ import { jsPDF } from 'jspdf';
 import { renderCertificateWith } from '../../../supabase/functions/issue-certificate/pdf';
 import { describe,expect,it,vi } from 'vitest';
 import { reportValue,certificateLines } from '../../../supabase/functions/issue-certificate/content';
+import { decodeCertificateLogo, encodeCertificateLogo, CERTIFICATE_LOGO_WIDTH, CERTIFICATE_LOGO_HEIGHT } from '../../../supabase/functions/_shared/certificateLogo';
 const meta={canonical_unit:'mg/L as CaCO3',mdl_text:'0.1',loq_text:'0.5',parameter_name:'Total hardness',parameter_abbr:'TH',method_code:'CALC_TH'};
 const value={entered_value:'174.3',entered_unit:'mg/L as CaCO3',canonical_unit:'mg/L as CaCO3',canonical_value_text:'174.3',is_calculated:true,is_below_mdl:false,qualifier:null};
 const sample={result_id:'derived',sample_id:'HARD-S1',matrix:'surface_water',metadata:meta,analytical_value:value,approved_at:'2026-12-12T13:00:00Z',approver_name:'Synthetic QA'};
 const source={schema_version:1,version:1,include_calculated:true,lab_name:'Synthetic lab',certificate_number:'COA-SYNTHETIC',release_date:'2026-12-12',client_name:'Synthetic client',project_code:'HARD-01',project_title:'Synthetic hardness',released_by:'Synthetic release officer',issuer_name:'Synthetic QA',results:[sample,{...sample,result_id:'measured',metadata:{...meta,method_code:'HARD-M'},analytical_value:{...value,entered_value:'150',canonical_value_text:'150',is_calculated:false}}]};
 describe('permanent certificate content',()=>{
+ it('embeds only bounded opaque raster pixels, retaining original branding and rejecting non-raster input',()=>{
+   const count=CERTIFICATE_LOGO_WIDTH*CERTIFICATE_LOGO_HEIGHT;
+   const red='/wAA'.repeat(count);
+   const raster=decodeCertificateLogo(red);
+   expect(Array.from(raster.data.slice(0,8))).toEqual([255,0,0,255,255,0,0,255]);
+   expect(encodeCertificateLogo(raster.data)).toBe(red);
+   const transparent=new Uint8ClampedArray(count*4);
+   expect(encodeCertificateLogo(transparent)).toBe('////'.repeat(count));
+   const manifest={...source,lab_certificate_logo_rgb:red};
+   const raw=atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   expect(raw).toContain('/Subtype /Image');
+   expect(raw).toContain('/Width 240');
+   expect(raw).toContain('/Height 120');
+   expect(raw).toContain('Result: 174.3 mg/L as CaCO3');
+   const plain=atob(renderCertificateWith(source,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   expect(plain).not.toContain('/Subtype /Image');
+   for(const invalid of ['https://synthetic.test/logo.png',red.slice(4),red+'AAAA',red.slice(0,-1)+'=',null])
+     expect(()=>renderCertificateWith({...source,lab_certificate_logo_rgb:invalid},new jsPDF({unit:'mm',format:'a4'}))).toThrow('Invalid certificate logo raster');
+ });
  it('keeps measured and final calculated hardness distinct with named approver and fixed release date',()=>{
    const text=certificateLines(source).join('\n');
    expect(text).toContain('Result: 174.3 mg/L as CaCO3');

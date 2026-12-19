@@ -25,6 +25,13 @@ SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-
 SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_accreditation',''),'','Accreditation can be cleared explicitly');
 SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_manager_name',' Synthetic manager '),'Synthetic manager','Manager designation recorded');
 SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_qa_contact_name','Synthetic contact'),'Synthetic contact','QA contact recorded');
+SELECT ok(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_certificate_logo_rgb',repeat('/wAA',28800))=repeat('/wAA',28800),'Exact bounded raster saved');
+SELECT ok((SELECT value->>'setting_value' FROM jsonb_array_elements(public.export_laboratory_records()::jsonb->'lab_settings') WHERE value->>'setting_key'='lab_certificate_logo_rgb')=repeat('/wAA',28800),'Full archive includes exact certificate logo');
+SELECT ok((SELECT value->'record'->>'setting_value' FROM jsonb_array_elements(public.export_laboratory_archive_page(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_settings',NULL,200)::jsonb->'records') WHERE value->'record'->>'setting_key'='lab_certificate_logo_rgb')=repeat('/wAA',28800),'Paged archive includes exact certificate logo');
+SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_certificate_logo_rgb','https://synthetic.test/logo.png')$$,'23514','Invalid laboratory setting','Logo URL refused');
+SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_certificate_logo_rgb',repeat('/wAA',28801))$$,'23514','Invalid laboratory setting','Oversized raster refused');
+SELECT throws_ok($$UPDATE public.lab_settings SET setting_value=repeat('=',115200) WHERE organization_id='f6100000-0000-4000-8000-000000000001' AND setting_key='lab_certificate_logo_rgb'$$,'23514',NULL,'Direct write cannot bypass raster format');
+SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_certificate_logo_rgb',''),'','Future branding explicitly removable');
 SELECT is((SELECT value->>'setting_value' FROM jsonb_array_elements(public.export_laboratory_records()::jsonb->'lab_settings') WHERE value->>'setting_key'='lab_manager_name'),'Synthetic manager','Full archive retains recorded manager');
 SELECT is((SELECT value->'record'->>'setting_value' FROM jsonb_array_elements(public.export_laboratory_archive_page(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_settings',NULL,200)::jsonb->'records') WHERE value->'record'->>'setting_key'='lab_qa_contact_name'),'Synthetic contact','Paged archive retains recorded QA contact');
 SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_qa_contact_name',''),'','QA contact can be cleared');
@@ -33,9 +40,11 @@ SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000
 SELECT throws_ok($$SELECT public.save_lab_setting_for_actor('f6100000-0000-4000-8000-000000000003','f6100000-0000-4000-8000-000000000001','lab_name','Wrong actor')$$,'42501','Current laboratory administrator required','Stale actor refused');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_name','QA overwrite')$$,'42501','Current laboratory administrator required','QA only cannot edit branding');
+SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_certificate_logo_rgb',repeat('/wAA',28800))$$,'42501','Current laboratory administrator required','QA cannot edit logo');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_address','External overwrite')$$,'42501','Current laboratory administrator required','External administrator cannot edit another laboratory');
 SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_manager_name','External manager')$$,'42501','Current laboratory administrator required','Cross-laboratory contact overwrite refused');
+SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_certificate_logo_rgb',repeat('/wAA',28800))$$,'42501','Current laboratory administrator required','Cross-laboratory logo overwrite refused');
 RESET ROLE;
 SELECT is((SELECT count(*) FROM public.user_roles WHERE user_id='f6100000-0000-4000-8000-000000000002'),1::bigint,'Informational designations do not grant roles');
 SELECT is((SELECT name FROM public.organizations WHERE id='f6100000-0000-4000-8000-000000000001'),'Renamed synthetic lab','Canonical registered name updated');
