@@ -131,6 +131,18 @@ COMMIT;
         analyst.click('button[aria-label="Feedback for CORR-S1 / SP1"]')
         analyst.expect_text(REASON)
         analyst.click('button[aria-label="Feedback for CORR-S1 / SP1"]')
+        metadata_date = sql("SELECT collection_date::text FROM public.samples WHERE id=:'sample'::uuid;")
+        metadata_batch = 'CI-CORR-BATCH-26'
+        metadata_instrument = 'CI-CORR-INSTRUMENT-26'
+        metadata_trigger = 'button[aria-label="Analysis details for CORR-S1 / SP1"]'
+        analyst.click(metadata_trigger)
+        analyst.fill('input[aria-label="Batch ID"]', metadata_batch)
+        analyst.fill('input[aria-label="Instrument ID"]', metadata_instrument)
+        analyst.command('POST', '/execute/sync', {'args': [metadata_date], 'script': "const el=document.querySelector('input[type=date][aria-label]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,arguments[0]); el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true}));"})
+        analyst.click(metadata_trigger)
+        analyst.button('Save All')
+        wait_for(lambda: result()['batch_id'] == metadata_batch and result()['instrument_id'] == metadata_instrument and result()['analysis_date'] == metadata_date, 'analysis details persisted')
+        check(result()['canonical_value'] == reopened['canonical_value'] and result()['entered_at'] == reopened['entered_at'] and result()['status'] == 'draft', 'metadata-only change preserves measurement evidence')
         analyst.fill(selector, '1.5')
         analyst.button('Save All')
         wait_for(lambda: result()['canonical_value'] == 1.5 and result()['status'] == 'draft', 'corrected value persisted')
@@ -143,12 +155,22 @@ COMMIT;
         with Browser() as browser:
             sign_in(browser, role)
             review(browser)
+            detail_trigger = 'button[aria-label^="CORR-S1 · "]'
+            browser.click(detail_trigger)
+            browser.expect_text('Analysis date: ' + metadata_date)
+            browser.expect_text('Batch ID: ' + metadata_batch)
+            browser.expect_text('Instrument ID: ' + metadata_instrument)
+            browser.click(detail_trigger)
             browser.button('Select eligible (1)')
             browser.button(button)
             browser.expect_text('Authorize 1 selected results.')
             browser.button('Confirm approval')
             wait_for(lambda: result()['status'] == stage, 'independent corrected authorization')
     new, final_history = result(), snapshots()
+    evidence = final_history[-1]['analytical_value']
+    check(evidence['analysis_date'] == metadata_date and evidence['batch_id'] == metadata_batch
+          and evidence['instrument_id'] == metadata_instrument, 'exact approved analysis metadata retained')
+    print('RES-04: browser metadata-only entry, independent reviewer visibility and immutable reapproval evidence verified.', flush=True)
     check(new['canonical_value'] == 1.5 and new['entered_by'] == actors['analyst'] and new['reviewed_by'] == actors['supervisor'] and new['approved_by'] == actors['qa']
           and new['approved_at'] != old['approved_at'] and len(final_history) == 2 and final_history[0] == history[0]
           and sample_status() == 'completed', 'new independent approval, original snapshot retained, completion without Reports')
@@ -167,6 +189,8 @@ COMMIT;""", admin=actors['admin'])
     print('REV-12: actual QA reasoned correction, original analyst edit/resubmit, independent supervisor/QA reapproval, retained old snapshot, sample status and post-release browser safeguard verified.', flush=True)
     verify_entry_batch(sql, sign_in, actors, status)
     verify_department_work(sql, sign_in, actors)
+    verify_qc_evidence(sql, sign_in, actors)
+    verify_project_register(sql, sign_in, actors)
 
 
 def verify_entry_batch(sql, sign_in, actors, status):
@@ -590,6 +614,270 @@ SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM public.results r
     check(second['WORK-AB']['department_analysis_starts'][dept_a] == first['WORK-AB']['department_analysis_starts'][dept_a]
           and results() == evidence, 'shared sample preserves A start and all analytical records')
     print('RES-22/23: actual department work order and generated print document, role-specific start action, exact independent commencement dates and preserved analytical evidence verified.', flush=True)
+
+
+def verify_qc_evidence(sql, sign_in, actors):
+    """SMP-09/RES-24: real independent QC pairing, evidence and source invalidation."""
+    project = 'f3504400-0000-4000-8000-000000000001'
+    title = 'CI Browser QC Project'
+    native = 'f3504400-0000-4000-8000-000000000002'
+    duplicate = 'f3504400-0000-4000-8000-000000000003'
+    spike = 'f3504400-0000-4000-8000-000000000004'
+    blank = 'f3504400-0000-4000-8000-000000000005'
+    reason = 'Synthetic documented QC pairing'
+    sql("""
+BEGIN;
+INSERT INTO public.projects(id,code,title,client_id,organization_id)
+ VALUES(:'qc_project','CI-BROWSER-QC',:'qc_title','f3504000-0000-4000-8000-000000000003',:'lab');
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id,sample_type)
+ VALUES(:'native',:'qc_project','BQC-NATIVE','surface_water',current_date,:'lab','grab'),
+ (:'duplicate',:'qc_project','BQC-DUP','surface_water',current_date,:'lab','DUP'),
+ (:'spike',:'qc_project','BQC-MS','surface_water',current_date,:'lab','MS'),
+ (:'blank',:'qc_project','BQC-FB','surface_water',current_date,:'lab','FB');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type)
+ VALUES('f3504400-0000-4000-8000-000000000006','Synthetic QC analyte','BQC','wet_chemistry','Physico-Chemical',
+ 'f3504000-0000-4000-8000-000000000002',:'lab','numeric');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id)
+ VALUES('f3504400-0000-4000-8000-000000000007','f3504400-0000-4000-8000-000000000006','surface_water',
+ 'f3504000-0000-4000-8000-000000000005','mg/L',0.1,0.2,2,:'lab');
+INSERT INTO public.results(sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl,batch_id)
+ SELECT s.id,'f3504400-0000-4000-8000-000000000007',:'analyst',:'lab','draft',v.amount::text,v.amount,'mg/L','mg/L',false,'BQC-BATCH'
+ FROM public.samples s JOIN (VALUES ('BQC-NATIVE',40::numeric),('BQC-DUP',44::numeric),('BQC-MS',50::numeric),('BQC-FB',0.7::numeric)) v(code,amount)
+ ON s.sample_id=v.code WHERE s.project_id=:'qc_project'::uuid AND s.organization_id=:'lab'::uuid;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'analyst','role','authenticated')::text,true);
+UPDATE public.results SET status='pending_review' WHERE sample_id IN (:'native',:'duplicate',:'spike',:'blank');
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'supervisor','role','authenticated')::text,true);
+UPDATE public.results SET status='reviewed' WHERE sample_id IN (:'native',:'duplicate',:'spike',:'blank');
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'qa','role','authenticated')::text,true);
+UPDATE public.results SET status='approved' WHERE sample_id IN (:'native',:'duplicate',:'spike',:'blank');
+COMMIT;
+""", qc_project=project, qc_title=title, native=native, duplicate=duplicate, spike=spike, blank=blank, **actors)
+
+    def sample_rows():
+        return json.loads(sql("SELECT jsonb_object_agg(sample_id,to_jsonb(s)) FROM public.samples s WHERE project_id=:'qc_project'::uuid AND organization_id=:'lab'::uuid;", qc_project=project))
+
+    def snapshots():
+        return json.loads(sql("""SELECT jsonb_agg(to_jsonb(a) ORDER BY a.result_id,a.approved_at)
+ FROM public.result_approval_snapshots a JOIN public.results r ON r.id=a.result_id AND r.organization_id=a.organization_id
+ JOIN public.samples s ON s.id=r.sample_id AND s.organization_id=r.organization_id
+ WHERE s.project_id=:'qc_project'::uuid AND s.organization_id=:'lab'::uuid;""", qc_project=project))
+
+    def page(browser):
+        browser.go(ORIGIN + '/samples?project=' + project)
+        browser.expect_text('BQC-NATIVE')
+        browser.expect_text('BQC-DUP')
+        browser.expect_text('BQC-MS')
+        browser.expect_text('BQC-FB')
+
+    def row_action(browser, sample_id, label):
+        browser.click("//tr[.//button[normalize-space(.)='" + sample_id + "']]//button[normalize-space(.)='" + label + "']", 'xpath')
+
+    history = snapshots()
+    check(len(history) == 4, 'all QC evidence independently approved')
+    initial = sample_rows()
+    check({k: v['sample_type'] for k,v in initial.items()} == {'BQC-NATIVE':'grab','BQC-DUP':'DUP','BQC-MS':'MS','BQC-FB':'FB'}, 'exact QC classifications')
+
+    with Browser() as admin:
+        sign_in(admin, 'admin')
+        page(admin)
+        for code, sample_id in [('BQC-DUP',duplicate),('BQC-MS',spike)]:
+            row_action(admin, code, 'Unpaired QC sample')
+            admin.expect_text('QC relationship — ' + code)
+            admin.click('button[aria-label="Native sample"]')
+            admin.click("//*[@role='option' and contains(normalize-space(.),'BQC-NATIVE')]", 'xpath')
+            admin.fill('#qc-reason-' + sample_id, reason)
+            admin.button('Record relationship')
+            wait_for(lambda: sample_rows()[code]['qc_parent_sample_id'] == native, 'pair persisted')
+            wait_for(lambda: admin.command('POST','/execute/sync',{'args':[],'script':"return document.querySelector('[role=dialog]')===null;"}), 'pair dialog closes')
+            page(admin)
+        saved = sample_rows()
+        for code in ('BQC-DUP','BQC-MS'):
+            check(saved[code]['qc_paired_by'] == actors['admin'] and saved[code]['qc_pair_reason'] == reason and bool(saved[code]['qc_paired_at']), 'pair actor, reason and time')
+
+    with Browser() as qa:
+        sign_in(qa, 'qa')
+        page(qa)
+        row_action(qa, 'BQC-DUP', 'QC pair details')
+        qa.expect_text('9.5238')
+        qa.expect_text('Not assessed: approved acceptance limit not configured')
+        check('Record relationship' not in qa.text(), 'QA-only cannot change pairing')
+        qa.click("//div[@role='dialog']//button[normalize-space(.)='Close']", 'xpath')
+        row_action(qa, 'BQC-MS', 'QC pair details')
+        qa.expect_text('Native: 40 mg/L; spike: 50 mg/L; batch: BQC-BATCH')
+        qa.fill('input[placeholder="Enter documented concentration"]', '0')
+        qa.expect_text('Enter a positive numerical concentration')
+        qa.fill('input[placeholder="Enter documented concentration"]', '10')
+        qa.expect_text('Recovery: 100.00% — not assessed')
+        qa.click("//div[@role='dialog']//button[normalize-space(.)='Close']", 'xpath')
+        row_action(qa, 'BQC-FB', 'Blank evidence')
+        qa.expect_text('0.7')
+        qa.expect_text('Not assessed: approved blank limit not configured')
+        qa.click("//div[@role='dialog']//button[normalize-space(.)='Close']", 'xpath')
+        # A controlled correction invalidates the old native evidence. A fresh
+        # browser check must not treat the previous approval as current.
+        sql("""BEGIN; SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'qa','role','authenticated')::text,true);
+SELECT public.reopen_approval_for_actor(:'qa',:'lab',:'qc_project',r.id,r.updated_at,r.approved_at,'Synthetic QC source correction')
+ FROM public.results r WHERE r.sample_id=:'native'::uuid AND r.organization_id=:'lab'::uuid;
+COMMIT;""", qa=actors['qa'], qc_project=project, native=native)
+        page(qa)
+        row_action(qa, 'BQC-DUP', 'QC pair details')
+        qa.expect_text('Synthetic QC analyte')
+        check('9.5238' not in qa.text(), 'superseded RPD is not displayed')
+        qa.click("//div[@role='dialog']//button[normalize-space(.)='Close']", 'xpath')
+        row_action(qa, 'BQC-MS', 'QC pair details')
+        qa.expect_text('Synthetic QC analyte')
+        check('Final added concentration' not in qa.text() and '100.00%' not in qa.text(), 'superseded spike evidence cannot be reused')
+    check(snapshots() == history, 'QC views and correction retain immutable approval history')
+    print('SMP-09/RES-24: independent QC classifications, browser pairing, QA-only RPD, blank and spike advisory evidence, no inferred limits, source invalidation and immutable approval history verified.', flush=True)
+
+
+def verify_project_register(sql, sign_in, actors):
+    """PRJ-01/02/03/05/06/07/09: real admin project and client workflow."""
+    company = 'CI Browser Commercial Client'
+    full_code, quick_code = 'CI-BROWSER-FULL', 'CI-BROWSER-QUICK'
+    full_title, quick_title = 'CI Commercial Full Project', 'CI Commercial Quick Project'
+    qc_code, qc_project = 'CI-BROWSER-QC', 'f3504400-0000-4000-8000-000000000001'
+
+    def clients():
+        return json.loads(sql("""SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.contact_name),'[]'::jsonb)
+ FROM public.clients c WHERE c.organization_id=:'lab'::uuid AND c.name=:'company';""", company=company))
+
+    def projects():
+        return json.loads(sql("""SELECT coalesce(jsonb_object_agg(code,to_jsonb(p)),'{}'::jsonb)
+ FROM public.projects p WHERE p.organization_id=:'lab'::uuid AND p.code IN (:'full',:'quick');""",
+                               full=full_code, quick=quick_code))
+
+    check(not clients() and not projects(), 'fresh commercial fixtures')
+    with Browser() as admin:
+        sign_in(admin, 'admin')
+        def settled():
+            return admin.command('POST','/execute/sync',{'args':[],'script':
+                "return !document.querySelector('[role=dialog],[role=alertdialog]') && getComputedStyle(document.body).pointerEvents !== 'none';"})
+        def click(selector, using='css selector'):
+            wait_for(lambda: admin._click(admin.element(selector,using)), 'fresh commercial click ' + selector)
+        def fill_field(name, value):
+            admin.fill('input[name="' + name + '"]', value)
+        def set_date(name, value):
+            selector = 'input[type=date][name="' + name + '"]'
+            admin.element(selector)
+            check(admin.command('POST','/execute/sync',{'args':[selector,value],'script':
+                "const e=document.querySelector(arguments[0]); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,arguments[1]); e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return e.value===arguments[1];"}),
+                'date entered in real form: ' + name)
+        def add_client(contact, email, expected_count):
+            click('button[aria-label="Add new client"]')
+            admin.expect_text('Add New Client')
+            fill_field('name', company)
+            fill_field('contact_name', contact)
+            fill_field('email', email)
+            fill_field('phone', '+1 555 0100')
+            fill_field('address', 'Synthetic test address')
+            if expected_count == 2:
+                admin.expect_text('A client with this company name already exists.')
+            admin.button('Add Client')
+            wait_for(lambda: len(clients()) == expected_count, 'client saved')
+            wait_for(settled, 'client dialog closed')
+        admin.go(ORIGIN + '/projects/new')
+        admin.expect_text('Quick Project Setup')
+        admin.expect_text('Create a project with minimal information. You can add more details later.')
+        add_client('Alpha Synthetic', 'alpha@lablogic.test', 1)
+        add_client('Beta Synthetic', 'beta@lablogic.test', 2)
+        saved_clients = clients()
+        check(len({row['id'] for row in saved_clients}) == 2 and all(
+            row['created_by'] == actors['admin'] and row['phone'] == '+1 555 0100'
+            and row['address'] == 'Synthetic test address' for row in saved_clients)
+            and [row['email'] for row in saved_clients] == ['alpha@lablogic.test','beta@lablogic.test'],
+            'both complete client records retained under the same name')
+        click("//*[@role='tab' and contains(normalize-space(.),'Full Details')]", 'xpath')
+        admin.expect_text('Chain of Custody Information')
+        fill_field('code', full_code)
+        fill_field('title', full_title)
+        fill_field('location', 'Synthetic facility')
+        set_date('sample_collection_date','2020-01-02')
+        set_date('sample_receipt_date','2020-01-01')
+        admin.button('Create Project')
+        admin.expect_text('Receipt date cannot be earlier than collection date.')
+        check(not projects(), 'invalid chronology creates no project')
+        set_date('sample_receipt_date','2020-01-03')
+        fill_field('sampler_name','Synthetic sampler')
+        fill_field('sampler_company','Synthetic field team')
+        fill_field('relinquished_by','Synthetic courier')
+        fill_field('received_by','Synthetic receiver')
+        admin.fill('textarea[name="special_instructions"]','Synthetic handling instruction')
+        admin.fill('textarea[name="receipt_discrepancies"]','Synthetic receipt note')
+        admin.fill('textarea[name="notes"]','Synthetic project note')
+        click("//button[@role='combobox' and contains(normalize-space(.),'Select TAT')]",'xpath')
+        click("//*[@role='option' and normalize-space(.)='24 Hours']", 'xpath')
+        admin.button('Create Project')
+        wait_for(lambda: full_code in projects(), 'full project saved')
+        full = projects()[full_code]
+        wait_for(lambda: admin.path() == '/projects/' + full['id'], 'full project opened')
+        check(full['client_id'] == saved_clients[1]['id'] and full['created_by'] == actors['admin']
+              and full['sample_collection_date']=='2020-01-02' and full['sample_receipt_date']=='2020-01-03'
+              and full['tat']=='24h' and full['title']==full_title and full['location']=='Synthetic facility'
+              and full['sampler_name']=='Synthetic sampler' and full['sampler_company']=='Synthetic field team'
+              and full['relinquished_by']=='Synthetic courier' and full['received_by']=='Synthetic receiver'
+              and full['special_instructions']=='Synthetic handling instruction'
+              and full['receipt_discrepancies']=='Synthetic receipt note' and full['notes']=='Synthetic project note',
+              'exact client, chronology, COC metadata and turnaround persisted')
+
+        admin.go(ORIGIN + '/projects/new')
+        admin.expect_text('Quick Project Setup')
+        fill_field('code',full_code)
+        fill_field('title',quick_title)
+        click("//button[@role='combobox' and contains(normalize-space(.),'Select client')]",'xpath')
+        # Use the existing scale fixture client, identified by its unique name.
+        scale_client = sql("SELECT name FROM public.clients WHERE id='f3504000-0000-4000-8000-000000000003' AND organization_id=:'lab'::uuid;")
+        check(bool(scale_client) and "'" not in scale_client,'known synthetic client label')
+        click("//*[@role='option' and normalize-space(.)='" + scale_client + "']", 'xpath')
+        admin.button('Create Project')
+        admin.expect_text('That project code is unavailable.')
+        check(projects()=={full_code:full},'duplicate code creates no replacement')
+        fill_field('code',quick_code)
+        admin.button('Create Project')
+        wait_for(lambda: quick_code in projects(),'corrected explicit code saved')
+        quick=projects()[quick_code]
+        wait_for(lambda:admin.path()=='/projects/'+quick['id'],'quick project opened')
+        check(quick['id']!=full['id'] and quick['title']==quick_title and quick['client_id']=='f3504000-0000-4000-8000-000000000003'
+              and quick['created_by']==actors['admin'],'second distinct project')
+
+        admin.go(ORIGIN+'/projects')
+        admin.expect_text(full_title)
+        row = "//tr[.//a[normalize-space(.)='" + full_title + "']]"
+        check('Overdue (calendar estimate)' in admin.command('GET','/element/'+admin.element(row,'xpath')+'/text'),
+              'elapsed turnaround visible in correct project row')
+        click('a[aria-label="Open project '+full_code+'"]')
+        wait_for(lambda:admin.path()=='/projects/'+full['id'],'open action navigates to exact project')
+        admin.go(ORIGIN+'/projects')
+        click('button[aria-label="Quick view '+qc_code+'"]')
+        admin.expect_text('CI Browser QC Project')
+        click("//div[@role='dialog']//a[normalize-space(.)='View samples']", 'xpath')
+        wait_for(lambda:admin.path()=='/samples','quick view sample action navigates')
+        admin.expect_text('BQC-NATIVE')
+        wait_for(lambda: admin.command('POST','/execute/sync',{'args':[qc_project],'script':
+            "return new URLSearchParams(location.search).get('project')===arguments[0] && document.querySelector('[aria-label=\"Sample status in selected projects\"] button:first-child strong')?.textContent==='4' && document.querySelectorAll('tbody tr').length===4;"}),
+            'project filter limits both table and metric')
+        check(admin.command('POST','/execute/sync',{'args':[],'script':
+            "return [...document.querySelectorAll('tbody tr button.workspace-identity')].map(b=>b.textContent.trim()).sort();"})
+              == ['BQC-DUP','BQC-FB','BQC-MS','BQC-NATIVE'],'exact selected project samples')
+
+        admin.go(ORIGIN+'/projects')
+        click('button[aria-label="Delete project '+qc_code+'"]')
+        admin.expect_text('This project has associated samples and cannot be deleted.')
+        check(admin.command('POST','/execute/sync',{'args':[],'script':
+            "return [...document.querySelectorAll('[role=alertdialog] button')].some(b=>b.textContent.trim()==='Delete'&&b.disabled);"}),
+            'delete disabled for nonempty project')
+        admin.button('Cancel')
+        wait_for(settled,'nonempty delete dialog closed')
+        check(sql("SELECT count(*) FROM public.samples WHERE project_id=:'qc_project'::uuid AND organization_id=:'lab'::uuid;",qc_project=qc_project)=='4',
+              'nonempty project preserved')
+        click('button[aria-label="Delete project '+quick_code+'"]')
+        admin.expect_text('Permanently delete empty project')
+        admin.button('Delete')
+        wait_for(lambda:quick_code not in projects(),'confirmed empty project deleted')
+        check(projects()=={full_code:full},'unrelated full project unchanged')
+    print('PRJ-01/02/03/05/06/07/09: actual browser client creation and duplicate warning, full/quick projects, invalid dates and duplicate code refused, overdue flag, exact action routes and sample counts, nonempty deletion refusal and empty deletion verified.',flush=True)
 
 if __name__ == '__main__':
     try:

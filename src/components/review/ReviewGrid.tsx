@@ -41,6 +41,9 @@ interface ResultWithDetails {
   is_below_mdl: boolean | null;
   status: ResultStatus;
   analyst_notes: string | null;
+  analysis_date?: string | null;
+  batch_id?: string | null;
+  instrument_id?: string | null;
   rejection_reason: string | null;
   updated_at: string;
   parameter_config: {
@@ -434,6 +437,11 @@ export function ReviewGrid({
                                   <p className="whitespace-pre-wrap break-words">{result.rejection_reason}</p>
                                 </div>}
                                 <ResultFeedbackHistory projectId={projectId} resultId={result.id} revision={result.updated_at}/>
+                                <div className="text-xs space-y-1">
+                                  <p>Analysis date: {result.analysis_date||'Not recorded'}</p>
+                                  <p>Batch ID: {result.batch_id||'Not recorded'}</p>
+                                  <p>Instrument ID: {result.instrument_id||'Not recorded'}</p>
+                                </div>
                                 {result.analyst_notes && (
                                   <div className="p-2 rounded bg-muted text-sm">
                                     <p className="text-xs text-muted-foreground mb-1">Analyst Notes:</p>
