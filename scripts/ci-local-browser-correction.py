@@ -483,7 +483,17 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
               and cleared['QENT-5']['is_below_mdl'] is False, 'clear removes quantitative evidence')
         # Save a note independently of the numerical value before submission.
         ordinary_note = 'Synthetic quantitation comment before review'
-        browser.click('button[aria-label="Comment for QENT-2 / QENTRY"]')
+        comment_trigger = 'button[aria-label="Comment for QENT-2 / QENTRY"]'
+
+        def click_current_comment():
+            # Saving invalidates the grid queries; the previous element can
+            # become stale. Center it away from the sticky entry footer and
+            # use a freshly resolved native WebDriver click on each attempt.
+            browser.command('POST', '/execute/sync', {'args': [comment_trigger],
+                'script': "document.querySelector(arguments[0])?.scrollIntoView({block:'center',inline:'nearest'});"})
+            return browser._click(browser.element(comment_trigger))
+
+        wait_for(click_current_comment, 'open current ordinary comment')
         browser.fill('textarea[aria-label="Analyst comment"]', ordinary_note)
         browser.button('Save All changes')
         wait_for(lambda: rows()['QENT-2']['analyst_notes'] == ordinary_note, 'ordinary note persisted')
@@ -493,8 +503,18 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
                   ('entered_by', 'entered_at', 'entered_value', 'canonical_value', 'status')),
               'note-only save preserves numerical evidence and entry time')
         check(all(noted[k] == cleared[k] for k in cleared if k != 'QENT-2'), 'note does not edit any other row')
-        browser.click('button[aria-label="Comment for QENT-2 / QENTRY"]')
-        browser.click("//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')
+        def close_comment():
+            expanded = browser.command('POST', '/execute/sync', {'args': [comment_trigger],
+                'script': "return document.querySelector(arguments[0])?.getAttribute('aria-expanded') ?? null;"})
+            if expanded == 'false':
+                return True
+            if expanded == 'true':
+                click_current_comment()
+            return False
+
+        wait_for(close_comment, 'close saved ordinary comment')
+        wait_for(lambda: browser._click(browser.element(
+            "//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')), 'open current submission')
         browser.expect_text('Submit Results for Review')
         browser.expect_text('4 of your own saved result(s)')
         browser.expect_text('Visible blank drafts: 1.')
@@ -753,12 +773,12 @@ SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM public.results r
 
 def verify_qc_evidence(sql, sign_in, actors):
     """SMP-09/RES-24: real independent QC pairing, evidence and source invalidation."""
-    project = 'f3504400-0000-4000-8000-000000000001'
+    project = 'f3504401-0000-4000-8000-000000000001'
     title = 'CI Browser QC Project'
-    native = 'f3504400-0000-4000-8000-000000000002'
-    duplicate = 'f3504400-0000-4000-8000-000000000003'
-    spike = 'f3504400-0000-4000-8000-000000000004'
-    blank = 'f3504400-0000-4000-8000-000000000005'
+    native = 'f3504401-0000-4000-8000-000000000002'
+    duplicate = 'f3504401-0000-4000-8000-000000000003'
+    spike = 'f3504401-0000-4000-8000-000000000004'
+    blank = 'f3504401-0000-4000-8000-000000000005'
     reason = 'Synthetic documented QC pairing'
     sql("""
 BEGIN;
@@ -770,13 +790,13 @@ INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organi
  (:'spike',:'qc_project','BQC-MS','surface_water',current_date,:'lab','MS'),
  (:'blank',:'qc_project','BQC-FB','surface_water',current_date,:'lab','FB');
 INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type)
- VALUES('f3504400-0000-4000-8000-000000000006','Synthetic QC analyte','BQC','wet_chemistry','Physico-Chemical',
+ VALUES('f3504401-0000-4000-8000-000000000006','Synthetic QC analyte','BQC','wet_chemistry','Physico-Chemical',
  'f3504000-0000-4000-8000-000000000002',:'lab','numeric');
 INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id)
- VALUES('f3504400-0000-4000-8000-000000000007','f3504400-0000-4000-8000-000000000006','surface_water',
+ VALUES('f3504401-0000-4000-8000-000000000007','f3504401-0000-4000-8000-000000000006','surface_water',
  'f3504000-0000-4000-8000-000000000005','mg/L',0.1,0.2,2,:'lab');
 INSERT INTO public.results(sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl,batch_id)
- SELECT s.id,'f3504400-0000-4000-8000-000000000007',:'analyst',:'lab','draft',v.amount::text,v.amount,'mg/L','mg/L',false,'BQC-BATCH'
+ SELECT s.id,'f3504401-0000-4000-8000-000000000007',:'analyst',:'lab','draft',v.amount::text,v.amount,'mg/L','mg/L',false,'BQC-BATCH'
  FROM public.samples s JOIN (VALUES ('BQC-NATIVE',40::numeric),('BQC-DUP',44::numeric),('BQC-MS',50::numeric),('BQC-FB',0.7::numeric)) v(code,amount)
  ON s.sample_id=v.code WHERE s.project_id=:'qc_project'::uuid AND s.organization_id=:'lab'::uuid;
 SET LOCAL ROLE authenticated;
@@ -873,7 +893,7 @@ def verify_project_register(sql, sign_in, actors):
     company = 'CI Browser Commercial Client'
     full_code, quick_code = 'CI-BROWSER-FULL', 'CI-BROWSER-QUICK'
     full_title, quick_title = 'CI Commercial Full Project', 'CI Commercial Quick Project'
-    qc_code, qc_project = 'CI-BROWSER-QC', 'f3504400-0000-4000-8000-000000000001'
+    qc_code, qc_project = 'CI-BROWSER-QC', 'f3504401-0000-4000-8000-000000000001'
 
     def clients():
         return json.loads(sql("""SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.contact_name),'[]'::jsonb)

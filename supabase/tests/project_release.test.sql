@@ -108,7 +108,7 @@ SELECT lives_ok($q$SELECT public.reopen_approval_for_actor(auth.uid(),public.get
 SELECT lives_ok($q$SELECT public.reopen_approval_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010',r.id,r.updated_at,r.approved_at,'Legacy evidence requires new independent approval') FROM public.results r WHERE r.sample_id='f3800000-0000-4000-8000-000000000016'$q$,'QA reopens second legacy result');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT is(public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010',
- (SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at,'patch',jsonb_build_object('entered_value','1.2','canonical_value',1.2,'entered_unit','mg/L','canonical_unit','mg/L','is_below_mdl',false)) ORDER BY r.id) FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.project_id='f3800000-0000-4000-8000-000000000010')),2,'Analyst confirms both synthetic measurements');
+ (SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at,'patch',jsonb_build_object('entered_value','1.2','canonical_value',1.2,'entered_unit','mg/L','canonical_unit','mg/L','is_below_mdl',false,'analysis_date',CASE WHEN s.sample_id='WF-S1' THEN current_date ELSE NULL END,'batch_id',CASE WHEN s.sample_id='WF-S1' THEN 'B-RELEASE-1' ELSE 'B-RELEASE-2' END,'instrument_id',CASE WHEN s.sample_id='WF-S1' THEN 'I-RELEASE-1' ELSE NULL END)) ORDER BY r.id) FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.project_id='f3800000-0000-4000-8000-000000000010')),2,'Analyst confirms both synthetic measurements');
 SELECT is(public.submit_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010','f3800000-0000-4000-8000-000000000007',(SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at) ORDER BY r.id) FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.project_id='f3800000-0000-4000-8000-000000000010')),2,'Submit recovered drafts');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3800000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f3800000-0000-4000-8000-000000000010','pending_review','approve',(SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at) ORDER BY r.id) FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.project_id='f3800000-0000-4000-8000-000000000010')),2,'Independent supervisor review');
@@ -141,7 +141,9 @@ SELECT is((SELECT count(*) FROM public.result_approval_snapshots ap
       'canonical_value', n.canonical_value, 'canonical_unit', n.canonical_unit,
       'is_below_mdl', n.is_below_mdl, 'qualifier', n.qualifier,
       'is_calculated', n.is_calculated, 'calculation_provenance_id', n.calculation_provenance_id, 'entered_by', n.entered_by,
-      'entered_at', n.entered_at, 'reviewed_by', n.reviewed_by,
+      'entered_at', n.entered_at, 'analysis_date', n.analysis_date,
+       'batch_id', n.batch_id, 'instrument_id', n.instrument_id,
+       'reviewed_by', n.reviewed_by,
       'reviewed_at', n.reviewed_at, 'revision_number', n.revision_number
     )),2::bigint,
  'Batch snapshots preserve exact per-result analytical and catalogue evidence');
