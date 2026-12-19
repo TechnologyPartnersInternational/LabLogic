@@ -318,7 +318,7 @@ INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_
  ('f6020000-0000-4000-8000-000000000037','f6020000-0000-4000-8000-000000000031','soil','f6020000-0000-4000-8000-000000000005','mg/kg',0,0,2,:'rule_lab'),
  ('f6020000-0000-4000-8000-000000000038','f6020000-0000-4000-8000-000000000032','soil','f6020000-0000-4000-8000-000000000005','mg/kg',0,0,2,:'rule_lab');
 INSERT INTO public.results(sample_id,parameter_config_id,organization_id,status,entered_by,entered_value,canonical_value,entered_unit,canonical_unit,entered_at,is_below_mdl)
- SELECT s.id,c.id,:'rule_lab','draft',:'analyst',v.amount::text,v.amount,c.canonical_unit,c.canonical_unit,now(),false
+ SELECT s.id,c.id,:'rule_lab','draft',:'analyst',NULL,NULL,NULL,c.canonical_unit,NULL,false
  FROM public.samples s JOIN public.parameter_configs c ON c.matrix=s.matrix AND c.organization_id=s.organization_id
  JOIN (VALUES ('f6020000-0000-4000-8000-000000000025',1::numeric),('f6020000-0000-4000-8000-000000000026',600::numeric),
  ('f6020000-0000-4000-8000-000000000027',1::numeric),('f6020000-0000-4000-8000-000000000028',600::numeric),
@@ -334,8 +334,27 @@ COMMIT;
     def measured():
         return sql("""SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM public.results r JOIN public.samples s ON s.id=r.sample_id
  WHERE s.project_id=:'calc_project'::uuid AND r.organization_id=:'rule_lab'::uuid;""",calc_project=project,rule_lab=lab)
+    check(len(json.loads(measured()))==10,'exact ten assigned records')
+    with Browser() as analyst:
+        sign_in(analyst,'analyst')
+        analyst.go(ORIGIN+'/results/rule-chemistry?project='+project)
+        for sample, values in [('CFG-EC-WATER',{'EC25':'1','TDS':'600','Ca':'40000','Mg':'12','TH':'150'}),
+                               ('CFG-EC-SOIL',{'EC25':'1','TDS':'600','Ca':'40','Mg':'12','TH':'150'})]:
+            for abbreviation, value in values.items():
+                analyst.fill('input[aria-label="'+sample+' / '+abbreviation+'"]',value)
+        analyst.button('Save All')
+        def saved():
+            records=json.loads(measured())
+            expected={'f6020000-0000-4000-8000-000000000025':1,'f6020000-0000-4000-8000-000000000026':600,
+              'f6020000-0000-4000-8000-000000000027':1,'f6020000-0000-4000-8000-000000000028':600,
+              'f6020000-0000-4000-8000-000000000033':40000,'f6020000-0000-4000-8000-000000000034':12,
+              'f6020000-0000-4000-8000-000000000035':150,'f6020000-0000-4000-8000-000000000036':40,
+              'f6020000-0000-4000-8000-000000000037':12,'f6020000-0000-4000-8000-000000000038':150}
+            return len(records)==10 and all(row['canonical_value']==expected.get(row['parameter_config_id'])
+                and not row['is_calculated'] for row in records)
+        wait_for(saved,'actual measured entry in both matrices persisted with no calculated substitution')
+        analyst.expect_text('All changes saved')
     original=measured()
-    check(len(json.loads(original))==10,'exact ten measured records')
     card='[data-rule-id="CALC_TDS_EC"]'
     def set_profile(factor,initial=False):
         with Browser() as admin:
