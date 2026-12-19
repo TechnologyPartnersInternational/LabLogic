@@ -195,11 +195,41 @@ COMMIT;
         browser.button("Register 1 Sample(s)")
         browser.expect_text("1 sample(s) registered with their matrix-specific tests")
         samples = admin_rows("samples?select=id,field_id,matrix,organization_id&project_id=eq." + project_id)
-        check(len(samples) == 1 and samples[0]["field_id"] == "PKG001" and samples[0]["matrix"] == "surface_water"
+        check(len(samples) == 1 and samples[0]["field_id"] == "PKG-001" and samples[0]["matrix"] == "surface_water"
               and samples[0]["organization_id"] == first_lab, "exact sample identity")
         check(admin_rows("results?select=parameter_config_id,status,organization_id&sample_id=eq." + samples[0]["id"])
               == [{"parameter_config_id": config_id, "status": "draft", "organization_id": first_lab}], "only exact resolved package test assigned")
         print("Actual admin browser: reusable test package created, resolved and applied to registered sample; exact tenant, member, matrix, method, unit and result assignment verified.", flush=True)
+        # CFG-20: actual registered administrator edits all supported certificate
+        # identity/contact fields. These names never imply an approval role.
+        browser.go(ORIGIN + "/admin/users")
+        browser.expect_text("Laboratory Settings")
+        branding = [
+            ("lab_name", "Laboratory Name", "CI Browser Branded Laboratory"),
+            ("lab_address", "Address", "Synthetic laboratory address"),
+            ("lab_accreditation", "Accreditation", "Synthetic accreditation label"),
+            ("lab_manager_name", "Laboratory Manager", "Recorded synthetic manager"),
+            ("lab_qa_contact_name", "QA Contact", "Recorded synthetic QA contact"),
+        ]
+        for setting, label, value in branding:
+            selector = 'button[aria-label="Edit ' + label + '"]'
+            wait_for(lambda: browser.command("GET", "/element/" + browser.element(selector) + "/enabled"), "setting editable")
+            browser.click(selector)
+            browser.fill("#lab-setting-" + setting, value)
+            browser.click('button[aria-label="Save ' + label + '"]')
+            wait_for(lambda: admin_rows("lab_settings?select=setting_value&setting_key=eq." + setting)
+                     == [{"setting_value": value}], "exact persisted branding setting " + setting)
+            wait_for(lambda: browser.command("POST", "/execute/sync", {"args":[selector], "script":
+                     "const b=document.querySelector(arguments[0]);return !!b&&!b.disabled;"}), "branding save confirmed in UI")
+        browser.go(ORIGIN + "/admin/users")
+        for _, _, value in branding:
+            browser.expect_text(value)
+        check(admin_rows("organizations?select=id,name,slug,accreditation&id=eq." + first_lab)
+              == [{"id": first_lab, "name": branding[0][2], "slug": first_slug, "accreditation": branding[2][2]}],
+              "authoritative laboratory identity persisted, slug unchanged")
+        check(admin_rows("user_roles?select=role&organization_id=eq." + first_lab) == [{"role":"admin"}],
+              "recorded contacts did not confer analytical approval roles")
+        print("Actual admin browser: registered identity, address, accreditation and named contacts saved and reread; approval roles unchanged.", flush=True)
     check(account_count(email) == "1", "one new founder account")
     print("Browser wizard created a laboratory, exact administrator, three departments and selected starter data.", flush=True)
 
