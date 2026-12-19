@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(27);
+SELECT plan(35);
 INSERT INTO auth.users(id,email) VALUES ('f9810000-0000-4000-8000-000000000001','department-catalogue@test.invalid');
 INSERT INTO public.organizations(id,name,slug) VALUES
  ('f9810000-0000-4000-8000-000000000011','Department Catalogue A','department-catalogue-a'),
@@ -56,6 +56,14 @@ SELECT is((SELECT count(*) FROM public.parameter_configs WHERE parameter_id='f98
 SELECT throws_ok($$ SELECT public.configure_starter_matrix_tests('f9810000-0000-4000-8000-000000000001','f9810000-0000-4000-8000-000000000011','surface_water',
  '[{"parameter_id":"f9810000-0000-4000-8000-000000000041","method_id":"f9810000-0000-4000-8000-000000000031","canonical_unit":"pH","mdl":0.1,"loq":0.2,"decimal_places":2,"report_below_mdl_as":"<MDL"}]') $$,'23514',NULL,'Direct starter configuration cannot target custom pH');
 SELECT is((SELECT value->>'resultType' FROM jsonb_array_elements(public.get_lab_matrix_catalogue('f9810000-0000-4000-8000-000000000001','f9810000-0000-4000-8000-000000000011')->'profiles') WHERE value->>'matrix'='surface_water' AND lower(btrim(value->>'parameterName'))='ph' AND value->>'labSection'='wet_chemistry' LIMIT 1),'numeric','Catalogue uses the standard result type, not custom text');
+SELECT throws_ok($$ UPDATE public.departments SET slug='renamed-wet-chemistry' WHERE organization_id='f9810000-0000-4000-8000-000000000011' AND slug='wet-chemistry' $$,'23514',NULL,'Direct standard slug mutation denied');
+SELECT throws_ok($$ UPDATE public.departments SET slug='microbiology' WHERE id='f9810000-0000-4000-8000-000000000021' $$,'23514',NULL,'Custom department cannot acquire a reserved identity');
+SELECT lives_ok($$ UPDATE public.departments SET name='Renamed wet chemistry',slug='wet-chemistry' WHERE organization_id='f9810000-0000-4000-8000-000000000011' AND slug='wet-chemistry' $$,'Standard display name remains editable');
+SELECT is((SELECT count(*) FROM public.departments WHERE organization_id='f9810000-0000-4000-8000-000000000011' AND slug='wet-chemistry' AND name='Renamed wet chemistry'),1::bigint,'Renamed standard department retains its stable slug');
+SELECT lives_ok($$ SELECT public.install_lab_starter_packs('f9810000-0000-4000-8000-000000000001','f9810000-0000-4000-8000-000000000011',ARRAY['environmental','food_beverage']) $$,'Reinstall both catalogues after display rename');
+SELECT is((SELECT count(*) FROM public.parameters p WHERE p.organization_id='f9810000-0000-4000-8000-000000000011' AND lower(btrim(p.name))='ph' AND p.lab_section='wet_chemistry'),2::bigint,'Only standard and custom pH remain; no replacement duplicate');
+SELECT is((SELECT count(*) FROM public.parameter_configs c JOIN public.parameters p ON p.id=c.parameter_id JOIN public.departments d ON d.id=p.department_id WHERE lower(btrim(p.name))='ph' AND p.organization_id='f9810000-0000-4000-8000-000000000011' AND d.slug='wet-chemistry' AND d.name='Renamed wet chemistry' AND c.matrix='surface_water'),1::bigint,'Renamed standard pH retains its configuration');
+SELECT is((SELECT count(*) FROM public.parameters p JOIN public.parameters custom ON custom.id='f9810000-0000-4000-8000-000000000042' WHERE p.organization_id=custom.organization_id AND lower(btrim(p.name))=lower(btrim(custom.name)) AND p.lab_section=custom.lab_section),2::bigint,'Industry reinstall does not duplicate the standard parameter');
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

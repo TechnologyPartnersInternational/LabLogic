@@ -173,6 +173,24 @@ def main():
         # create and apply the reusable test package through the real UI.
         wet = department_row("wet-chemistry")
         check(len(wet) == 1 and wet[0]["organization_id"] == first_lab and wet[0]["is_active"], "active synthetic laboratory department")
+        # Renaming a standard display label must not replace its starter key.
+        fresh_click('button[aria-label="Edit Wet Chemistry"]')
+        browser.fill('input[placeholder="e.g. Wet Chemistry"]', "CI Renamed Wet Chemistry")
+        browser.button("Update")
+        browser.expect_text("CI Renamed Wet Chemistry")
+        wait_for(dialog_closed, "standard department rename saved")
+        renamed_wet = department_row("wet-chemistry")
+        check(len(renamed_wet) == 1 and renamed_wet[0]["id"] == wet[0]["id"]
+              and renamed_wet[0]["name"] == "CI Renamed Wet Chemistry"
+              and department_row("ci-renamed-wet-chemistry") == [], "standard display rename preserves starter identity")
+        fresh_click('button[aria-label="Edit CI Renamed Wet Chemistry"]')
+        browser.fill('input[placeholder="e.g. Wet Chemistry"]', "Wet Chemistry")
+        browser.button("Update")
+        wait_for(dialog_closed, "standard department display name restored")
+        restored_wet = department_row("wet-chemistry")
+        check(len(restored_wet) == 1 and restored_wet[0]["id"] == wet[0]["id"]
+              and restored_wet[0]["name"] == "Wet Chemistry", "restored name preserves standard identity")
+        print("Standard department display rename and stable starter slug verified.", flush=True)
         dept = wet[0]["id"]
         check(all(re.fullmatch(r"[0-9a-f-]{36}", value) for value in (first_lab, dept)), "fixture identifiers")
         project_id = "f1801000-0000-4000-8000-000000000002"

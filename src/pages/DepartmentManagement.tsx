@@ -51,6 +51,9 @@ const iconMap: Record<string, React.ElementType> = Object.fromEntries(
   iconOptions.map(o => [o.value, o.Icon])
 );
 
+// Standard slugs are stable catalogue identities, not editable display labels.
+const standardSlugs = new Set(['wet-chemistry', 'instrumentation', 'microbiology']);
+
 function generateSlug(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 }
@@ -106,7 +109,7 @@ export default function DepartmentManagement() {
           id: editingDept.id,
           name: formName.trim(),
           icon: formIcon,
-          slug: generateSlug(formName),
+          slug: standardSlugs.has(editingDept.slug) ? editingDept.slug : generateSlug(formName),
           analyte_groups: analyteGroups,
         });
         toast.success('Department updated');
@@ -271,7 +274,7 @@ export default function DepartmentManagement() {
               <Label>Name</Label>
               <Input value={formName} onChange={e => setFormName(e.target.value)} placeholder="e.g. Wet Chemistry" />
               {formName && (
-                <p className="text-xs text-muted-foreground">Slug: <code>{generateSlug(formName)}</code></p>
+                <p className="text-xs text-muted-foreground">Slug: <code>{editingDept && standardSlugs.has(editingDept.slug) ? editingDept.slug : generateSlug(formName)}</code>{editingDept && standardSlugs.has(editingDept.slug) ? ' (stable catalogue identity)' : ''}</p>
               )}
             </div>
             <div className="space-y-2">
