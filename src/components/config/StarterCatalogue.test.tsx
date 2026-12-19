@@ -15,6 +15,8 @@ vi.mock('@/hooks/useParameters',()=>({useParameters:()=>({data:[parameter],isLoa
 vi.mock('@/hooks/useParameterConfigs',()=>({useParameterConfigs:()=>({data:fixture.error ? undefined : fixture.configs,isSuccess:!fixture.error&&!fixture.fetching,isError:fixture.error,isLoading:fixture.fetching,isFetching:fixture.fetching,refetch:fixture.refresh})}));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({isAdmin:true,isLabSupervisor:false})}));
 vi.mock('@/hooks/useProjects',()=>({useProjects:()=>({data:[]})}));
+// Package queries are independent of the starter catalogue refresh scenario.
+vi.mock('@/hooks/useTestPackages',()=>({useTestPackages:()=>({data:[],isSuccess:true,isFetching:false,isError:false}),useResolvedTestPackage:()=>({data:undefined,isSuccess:false,isFetching:false,isError:false})}));
 vi.mock('@/hooks/useSamples',()=>({useRegisterSamples:()=>({isPending:false,mutateAsync:vi.fn()}),useSampleCountByProject:()=>({data:0,isSuccess:true,isFetching:false})}));
 vi.mock('@/hooks/useMatrixDepths',()=>({useMatrixDepths:()=>({data:[]})}));
 vi.mock('@/components/samples/SampleIdGenerator',()=>({SampleIdGenerator:({onGenerate}:{onGenerate:(ids:string[])=>void})=><button type="button" onClick={()=>onGenerate(['SW-001'])}>Generate Series</button>}));

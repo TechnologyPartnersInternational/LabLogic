@@ -41,6 +41,8 @@ vi.mock('@/hooks/useDepartments',()=>({
   useUpdateDepartment:()=>({mutateAsync:fixture.mutateAsync,isPending:false}),
 }));
 vi.mock('@/components/config/LabTemplateSelector',()=>({LabTemplateSelector:()=>null}));
+// Test package management has its own component-level coverage; isolate the department register.
+vi.mock('@/components/config/TestPackages',()=>({TestPackageCard:()=>null}));
 const renderPage = (page: React.ReactNode, initialEntry='/')=> {
   const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[initialEntry]}>{page}</MemoryRouter></QueryClientProvider>);
