@@ -108,6 +108,32 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   });
   expect(state.rpc).not.toHaveBeenCalled();
  });
+ it('shows all REV-01 measured and calculated evidence to a supervisor-only reviewer',async()=>{
+  state.actor='supervisor';state.role='lab_supervisor';
+  const measured=row('pending','Measured analyte',2,false,'pending_review');
+  state.rows=[{...measured,analyst_notes:'Synthetic bench observation retained',
+    parameter_config:{...measured.parameter_config,mdl:0.1,loq:0.5}},
+    row('derived','Derived hardness',174.3,true,'pending_review')];
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'SYN-1 · Measured analyte · 2 · Feedback'}));
+  const field=(label:string)=>screen.getByText(label,{exact:true}).nextElementSibling;
+  expect(field('Source')).toHaveTextContent('Measured');
+  expect(field('Analyst (current name)')).toHaveTextContent('Synthetic Analyst');
+  expect(field('Analyst (current name)')).toHaveTextContent('Recorded actor: analyst');
+  expect(field('Stored canonical value (not a reporting decision)')).toHaveTextContent('2 mg/L as CaCO3');
+  expect(field('MDL / LOQ')).toHaveTextContent('0.1 / 0.5 mg/L as CaCO3');
+  expect(screen.getByText('Synthetic bench observation retained')).toBeInTheDocument();
+  expect(screen.getByText('Synthetic advisory record')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'SYN-1 · Measured analyte · 2 · Feedback'}));
+  fireEvent.click(screen.getByRole('button',{name:'SYN-1 · Derived hardness · 174.3 · Feedback'}));
+  expect(field('Source')).toHaveTextContent('Calculated');
+  expect(field('Stored canonical value (not a reporting decision)')).toHaveTextContent('174.3 mg/L as CaCO3');
+  expect(screen.getByText('Authoritative calculation evidence')).toBeInTheDocument();
+  expect(screen.getByText('CALC_TH · hardness-v1')).toBeInTheDocument();
+  expect(screen.getByText('Output: 174.3 mg/L as CaCO3')).toBeInTheDocument();
+  expect(screen.getByText('Calcium: 50 mg/L')).toBeInTheDocument();
+  expect(state.rpc).not.toHaveBeenCalled();
+ });
  it('fails closed when review evidence is missing or no longer matches the result revision',async()=>{
   state.evidenceRpc.mockResolvedValue({data:[],error:null});
   mount();await project();

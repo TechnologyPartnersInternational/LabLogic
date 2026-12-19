@@ -77,8 +77,8 @@ INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organi
  VALUES('f6010000-0000-4000-8000-000000000011',:'project','WF-BROWSER-S1','water',current_date,:'lab');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000003","role":"authenticated"}';
-INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,entered_value,canonical_value,entered_unit,canonical_unit)
- VALUES(:'result','f6010000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000014',auth.uid(),:'lab','1.2',1.2,'mg/L','mg/L');
+INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,entered_value,canonical_value,entered_unit,canonical_unit,analyst_notes)
+ VALUES(:'result','f6010000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000014',auth.uid(),:'lab','1.2',1.2,'mg/L','mg/L','Synthetic recorded analyst observation');
 INSERT INTO public.validation_errors(id,result_id,error_code,message,severity,organization_id)
  VALUES(:'flag',:'result','BROWSER-FLAG-1','Synthetic first recorded warning','warning',:'lab'),
  ('f6010000-0000-4000-8000-000000000018',:'result','BROWSER-FLAG-2','Synthetic second recorded warning','warning',:'lab');
@@ -94,6 +94,11 @@ COMMIT;
           and sql("SELECT count(*) FROM public.user_roles WHERE user_id=:'actor'::uuid AND organization_id=:'lab'::uuid AND role='qa_officer';", actor=actor) == '1', 'QA-only actor')
     result_before = sql("SELECT to_jsonb(r) FROM public.results r WHERE id=:'result'::uuid AND status='reviewed';")
     check(bool(result_before), 'reviewed analytical result exists')
+    review_meta = json.loads(sql("""SELECT jsonb_build_object('analyst',p.full_name,'mdl',c.mdl,'loq',c.loq,'unit',c.canonical_unit)
+ FROM public.results r JOIN public.profiles p ON p.id=r.entered_by AND p.organization_id=r.organization_id
+ JOIN public.parameter_configs c ON c.id=r.parameter_config_id AND c.organization_id=r.organization_id
+ WHERE r.id=:'result'::uuid;"""))
+    check(review_meta['analyst'] and review_meta['unit']=='mg/L', 'recorded analyst and configured unit available')
     row = "//article[.//p[contains(.,'BROWSER-FLAG-1')]]"
     with Browser() as browser:
         browser.go(ORIGIN + '/auth')
@@ -120,7 +125,7 @@ COMMIT;
         browser.expect_text('Recorded reason: ' + REASON)
         browser.expect_text('Synthetic second recorded warning')
         check(browser.command('POST', '/execute/sync', {'args': [], 'script': "return [...document.querySelectorAll('article')].find(a=>a.textContent.includes('BROWSER-FLAG-2'))?.textContent.includes('Open recorded flag');"}) is True, 'second flag remains open')
-        verify_review_flag_evidence(browser, supervisor=False)
+        verify_review_flag_evidence(browser, supervisor=False, review_meta=review_meta)
     # A separate supervisor-only session can inspect QA evidence but cannot
     # act at the QA stage. Never grant a combined role for this verification.
     supervisor_email = 'ci-browser-flags-supervisor@lablogic.test'
@@ -151,7 +156,7 @@ COMMIT;
         reviewer.fill('#login-password', PASSWORD)
         reviewer.button('Sign In')
         wait_for(lambda: reviewer.path() != '/auth', 'independent supervisor sign-in', seconds=60)
-        verify_review_flag_evidence(reviewer, supervisor=True)
+        verify_review_flag_evidence(reviewer, supervisor=True, review_meta=review_meta)
 
     check(sql("SELECT to_jsonb(r) FROM public.results r WHERE id=:'result'::uuid;") == result_before, 'acknowledgement leaves analytical revision and status unchanged')
     check(sql("""SELECT count(*) FROM public.validation_errors v JOIN public.results r ON r.id=v.result_id
@@ -177,7 +182,7 @@ COMMIT;
 
 
 
-def verify_review_flag_evidence(browser, supervisor):
+def verify_review_flag_evidence(browser, supervisor, review_meta):
     """VAL-06: both independent review roles see the exact retained QA evidence."""
     browser.go(ORIGIN + '/review')
     browser.fill('input[aria-label="Search review projects"]', 'WF-BROWSER')
@@ -189,6 +194,18 @@ def verify_review_flag_evidence(browser, supervisor):
         browser.expect_text('Pending QA approval')
     selector = 'button[aria-label="WF-BROWSER-S1 · Workflow parameter · 1.2 · Feedback"]'
     browser.click(selector)
+    # REV-01: compare actual popover fields to the recorded fixture, not to a mock.
+    for label, expected in (
+        ('Source', 'Measured'),
+        ('Analyst (current name)', review_meta['analyst']),
+        ('Stored canonical value (not a reporting decision)', '1.2 mg/L'),
+        ('MDL / LOQ', f"{review_meta['mdl']:g} / {review_meta['loq']:g} mg/L"),
+    ):
+        check(browser.command('POST', '/execute/sync', {'args': [label, expected], 'script':
+              "const d=[...document.querySelectorAll('dt')].find(x=>x.textContent.trim()===arguments[0]);return !!d&&d.nextElementSibling?.innerText.includes(arguments[1]);"}) is True,
+              'review field matches persisted result: '+label)
+    browser.expect_text('Recorded actor: f6000000-0000-4000-8000-000000000003')
+    browser.expect_text('Synthetic recorded analyst observation')
     browser.expect_text('Recorded result validation flags')
     browser.expect_text('Recorded reason: ' + REASON)
     browser.expect_text('Acknowledged at this result revision')
