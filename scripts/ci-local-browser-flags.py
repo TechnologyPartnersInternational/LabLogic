@@ -120,6 +120,39 @@ COMMIT;
         browser.expect_text('Recorded reason: ' + REASON)
         browser.expect_text('Synthetic second recorded warning')
         check(browser.command('POST', '/execute/sync', {'args': [], 'script': "return [...document.querySelectorAll('article')].find(a=>a.textContent.includes('BROWSER-FLAG-2'))?.textContent.includes('Open recorded flag');"}) is True, 'second flag remains open')
+        verify_review_flag_evidence(browser, supervisor=False)
+    # A separate supervisor-only session can inspect QA evidence but cannot
+    # act at the QA stage. Never grant a combined role for this verification.
+    supervisor_email = 'ci-browser-flags-supervisor@lablogic.test'
+    signup = Request(status['API_URL'].rstrip('/') + '/auth/v1/signup',
+                     data=json.dumps({'email': supervisor_email, 'password': PASSWORD}).encode(),
+                     headers={'apikey': key, 'Content-Type': 'application/json'})
+    with opener.open(signup, timeout=20) as response:
+        payload = json.loads(response.read())
+    supervisor = (payload.get('user') or payload).get('id')
+    check(isinstance(supervisor, str) and re.fullmatch(r'[0-9a-f-]{36}', supervisor)
+          and supervisor != actor, 'independent synthetic supervisor identity')
+    sql("""
+BEGIN;
+UPDATE public.profiles SET organization_id=:'lab'::uuid,has_completed_tour=true
+ WHERE id=:'supervisor'::uuid AND organization_id IS NULL
+ AND EXISTS (SELECT 1 FROM auth.users WHERE id=:'supervisor'::uuid AND email=:'supervisor_email');
+INSERT INTO public.user_roles(user_id,role,organization_id)
+ SELECT id,'lab_supervisor',organization_id FROM public.profiles
+ WHERE id=:'supervisor'::uuid AND organization_id=:'lab'::uuid;
+COMMIT;
+""", supervisor=supervisor, supervisor_email=supervisor_email)
+    check(sql("SELECT count(*) FROM public.user_roles WHERE user_id=:'supervisor'::uuid;", supervisor=supervisor) == '1'
+          and sql("SELECT count(*) FROM public.user_roles WHERE user_id=:'supervisor'::uuid AND organization_id=:'lab'::uuid AND role='lab_supervisor';",
+                  supervisor=supervisor) == '1', 'supervisor-only actor')
+    with Browser() as reviewer:
+        reviewer.go(ORIGIN + '/auth')
+        reviewer.fill('#login-email', supervisor_email)
+        reviewer.fill('#login-password', PASSWORD)
+        reviewer.button('Sign In')
+        wait_for(lambda: reviewer.path() != '/auth', 'independent supervisor sign-in', seconds=60)
+        verify_review_flag_evidence(reviewer, supervisor=True)
+
     check(sql("SELECT to_jsonb(r) FROM public.results r WHERE id=:'result'::uuid;") == result_before, 'acknowledgement leaves analytical revision and status unchanged')
     check(sql("""SELECT count(*) FROM public.validation_errors v JOIN public.results r ON r.id=v.result_id
  WHERE v.id=:'flag'::uuid AND v.resolved AND v.resolved_by=:'actor'::uuid AND v.resolved_by_name=:'name'
@@ -141,6 +174,32 @@ COMMIT;
     print('VAL-05/06: actual independent QA browser stored warning acknowledgement, required reason, retained revision/audit, second open flag and cross-lab denial verified. Automatic scientific warning generation and acceptance policy remain separate.', flush=True)
     verify_rule_configuration(sql,status,opener)
 
+
+
+
+def verify_review_flag_evidence(browser, supervisor):
+    """VAL-06: both independent review roles see the exact retained QA evidence."""
+    browser.go(ORIGIN + '/review')
+    browser.fill('input[aria-label="Search review projects"]', 'WF-BROWSER')
+    browser.click("//tr[.//span[normalize-space(.)='WF-BROWSER']]//button[normalize-space(.)='Open review']", 'xpath')
+    if supervisor:
+        browser.button('Reviewed (QA Pending)')
+        browser.expect_text('Read-only review stage.')
+    else:
+        browser.expect_text('Pending QA approval')
+    selector = 'button[aria-label="WF-BROWSER-S1 · Workflow parameter · 1.2 · Feedback"]'
+    browser.click(selector)
+    browser.expect_text('Recorded result validation flags')
+    browser.expect_text('Recorded reason: ' + REASON)
+    browser.expect_text('Acknowledged at this result revision')
+    browser.expect_text('Recorded resolution:')
+    browser.expect_text(NAME)
+    browser.expect_text('Acknowledged revision:')
+    browser.expect_text('Synthetic second recorded warning')
+    browser.expect_text('Open recorded flag')
+    if supervisor:
+        check('Final Approve Selected' not in browser.text(), 'supervisor cannot act at QA stage')
+    print('VAL-06: exact result review evidence visible to ' + ('supervisor-only' if supervisor else 'QA-only') + ' session.', flush=True)
 
 
 def verify_rule_configuration(sql, status, opener):
