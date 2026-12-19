@@ -401,6 +401,30 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         browser.click('[aria-label="Project"]')
         browser.click("//*[@role='option' and contains(normalize-space(.),'" + title + "')]", 'xpath')
 
+    def install_draft_probe(browser, mode):
+        browser.command('POST', '/execute/sync', {'args': [mode], 'script': """
+            const original = window.fetch;
+            const probe = {calls:0, release:null, mode:arguments[0], status:null};
+            window.__ciDraftProbe = probe;
+            window.__ciDraftRestore = () => {window.fetch=original;};
+            window.fetch = async function(input, init) {
+              const url = new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url, location.href);
+              if (!['127.0.0.1','localhost'].includes(url.hostname) ||
+                  !url.pathname.endsWith('/rpc/save_draft_results_for_actor'))
+                return original.call(this,input,init);
+              probe.calls++;
+              if (probe.mode==='delay') await new Promise(resolve=>{probe.release=resolve;});
+              const response=await original.call(this,input,init);
+              probe.status=response.status;
+              if (probe.mode==='drop' && response.ok) throw new TypeError('Synthetic lost draft acknowledgement');
+              return response;
+            };
+        """})
+
+    def restore_draft_probe(browser):
+        browser.command('POST','/execute/sync',{'args':[],'script':
+            'window.__ciDraftProbe.release?.();window.__ciDraftRestore();delete window.__ciDraftProbe;delete window.__ciDraftRestore;'})
+
     original = rows()
     check(all(original['QENT-' + str(i)]['entered_value'] is None for i in range(1, 6))
           and original['QENT-6']['entered_by'] == colleague and original['QENT-6']['canonical_value'] == 3.2,
@@ -446,9 +470,27 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         browser.button('Stay here')
         check(cell_value(browser, 1) == '0.05' and cell_value(browser, 5) == '1.23456'
               and rows() == original, 'cancelling project switch preserves all pending edits')
-        browser.button('Save All')
-        wait_for(lambda: rows()['QENT-5']['canonical_value'] == 1.23456, 'valid batch persisted')
-        browser.expect_text('All changes saved')
+        # #27 UX-04: delay an actual browser save before dispatch. The pending
+        # controls and exact edits must survive until the request is released.
+        install_draft_probe(browser, 'delay')
+        try:
+            browser.button('Save All')
+            wait_for(lambda: browser.command('POST','/execute/sync',{'args':[],
+                'script':'return typeof window.__ciDraftProbe.release==="function";'}), 'actual delayed draft request')
+            browser.expect_text('Saving changes…')
+            check(rows() == original and cell_value(browser, 1) == '0.05' and cell_value(browser, 5) == '1.23456',
+                  'slow request retains both edits before database dispatch')
+            check(browser.command('POST','/execute/sync',{'args':[selector(1)],'script':
+                "return document.querySelector(arguments[0]).disabled && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Save All'&&b.disabled);"}),
+                'slow save disables editing and duplicate save')
+            browser.command('POST','/execute/sync',{'args':[],'script':'window.__ciDraftProbe.release();'})
+            wait_for(lambda: rows()['QENT-5']['canonical_value'] == 1.23456, 'valid batch persisted')
+            browser.expect_text('All changes saved')
+            check(browser.command('POST','/execute/sync',{'args':[],'script':
+                'return window.__ciDraftProbe.calls===1 && window.__ciDraftProbe.status===200;'}), 'one successful delayed save')
+        finally:
+            restore_draft_probe(browser)
+        print('RES-10/UX-04: delayed actual browser save retains entries, disables duplicate writes and commits exactly once.', flush=True)
         print('Entry browser: valid batch persisted after cancelling project switch.', flush=True)
         saved = rows()
         for i, raw, number, qualifier, below in [
@@ -476,10 +518,31 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         browser.command('POST', '/element/' + cell + '/value', {'text': '\ue009a\ue000\ue003',
             'value': ['\ue009', 'a', '\ue000', '\ue003']})
         wait_for(lambda: cell_value(browser, 5) == '', 'cleared input')
-        browser.button('Save All')
-        wait_for(lambda: rows()['QENT-5']['entered_value'] is None, 'cleared stored result')
-        browser.expect_text('All changes saved')
+        # Lose only the acknowledgement of a genuinely committed clear. Verify
+        # the actual recovery UI, authorized readback, and no automatic replay.
+        install_draft_probe(browser, 'drop')
+        try:
+            browser.button('Save All')
+            browser.expect_text('Save outcome not confirmed')
+            wait_for(lambda: rows()['QENT-5']['entered_value'] is None, 'cleared stored result despite lost acknowledgement')
+            browser.button('Check stored values')
+            browser.expect_text('1 of 1 rows currently match the proposed fields. 0 rows are unavailable.')
+            browser.expect_text('At least one revision changed, is locked, or is unavailable.')
+            check(browser.command('POST','/execute/sync',{'args':[],'script':
+                "return window.__ciDraftProbe.calls===1 && window.__ciDraftProbe.status===200 && [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Save All'&&b.disabled) && ![...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Resume editing');"}),
+                'committed uncertain save is not replayable')
+        finally:
+            restore_draft_probe(browser)
         cleared = rows()
+        choose(browser, TITLE)
+        browser.expect_text('Discard unsaved changes?')
+        browser.button('Discard and continue')
+        browser.element('input[aria-label="CORR-S1 / SP1"]')
+        choose(browser, project_title)
+        browser.element(selector(5))
+        check(cell_value(browser, 5) == '' and rows() == cleared, 'discard retains the exact committed clear')
+        browser.expect_text('All changes saved')
+        print('RES-10: committed browser write with lost acknowledgement, exact fresh readback, blocked replay and safe discard verified.', flush=True)
         check(all(cleared['QENT-5'][field] is None for field in
                   ('entered_value', 'canonical_value', 'entered_unit', 'canonical_unit', 'qualifier', 'entered_at'))
               and cleared['QENT-5']['is_below_mdl'] is False, 'clear removes quantitative evidence')
