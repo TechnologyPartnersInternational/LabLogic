@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(17);
+SELECT plan(19);
 INSERT INTO auth.users(id,email) VALUES ('f9800000-0000-4000-8000-000000000001','matrix-a@test.invalid'),('f9800000-0000-4000-8000-000000000002','matrix-b@test.invalid'),('f9800000-0000-4000-8000-000000000003','matrix-supervisor@test.invalid');
 INSERT INTO public.organizations(id,name,slug) VALUES ('f9800000-0000-4000-8000-000000000011','Matrix A','matrix-batch-a'),('f9800000-0000-4000-8000-000000000012','Matrix B','matrix-batch-b');
 UPDATE public.profiles SET organization_id='f9800000-0000-4000-8000-000000000011' WHERE id IN ('f9800000-0000-4000-8000-000000000001','f9800000-0000-4000-8000-000000000003');
@@ -28,6 +28,9 @@ SELECT throws_ok($$ INSERT INTO public.parameter_configs(parameter_id,matrix,met
  VALUES('f9800000-0000-4000-8000-000000000021','surface_water','f9800000-0000-4000-8000-000000000031','mg/L',0.1,0.2,'f9800000-0000-4000-8000-000000000011') $$,'23505',NULL,'Direct application duplicate rejected');
 SELECT throws_ok($$ UPDATE public.parameter_configs SET matrix='surface_water' WHERE parameter_id='f9800000-0000-4000-8000-000000000021' AND matrix='groundwater' $$,'23505',NULL,'Direct application matrix collision rejected');
 SELECT lives_ok($$ UPDATE public.parameter_configs SET mdl=0.15 WHERE parameter_id='f9800000-0000-4000-8000-000000000021' AND matrix='surface_water' $$,'Unused configuration limits remain editable without changing identity');
+SELECT lives_ok($ UPDATE public.parameter_configs SET canonical_unit='mg/L as N',mdl=0.24,loq=0.7,min_value=NULL,max_value=NULL,decimal_places=2,report_below_mdl_as='<MDL'
+ WHERE parameter_id='f9800000-0000-4000-8000-000000000021' AND matrix='groundwater' $,'Full unassigned edit payload accepted without changing identity');
+SELECT is((SELECT ARRAY[mdl,loq] FROM public.parameter_configs WHERE parameter_id='f9800000-0000-4000-8000-000000000021' AND matrix='groundwater'),ARRAY[0.24,0.7]::numeric[],'Both edited values persisted exactly');
 SELECT is((SELECT count(*) FROM public.parameter_configs WHERE parameter_id='f9800000-0000-4000-8000-000000000021'),2::bigint,'Rejected duplicates did not alter catalogue membership');
 SELECT ok(NOT has_function_privilege('authenticated','public.guard_new_parameter_matrix_identity()','EXECUTE'),'Guard cannot be called directly');
 RESET ROLE;

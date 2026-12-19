@@ -320,11 +320,40 @@ COMMIT;
         gw_row = "//tr[.//span[normalize-space(.)='CI Package Analyte'] and .//td[normalize-space(.)='Groundwater']]"
         fresh_click(gw_row + "//button[normalize-space(.)='Edit limits']", "xpath")
         browser.expect_text("Edit Parameter Configuration")
-        browser.fill('input[name=mdl]', "0.24")
-        browser.fill('input[name=loq]', "0.7")
+        # Replacing a pre-populated controlled numeric input with WebDriver
+        # clear/send_keys can desynchronise the DOM and React form state.
+        # Drive the native input event, verify the visible value, then require
+        # the same authenticated browser save and exact persisted row.
+        def replace_edit_limit(name, value):
+            selector = '[role=dialog] input[name="' + name + '"]'
+            def replace():
+                ident = browser.element(selector)
+                return browser.command("POST", "/execute/sync", {
+                    "args": [{"element-6066-11e4-a52e-4f735466cecf": ident}, value],
+                    "script": """
+                      const [input,value] = arguments;
+                      if(input.disabled || input.readOnly || input.type !== 'number') return false;
+                      input.focus();
+                      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value);
+                      input.dispatchEvent(new Event('input',{bubbles:true}));
+                      input.dispatchEvent(new Event('change',{bubbles:true}));
+                      input.blur();
+                      return input.value===value && input.validity.valid;
+                    """
+                })
+            wait_for(replace, "replace exact visible limit " + name)
+            wait_for(lambda: browser.command("GET", "/element/" + browser.element(selector) + "/property/value") == value,
+                     "edited limit displayed " + name)
+        replace_edit_limit("mdl", "0.24")
+        replace_edit_limit("loq", "0.7")
         browser.button("Save configuration")
-        wait_for(lambda: any(row["id"] == configured["groundwater"]["id"] and row["mdl"] == 0.24 and row["loq"] == 0.7
-                             for row in config_rows()), "edited limits persist on the same unassigned configuration")
+        try:
+            wait_for(lambda: any(row["id"] == configured["groundwater"]["id"] and row["mdl"] == 0.24 and row["loq"] == 0.7
+                                 for row in config_rows()), "edited limits persist on the same unassigned configuration")
+        except (AssertionError, SystemExit):
+            print("Synthetic edit dialog diagnostic:", browser.text()[-5000:], flush=True)
+            print("Synthetic configuration rows after edit:", config_rows(), flush=True)
+            raise
         wait_for(lambda: browser.command("POST", "/execute/sync", {
             "args": [gw_row], "script": "const r=document.evaluate(arguments[0],document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null).singleNodeValue;return !!r&&r.innerText.includes('0.24')&&r.innerText.includes('0.7');"
         }), "updated limits visible in actual parameter register")
