@@ -1381,6 +1381,31 @@ SELECT jsonb_object_agg(s.sample_id || '/' || p.abbreviation,to_jsonb(r)) FROM p
         sign_in(browser, 'microbiologist')
         browser.go(ORIGIN + '/results/scale-microbiology?project=' + project)
         browser.element(selector('MICRO-1/MCFU'))
+        # RES-22: verify the third department's actual generated work order,
+        # including the two samples and each of the three configured test types.
+        browser.button('Work Order')
+        browser.expect_text('2 samples · 6 assigned tests')
+        browser.command('POST','/execute/sync',{'args':[],'script':"""
+            window.__ciMicroPrint=null;
+            const original=window.open;
+            const frame=document.createElement('iframe');
+            frame.hidden=true;document.body.appendChild(frame);
+            window.__ciMicroRestore=()=>{window.open=original;frame.remove();};
+            window.open=()=>({document:frame.contentDocument,opener:null,closed:false,focus(){},
+                print(){window.__ciMicroPrint=[...frame.contentDocument.querySelectorAll('tbody tr')].map(r=>[...r.cells].map(c=>c.textContent));},
+                close(){this.closed=true;}});
+        """})
+        try:
+            browser.button('Print')
+            printed=wait_for(lambda:browser.command('POST','/execute/sync',{'args':[],'script':'return window.__ciMicroPrint;'}),'microbiology print document')
+            expected={(key.split('/')[0]+'—',key.split('/')[1],item[4]) for key,item in values.items()}
+            observed={(row[0],row[2].split('(')[-1].rstrip(')'),row[3].removeprefix('CI-SCALE-M')) for row in printed}
+            check(len(printed)==6 and observed==expected,'exact microbiology work order sample, test and unit assignments')
+        finally:
+            browser.command('POST','/execute/sync',{'args':[],'script':'window.__ciMicroRestore();delete window.__ciMicroRestore;delete window.__ciMicroPrint;'})
+        browser.click("//div[@role='dialog']//button[normalize-space(.)='Close']",'xpath')
+        check(rows()==initial,'work order printing leaves all analytical evidence unchanged')
+        print('RES-22: third department actual print document verified with six exact sample/test/unit assignments.',flush=True)
         for key, hint in [('MICRO-1/MCFU','Count / ND / TNTC'),('MICRO-1/MMPN','Count / ND / TNTC'),
                           ('MICRO-1/MPA','Present / Absent')]:
             check(browser.command('GET','/element/' + browser.element(selector(key)) + '/attribute/placeholder') == hint,
