@@ -631,6 +631,41 @@ COMMIT;
     print("Duplicate web name refused before signup; corrected wizard recovered and created exactly one independent laboratory.", flush=True)
 
 
+    # AUTH-03/06: one real unconfigured account and one absent account.
+    outsider = "ci-browser-unconfigured@lablogic.test"
+    code, registered = request("/auth/v1/signup", {"email": outsider, "password": password})
+    check(code == 200 and registered.get("user", {}).get("id"), "fresh unconfigured test account")
+    code, session = request("/auth/v1/token?grant_type=password", {"email": outsider, "password": password})
+    check(code == 200 and session.get("access_token"), "unconfigured credential works")
+    outsider_id, outsider_jwt = session["user"]["id"], session["access_token"]
+    code, profile = request("/rest/v1/profiles?select=id,organization_id&id=eq." + outsider_id, jwt=outsider_jwt)
+    check(code == 200 and profile == [{"id": outsider_id, "organization_id": None}], "no workspace assigned")
+    for table in ("projects", "samples", "results", "clients", "departments", "lab_settings", "lab_matrices", "user_roles"):
+        code, records = request("/rest/v1/" + table + "?select=organization_id", jwt=outsider_jwt)
+        check(code == 200 and records == [], "unconfigured API cannot read " + table)
+    with Browser() as browser:
+        for address in (outsider, "ci-browser-absent@lablogic.test"):
+            browser.go(ORIGIN + "/auth")
+            browser.fill("#login-email", address)
+            browser.fill("#login-password", "ci-wrong-only-Password-99")
+            browser.button("Sign In")
+            browser.expect_text("Invalid email or password. Please try again.")
+            check(browser.path() == "/auth", "invalid credential remains at sign-in")
+        browser.go(ORIGIN + "/auth")
+        browser.fill("#login-email", outsider)
+        browser.fill("#login-password", password)
+        browser.button("Sign In")
+        browser.expect_text("Workspace Not Configured")
+        for route in ("/", "/projects", "/samples", "/results"):
+            browser.go(ORIGIN + route)
+            browser.expect_text("Workspace Not Configured")
+            check(browser.command("POST", "/execute/sync", {"args": [], "script":
+                "return !document.querySelector('#nav-projects')&&!document.querySelector('#global-search-bar');"}),
+                "unconfigured user cannot see workspace navigation")
+        browser.button("Sign Out")
+        wait_for(lambda: browser.path() == "/auth", "unconfigured sign-out")
+    print("AUTH-03/06: credential refusal parity and actual unconfigured workspace/API isolation verified.", flush=True)
+
     # AUTH-13/15, TEN-11, ROLE-05/AUTH-20: real invitation UI -> exact role
     # -> direct URL refusals. Reserve the invitation as its actual lab admin;
     # this disposable test intentionally does not contact a mail provider.
