@@ -54,6 +54,8 @@ export function CalculatedResultsPanel({ calculatedValues, skippedBySample, samp
                 {values.map((calc) => (
                   <div
                     key={`${calc.sampleId}:${calc.ruleId}`}
+                    data-calculation-rule={calc.ruleId}
+                    data-calculation-sample={calc.sampleId}
                     className={cn(
                       'p-3 rounded-md border bg-primary/5 border-primary/20',
                       'flex flex-col gap-1'
@@ -65,7 +67,7 @@ export function CalculatedResultsPanel({ calculatedValues, skippedBySample, samp
                         {calc.value} {calc.outputUnit}
                       </Badge>
                     </div>
-                    <p className="text-xs">Sample {calc.sampleId} · {calc.waterClass} · {calc.source}</p>
+                    <p className="text-xs">Sample {samples?.find(s => s.id === calc.sampleId)?.sample_id ?? calc.sampleId} · {calc.waterClass} · {calc.source}</p>
                     {calc.measured && <p className="text-xs">Measured: {calc.measured.value} {calc.measured.unit}</p>}
                     <p className="text-xs text-muted-foreground font-mono">
                       {calc.formulaDescription}

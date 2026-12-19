@@ -285,6 +285,93 @@ COMMIT;
  AND organization_id=:'rule_lab'::uuid AND action='update' AND user_id=:'admin'::uuid AND created_at IS NOT NULL;""",rule_id=current['cod_bod_ratio']['id'],rule_lab=lab,admin=users['admin'][0])=='2','threshold and toggle retain exact audit actor')
     print('CFG-16/VAL-05: existing advisory defaults without saved settings, explicit initialization, independent analyst entry, actual dashboard, threshold and toggle, and accountable audit verified.',flush=True)
 
+    verify_calculation_configuration(sql,lab,users,sign_in)
+
+
+def verify_calculation_configuration(sql,lab,users,sign_in):
+    """CFG-17/CALC-04/05/06: actual admin settings and independent analyst previews."""
+    project='f6020000-0000-4000-8000-000000000020'
+    water='f6020000-0000-4000-8000-000000000021'
+    soil='f6020000-0000-4000-8000-000000000022'
+    sql("""
+BEGIN;
+INSERT INTO public.projects(id,code,title,client_id,organization_id)
+ VALUES(:'calc_project','CI-CALC-CFG','Synthetic Calculation Configuration','f6020000-0000-4000-8000-000000000003',:'rule_lab');
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id) VALUES
+ (:'water',:'calc_project','CFG-EC-WATER','seawater',current_date,:'rule_lab'),
+ (:'soil',:'calc_project','CFG-EC-SOIL','soil',current_date,:'rule_lab');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type) VALUES
+ ('f6020000-0000-4000-8000-000000000023','Specific Conductance','EC25','wet_chemistry','Physico-Chemical','f6020000-0000-4000-8000-000000000002',:'rule_lab','numeric'),
+ ('f6020000-0000-4000-8000-000000000024','Total Dissolved Solids','TDS','wet_chemistry','Physico-Chemical','f6020000-0000-4000-8000-000000000002',:'rule_lab','numeric');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id) VALUES
+ ('f6020000-0000-4000-8000-000000000025','f6020000-0000-4000-8000-000000000023','seawater','f6020000-0000-4000-8000-000000000005','mS/cm',0,0,2,:'rule_lab'),
+ ('f6020000-0000-4000-8000-000000000026','f6020000-0000-4000-8000-000000000024','seawater','f6020000-0000-4000-8000-000000000005','mg/L',0,0,2,:'rule_lab'),
+ ('f6020000-0000-4000-8000-000000000027','f6020000-0000-4000-8000-000000000023','soil','f6020000-0000-4000-8000-000000000005','mS/cm',0,0,2,:'rule_lab'),
+ ('f6020000-0000-4000-8000-000000000028','f6020000-0000-4000-8000-000000000024','soil','f6020000-0000-4000-8000-000000000005','mg/kg',0,0,2,:'rule_lab');
+INSERT INTO public.results(sample_id,parameter_config_id,organization_id,status,entered_by,entered_value,canonical_value,entered_unit,canonical_unit,entered_at,is_below_mdl)
+ SELECT s.id,c.id,:'rule_lab','draft',:'analyst',v.amount::text,v.amount,c.canonical_unit,c.canonical_unit,now(),false
+ FROM public.samples s JOIN public.parameter_configs c ON c.matrix=s.matrix AND c.organization_id=s.organization_id
+ JOIN (VALUES ('f6020000-0000-4000-8000-000000000025',1::numeric),('f6020000-0000-4000-8000-000000000026',600::numeric),
+ ('f6020000-0000-4000-8000-000000000027',1::numeric),('f6020000-0000-4000-8000-000000000028',600::numeric)) v(config,amount) ON c.id=v.config::uuid
+ WHERE s.project_id=:'calc_project'::uuid AND s.organization_id=:'rule_lab'::uuid;
+COMMIT;
+""",calc_project=project,water=water,soil=soil,rule_lab=lab,analyst=users['analyst'][0])
+
+    def config():
+        return json.loads(sql("SELECT coalesce((SELECT to_jsonb(c) FROM public.calculation_rule_configs c WHERE organization_id=:'rule_lab'::uuid AND rule_id='CALC_TDS_EC'),'null');",rule_lab=lab))
+    def measured():
+        return sql("""SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM public.results r JOIN public.samples s ON s.id=r.sample_id
+ WHERE s.project_id=:'calc_project'::uuid AND r.organization_id=:'rule_lab'::uuid;""",calc_project=project,rule_lab=lab)
+    original=measured()
+    check(len(json.loads(original))==4,'exact four measured records')
+    card='[data-rule-id="CALC_TDS_EC"]'
+    def set_profile(factor,initial=False):
+        with Browser() as admin:
+            sign_in(admin,'admin')
+            admin.go(ORIGIN+'/config/calculations')
+            admin.fill('input[aria-label="Search rules"]','CALC_TDS_EC')
+            admin.expect_text('TDS from Conductivity')
+            wait_for(lambda: config() and config()['enabled'],'calculation configuration available')
+            admin.click("//div[@data-rule-id='CALC_TDS_EC']//button[normalize-space(.)='seawater']",using='xpath')
+            ident=config()['id']
+            values={'ec_factor_seawater':factor}
+            if initial: values.update(ec_min_seawater='0',ec_max_seawater='2000',ec_tolerance_seawater='0.1')
+            for key,value in values.items():
+                field='[id="'+ident+'-'+key+'"]'
+                wait_for(lambda: admin.command('POST','/execute/sync',{'args':[field,value],'script':
+                  "const e=document.querySelector(arguments[0]);if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,arguments[1]);e.dispatchEvent(new Event('input',{bubbles:true}));return e.value===arguments[1];"}),'edit synthetic EC profile '+key)
+            admin.button('Save Parameters')
+            wait_for(lambda: config()['overrides'].get('ec_factor_seawater')==float(factor),'saved synthetic EC factor')
+            check(config()['overrides'].get('ec_max_seawater')==2000 and config()['overrides'].get('ec_tolerance_seawater')==0.1,'range and tolerance retained')
+    def preview(expected=None):
+        with Browser() as analyst:
+            sign_in(analyst,'analyst')
+            analyst.go(ORIGIN+'/results/rule-chemistry?project='+project)
+            analyst.expect_text('Automated Calculations')
+            selector='[data-calculation-rule="CALC_TDS_EC"]'
+            if expected is not None:
+                wait_for(lambda: analyst.command('POST','/execute/sync',{'args':[selector,water,str(expected)],'script':
+                  "const cards=[...document.querySelectorAll(arguments[0])];return cards.length===1&&cards[0].dataset.calculationSample===arguments[1]&&cards[0].innerText.includes(arguments[2]+' mg/L')&&cards[0].innerText.includes('Measured: 600 mg/L')&&cards[0].innerText.includes('CFG-EC-WATER')&&cards[0].innerText.includes('estimated');"}),'unit-converted water estimate and separate measured TDS; no soil estimate')
+            else:
+                analyst.expect_text('Why calculations were withheld')
+                analyst.click("//summary[contains(.,'Why calculations were withheld')]",using='xpath')
+                analyst.expect_text('CALC_TDS_EC: disabled')
+                check(analyst.command('POST','/execute/sync',{'args':[selector],'script':'return document.querySelectorAll(arguments[0]).length===0;'}),'disabled rule produces no estimate')
+            check(measured()==original,'previews never alter measured data')
+    set_profile('0.5',initial=True)
+    preview(500)
+    set_profile('0.65')
+    preview(650)
+    with Browser() as admin:
+        sign_in(admin,'admin')
+        admin.go(ORIGIN+'/config/calculations')
+        admin.fill('input[aria-label="Search rules"]','CALC_TDS_EC')
+        admin.expect_text('TDS from Conductivity')
+        admin.click(card+' [role="switch"]')
+        wait_for(lambda: config()['enabled'] is False,'calculation disabled by admin')
+    preview()
+    print('CFG-17/CALC-04/05/06: actual synthetic profile save/change and disable; normalized conductivity, separate measured TDS, soil withheld and measured database records unchanged.',flush=True)
+
 if __name__ == '__main__':
     try:
         main()
