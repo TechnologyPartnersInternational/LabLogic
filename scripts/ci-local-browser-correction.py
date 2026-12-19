@@ -231,8 +231,11 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         return 'input[aria-label="QENT-' + str(i) + ' / QENTRY"]'
 
     def cell_value(browser, i):
-        return browser.command('POST', '/execute/sync', {'args': [selector(i)],
-            'script': 'return document.querySelector(arguments[0])?.value;'})
+        return browser.command('GET', '/element/' + browser.element(selector(i)) + '/property/value')
+
+    def cell_text(browser, i):
+        target = browser.element('//td[.//input[@aria-label="QENT-' + str(i) + ' / QENTRY"]]', 'xpath')
+        return browser.command('GET', '/element/' + target + '/text')
 
     def choose(browser, title):
         browser.click('[aria-label="Project"]')
@@ -246,16 +249,18 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         sign_in(browser, 'analyst')
         browser.go(ORIGIN + '/results/scale-chemistry?project=' + project)
         browser.element(selector(1))
-        check(browser.command('POST', '/execute/sync', {'args': [selector(6)],
-              'script': 'return document.querySelector(arguments[0]).disabled;'}) is True, 'colleague entry is read-only')
+        other_cell = browser.element(selector(6))
+        check(browser.command('GET', '/element/' + other_cell + '/enabled') is False,
+              'colleague entry is visible and read-only')
+        check(cell_value(browser, 6) == '3.2', 'colleague value visible')
+        print('Entry browser: six-row project loaded; colleague draft is read-only.', flush=True)
         browser.fill(selector(1), '0.05')
         for invalid, message in [('12,5', 'Enter a complete number'), ('abc', 'Enter a complete number'),
                                  ('-1', 'Result is below the configured minimum.'), ('11', 'Result exceeds the configured maximum.'),
                                  ('9007199254740992', 'Enter a complete number')]:
             browser.fill(selector(2), invalid)
-            browser.expect_text(message)
-            check(browser.command('POST', '/execute/sync', {'args': [selector(2)],
-                  'script': 'return document.querySelector(arguments[0]).getAttribute("aria-invalid");'}) == 'true',
+            wait_for(lambda: message in cell_text(browser, 2), 'current cell error: ' + message)
+            check(browser.command('GET', '/element/' + browser.element(selector(2)) + '/attribute/aria-invalid') == 'true',
                   'invalid current value identified')
             browser.button('Save All')
             browser.expect_text('Correct the listed results before saving. Nothing was submitted.')
@@ -265,8 +270,11 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         browser.fill(selector(3), 'ND')
         browser.fill(selector(4), '<0.1')
         browser.fill(selector(5), '1.23456')
-        browser.expect_text('Below MDL')
-        browser.expect_text('Below LOQ')
+        wait_for(lambda: 'Below MDL' in cell_text(browser, 1) and 'Below LOQ' in cell_text(browser, 2)
+                 and 'Below MDL' in cell_text(browser, 3) and 'Below MDL' in cell_text(browser, 4)
+                 and 'Below MDL' not in cell_text(browser, 5) and 'Below LOQ' not in cell_text(browser, 5),
+                 'qualifiers belong to exact current cells, not the grid legend')
+        print('Entry browser: invalid batch refusal and current per-cell qualifiers verified.', flush=True)
         choose(browser, TITLE)
         browser.expect_text('Discard unsaved changes?')
         browser.button('Stay here')
@@ -275,6 +283,7 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         browser.button('Save All')
         wait_for(lambda: rows()['QENT-5']['canonical_value'] == 1.23456, 'valid batch persisted')
         browser.expect_text('All changes saved')
+        print('Entry browser: valid batch persisted after cancelling project switch.', flush=True)
         saved = rows()
         for i, raw, number, qualifier, below in [
             (1, '0.05', 0.05, 'below_mdl', True), (2, '0.2', 0.2, 'below_loq', False),
@@ -403,8 +412,8 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
     with Browser() as supervisor:
         sign_in(supervisor, 'supervisor')
         open_review(supervisor)
-        wait_for(lambda: supervisor.command('POST', '/execute/sync', {'args': [cell_feedback],
-                 'script': 'return !!document.querySelector(arguments[0])?.querySelector("[aria-label=\\"Has comment\\"]");'}),
+        wait_for(lambda: supervisor.command('POST', '/execute/sync', {'args': [cell_feedback, '[aria-label="Has comment"]'],
+                 'script': 'return !!document.querySelector(arguments[0])?.querySelector(arguments[1]);'}),
                  'reviewer sees comment indicator on resubmitted result')
         supervisor.click(cell_feedback)
         supervisor.expect_text(reply)
@@ -487,8 +496,12 @@ SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM public.results r
         browser.command('POST', '/execute/sync', {'args': [], 'script': """
             window.__ciPrintEvidence = null;
             window.__ciOriginalOpen = window.open;
+            const frame = document.createElement('iframe');
+            frame.hidden = true;
+            document.body.appendChild(frame);
+            window.__ciPrintFrame = frame;
             window.open = () => {
-              const doc = document.implementation.createHTMLDocument('Synthetic print');
+              const doc = frame.contentDocument;
               return {document:doc, opener:null, closed:false, focus(){},
                 print(){window.__ciPrintEvidence = Array.from(doc.querySelectorAll('tbody tr')).map(r=>Array.from(r.cells).map(c=>c.textContent));},
                 close(){this.closed=true;}};
@@ -503,7 +516,7 @@ SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM public.results r
                   'printed document contains only the intended assignments')
         finally:
             browser.command('POST', '/execute/sync', {'args': [], 'script':
-                'window.open=window.__ciOriginalOpen;delete window.__ciOriginalOpen;delete window.__ciPrintEvidence;'})
+                'window.open=window.__ciOriginalOpen;window.__ciPrintFrame?.remove();delete window.__ciPrintFrame;delete window.__ciOriginalOpen;delete window.__ciPrintEvidence;'})
         browser.click("//div[@role='dialog']//button[normalize-space(.)='Close']", 'xpath')
 
     def start(browser, expected):

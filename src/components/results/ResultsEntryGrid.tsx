@@ -554,6 +554,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                           const belowLoq = preview ? preview.ok && preview.belowLoq : result.qualifier === 'below_loq';
                           const previewError = preview && !preview.ok ? preview.error : undefined;
                           const previewErrorId = `entry-error-${result.id}`;
+                          const qualifierId = `entry-qualifier-${result.id}`;
                           const rejected = isRejected(sample.id, config.id);
                           const fullResult = getResult(sample.id, config.id);
                           
@@ -574,7 +575,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                             <Input
                               aria-label={`${sample.sample_id} / ${config.parameter?.abbreviation || 'Parameter'}`}
                               aria-invalid={previewError ? true : undefined}
-                              aria-describedby={previewError ? previewErrorId : undefined}
+                              aria-describedby={previewError ? previewErrorId : belowMdl || belowLoq ? qualifierId : undefined}
                               value={value}
                               onChange={(e) => handleCellChange(sample.id, config.id, e.target.value)}
                               disabled={!canEdit || saving}
@@ -659,8 +660,8 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                                   </PopoverContent>
                                 </Popover>}
                                 {previewError && <span id={previewErrorId} className="text-xs text-destructive">{previewError}</span>}
-                                {belowMdl && <span className="text-[10px] text-center text-info">Below MDL</span>}
-                                {belowLoq && <span className="text-[10px] text-center text-warning">Below LOQ</span>}
+                                {belowMdl && <span id={qualifierId} className="text-[10px] text-center text-info">Below MDL</span>}
+                                {belowLoq && <span id={qualifierId} className="text-[10px] text-center text-warning">Below LOQ</span>}
                                 {value && <span className="text-[10px] text-center text-muted-foreground">{result.is_calculated ? 'Stored calculated' : fullResult && isReservedCalculationTarget(fullResult) ? 'Unverified calculation — review required' : 'Measured'}</span>}
                                 {fullResult && isReservedCalculationTarget(fullResult) && !isHardnessTarget(fullResult) && <span className="text-[10px] text-center text-warning">Preview only — no authorized persistence</span>}
                                 {calcMatch && <span className="text-[10px] text-center text-primary">
@@ -697,7 +698,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
           <div>
             <p className="text-sm font-medium">Validation Summary</p>
             <p className="text-sm text-muted-foreground">
-              {belowMdlCount} results below MDL • {validationReadiness !== 'ready' ? 'Scientific checks not verified' : ''} {sciWarningCount > 0 ? `${sciWarningCount} scientific warnings${hasChanges ? ' (unsaved preview)' : ''}` : ''} • {hasChanges ? 'Unsaved changes' : 'All changes saved'}
+              {belowMdlCount} saved results below MDL • {validationReadiness !== 'ready' ? 'Scientific checks not verified' : ''} {sciWarningCount > 0 ? `${sciWarningCount} scientific warnings${hasChanges ? ' (unsaved preview)' : ''}` : ''} • {hasChanges ? 'Unsaved changes' : 'All changes saved'}
             </p>
           </div>
         </div>

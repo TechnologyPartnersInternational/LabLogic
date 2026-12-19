@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {ResultsEntryGrid} from './ResultsEntryGrid';
 import {UNCONFIRMED_DRAFT_SAVE} from '@/lib/draftSaveError';
 
@@ -35,6 +35,7 @@ vi.mock('sonner',()=>({toast:{error:state.errorToast,success:state.successToast,
 
 const component=(group='Physico-Chemical')=><ResultsEntryGrid projectId="project" departmentId="dept" labSection="wet_chemistry" analyteGroups={[group]} onActivityChange={state.activity}/>;
 const cell=()=>screen.getByRole('textbox',{name:'S-01 / Ca'});
+const quantitationCell=()=>within(cell().closest('td')!);
 const save=()=>screen.getByRole('button',{name:'Save All'});
 beforeEach(()=>{
   state.owner='analyst';state.value='3';state.canonical=3;state.role='wet_chemistry_analyst';state.department='dept';
@@ -90,19 +91,20 @@ describe('manual analytical entry transaction (#27)',()=>{
   });
   it('previews current quantitation rather than reusing the saved qualifier (#19, #25)',()=>{
     state.value='0.2';state.canonical=0.2;state.qualifier='below_loq';
-    render(component());expect(screen.getByText('Below LOQ')).toBeInTheDocument();
+    render(component());expect(quantitationCell().getByText('Below LOQ')).toBeInTheDocument();
     fireEvent.change(cell(),{target:{value:'0.05'}});
-    expect(screen.queryByText('Below LOQ')).not.toBeInTheDocument();
-    expect(screen.getByText('Below MDL')).toBeInTheDocument();
+    expect(quantitationCell().queryByText('Below LOQ')).not.toBeInTheDocument();
+    expect(quantitationCell().getByText('Below MDL')).toBeInTheDocument();
+    expect(cell()).toHaveAccessibleDescription('Below MDL');
     fireEvent.change(cell(),{target:{value:'1.23456'}});
-    expect(screen.queryByText('Below MDL')).not.toBeInTheDocument();
-    expect(screen.queryByText('Below LOQ')).not.toBeInTheDocument();
+    expect(quantitationCell().queryByText('Below MDL')).not.toBeInTheDocument();
+    expect(quantitationCell().queryByText('Below LOQ')).not.toBeInTheDocument();
     expect(state.save).not.toHaveBeenCalled();
     fireEvent.change(cell(),{target:{value:'ND'}});
-    expect(screen.getByText('Below MDL')).toBeInTheDocument();
+    expect(quantitationCell().getByText('Below MDL')).toBeInTheDocument();
     fireEvent.change(cell(),{target:{value:''}});
-    expect(screen.queryByText('Below MDL')).not.toBeInTheDocument();
-    expect(screen.queryByText('Below LOQ')).not.toBeInTheDocument();
+    expect(quantitationCell().queryByText('Below MDL')).not.toBeInTheDocument();
+    expect(quantitationCell().queryByText('Below LOQ')).not.toBeInTheDocument();
   });
   it.each([['101','Result exceeds the configured maximum.'],['-1','Result is below the configured minimum.'],['12,5','Enter a complete number']])('flags invalid or out-of-range edits before save (#19, #25): %s',(value,message)=>{
     render(component());fireEvent.change(cell(),{target:{value}});
