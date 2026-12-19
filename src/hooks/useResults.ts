@@ -23,6 +23,9 @@ export interface Result {
   status: string;
   entered_by: string | null;
   entered_at: string | null;
+  analysis_date?: string | null;
+  batch_id?: string | null;
+  instrument_id?: string | null;
   analyst_notes: string | null;
   rejection_reason: string | null;
   rejected_at: string | null;
@@ -223,7 +226,7 @@ export function useUpdateResultsBatch() {
 }
 
 type DraftResultUpdate = Pick<ResultUpdate, 'entered_value' | 'entered_unit' | 'canonical_value' |
-  'canonical_unit' | 'qualifier' | 'is_below_mdl' | 'analyst_notes'> & {
+  'canonical_unit' | 'qualifier' | 'is_below_mdl' | 'analyst_notes' | 'analysis_date' | 'batch_id' | 'instrument_id'> & {
   id: string;
   expectedUpdatedAt: string;
 };

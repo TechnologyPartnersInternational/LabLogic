@@ -56,6 +56,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
   const [recovery,setRecovery]=useState<DraftSaveAttempt[]|null>(null);
   const [editedCells, setEditedCells] = useState<Record<string, Record<string, string>>>({});
   const [analystResponses, setAnalystResponses] = useState<Record<string, string>>({});
+  const [metadataEdits,setMetadataEdits]=useState<Record<string,Partial<Record<'analysis_date'|'batch_id'|'instrument_id',string|null>>>>({});
   
   const { user, roles } = useAuth();
   const samplesQuery = useSamplesByProject(projectId);
@@ -231,6 +232,17 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
     return analystResponses[resultId] ?? '';
   };
 
+  const metadataFields = [['analysis_date','Analysis date'],['batch_id','Batch ID'],['instrument_id','Instrument ID']] as const;
+  function editMetadata(result:Result,field:typeof metadataFields[number][0],value:string){
+    if(!noteEditable(result)||saving||saveLock.current||dataUnavailable||!captureEdit(result))return;
+    setMetadataEdits(prev=>({...prev,[result.id]:{...prev[result.id],[field]:value||null}}));
+  }
+  function metadataError(result:Result){
+    const date=metadataEdits[result.id]?.analysis_date;
+    const sample=samples?.find(s=>s.id===result.sample_id);
+    if(date&&(!sample?.collection_date||date<sample.collection_date))return 'Analysis date cannot precede sample collection.';
+    return null;
+  }
   const handleSaveAll = async () => {
     if (!active.current || saveLock.current || saving || recovery || !user || dataUnavailable || !samples || !allResults || !parameterConfigs) return;
     const updates: Parameters<typeof updateResults.mutateAsync>[0] = [];
@@ -247,24 +259,30 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
         if(!expectedUpdatedAt){errors.push(label + ': result or parameter configuration changed since editing began. Review the current record and discard/re-enter the unsaved edit.');continue;}
         const parsed = parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
         if (!parsed.ok) { errors.push(label + ': ' + ('error' in parsed ? parsed.error : 'Invalid value')); continue; }
-        if (analystResponses[result.id]?.trim() && !noteEditable(result)) { errors.push(label + ': comment is no longer editable'); continue; }
+        if ((analystResponses[result.id]?.trim()||metadataEdits[result.id]) && !noteEditable(result)) { errors.push(label + ': analysis details or comment are no longer editable'); continue; }
+        const detailError=metadataError(result);
+        if(detailError){errors.push(label+': '+detailError);continue;}
         updates.push({
           id:result.id, expectedUpdatedAt, entered_value:parsed.text,
           entered_unit:parsed.text === null ? null : config.canonical_unit,
           canonical_unit:parsed.text === null ? null : config.canonical_unit,
           canonical_value:parsed.value, qualifier:parsed.qualifier, is_below_mdl:parsed.belowMdl,
-          analyst_notes:analystResponses[result.id]?.trim() ? analystResponses[result.id] : undefined
+          analyst_notes:analystResponses[result.id]?.trim() ? analystResponses[result.id] : undefined,
+          ...metadataEdits[result.id]
         });
         addedResultIds.add(result.id);
       }
     }
-    for (const [id,response] of Object.entries(analystResponses)) {
-      if (addedResultIds.has(id) || !response.trim()) continue;
+    for (const id of new Set([...Object.keys(analystResponses),...Object.keys(metadataEdits)])) {
+      const response=analystResponses[id];
+      if (addedResultIds.has(id) || (!response?.trim()&&!metadataEdits[id])) continue;
       const result = [...relevantResultsMap.values()].flatMap(m => [...m.values()]).find(r => r.id === id);
-      if (!result || !noteEditable(result)) { errors.push('A comment refers to a result that is no longer editable by you.'); continue; }
+      if (!result || !noteEditable(result)) { errors.push('Analysis details or a comment refer to a result that is no longer editable by you.'); continue; }
       const expectedUpdatedAt=currentEdit(result);
-      if(!expectedUpdatedAt){errors.push('A comment refers to a changed result or parameter configuration. Review the current record before re-entering the comment.');continue;}
-      updates.push({id,expectedUpdatedAt,analyst_notes:response});
+      if(!expectedUpdatedAt){errors.push('Analysis details or a comment refer to a changed result or parameter configuration. Review the current record before re-entering the details.');continue;}
+      const detailError=metadataError(result);
+      if(detailError){errors.push(detailError);continue;}
+      updates.push({id,expectedUpdatedAt,...(response?.trim()?{analyst_notes:response}:{}),...metadataEdits[id]});
     }
     if (errors.length) { setEntryErrors(errors); toast.error('Correct the listed results before saving. Nothing was submitted.'); return; }
     setEntryErrors([]);
@@ -282,6 +300,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
       toast.success(`${updates.length} result(s) saved`);
       setEditedCells({});
       setAnalystResponses({});
+      setMetadataEdits({});
       editVersions.current.clear();
     } catch (error) {
       if(active.current){
@@ -302,14 +321,15 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
 
   const hasChanges = Object.keys(editedCells).some(sampleId => 
     Object.keys(editedCells[sampleId]).length > 0
-  ) || Object.values(analystResponses).some(r => r.trim() !== '');
+  ) || Object.values(analystResponses).some(r => r.trim() !== '') || Object.keys(metadataEdits).length>0;
   useLayoutEffect(()=>{
     onActivityChange({dirty:hasChanges,saving});
   },[hasChanges,saving,onActivityChange]);
   function discardChanges(){
-    if(saving||saveLock.current||!hasChanges||!window.confirm('Discard all unsaved values and comments in this grid?'))return;
+    if(saving||saveLock.current||!hasChanges||!window.confirm('Discard all unsaved values, comments and analysis details in this grid?'))return;
     setEditedCells({});
     setAnalystResponses({});
+    setMetadataEdits({});
     setEntryErrors([]);
     setRecovery(null);
     editVersions.current.clear();
@@ -657,6 +677,21 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                                     <AnalystNoteEditor savedNote={result.analyst_notes} draftNote={getAnalystResponse(result.id)}
                                       editable={noteEditable(result)} saving={saving}
                                       onChange={value=>handleAnalystResponseChange(result.id,value)} onSave={()=>void handleSaveAll()}/>
+                                  </PopoverContent>
+                                </Popover>}
+                                {(noteEditable(result)||metadataFields.some(([field])=>!!result[field]))&&<Popover>
+                                  <PopoverTrigger asChild><Button variant="ghost" size="sm" className="h-6"
+                                    aria-label={`Analysis details for ${sample.sample_id} / ${config.parameter?.abbreviation||'Parameter'}`}>Analysis details</Button></PopoverTrigger>
+                                  <PopoverContent className="w-[min(26rem,90vw)] space-y-2">
+                                    <p className="text-sm font-medium">Analysis details — {sample.sample_id}</p>
+                                    {metadataFields.map(([field,label])=><label key={field} className="block text-sm">
+                                      {label}
+                                      <Input aria-label={label} type={field==='analysis_date'?'date':'text'}
+                                        value={(metadataEdits[result.id]?.[field]!==undefined?metadataEdits[result.id][field]:result[field])??''}
+                                        disabled={!noteEditable(result)||saving}
+                                        onChange={e=>editMetadata(result,field,e.target.value)}/>
+                                    </label>)}
+                                    <p className="text-xs text-muted-foreground">Optional recorded details. Save All commits them with the result; blank means not recorded.</p>
                                   </PopoverContent>
                                 </Popover>}
                                 {previewError && <span id={previewErrorId} className="text-xs text-destructive">{previewError}</span>}
