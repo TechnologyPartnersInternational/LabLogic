@@ -176,6 +176,14 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005"
 SELECT isnt_empty($$UPDATE public.results SET status='approved',approved_by='f6000000-0000-4000-8000-000000000002' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Independent QA approves');
 SELECT is((SELECT approved_by FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'f6000000-0000-4000-8000-000000000005'::uuid,'Database stamps actual approver');
 SELECT is((SELECT entered_value FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'), '1.2','Approved value preserved');
+-- REV-13: each authorized read role is barred from ordinary approved writes.
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT is_empty($q$UPDATE public.results SET entered_value='999',canonical_value=999 WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$q$,'Analyst cannot edit own approved result');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT is_empty($q$UPDATE public.results SET entered_value='999',canonical_value=999 WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$q$,'Supervisor cannot edit approved result');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT is_empty($q$UPDATE public.results SET entered_value='999',canonical_value=999 WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$q$,'QA cannot edit approved result outside controlled correction');
+SELECT is((SELECT entered_value FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'1.2','Unauthorized role writes preserve approved value');
 -- #41: use the actual independently approved result and its derived sample
 -- status, not manually inserted audit records, to check QA read access.
 SELECT is((SELECT count(*) FROM public.read_audit_page(auth.uid(),public.get_my_org_id(),'results','f6000000-0000-4000-8000-000000000015') WHERE action='update' AND user_id='f6000000-0000-4000-8000-000000000003'::uuid AND previous_text::jsonb->>'entered_value' IS NULL AND new_text::jsonb->>'entered_value'='1.2' AND created_at IS NOT NULL),1::bigint,'QA can inspect actual analyst result-entry event and prior value');
