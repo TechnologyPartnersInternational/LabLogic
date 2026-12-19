@@ -167,6 +167,7 @@ COMMIT;""", admin=actors['admin'])
     print('REV-12: actual QA reasoned correction, original analyst edit/resubmit, independent supervisor/QA reapproval, retained old snapshot, sample status and post-release browser safeguard verified.', flush=True)
     verify_entry_batch(sql, sign_in, actors, status)
     verify_department_work(sql, sign_in, actors)
+    verify_qc_evidence(sql, sign_in, actors)
 
 
 def verify_entry_batch(sql, sign_in, actors, status):
@@ -590,6 +591,123 @@ SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM public.results r
     check(second['WORK-AB']['department_analysis_starts'][dept_a] == first['WORK-AB']['department_analysis_starts'][dept_a]
           and results() == evidence, 'shared sample preserves A start and all analytical records')
     print('RES-22/23: actual department work order and generated print document, role-specific start action, exact independent commencement dates and preserved analytical evidence verified.', flush=True)
+
+
+def verify_qc_evidence(sql, sign_in, actors):
+    """SMP-09/RES-24: real independent QC pairing, evidence and source invalidation."""
+    project = 'f3504400-0000-4000-8000-000000000001'
+    title = 'CI Browser QC Project'
+    native = 'f3504400-0000-4000-8000-000000000002'
+    duplicate = 'f3504400-0000-4000-8000-000000000003'
+    spike = 'f3504400-0000-4000-8000-000000000004'
+    blank = 'f3504400-0000-4000-8000-000000000005'
+    reason = 'Synthetic documented QC pairing'
+    sql("""
+BEGIN;
+INSERT INTO public.projects(id,code,title,client_id,organization_id)
+ VALUES(:'qc_project','CI-BROWSER-QC',:'qc_title','f3504000-0000-4000-8000-000000000003',:'lab');
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id,sample_type)
+ VALUES(:'native',:'qc_project','BQC-NATIVE','surface_water',current_date,:'lab','grab'),
+ (:'duplicate',:'qc_project','BQC-DUP','surface_water',current_date,:'lab','DUP'),
+ (:'spike',:'qc_project','BQC-MS','surface_water',current_date,:'lab','MS'),
+ (:'blank',:'qc_project','BQC-FB','surface_water',current_date,:'lab','FB');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type)
+ VALUES('f3504400-0000-4000-8000-000000000006','Synthetic QC analyte','BQC','wet_chemistry','Physico-Chemical',
+ 'f3504000-0000-4000-8000-000000000002',:'lab','numeric');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id)
+ VALUES('f3504400-0000-4000-8000-000000000007','f3504400-0000-4000-8000-000000000006','surface_water',
+ 'f3504000-0000-4000-8000-000000000005','mg/L',0.1,0.2,2,:'lab');
+INSERT INTO public.results(sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl,batch_id)
+ SELECT s.id,'f3504400-0000-4000-8000-000000000007',:'analyst',:'lab','draft',v.amount::text,v.amount,'mg/L','mg/L',false,'BQC-BATCH'
+ FROM public.samples s JOIN (VALUES ('BQC-NATIVE',40::numeric),('BQC-DUP',44::numeric),('BQC-MS',50::numeric),('BQC-FB',0.7::numeric)) v(code,amount)
+ ON s.sample_id=v.code WHERE s.project_id=:'qc_project'::uuid AND s.organization_id=:'lab'::uuid;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'analyst','role','authenticated')::text,true);
+UPDATE public.results SET status='pending_review' WHERE sample_id IN (:'native',:'duplicate',:'spike',:'blank');
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'supervisor','role','authenticated')::text,true);
+UPDATE public.results SET status='reviewed' WHERE sample_id IN (:'native',:'duplicate',:'spike',:'blank');
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'qa','role','authenticated')::text,true);
+UPDATE public.results SET status='approved' WHERE sample_id IN (:'native',:'duplicate',:'spike',:'blank');
+COMMIT;
+""", qc_project=project, qc_title=title, native=native, duplicate=duplicate, spike=spike, blank=blank, **actors)
+
+    def sample_rows():
+        return json.loads(sql("SELECT jsonb_object_agg(sample_id,to_jsonb(s)) FROM public.samples s WHERE project_id=:'qc_project'::uuid AND organization_id=:'lab'::uuid;", qc_project=project))
+
+    def snapshots():
+        return json.loads(sql("""SELECT jsonb_agg(to_jsonb(a) ORDER BY a.result_id,a.approved_at)
+ FROM public.result_approval_snapshots a JOIN public.results r ON r.id=a.result_id AND r.organization_id=a.organization_id
+ JOIN public.samples s ON s.id=r.sample_id AND s.organization_id=r.organization_id
+ WHERE s.project_id=:'qc_project'::uuid AND s.organization_id=:'lab'::uuid;""", qc_project=project))
+
+    def page(browser):
+        browser.go(ORIGIN + '/samples?project=' + project)
+        browser.expect_text('BQC-NATIVE')
+        browser.expect_text('BQC-DUP')
+        browser.expect_text('BQC-MS')
+        browser.expect_text('BQC-FB')
+
+    def row_action(browser, sample_id, label):
+        browser.click("//tr[.//button[normalize-space(.)='" + sample_id + "']]//button[normalize-space(.)='" + label + "']", 'xpath')
+
+    history = snapshots()
+    check(len(history) == 4, 'all QC evidence independently approved')
+    initial = sample_rows()
+    check({k: v['sample_type'] for k,v in initial.items()} == {'BQC-NATIVE':'grab','BQC-DUP':'DUP','BQC-MS':'MS','BQC-FB':'FB'}, 'exact QC classifications')
+
+    with Browser() as admin:
+        sign_in(admin, 'admin')
+        page(admin)
+        for code, sample_id in [('BQC-DUP',duplicate),('BQC-MS',spike)]:
+            row_action(admin, code, 'Unpaired QC sample')
+            admin.expect_text('QC relationship — ' + code)
+            admin.click('button[aria-label="Native sample"]')
+            admin.click("//*[@role='option' and contains(normalize-space(.),'BQC-NATIVE')]", 'xpath')
+            admin.fill('#qc-reason-' + sample_id, reason)
+            admin.button('Record relationship')
+            wait_for(lambda: sample_rows()[code]['qc_parent_sample_id'] == native, 'pair persisted')
+            wait_for(lambda: admin.command('POST','/execute/sync',{'args':[],'script':"return document.querySelector('[role=dialog]')===null;"}), 'pair dialog closes')
+            page(admin)
+        saved = sample_rows()
+        for code in ('BQC-DUP','BQC-MS'):
+            check(saved[code]['qc_paired_by'] == actors['admin'] and saved[code]['qc_pair_reason'] == reason and bool(saved[code]['qc_paired_at']), 'pair actor, reason and time')
+
+    with Browser() as qa:
+        sign_in(qa, 'qa')
+        page(qa)
+        row_action(qa, 'BQC-DUP', 'QC pair details')
+        qa.expect_text('9.5238')
+        qa.expect_text('Not assessed: approved acceptance limit not configured')
+        check('Record relationship' not in qa.text(), 'QA-only cannot change pairing')
+        qa.click("//div[@role='dialog']//button[normalize-space(.)='Close']", 'xpath')
+        row_action(qa, 'BQC-MS', 'QC pair details')
+        qa.expect_text('Native: 40 mg/L; spike: 50 mg/L; batch: BQC-BATCH')
+        qa.fill('input[placeholder="Enter documented concentration"]', '0')
+        qa.expect_text('Enter a positive numerical concentration')
+        qa.fill('input[placeholder="Enter documented concentration"]', '10')
+        qa.expect_text('Recovery: 100.00% — not assessed')
+        qa.click("//div[@role='dialog']//button[normalize-space(.)='Close']", 'xpath')
+        row_action(qa, 'BQC-FB', 'Blank evidence')
+        qa.expect_text('0.7')
+        qa.expect_text('Not assessed: approved blank limit not configured')
+        qa.click("//div[@role='dialog']//button[normalize-space(.)='Close']", 'xpath')
+        # A controlled correction invalidates the old native evidence. A fresh
+        # browser check must not treat the previous approval as current.
+        sql("""BEGIN; SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'qa','role','authenticated')::text,true);
+SELECT public.reopen_approved_result(:'qc_project',r.id,r.updated_at,r.approved_at,'Synthetic QC source correction')
+ FROM public.results r WHERE r.sample_id=:'native'::uuid AND r.organization_id=:'lab'::uuid;
+COMMIT;""", qa=actors['qa'], qc_project=project, native=native)
+        page(qa)
+        row_action(qa, 'BQC-DUP', 'QC pair details')
+        qa.expect_text('Synthetic QC analyte')
+        check('9.5238' not in qa.text(), 'superseded RPD is not displayed')
+        qa.click("//div[@role='dialog']//button[normalize-space(.)='Close']", 'xpath')
+        row_action(qa, 'BQC-MS', 'QC pair details')
+        qa.expect_text('Synthetic QC analyte')
+        check('Final added concentration' not in qa.text() and '100.00%' not in qa.text(), 'superseded spike evidence cannot be reused')
+    check(snapshots() == history, 'QC views and correction retain immutable approval history')
+    print('SMP-09/RES-24: independent QC classifications, browser pairing, QA-only RPD, blank and spike advisory evidence, no inferred limits, source invalidation and immutable approval history verified.', flush=True)
 
 if __name__ == '__main__':
     try:
