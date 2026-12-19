@@ -123,6 +123,7 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
               {config.enabled ? 'Active' : 'Disabled'}
             </Badge>
             <Switch
+              aria-label={"Enable "+config.rule_name}
               checked={config.enabled}
               onCheckedChange={handleToggle}
               disabled={isUpdating || hasChanges}
@@ -273,7 +274,7 @@ function ValidationConfigContent() {
                 </h2>
                 <div className="workspace-rule-grid">
                   {categoryConfigs.map((config) => (
-                    <div key={config.id} hidden={!matchesRule(config)}><RuleCard
+                    <div key={config.id} data-rule-id={config.rule_id} hidden={!matchesRule(config)}><RuleCard
                       key={JSON.stringify([config.id, config.updated_at, config.enabled, config.thresholds])}
                       config={config}
                       onUpdate={handleUpdate}

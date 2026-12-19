@@ -139,7 +139,139 @@ COMMIT;
         foreign.expect_text('No recorded flags on this page.')
         check('Synthetic first recorded warning' not in foreign.text() and REASON not in foreign.text(), 'other lab cannot read flags or reason')
     print('VAL-05/06: actual independent QA browser stored warning acknowledgement, required reason, retained revision/audit, second open flag and cross-lab denial verified. Automatic scientific warning generation and acceptance policy remain separate.', flush=True)
+    verify_rule_configuration(sql,status,opener)
 
+
+
+def verify_rule_configuration(sql, status, opener):
+    """CFG-16/VAL-05: one disposable lab, independent real admin and analyst."""
+    lab='f6020000-0000-4000-8000-000000000001'
+    project='f6020000-0000-4000-8000-000000000004'
+    password='ci-local-only-Rule-Config-9z!'
+    users={}
+    for role in ('admin','analyst'):
+        email='ci-validation-config-'+role+'@lablogic.test'
+        request=Request(status['API_URL'].rstrip('/')+'/auth/v1/signup',
+            data=json.dumps({'email':email,'password':password}).encode(),
+            headers={'apikey':status.get('ANON_KEY') or status['PUBLISHABLE_KEY'],'Content-Type':'application/json'})
+        with opener.open(request,timeout=20) as response:
+            payload=json.loads(response.read())
+        actor=(payload.get('user') or payload).get('id')
+        check(isinstance(actor,str) and re.fullmatch(r'[0-9a-f-]{36}',actor),'separate rule fixture actor')
+        users[role]=(actor,email)
+    check(users['admin'][0]!=users['analyst'][0],'independent configuration and entry actors')
+    sql("""
+BEGIN;
+INSERT INTO public.organizations(id,name,slug) VALUES(:'rule_lab','CI Validation Configuration Laboratory','ci-validation-config');
+UPDATE public.profiles SET organization_id=:'rule_lab'::uuid,has_completed_tour=true
+ WHERE id IN (:'admin'::uuid,:'analyst'::uuid) AND organization_id IS NULL;
+INSERT INTO public.departments(id,name,slug,organization_id)
+ VALUES('f6020000-0000-4000-8000-000000000002','Rule Chemistry','rule-chemistry',:'rule_lab');
+INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES
+ (:'admin','admin',NULL,:'rule_lab'),
+ (:'analyst','wet_chemistry_analyst','f6020000-0000-4000-8000-000000000002',:'rule_lab');
+INSERT INTO public.clients(id,name,organization_id) VALUES('f6020000-0000-4000-8000-000000000003','Synthetic Rule Client',:'rule_lab');
+INSERT INTO public.projects(id,code,title,client_id,organization_id)
+ VALUES(:'rule_project','CI-RULE-CFG','Synthetic Rule Configuration Project','f6020000-0000-4000-8000-000000000003',:'rule_lab');
+INSERT INTO public.methods(id,code,name,organization,organization_id)
+ VALUES('f6020000-0000-4000-8000-000000000005','CI-RULE-M','Synthetic oxygen demand method','EPA',:'rule_lab');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type) VALUES
+ ('f6020000-0000-4000-8000-000000000006','Chemical Oxygen Demand','COD','wet_chemistry','Physico-Chemical','f6020000-0000-4000-8000-000000000002',:'rule_lab','numeric'),
+ ('f6020000-0000-4000-8000-000000000007','Biochemical Oxygen Demand','BOD5','wet_chemistry','Physico-Chemical','f6020000-0000-4000-8000-000000000002',:'rule_lab','numeric');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id) VALUES
+ ('f6020000-0000-4000-8000-000000000008','f6020000-0000-4000-8000-000000000006','wastewater','f6020000-0000-4000-8000-000000000005','mg/L',0.1,0.5,2,:'rule_lab'),
+ ('f6020000-0000-4000-8000-000000000009','f6020000-0000-4000-8000-000000000007','wastewater','f6020000-0000-4000-8000-000000000005','mg/L',0.1,0.5,2,:'rule_lab');
+INSERT INTO public.samples(project_id,sample_id,matrix,collection_date,organization_id)
+ SELECT :'rule_project',v,'wastewater',current_date,:'rule_lab' FROM unnest(ARRAY['CFG-WARN-A','CFG-WARN-B','CFG-RATIO-C']) v;
+INSERT INTO public.results(sample_id,parameter_config_id,organization_id,status,entered_by,entered_value,canonical_value,entered_unit,canonical_unit,entered_at,is_below_mdl)
+ SELECT s.id,v.config::uuid,:'rule_lab','draft',:'analyst',v.amount::text,v.amount,'mg/L','mg/L',now(),false
+ FROM public.samples s JOIN (VALUES
+ ('CFG-WARN-A','f6020000-0000-4000-8000-000000000008',20::numeric),
+ ('CFG-WARN-A','f6020000-0000-4000-8000-000000000009',40::numeric),
+ ('CFG-WARN-B','f6020000-0000-4000-8000-000000000008',30::numeric),
+ ('CFG-WARN-B','f6020000-0000-4000-8000-000000000009',60::numeric),
+ ('CFG-RATIO-C','f6020000-0000-4000-8000-000000000008',300::numeric),
+ ('CFG-RATIO-C','f6020000-0000-4000-8000-000000000009',100::numeric)
+ ) v(code,config,amount) ON s.sample_id=v.code WHERE s.project_id=:'rule_project'::uuid AND s.organization_id=:'rule_lab'::uuid;
+-- This disposable fixture represents a laboratory with no saved settings.
+DELETE FROM public.validation_rule_configs WHERE organization_id=:'rule_lab'::uuid;
+COMMIT;
+""",rule_lab=lab,rule_project=project,admin=users['admin'][0],analyst=users['analyst'][0])
+
+    def config_rows():
+        return json.loads(sql("SELECT coalesce(jsonb_object_agg(rule_id,to_jsonb(v)),'{}') FROM public.validation_rule_configs v WHERE organization_id=:'rule_lab'::uuid;",rule_lab=lab))
+    def sign_in(browser,role):
+        browser.go(ORIGIN+'/auth')
+        browser.fill('#login-email',users[role][1])
+        browser.fill('#login-password',password)
+        browser.button('Sign In')
+        wait_for(lambda: browser.path()!='/auth','configuration fixture sign-in',seconds=60)
+    def dashboard(browser,third=False,disabled=False):
+        browser.go(ORIGIN+'/validations')
+        if disabled:
+            browser.expect_text('No warnings returned')
+            check('CFG-WARN-A' not in browser.text() and 'CFG-WARN-B' not in browser.text(),'disabled advisories absent from dashboard')
+        else:
+            browser.expect_text('CFG-WARN-A')
+            browser.expect_text('CFG-WARN-B')
+            browser.expect_text('Synthetic Rule Configuration Project')
+            if third: browser.expect_text('CFG-RATIO-C')
+            else: check('CFG-RATIO-C' not in browser.text(),'normal ratio not reported at original threshold')
+            browser.button('Expand All')
+            browser.expect_text('OD_001')
+            browser.expect_text('OD_002')
+    def entry(third=False,disabled=False):
+        with Browser() as analyst:
+            sign_in(analyst,'analyst')
+            analyst.go(ORIGIN+'/results/rule-chemistry?project='+project)
+            analyst.element('input[aria-label="CFG-WARN-A / COD"]')
+            analyst.expect_text('Scientific Validation')
+            if disabled:
+                analyst.expect_text('No cross-parameter warnings returned.')
+            else:
+                analyst.expect_text('2 warnings')
+                analyst.click("//div[contains(@class,'lab-section-card') and .//h3[contains(.,'Scientific Validation')]]//button[normalize-space(.)='Expand All']", 'xpath')
+                analyst.expect_text('OD_001')
+                analyst.expect_text('OD_002')
+                if third: analyst.expect_text('Typical range for wastewater is 1.5-2.5.')
+                else: analyst.expect_text('Typical range for wastewater is 1.5-4.')
+    check(config_rows()=={},'no saved laboratory rule configuration')
+    entry()
+    with Browser() as admin:
+        sign_in(admin,'admin')
+        dashboard(admin)
+        admin.go(ORIGIN+'/config/validations')
+        admin.expect_text('8 existing engine rules have no saved laboratory settings.')
+        admin.button('Initialize missing rules')
+        wait_for(lambda: len(config_rows())==8,'eight exact initialized rule categories')
+        admin.expect_text('COD and BOD consistency')
+        original=config_rows()
+        check(original['cod_bod_ratio']['thresholds']=={'typical_ratio_min':1.5,'typical_ratio_max':4},'existing engine defaults initialized without substitution')
+        dashboard(admin)
+        admin.go(ORIGIN+'/config/validations')
+        ident=original['cod_bod_ratio']['id']
+        field='#'+ident+'-typical_ratio_max'
+        wait_for(lambda: admin.command('POST','/execute/sync',{'args':[field],'script':
+            "const e=document.querySelector(arguments[0]);if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2.5');e.dispatchEvent(new Event('input',{bubbles:true}));return e.value==='2.5';"}),'edit exact enabled threshold')
+        admin.button('Save Thresholds')
+        wait_for(lambda: config_rows()['cod_bod_ratio']['thresholds']=={'typical_ratio_min':1.5,'typical_ratio_max':2.5},'threshold persisted')
+        dashboard(admin,third=True)
+    entry(third=True)
+    with Browser() as admin:
+        sign_in(admin,'admin')
+        admin.go(ORIGIN+'/config/validations')
+        selector='[data-rule-id="cod_bod_ratio"] [role="switch"]'
+        wait_for(lambda: admin.command('POST','/execute/sync',{'args':[selector],'script':
+            "const e=document.querySelector(arguments[0]);if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});return true;"}),'exact rule switch ready')
+        admin.click(selector)
+        wait_for(lambda: config_rows()['cod_bod_ratio']['enabled'] is False,'exact rule disabled')
+        dashboard(admin,disabled=True)
+    entry(disabled=True)
+    current=config_rows()
+    check(all(current[k]==v for k,v in original.items() if k!='cod_bod_ratio'),'unrelated settings preserved exactly')
+    check(sql("""SELECT count(*) FROM public.audit_logs WHERE entity_type='validation_rule_configs' AND entity_id=:'rule_id'::uuid
+ AND organization_id=:'rule_lab'::uuid AND action='update' AND user_id=:'admin'::uuid AND created_at IS NOT NULL;""",rule_id=current['cod_bod_ratio']['id'],rule_lab=lab,admin=users['admin'][0])=='2','threshold and toggle retain exact audit actor')
+    print('CFG-16/VAL-05: existing advisory defaults without saved settings, explicit initialization, independent analyst entry, actual dashboard, threshold and toggle, and accountable audit verified.',flush=True)
 
 if __name__ == '__main__':
     try:
