@@ -80,6 +80,7 @@ SELECT lives_ok($q$UPDATE public.results SET entered_value='0.5',canonical_value
 SELECT is(public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object('id','f6100000-0000-4000-8000-000000000017','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6100000-0000-4000-8000-000000000017'),'patch',jsonb_build_object('entered_value',NULL,'canonical_value',NULL,'entered_unit',NULL,'canonical_unit',NULL,'qualifier',NULL,'is_below_mdl',false)))),1,'Existing result can be cleared through the actual RPC');
 SELECT ok((SELECT entered_value IS NULL AND canonical_value IS NULL AND qualifier IS NULL AND entered_unit IS NULL AND canonical_unit IS NULL AND entered_at IS NULL AND NOT is_below_mdl FROM public.results WHERE id='f6100000-0000-4000-8000-000000000017'),'Clear is truly blank rather than zero');
 RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
 -- Distinct configurations exercise the database's result-type dispatch.
 INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type) VALUES
  ('f6100000-0000-4000-8000-000000000018','Synthetic count','WF-CFU','wet_chemistry','Synthetic','f6100000-0000-4000-8000-000000000007','f6100000-0000-4000-8000-000000000001','cfu'),
@@ -87,12 +88,15 @@ INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,dep
 INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,organization_id) VALUES
  ('f6100000-0000-4000-8000-000000000020','f6100000-0000-4000-8000-000000000018','water','f6100000-0000-4000-8000-000000000012','CFU/100 mL',1,2,'f6100000-0000-4000-8000-000000000001'),
  ('f6100000-0000-4000-8000-000000000021','f6100000-0000-4000-8000-000000000019','water','f6100000-0000-4000-8000-000000000012','Presence/Absence',0,0,'f6100000-0000-4000-8000-000000000001');
+UPDATE public.parameter_configs SET min_value=0,max_value=1000 WHERE id='f6100000-0000-4000-8000-000000000020';
 INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status) VALUES
  ('f6100000-0000-4000-8000-000000000022','f6100000-0000-4000-8000-000000000016','f6100000-0000-4000-8000-000000000020','f6100000-0000-4000-8000-000000000003','f6100000-0000-4000-8000-000000000001','draft'),
  ('f6100000-0000-4000-8000-000000000023','f6100000-0000-4000-8000-000000000016','f6100000-0000-4000-8000-000000000021','f6100000-0000-4000-8000-000000000003','f6100000-0000-4000-8000-000000000001','draft');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT throws_ok($q$UPDATE public.results SET entered_value='-2',canonical_value=-2 WHERE id='f6100000-0000-4000-8000-000000000022'$q$,'23514',NULL,'Negative count refused');
+SELECT throws_ok($q$UPDATE public.results SET entered_value='1001',canonical_value=1001 WHERE id='f6100000-0000-4000-8000-000000000022'$q$,'23514',NULL,'Configured maximum enforced at the database boundary');
+SELECT throws_ok($q$INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value) VALUES ('f6100000-0000-4000-8000-000000000024','f6100000-0000-4000-8000-000000000011','f6100000-0000-4000-8000-000000000020',auth.uid(),public.get_my_org_id(),'draft','abc',NULL)$q$,'23514',NULL,'Direct result insertion cannot bypass representation checks');
 SELECT lives_ok($q$UPDATE public.results SET entered_value='7.50x10^1',canonical_value=75 WHERE id='f6100000-0000-4000-8000-000000000022'$q$,'Exact microbiology scientific count accepted');
 SELECT ok((SELECT entered_value='7.50x10^1' AND canonical_value=75 AND canonical_unit='CFU/100 mL' AND entered_unit=canonical_unit FROM public.results WHERE id='f6100000-0000-4000-8000-000000000022'),'Count notation and configured unit retained');
 SELECT lives_ok($q$UPDATE public.results SET entered_value='TNTC',canonical_value=NULL,qualifier='TNTC',is_below_mdl=false WHERE id='f6100000-0000-4000-8000-000000000022'$q$,'TNTC remains qualitative, never a made-up count');
