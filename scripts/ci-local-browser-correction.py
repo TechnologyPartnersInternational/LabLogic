@@ -391,11 +391,14 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         sign_in(analyst, 'analyst')
         analyst.go(entry_route)
         analyst.element(selector(2))
-        analyst.click(analyst_feedback)
+        # Re-resolve a potentially refreshed grid trigger on each native click attempt.
+        wait_for(lambda: analyst._click(analyst.element(analyst_feedback)), 'open returned analyst feedback')
         analyst.expect_text(general)
+        print('Entry browser: returned feedback opened.', flush=True)
         analyst.expect_text(specific)
         analyst.button('Load feedback history')
         analyst.expect_text('Returned by reviewer')
+        print('Entry browser: recorded return history loaded.', flush=True)
         analyst.fill('textarea[aria-label="Analyst response"]', reply)
         analyst.button('Save All changes')
         wait_for(lambda: rows()[target]['analyst_notes'] == reply, 'analyst reply persisted')
@@ -405,7 +408,17 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
                   ('entered_by', 'entered_at', 'entered_value', 'canonical_value', 'status', 'rejection_reason')),
               'reply changes neither the numerical record nor rejection evidence')
         others_unchanged(rejected, replied, 'unselected results unchanged by reply')
-        analyst.click(analyst_feedback)
+        print('Entry browser: exact returned-result reply persisted.', flush=True)
+        # Expanded history can position the popover over its own trigger. Close
+        # through the actual Escape key on the focused dialog rather than
+        # retrying a click on an obscured trigger; verify it really closes.
+        expanded = lambda: analyst.command('POST', '/execute/sync', {
+            'args': [analyst_feedback], 'script': 'return document.querySelector(arguments[0])?.getAttribute("aria-expanded") === "true";'})
+        if expanded():
+            active = analyst.command('GET', '/element/active')
+            active_id = next(iter(active.values()))
+            analyst.command('POST', '/element/' + active_id + '/value', {'text': '\ue00c', 'value': ['\ue00c']})
+        wait_for(lambda: not expanded(), 'returned feedback popover closed')
         analyst.click("//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')
         analyst.expect_text('1 of your own saved result(s)')
         analyst.click("//*[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", 'xpath')
