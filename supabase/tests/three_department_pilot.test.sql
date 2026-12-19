@@ -158,10 +158,18 @@ SELECT throws_ok($$SELECT public.submit_draft_results('f4700000-0000-4000-8000-0
  jsonb_build_object('id','f4700000-0000-4000-8000-000000000084','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f4700000-0000-4000-8000-000000000084')),
  jsonb_build_object('id','f4700000-0000-4000-8000-000000000085','expectedUpdatedAt',current_setting('test.colleague_revision'))))$$,'PT409',NULL,'A same-department colleague draft invalidates the whole batch');
 SELECT is((SELECT status::text FROM public.results WHERE id='f4700000-0000-4000-8000-000000000084'),'draft','Earlier own row was rolled back');
+-- ROLE-06: test the direct authenticated table route alongside the bound RPC.
+SELECT is_empty($q$UPDATE public.results SET entered_value='99',canonical_value=99 WHERE id='f4700000-0000-4000-8000-000000000085' RETURNING id$q$,'Analyst cannot edit filled colleague draft in same department');
+SELECT throws_ok($q$SELECT public.save_draft_results_for_actor('f4700000-0000-4000-8000-000000000020','f4700000-0000-4000-8000-000000000001','f4700000-0000-4000-8000-000000000081',jsonb_build_array(jsonb_build_object('id','f4700000-0000-4000-8000-000000000085','expectedUpdatedAt',current_setting('test.colleague_revision'),'patch',jsonb_build_object('entered_value','99','canonical_value',99))))$q$,'PT409',NULL,'Bound save refuses colleague draft even with exact revision');
 SELECT is(public.submit_draft_results_for_actor('f4700000-0000-4000-8000-000000000020','f4700000-0000-4000-8000-000000000001','f4700000-0000-4000-8000-000000000081','f4700000-0000-4000-8000-000000000010',jsonb_build_array(
  jsonb_build_object('id','f4700000-0000-4000-8000-000000000084','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f4700000-0000-4000-8000-000000000084')))),1,'Own selection submits separately');
+SELECT is_empty($q$UPDATE public.results SET entered_value='99',canonical_value=99 WHERE id='f4700000-0000-4000-8000-000000000084' RETURNING id$q$,'Analyst cannot edit own submitted result');
+SELECT throws_ok($q$SELECT public.save_draft_results_for_actor('f4700000-0000-4000-8000-000000000020','f4700000-0000-4000-8000-000000000001','f4700000-0000-4000-8000-000000000081',jsonb_build_array(jsonb_build_object('id','f4700000-0000-4000-8000-000000000084','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f4700000-0000-4000-8000-000000000084'),'patch',jsonb_build_object('entered_value','99','canonical_value',99))))$q$,'PT409',NULL,'Bound save refuses own submitted result with exact revision');
+SELECT is((SELECT entered_value FROM public.results WHERE id='f4700000-0000-4000-8000-000000000084'),'40','Submitted analytical value remains unchanged');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f4700000-0000-4000-8000-000000000080","role":"authenticated"}';
 SELECT is((SELECT status::text FROM public.results WHERE id='f4700000-0000-4000-8000-000000000085'),'draft','Colleague draft remains untouched');
+SELECT is((SELECT entered_value FROM public.results WHERE id='f4700000-0000-4000-8000-000000000085'),'41','Colleague analytical value remains unchanged');
+SELECT is((SELECT updated_at::text FROM public.results WHERE id='f4700000-0000-4000-8000-000000000085'),current_setting('test.colleague_revision'),'Colleague revision remains unchanged');
 RESET ROLE;
 SET LOCAL "request.jwt.claims" TO '{}';
 -- Offboarding after actual independent approvals: preserve identity and evidence.
