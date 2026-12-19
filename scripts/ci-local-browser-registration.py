@@ -498,6 +498,13 @@ COMMIT;
                 "const r=document.evaluate(arguments[0],document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null).singleNodeValue;return !!r&&['CI-CAS-001','Synthetic compact group','Surface Water','APHA 4500 CI','0.13','0.39','mg/L'].every(s=>r.innerText.includes(s));"}),
                 'actual compact library register displays saved fields')
             apha_config = configs[0]['id']
+            # On compact screens, a success toast can cover the next action and
+            # pause its own timeout while hovered. Exercise the real close control
+            # instead of bypassing the browser hit test with a scripted click.
+            close_toast = "//li[@data-sonner-toast and @data-visible='true']//button[@data-close-button]"
+            if browser.command('POST','/execute/sync',{'args':[], 'script':
+                "return !!document.querySelector('[data-sonner-toast][data-visible=true] [data-close-button]');"}):
+                fresh_click(close_toast, 'xpath')
             fresh_click(row + "//button[normalize-space(.)='Edit limits']", 'xpath')
             browser.expect_text('Edit Parameter Configuration')
             replace_edit_limit("mdl", "0.14")
