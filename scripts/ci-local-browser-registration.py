@@ -657,6 +657,18 @@ COMMIT;
         browser.fill("#login-password", password)
         browser.button("Sign In")
         wait_for(lambda: browser.path() != "/auth", "assigned analyst sign-in")
+        browser.go(ORIGIN + "/")
+        # Complete the new analyst's actual welcome tour before the modal
+        # submission test. The same delayed overlay was handled for the founder.
+        def analyst_tour_status():
+            code, rows = request("/rest/v1/profiles?select=has_completed_tour&id=eq." + analyst_id, jwt=analyst_jwt)
+            check(code == 200 and len(rows) == 1, "analyst tour state")
+            return rows[0]["has_completed_tour"] is True
+        if not analyst_tour_status():
+            browser.button("Skip Tour")
+            wait_for(analyst_tour_status, "analyst tour dismissal persisted")
+        wait_for(lambda: browser.command("POST", "/execute/sync", {"args": [], "script":
+            "return !document.querySelector('.react-joyride__overlay');"}), "analyst welcome overlay removed")
         for route in ("/review", "/reports", "/completed", "/validations", "/audit", "/config/parameters", "/admin/users", "/setup"):
             browser.go(ORIGIN + route)
             browser.expect_text("Access Denied")
