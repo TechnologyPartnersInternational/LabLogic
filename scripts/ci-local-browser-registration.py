@@ -95,6 +95,18 @@ def main():
         browser.element("#nav-projects")
         wait_for(lambda: browser.path() != "/register-lab", "registered workspace opens")
         first_lab, first_jwt = verify_workspace(email, first_name, first_slug)
+        # A newly registered founder has an asynchronous, modal Joyride tour.
+        # Complete its actual skip action before testing the workspace below;
+        # otherwise the delayed overlay can intercept unrelated row controls.
+        def founder_tour_status():
+            code, data = request("/rest/v1/profiles?select=has_completed_tour&organization_id=eq." + first_lab, jwt=first_jwt)
+            check(code == 200 and isinstance(data, list) and len(data) == 1, "founder tour state")
+            return data[0]["has_completed_tour"] is True
+        if not founder_tour_status():
+            browser.button("Skip Tour")
+            wait_for(founder_tour_status, "founder tour dismissal persisted")
+        wait_for(lambda: browser.command("POST", "/execute/sync", {"args": [], "script":
+            "return !document.querySelector('.react-joyride__overlay');"}), "welcome overlay removed")
         # Exercise the real Configuration navigation and department lifecycle
         # on the registered admin, not a combined-role or service account.
         browser.click("#nav-configuration")
@@ -119,7 +131,22 @@ def main():
             return browser.command("POST", "/execute/sync", {"args": [], "script":
                 "return !document.querySelector('[role=dialog]') && getComputedStyle(document.body).pointerEvents !== 'none';"})
         def fresh_click(selector, using="css selector"):
-            wait_for(lambda: browser._click(browser.element(selector, using)), "fresh click failed: " + selector)
+            def attempt():
+                ident = browser.element(selector, using)
+                browser.command("POST", "/execute/sync", {"args": [{"element-6066-11e4-a52e-4f735466cecf": ident}], "script":
+                    "if(arguments[0].tagName!=='OPTION')arguments[0].scrollIntoView({block:'center',inline:'nearest'});"})
+                return browser._click(ident)
+            try:
+                wait_for(attempt, "fresh click failed: " + selector)
+            except AssertionError:
+                # Synthetic local fixture only; log hit-test structure, not DOM
+                # text, credentials, session identifiers or response bodies.
+                ident = browser.element(selector, using)
+                print("Click target geometry:", browser.command("POST", "/execute/sync", {
+                    "args": [{"element-6066-11e4-a52e-4f735466cecf": ident}], "script":
+                    "const e=arguments[0],r=e.getBoundingClientRect(),h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {rect:[r.x,r.y,r.width,r.height],hit:h?.tagName,hitClass:typeof h?.className==='string'?h.className:'',tour:!!document.querySelector('.react-joyride__overlay'),dialog:!!document.querySelector('[role=dialog]')};"
+                }), flush=True)
+                raise
         wait_for(dialog_closed, "department create dialog fully closed")
         fresh_click('button[aria-label="Edit CI Temporary Department"]')
         browser.fill('input[placeholder="e.g. Wet Chemistry"]', "CI Renamed Department")
