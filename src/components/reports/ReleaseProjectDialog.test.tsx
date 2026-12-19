@@ -17,7 +17,7 @@ describe('bound release confirmation',()=>{
   state.from.mockReturnValue({select:()=>({eq:()=>({single:async()=>({data:{organization_id:'lab'},error:null})})})});
  });
  afterEach(cleanup);
- function start(){
+ function start(confirm=true){
   const client=new QueryClient({defaultOptions:{mutations:{retry:false}}});
   const statusKeys = [['projects','actor','lab'],['project','project','actor','lab'],['samples','project','project','actor','lab'],['sample','sample','actor','lab'],['sample-progress','sample','actor','lab'],['project-samples-progress','project','actor','lab'],['dashboard-exact-counts','actor','lab'],['dashboard-workflow-control','actor','lab'],['releasable-projects','lab','actor'],['completed-projects','lab','actor'],['project-report','project','lab','actor']];
   for (const key of statusKeys) client.setQueryData(key,{synthetic:true});
@@ -25,9 +25,17 @@ describe('bound release confirmation',()=>{
   const view=render(ui());
   fireEvent.click(screen.getByRole('button',{name:'Release to Client'}));
   fireEvent.change(screen.getByLabelText('Release Notes (optional)'),{target:{value:'Synthetic confirmation'}});
-  fireEvent.click(screen.getByRole('button',{name:'Confirm Release'}));
+  if(confirm)fireEvent.click(screen.getByRole('button',{name:'Confirm Release'}));
   return {view,ui,client,statusKeys};
  }
+ it('cancels a proposed release without an identity lookup or write',()=>{
+  start(false);
+  expect(screen.getByRole('button',{name:'Confirm Release'})).toBeEnabled();
+  expect(state.rpc).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+  expect(state.getUser).not.toHaveBeenCalled();
+  expect(state.rpc).not.toHaveBeenCalled();
+ });
  it('passes the exact intended actor and lab to the authoritative release procedure',async()=>{
   const {client,statusKeys}=start();
   await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('release_project_for_actor',{

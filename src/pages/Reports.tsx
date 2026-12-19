@@ -116,10 +116,11 @@ export default function Reports() {
                       ) : (
                         <Badge variant="secondary" className="gap-1">
                           <Clock className="w-3 h-3" />
-                          {project.totalResults > 0 && project.approvedResults === project.totalResults ? 'Approval evidence incomplete' : 'Pending'}
+                          {project.chronologyValid === false ? 'Check project dates' : project.totalResults > 0 && project.approvedResults === project.totalResults ? 'Approval evidence incomplete' : 'Pending'}
                         </Badge>
                       )}
-                      {!project.isReadyForRelease && project.totalResults > 0 && project.approvedResults === project.totalResults &&
+                      {project.chronologyValid === false && <p className="mt-1 text-xs text-muted-foreground">Check the collection, receipt and analysis dates. The issue date cannot precede analysis.</p>}
+                      {!project.isReadyForRelease && project.chronologyValid !== false && project.totalResults > 0 && project.approvedResults === project.totalResults &&
                         <p className="mt-1 text-xs text-muted-foreground">QA should verify current approval records and use controlled reapproval where required.</p>}
                     </TableCell>
                     <TableCell>

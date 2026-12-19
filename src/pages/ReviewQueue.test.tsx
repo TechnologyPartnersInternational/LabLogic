@@ -86,6 +86,12 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   expect(screen.getByRole('button',{name:'Return approval for correction'})).toBeDisabled();
   fireEvent.change(reason,{target:{value:'Recalculate against independently approved source'}});
   fireEvent.click(screen.getByRole('button',{name:'Return approval for correction'}));
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent('Recalculate against independently approved source');
+  expect(state.rpc).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+  expect(state.rpc).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Return approval for correction'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Confirm return'}));
   await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('reopen_approval_for_actor',{
    _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_result_id:'calculated',_expected_updated_at:updated,_expected_approved_at:approved,
    _reason:'Recalculate against independently approved source',
@@ -106,6 +112,32 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   expect(state.evidenceRpc).toHaveBeenCalledWith('review_result_evidence_for_actor',{
     _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_result_ids:['measured','calculated','pending','derived'],
   });
+  expect(state.rpc).not.toHaveBeenCalled();
+ });
+ it('shows all REV-01 measured and calculated evidence to a supervisor-only reviewer',async()=>{
+  state.actor='supervisor';state.role='lab_supervisor';
+  const measured=row('pending','Measured analyte',2,false,'pending_review');
+  state.rows=[{...measured,analyst_notes:'Synthetic bench observation retained',
+    parameter_config:{...measured.parameter_config,mdl:0.1,loq:0.5}},
+    row('derived','Derived hardness',174.3,true,'pending_review')];
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'SYN-1 · Measured analyte · 2 · Feedback'}));
+  const field=(label:string)=>screen.getByText(label,{exact:true}).nextElementSibling;
+  expect(field('Source')).toHaveTextContent('Measured');
+  expect(field('Analyst (current name)')).toHaveTextContent('Synthetic Analyst');
+  expect(field('Analyst (current name)')).toHaveTextContent('Recorded actor: analyst');
+  expect(field('Stored canonical value (not a reporting decision)')).toHaveTextContent('2 mg/L as CaCO3');
+  expect(field('MDL / LOQ')).toHaveTextContent('0.1 / 0.5 mg/L as CaCO3');
+  expect(screen.getByText('Synthetic bench observation retained')).toBeInTheDocument();
+  expect(screen.getByText('Synthetic advisory record')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'SYN-1 · Measured analyte · 2 · Feedback'}));
+  fireEvent.click(screen.getByRole('button',{name:'SYN-1 · Derived hardness · 174.3 · Feedback'}));
+  expect(field('Source')).toHaveTextContent('Calculated');
+  expect(field('Stored canonical value (not a reporting decision)')).toHaveTextContent('174.3 mg/L as CaCO3');
+  expect(screen.getByText('Authoritative calculation evidence')).toBeInTheDocument();
+  expect(screen.getByText('CALC_TH · hardness-v1')).toBeInTheDocument();
+  expect(screen.getByText('Output: 174.3 mg/L as CaCO3')).toBeInTheDocument();
+  expect(screen.getByText('Calcium: 50 mg/L')).toBeInTheDocument();
   expect(state.rpc).not.toHaveBeenCalled();
  });
  it('fails closed when review evidence is missing or no longer matches the result revision',async()=>{
@@ -275,7 +307,8 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   mount();await project();
   fireEvent.change(await screen.findByLabelText('Approved result'),{target:{value:'measured'}});
   fireEvent.change(screen.getByLabelText('Reason for correction (required)'),{target:{value:'Synthetic correction'}});
-  const button=screen.getByRole('button',{name:'Return approval for correction'});
+  fireEvent.click(screen.getByRole('button',{name:'Return approval for correction'}));
+  const button=await screen.findByRole('button',{name:'Confirm return'});
   act(()=>{button.click();button.click();});
   await waitFor(()=>expect(state.rpc).toHaveBeenCalledTimes(1));
   await act(async()=>{resolve({data:null,error:null});});
@@ -285,7 +318,10 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   const view=mount();await project();
   fireEvent.change(await screen.findByLabelText('Approved result'),{target:{value:'measured'}});
   fireEvent.change(screen.getByLabelText('Reason for correction (required)'),{target:{value:'Previous user reason'}});
+  fireEvent.click(screen.getByRole('button',{name:'Return approval for correction'}));
+  expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
   state.actor='other-qa';view.refresh();
+  expect(screen.queryByRole('button',{name:'Confirm return'})).not.toBeInTheDocument();
   expect(screen.getByLabelText('Synthetic project')).toHaveValue('');
   expect(screen.queryByLabelText('Reason for correction (required)')).not.toBeInTheDocument();
   await project();

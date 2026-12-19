@@ -28,6 +28,15 @@ describe('unused test removal',()=>{
     }));
     await screen.findByText(/change is recorded in the audit trail/);
   });
+  it('closes a selected unused assignment without deleting it',()=>{
+    state.rows=[blank('one','Calcium'),blank('two','Magnesium')];
+    mount();fireEvent.click(screen.getByRole('button',{name:'Remove Unused Tests'}));
+    fireEvent.click(screen.getByRole('button',{name:/S-1 — Calcium/}));
+    expect(screen.getByRole('button',{name:'Confirm removal'})).toBeEnabled();
+    expect(state.rpc).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Close',{selector:'button'}));
+    expect(state.rpc).not.toHaveBeenCalled();
+  });
   it('refuses stale selection, non-admin role and unconfirmed deletion',async()=>{
     state.rows=[blank('one','Calcium'),blank('two','Magnesium')];
     const view=mount();fireEvent.click(screen.getByRole('button',{name:'Remove Unused Tests'}));
