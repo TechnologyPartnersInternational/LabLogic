@@ -190,6 +190,39 @@ COMMIT;""", admin=actors['admin'])
         check(qa.command('POST', '/execute/sync', {'args': [], 'script': "return document.querySelector('#approved-correction-result')===null;"}) is True, 'released project correction absent')
     check(result() == new and snapshots() == final_history, 'released analytical values and both approvals immutable')
     print('REV-12: actual QA reasoned correction, original analyst edit/resubmit, independent supervisor/QA reapproval, retained old snapshot, sample status and post-release browser safeguard verified.', flush=True)
+    # DATA-06/08: preserve corrected metadata and both approvals in released
+    # and bounded laboratory exports. Only the disposable fixture is queried.
+    archive = json.loads(sql("""BEGIN; SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'admin','role','authenticated')::text,true);
+SELECT jsonb_build_object(
+ 'project',public.export_released_project_records(:'project')::jsonb,
+ 'results_page',public.export_laboratory_archive_page(:'admin',:'lab','results',:'before_result',1)::jsonb,
+ 'approvals_page',public.export_laboratory_archive_page(:'admin',:'lab','approval_snapshots',:'result',2)::jsonb);
+COMMIT;""", admin=actors['admin'], before_result=RESULT[:-1]).splitlines()[-1])
+    project_archive = archive['project']
+    check(project_archive['organization_id'] == LAB and project_archive['exported_by'] == actors['admin']
+          and project_archive['project']['id'] == PROJECT
+          and len(project_archive['results']) == 1 and project_archive['results'][0]['id'] == RESULT,
+          'released archive exact laboratory, actor and result')
+    fields = ('analysis_date', 'batch_id', 'instrument_id', 'canonical_value', 'revision_reason')
+    check(all(project_archive['results'][0][k] == new[k] for k in fields),
+          'released archive retains new analytical metadata and correction reason')
+    check(len(project_archive['approval_snapshots']) == 2 and
+          all(a['result_id'] == RESULT and a['organization_id'] == LAB and
+              a['analytical_value'] == b['analytical_value']
+              for a,b in zip(project_archive['approval_snapshots'], final_history)),
+          'released archive retains both original and corrected analytical snapshots')
+    for key, count in (('results_page', 1), ('approvals_page', 2)):
+        page = archive[key]
+        check(page['organization_id'] == LAB and page['exported_by'] == actors['admin']
+              and len(page['records']) == count, 'bounded archive identity and record count: ' + key)
+    check(archive['results_page']['records'][0]['key'] == RESULT and
+          archive['results_page']['records'][0]['record'] == project_archive['results'][0],
+          'paged result matches released archive exactly')
+    check([row['record'] for row in archive['approvals_page']['records']] == project_archive['approval_snapshots'],
+          'paged approvals match both released archive snapshots exactly')
+    check(result() == new and snapshots() == final_history, 'archive retrieval leaves released evidence unchanged')
+    print('DATA-06/08: released and paged archives retain corrected metadata, original approval and revised evidence.', flush=True)
     verify_entry_batch(sql, sign_in, actors, status)
     verify_department_work(sql, sign_in, actors)
     verify_qc_evidence(sql, sign_in, actors)
