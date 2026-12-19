@@ -131,6 +131,18 @@ COMMIT;
         analyst.click('button[aria-label="Feedback for CORR-S1 / SP1"]')
         analyst.expect_text(REASON)
         analyst.click('button[aria-label="Feedback for CORR-S1 / SP1"]')
+        metadata_date = sql("SELECT collection_date::text FROM public.samples WHERE id=:'sample'::uuid;")
+        metadata_batch = 'CI-CORR-BATCH-26'
+        metadata_instrument = 'CI-CORR-INSTRUMENT-26'
+        metadata_trigger = 'button[aria-label="Analysis details for CORR-S1 / SP1"]'
+        analyst.click(metadata_trigger)
+        analyst.fill('input[aria-label="Batch ID"]', metadata_batch)
+        analyst.fill('input[aria-label="Instrument ID"]', metadata_instrument)
+        analyst.command('POST', '/execute/sync', {'args': [metadata_date], 'script': "const el=document.querySelector('input[type=date][aria-label]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,arguments[0]); el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true}));"})
+        analyst.click(metadata_trigger)
+        analyst.button('Save All')
+        wait_for(lambda: result()['batch_id'] == metadata_batch and result()['instrument_id'] == metadata_instrument and result()['analysis_date'] == metadata_date, 'analysis details persisted')
+        check(result()['canonical_value'] == reopened['canonical_value'] and result()['entered_at'] == reopened['entered_at'] and result()['status'] == 'draft', 'metadata-only change preserves measurement evidence')
         analyst.fill(selector, '1.5')
         analyst.button('Save All')
         wait_for(lambda: result()['canonical_value'] == 1.5 and result()['status'] == 'draft', 'corrected value persisted')
@@ -143,12 +155,22 @@ COMMIT;
         with Browser() as browser:
             sign_in(browser, role)
             review(browser)
+            detail_trigger = 'button[aria-label^="CORR-S1 · "]'
+            browser.click(detail_trigger)
+            browser.expect_text('Analysis date: ' + metadata_date)
+            browser.expect_text('Batch ID: ' + metadata_batch)
+            browser.expect_text('Instrument ID: ' + metadata_instrument)
+            browser.click(detail_trigger)
             browser.button('Select eligible (1)')
             browser.button(button)
             browser.expect_text('Authorize 1 selected results.')
             browser.button('Confirm approval')
             wait_for(lambda: result()['status'] == stage, 'independent corrected authorization')
     new, final_history = result(), snapshots()
+    evidence = final_history[-1]['analytical_value']
+    check(evidence['analysis_date'] == metadata_date and evidence['batch_id'] == metadata_batch
+          and evidence['instrument_id'] == metadata_instrument, 'exact approved analysis metadata retained')
+    print('RES-04: browser metadata-only entry, independent reviewer visibility and immutable reapproval evidence verified.', flush=True)
     check(new['canonical_value'] == 1.5 and new['entered_by'] == actors['analyst'] and new['reviewed_by'] == actors['supervisor'] and new['approved_by'] == actors['qa']
           and new['approved_at'] != old['approved_at'] and len(final_history) == 2 and final_history[0] == history[0]
           and sample_status() == 'completed', 'new independent approval, original snapshot retained, completion without Reports')
