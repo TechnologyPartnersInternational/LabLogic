@@ -186,9 +186,9 @@ INSERT INTO public.samples(project_id,sample_id,matrix,collection_date,organizat
 INSERT INTO public.results(sample_id,parameter_config_id,organization_id,status,entered_by,entered_value,canonical_value,entered_unit,canonical_unit,entered_at,is_below_mdl)
  SELECT s.id,v.config::uuid,:'rule_lab','draft',:'analyst',v.amount::text,v.amount,'mg/L','mg/L',now(),false
  FROM public.samples s JOIN (VALUES
- ('CFG-WARN-A','f6020000-0000-4000-8000-000000000008',20::numeric),
+ ('CFG-WARN-A','f6020000-0000-4000-8000-000000000008',80::numeric),
  ('CFG-WARN-A','f6020000-0000-4000-8000-000000000009',40::numeric),
- ('CFG-WARN-B','f6020000-0000-4000-8000-000000000008',30::numeric),
+ ('CFG-WARN-B','f6020000-0000-4000-8000-000000000008',100::numeric),
  ('CFG-WARN-B','f6020000-0000-4000-8000-000000000009',60::numeric),
  ('CFG-RATIO-C','f6020000-0000-4000-8000-000000000008',300::numeric),
  ('CFG-RATIO-C','f6020000-0000-4000-8000-000000000009',100::numeric)
@@ -220,12 +220,24 @@ COMMIT;
             browser.button('Expand All')
             browser.expect_text('OD_001')
             browser.expect_text('OD_002')
-    def entry(third=False,disabled=False):
+    def entry(third=False,disabled=False,initial_edit=False):
         with Browser() as analyst:
             sign_in(analyst,'analyst')
             analyst.go(ORIGIN+'/results/rule-chemistry?project='+project)
             analyst.element('input[aria-label="CFG-WARN-A / COD"]')
             analyst.expect_text('Scientific Validation')
+            if initial_edit:
+                analyst.expect_text('No cross-parameter warnings returned.')
+                analyst.fill('input[aria-label="CFG-WARN-A / COD"]','20')
+                analyst.fill('input[aria-label="CFG-WARN-B / COD"]','30')
+                analyst.expect_text('2 warnings')
+                analyst.button('Save All')
+                wait_for(lambda: sql("""SELECT count(*) FROM public.results r JOIN public.samples s ON s.id=r.sample_id
+ WHERE s.project_id=:'rule_project'::uuid AND r.organization_id=:'rule_lab'::uuid
+ AND r.parameter_config_id='f6020000-0000-4000-8000-000000000008'::uuid
+ AND ((s.sample_id='CFG-WARN-A' AND r.canonical_value=20) OR (s.sample_id='CFG-WARN-B' AND r.canonical_value=30));""",
+                    rule_project=project,rule_lab=lab)=='2','two actual changed results persisted')
+                analyst.expect_text('All changes saved')
             if disabled:
                 analyst.expect_text('No cross-parameter warnings returned.')
             else:
@@ -236,7 +248,7 @@ COMMIT;
                 if third: analyst.expect_text('Typical range for wastewater is 1.5-2.5.')
                 else: analyst.expect_text('Typical range for wastewater is 1.5-4.')
     check(config_rows()=={},'no saved laboratory rule configuration')
-    entry()
+    entry(initial_edit=True)
     with Browser() as admin:
         sign_in(admin,'admin')
         dashboard(admin)
@@ -250,7 +262,7 @@ COMMIT;
         dashboard(admin)
         admin.go(ORIGIN+'/config/validations')
         ident=original['cod_bod_ratio']['id']
-        field='#'+ident+'-typical_ratio_max'
+        field='[id="'+ident+'-typical_ratio_max"]'
         wait_for(lambda: admin.command('POST','/execute/sync',{'args':[field],'script':
             "const e=document.querySelector(arguments[0]);if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2.5');e.dispatchEvent(new Event('input',{bubbles:true}));return e.value==='2.5';"}),'edit exact enabled threshold')
         admin.button('Save Thresholds')
