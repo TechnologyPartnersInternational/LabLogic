@@ -1615,6 +1615,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      initialize_validation_rules_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string }
+        Returns: number
+      }
       update_notification_inbox_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _action: string }
         Returns: number

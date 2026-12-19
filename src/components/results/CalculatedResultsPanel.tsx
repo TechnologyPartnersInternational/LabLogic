@@ -54,6 +54,8 @@ export function CalculatedResultsPanel({ calculatedValues, skippedBySample, samp
                 {values.map((calc) => (
                   <div
                     key={`${calc.sampleId}:${calc.ruleId}`}
+                    data-calculation-rule={calc.ruleId}
+                    data-calculation-sample={calc.sampleId}
                     className={cn(
                       'p-3 rounded-md border bg-primary/5 border-primary/20',
                       'flex flex-col gap-1'
