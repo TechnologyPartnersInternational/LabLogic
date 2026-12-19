@@ -67,7 +67,7 @@ export function CalculatedResultsPanel({ calculatedValues, skippedBySample, samp
                         {calc.value} {calc.outputUnit}
                       </Badge>
                     </div>
-                    <p className="text-xs">Sample {samples?.find(s => s.id === calc.sampleId)?.sample_id ?? calc.sampleId} · {calc.waterClass} · {calc.source}</p>
+                    <p className="text-xs">Sample {calc.sampleId} · {calc.waterClass} · {calc.source}</p>
                     {calc.measured && <p className="text-xs">Measured: {calc.measured.value} {calc.measured.unit}</p>}
                     <p className="text-xs text-muted-foreground font-mono">
                       {calc.formulaDescription}

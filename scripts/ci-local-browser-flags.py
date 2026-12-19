@@ -350,7 +350,7 @@ COMMIT;
             analyst.expect_text('Automated Calculations')
             selector='[data-calculation-rule="CALC_TDS_EC"]'
             if expected is not None:
-                wait_for(lambda: analyst.command('POST','/execute/sync',{'args':[selector,water,str(expected)],'script':
+                wait_for(lambda: analyst.command('POST','/execute/sync',{'args':[selector,'CFG-EC-WATER',str(expected)],'script':
                   "const cards=[...document.querySelectorAll(arguments[0])];return cards.length===1&&cards[0].dataset.calculationSample===arguments[1]&&cards[0].innerText.includes(arguments[2]+' mg/L')&&cards[0].innerText.includes('Measured: 600 mg/L')&&cards[0].innerText.includes('CFG-EC-WATER')&&cards[0].innerText.includes('estimated');"}),'unit-converted water estimate and separate measured TDS; no soil estimate')
             else:
                 analyst.expect_text('Why calculations were withheld')
