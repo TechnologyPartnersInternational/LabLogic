@@ -16,7 +16,13 @@ SELECT is(public.initialize_validation_rules_for_actor('f5510000-0000-4000-8000-
 SELECT is(public.initialize_validation_rules_for_actor('f5510000-0000-4000-8000-000000000001','f5510000-0000-4000-8000-000000000003'),0,'Repeat initialization is idempotent');
 SELECT is((SELECT count(*) FROM public.validation_rule_configs WHERE organization_id='f5510000-0000-4000-8000-000000000003'),8::bigint,'All eight rule categories present');
 SELECT ok((SELECT NOT enabled AND thresholds='{"typical_ratio_min":2,"typical_ratio_max":5}'::jsonb AND rule_name='Existing custom setting' FROM public.validation_rule_configs WHERE rule_id='cod_bod_ratio'),'Existing disabled rule preserved exactly');
-SELECT is((SELECT count(*) FROM public.audit_logs WHERE entity_type='validation_rule_configs' AND action='insert' AND user_id=auth.uid() AND created_at IS NOT NULL),7::bigint,'Each initialized rule retains accountable audit evidence');
+SELECT ok((SELECT count(*)=7 AND count(DISTINCT a.entity_id)=7
+ FROM public.audit_logs a JOIN public.validation_rule_configs c ON c.id=a.entity_id
+ WHERE a.entity_type='validation_rule_configs' AND a.action='create'
+ AND a.user_id=auth.uid() AND a.actor_source='authenticated' AND a.created_at IS NOT NULL
+ AND a.organization_id='f5510000-0000-4000-8000-000000000003' AND c.organization_id=a.organization_id
+ AND c.rule_id<>'cod_bod_ratio' AND a.new_value=to_jsonb(c) AND a.previous_value IS NULL),
+ 'Each initialized rule retains exactly one accountable creation audit event and exact row snapshot');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f5510000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT throws_ok($$SELECT public.initialize_validation_rules_for_actor('f5510000-0000-4000-8000-000000000002','f5510000-0000-4000-8000-000000000003')$$,'42501',NULL,'QA cannot initialize administrator settings');
 RESET ROLE;
