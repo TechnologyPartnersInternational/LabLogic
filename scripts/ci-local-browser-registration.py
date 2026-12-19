@@ -125,6 +125,81 @@ def main():
         deactivated = department_row("ci-renamed-department")
         check(len(deactivated) == 1 and deactivated[0]["id"] == created[0]["id"] and deactivated[0]["is_active"] is False, "deactivation preserves historical identity")
         print("Configuration opened Departments; actual create, rename and deactivate verified against authenticated persisted rows.", flush=True)
+        # Seed only a disposable, explicitly identified catalogue and project;
+        # create and apply the reusable test package through the real UI.
+        wet = department_row("wet-chemistry")
+        check(len(wet) == 1 and wet[0]["organization_id"] == first_lab and wet[0]["is_active"], "active synthetic laboratory department")
+        dept = wet[0]["id"]
+        check(all(re.fullmatch(r"[0-9a-f-]{36}", value) for value in (first_lab, dept)), "fixture identifiers")
+        project_id = "f1801000-0000-4000-8000-000000000002"
+        parameter_id = "f1801000-0000-4000-8000-000000000004"
+        config_id = "f1801000-0000-4000-8000-000000000005"
+        fixture_sql = """
+BEGIN;
+INSERT INTO public.clients(id,name,organization_id) VALUES
+ ('f1801000-0000-4000-8000-000000000001','CI Package Client',:'lab');
+INSERT INTO public.projects(id,code,title,client_id,organization_id) VALUES
+ (:'project','CI-PKG','CI Package Project','f1801000-0000-4000-8000-000000000001',:'lab');
+INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES
+ ('f1801000-0000-4000-8000-000000000003','CI-PKG-M','Synthetic package method','Laboratory',:'lab');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type) VALUES
+ (:'parameter','CI Package Analyte','PKG-A','wet_chemistry','Synthetic',:'dept',:'lab','numeric');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id) VALUES
+ (:'config',:'parameter','surface_water','f1801000-0000-4000-8000-000000000003','mg/L',0.1,0.5,2,:'lab');
+COMMIT;
+"""
+        subprocess.run(["docker", "exec", "-i", container, "sh", "-c",
+                        'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"', "sh",
+                        "psql", "-X", "-w", "-h", "/var/run/postgresql", "-U", "supabase_admin",
+                        "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-qAt",
+                        "-v", "lab=" + first_lab, "-v", "dept=" + dept,
+                        "-v", "project=" + project_id, "-v", "parameter=" + parameter_id,
+                        "-v", "config=" + config_id],
+                       input=fixture_sql, text=True, check=True, timeout=30, stdout=subprocess.DEVNULL)
+        def admin_rows(path):
+            code, data = request("/rest/v1/" + path, jwt=first_jwt)
+            check(code == 200 and isinstance(data, list), "package administrator data")
+            return data
+        def select_native(selector, value):
+            browser.click(selector + ' option[value="' + value + '"]')
+            check(browser.command("GET", "/element/" + browser.element(selector) + "/property/value") == value,
+                  "selected exact option " + selector)
+
+        browser.go(ORIGIN + "/config/departments")
+        browser.expect_text("Test packages")
+        browser.fill("#package-name", "CI Surface Water Package")
+        select_native("#package-department", dept)
+        select_native("#package-matrix", "surface_water")
+        browser.click('input[aria-label="Include CI Package Analyte / CI-PKG-M"]')
+        browser.button("Create test package")
+        browser.expect_text("Test package created")
+        package = admin_rows("test_packages?select=id,department_id,matrices,organization_id&name=eq.CI%20Surface%20Water%20Package")
+        check(len(package) == 1 and package[0]["department_id"] == dept and package[0]["matrices"] == ["surface_water"]
+              and package[0]["organization_id"] == first_lab, "exact package persisted")
+        check(admin_rows("test_package_parameters?select=parameter_id&test_package_id=eq." + package[0]["id"]) == [{"parameter_id": parameter_id}],
+              "exact reusable member")
+        browser.go(ORIGIN + "/samples")
+        browser.button("Register Samples")
+        browser.click('button[aria-label="Registration project"]')
+        browser.click("//*[(@role='option') and contains(normalize-space(.),'CI Package Project')]", "xpath")
+        browser.button("Generate Series")
+        browser.fill('input[placeholder="e.g. SW, GW, WW, SL, SD"]', "PKG")
+        browser.fill("#sample-series-count", "1")
+        browser.button("Generate 1 Sample")
+        browser.expect_text("Apply a saved test package")
+        select_native("#package-registration-matrix", "surface_water")
+        select_native("#package-registration-choice", package[0]["id"])
+        browser.expect_text("CI Package Analyte · CI-PKG-M · mg/L")
+        browser.button("Apply package tests")
+        browser.expect_text("Assign Parameters (1 selected)")
+        browser.button("Register 1 Sample(s)")
+        browser.expect_text("1 sample(s) registered with their matrix-specific tests")
+        samples = admin_rows("samples?select=id,field_id,matrix,organization_id&project_id=eq." + project_id)
+        check(len(samples) == 1 and samples[0]["field_id"] == "PKG001" and samples[0]["matrix"] == "surface_water"
+              and samples[0]["organization_id"] == first_lab, "exact sample identity")
+        check(admin_rows("results?select=parameter_config_id,status,organization_id&sample_id=eq." + samples[0]["id"])
+              == [{"parameter_config_id": config_id, "status": "draft", "organization_id": first_lab}], "only exact resolved package test assigned")
+        print("Actual admin browser: reusable test package created, resolved and applied to registered sample; exact tenant, member, matrix, method, unit and result assignment verified.", flush=True)
     check(account_count(email) == "1", "one new founder account")
     print("Browser wizard created a laboratory, exact administrator, three departments and selected starter data.", flush=True)
 

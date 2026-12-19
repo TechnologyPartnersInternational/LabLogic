@@ -348,7 +348,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                   <FormLabel>Project</FormLabel>
                   <Select onValueChange={field.onChange} value={field.value}>
                     <FormControl>
-                      <SelectTrigger>
+                      <SelectTrigger aria-label="Registration project">
                         <SelectValue placeholder="Select a project" />
                       </SelectTrigger>
                     </FormControl>
