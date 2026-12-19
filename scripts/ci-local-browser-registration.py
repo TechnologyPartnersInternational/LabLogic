@@ -197,9 +197,30 @@ COMMIT;
             check(code == 200 and isinstance(data, list), "package administrator data")
             return data
         def select_native(selector, value):
-            fresh_click(selector + ' option[value="' + value + '"]')
-            check(browser.command("GET", "/element/" + browser.element(selector) + "/property/value") == value,
-                  "selected exact option " + selector)
+            # Interact with the visible native control, not its browser popup:
+            # ChromeDriver option clicks in nested dialogs can return before
+            # the selection is committed. Drive the normal DOM change event
+            # and verify both the exact selection and downstream persisted data.
+            def choose():
+                ident = browser.element(selector)
+                return browser.command("POST", "/execute/sync", {
+                    "args": [{"element-6066-11e4-a52e-4f735466cecf": ident}, value],
+                    "script": """
+                      const [select,value] = arguments;
+                      if(select.tagName !== 'SELECT' || select.disabled ||
+                         !Array.from(select.options).some(o=>o.value===value&&!o.disabled)) return false;
+                      select.scrollIntoView({block:'center',inline:'nearest'});
+                      if(select.value!==value) {
+                        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,value);
+                        select.dispatchEvent(new Event('input',{bubbles:true}));
+                        select.dispatchEvent(new Event('change',{bubbles:true}));
+                      }
+                      return select.value===value;
+                    """
+                })
+            wait_for(choose, "available exact option " + selector)
+            wait_for(lambda: browser.command("GET", "/element/" + browser.element(selector) + "/property/value") == value,
+                     "selected exact option " + selector)
 
         browser.go(ORIGIN + "/config/departments")
         browser.expect_text("Test packages")
@@ -222,6 +243,10 @@ COMMIT;
         browser.fill('input[placeholder="e.g. SW, GW, WW, SL, SD"]', "PKG")
         browser.fill("#sample-series-count", "1")
         browser.button("Generate 1 Sample")
+        # Explicitly set the sample's matrix rather than assuming the
+        # laboratory's default matrix matches the package fixture.
+        fresh_click('button[aria-label="Sample 1 matrix"]')
+        fresh_click("//*[(@role='option') and normalize-space(.)='Surface Water']", "xpath")
         browser.expect_text("Apply a saved test package")
         select_native("#package-registration-matrix", "surface_water")
         select_native("#package-registration-choice", package[0]["id"])

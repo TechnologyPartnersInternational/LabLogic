@@ -464,7 +464,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                                 form.setValue(`samples.${index}.container_conditions`, {});
                               }} value={field.value}>
                                 <FormControl>
-                                  <SelectTrigger>
+                                  <SelectTrigger aria-label={`Sample ${index + 1} matrix`}>
                                     <SelectValue />
                                   </SelectTrigger>
                                 </FormControl>
