@@ -3,6 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
+import { isCertificateLogo } from '../../supabase/functions/_shared/certificateLogo';
 
 export interface LabSettings {
   lab_name: string;
@@ -15,12 +16,13 @@ export interface LabSettings {
   lab_type: string;
   lab_manager_name?: string;
   lab_qa_contact_name?: string;
+  lab_certificate_logo_rgb?: string;
 }
 
 const defaultSettings: LabSettings = {
   lab_name: '', lab_short_name: '', lab_address: '', lab_phone: '',
   lab_email: '', lab_accreditation: '', lab_tagline: '', lab_type: '',
-  lab_manager_name: '', lab_qa_contact_name: '',
+  lab_manager_name: '', lab_qa_contact_name: '', lab_certificate_logo_rgb: undefined,
 };
 
 export function useLabSettings() {
@@ -62,7 +64,8 @@ export function useUpdateLabSetting() {
       if (!scope.orgId || !user?.id || !isAdmin || !Object.prototype.hasOwnProperty.call(defaultSettings,key))
         throw new Error('Current laboratory administrator required');
       const saved=value.trim();
-      if (value.length>2000 || (key==='lab_name' && !saved)) throw new Error('Invalid laboratory setting');
+      if ((key==='lab_certificate_logo_rgb' ? value!=='' && !isCertificateLogo(value) : value.length>2000)
+          || (key==='lab_name' && !saved)) throw new Error('Invalid laboratory setting');
       const { data, error } = await supabase.rpc('save_lab_setting_for_actor',{
         _expected_actor:user.id,_expected_lab:scope.orgId,_key:key,_value:value,
       });

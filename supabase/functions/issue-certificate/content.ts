@@ -1,4 +1,4 @@
-// Server-side renderer. No user-supplied PDF, HTML, images or remote fonts.
+// Server-side renderer. No user-supplied PDF, HTML, compressed images or remote fonts.
 import { recordedConditions } from "./conditions.ts";
 import { formatScientificPdfText } from "../_shared/pdfScientificText.ts";
 import { formatLabDate, formatLabTimestamp } from "../_shared/labDates.ts";

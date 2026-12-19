@@ -44,6 +44,8 @@ SELECT jsonb_build_object(
  'approval_history', (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.result_id,a.approved_at) FROM approvals a),
  'calculation_history', (SELECT jsonb_agg(to_jsonb(q) ORDER BY q.id) FROM proofs q),
  'issued_certificate', (SELECT (to_jsonb(c)-'pdf_bytes') || jsonb_build_object('pdf_base64',encode(c.pdf_bytes,'base64')) FROM certificate c),
+ 'current_certificate_logo', (SELECT s.setting_value FROM public.lab_settings s JOIN project p ON p.organization_id=s.organization_id
+   WHERE s.setting_key='lab_certificate_logo_rgb'),
  'certificate_amendments',(SELECT coalesce(jsonb_agg((to_jsonb(a)-'pdf_bytes') || jsonb_build_object('pdf_base64',encode(a.pdf_bytes,'base64')) ORDER BY a.version),'[]'::jsonb) FROM amendment a)
 )::text
 WHERE (SELECT count(*) FROM lab)=1
@@ -63,6 +65,10 @@ WHERE (SELECT count(*) FROM lab)=1
  -- Stub-only control path has no amendment. The actual edge path must have one.
  AND (NOT EXISTS (SELECT 1 FROM certificate WHERE issuer_name='CI Certificate QA') OR (
    (SELECT count(*) FROM amendment)=2
+   AND (SELECT count(*) FROM certificate c WHERE c.manifest->>'lab_certificate_logo_rgb'=repeat('/wAA',28800))=1
+   AND (SELECT count(*) FROM amendment a WHERE a.manifest->>'lab_certificate_logo_rgb'=repeat('/wAA',28800))=2
+   AND EXISTS (SELECT 1 FROM public.lab_settings s JOIN project p ON p.organization_id=s.organization_id
+     WHERE s.setting_key='lab_certificate_logo_rgb' AND s.setting_value=repeat('AAD/',28800))
    AND (SELECT count(*) FROM amendment a CROSS JOIN LATERAL jsonb_array_elements(a.manifest->'results') v
      WHERE v->>'result_id'='f3300000-0000-4000-8000-000000000022' AND (v->'analytical_value'->>'canonical_value_text')::numeric=150)=2
    AND NOT EXISTS (SELECT 1 FROM amendment a CROSS JOIN LATERAL jsonb_array_elements(a.manifest->'results') v

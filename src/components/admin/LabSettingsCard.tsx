@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { Building2, Save, Loader2, Pencil, X, Phone, Mail, MapPin } from 'lucide-react';
 import { useLabSettings, useUpdateLabSetting } from '@/hooks/useLabSettings';
+import { LabCertificateLogo } from './LabCertificateLogo';
 
 export function LabSettingsCard() {
   const { user,profile,roles,loading,isAdmin }=useAuth();
@@ -166,6 +167,9 @@ function LabSettingsSession() {
           </div>
         </div>
 
+        <LabCertificateLogo value={settings?.lab_certificate_logo_rgb ?? ''}
+          disabled={updateSetting.isPending || isFetching || !!editingField}
+          save={value => updateSetting.mutateAsync({key:'lab_certificate_logo_rgb',value})}/>
         <Separator />
 
         <div className="space-y-4">

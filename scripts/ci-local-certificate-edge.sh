@@ -150,7 +150,8 @@ request "$qa_token" functions/v1/issue-certificate "$(jq '.confirmAuthorization=
 INSERT INTO public.lab_settings(organization_id,setting_key,setting_value) VALUES
  (:'lab'::uuid,'lab_name','Wrong Legacy Name'),(:'lab'::uuid,'lab_address','Synthetic laboratory address'),
  (:'lab'::uuid,'lab_phone','+234 555 0100'),(:'lab'::uuid,'lab_email','certificate@synthetic.test'),
- (:'lab'::uuid,'lab_manager_name','Synthetic manager contact'),(:'lab'::uuid,'lab_qa_contact_name','Synthetic QA contact')
+ (:'lab'::uuid,'lab_manager_name','Synthetic manager contact'),(:'lab'::uuid,'lab_qa_contact_name','Synthetic QA contact'),
+ (:'lab'::uuid,'lab_certificate_logo_rgb',repeat('/wAA',28800))
  ON CONFLICT (organization_id,setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value;
 SQL
 # REP-12: capture the recorded release date before any certificate request.
@@ -170,6 +171,21 @@ retrieve() {
   jq -er 'fromjson | select(.number=="COA-F3300000000040008000000000000008" and .version==1 and .issuer_name=="CI Certificate QA") | .pdf_base64' "$work/response.json" | base64 --decode > "$1"
 }
 retrieve "$work/first.pdf"
+# Confirm the image in the real issued PDF contains the original fixed RGB pixels.
+verify_certificate_logo() {
+  local pdf=$1 label=$2
+  pdfimages -f 1 -l 1 "$pdf" "$work/logo-$label"
+  python3 - "$work" "$label" <<'PY'
+import pathlib, sys
+files = list(pathlib.Path(sys.argv[1]).glob("logo-" + sys.argv[2] + "-*.ppm"))
+expected = bytes((255, 0, 0)) * (240 * 120)
+assert len(files) == 1, "Exactly one certificate image required"
+magic, width, height, maximum, pixels = files[0].read_bytes().split(None, 4)
+assert (magic, width, height, maximum) == (b"P6", b"240", b"120", b"255")
+assert pixels == expected, "Issued logo differs from original raster"
+PY
+}
+verify_certificate_logo "$work/first.pdf" original
 pdftotext "$work/first.pdf" "$work/text.txt"
 verify_release_date "$work/text.txt"
 grep -Fq "$registered_name" "$work/text.txt"
@@ -206,7 +222,7 @@ request "$qa_token" functions/v1/issue-certificate "$issue_body" 409
 retrieve "$work/second.pdf"
 cmp "$work/first.pdf" "$work/second.pdf"
 # Later settings changes must not relabel the stored original or a scope amendment.
-"${db[@]}" psql "${psql_args[@]}" -c "UPDATE public.lab_settings SET setting_value='changed@synthetic.test' WHERE organization_id='$lab' AND setting_key='lab_email'; UPDATE public.lab_settings SET setting_value='New manager contact' WHERE organization_id='$lab' AND setting_key='lab_manager_name'" >/dev/null
+"${db[@]}" psql "${psql_args[@]}" -c "UPDATE public.lab_settings SET setting_value='changed@synthetic.test' WHERE organization_id='$lab' AND setting_key='lab_email'; UPDATE public.lab_settings SET setting_value='New manager contact' WHERE organization_id='$lab' AND setting_key='lab_manager_name'; UPDATE public.lab_settings SET setting_value=repeat('AAD/',28800) WHERE organization_id='$lab' AND setting_key='lab_certificate_logo_rgb'" >/dev/null
 # CFG-14: exercise a legitimate future method/limit revision after actual issuance.
 # The fixture's assigned configuration is protected; create a distinct revision
 # without bypassing its integrity triggers. This entire database is disposable CI.
@@ -254,6 +270,7 @@ request "$qa_token" functions/v1/issue-certificate "$amend_body" 200
 jq -e --arg number "$number" '.number==$number and .version==2' "$work/response.json" >/dev/null
 request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$version_body" 200
 jq -er 'fromjson | select(.version==2 and .include_calculated==false) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/amended.pdf"
+verify_certificate_logo "$work/amended.pdf" amended
 pdftotext "$work/amended.pdf" "$work/amended.txt"
 verify_release_date "$work/amended.txt"
 grep -Fq "$registered_name" "$work/amended.txt"
@@ -288,6 +305,7 @@ request "$qa_token" functions/v1/issue-certificate "$third_body" 200
 jq -e --arg number "$number" '.number==$number and .version==3' "$work/response.json" >/dev/null
 request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$version_body" 200
 jq -er 'fromjson | select(.version==3 and .include_calculated==true) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/third.pdf"
+verify_certificate_logo "$work/third.pdf" third
 pdftotext "$work/third.pdf" "$work/third.txt"
 verify_release_date "$work/third.txt"
 grep -Fq 'Sample condition: glass: seal_broken; plastic: intact' "$work/third.txt"
