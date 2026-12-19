@@ -1,3 +1,4 @@
+import { newPasswordError } from '@/lib/newPasswordPolicy';
 import { providerErrorMessage } from '@/lib/errorMessage';
 import { completeRegistration, RegistrationError, validLabSlug } from '@/lib/registrationFlow';
 import { useState, useEffect, useRef } from "react";
@@ -37,9 +38,6 @@ import appLogo from "@/assets/lablogic-logo-transparent.png";
 import { checkUpload, fileExtension, UPLOAD_RULES } from "@/lib/uploadLimits";
 
 const emailSchema = z.string().trim().email("Invalid email address");
-const passwordSchema = z
-  .string()
-  .min(8, "Password must be at least 8 characters");
 
 function generateSlug(name: string): string {
   return name
@@ -135,10 +133,9 @@ export default function RegisterLab() {
       setError("Invalid email address");
       return false;
     }
-    try {
-      passwordSchema.parse(password);
-    } catch {
-      setError("Password must be at least 8 characters");
+    const passwordError = newPasswordError(password);
+    if (passwordError) {
+      setError(passwordError);
       return false;
     }
     return true;
@@ -355,7 +352,7 @@ export default function RegisterLab() {
                     </button>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Min. 8 characters
+                    At least 8 characters; avoid common passwords
                   </p>
                 </div>
                 <Button
