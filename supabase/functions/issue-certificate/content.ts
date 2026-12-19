@@ -1,7 +1,7 @@
 // Server-side renderer. No user-supplied PDF, HTML, images or remote fonts.
 import { recordedConditions } from "./conditions.ts";
 import { formatScientificPdfText } from "../_shared/pdfScientificText.ts";
-import { formatLabTimestamp } from "../_shared/labDates.ts";
+import { formatLabDate, formatLabTimestamp } from "../_shared/labDates.ts";
 import { countCertificateSampleRecords } from "./sampleIdentity.ts";
 
 type Obj = Record<string, unknown>;
@@ -17,6 +17,15 @@ function approvedTimestamp(value: unknown): string {
   const display = formatLabTimestamp(required(value));
   if (display === "Invalid recorded timestamp") throw new Error("Invalid recorded approval timestamp");
   return display;
+}
+// Analysis dates come only from the immutable approval snapshot. Do not
+// substitute an entry, approval, issue or project-level date for missing evidence.
+function analysisDate(value: unknown): string {
+  if (value === null) return "Not recorded";
+  const date = required(value);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || formatLabDate(date) === "Invalid recorded date")
+    throw new Error("Invalid recorded analysis date");
+  return date;
 }
 function optional(value: unknown): string {
   return value == null || value === "" ? "Not recorded" : required(value);
@@ -146,6 +155,9 @@ export function certificateLines(source: unknown): string[] {
         "Preservation: " + recordedText(r.preservation_type)] : []),
       required(md.parameter_name) + " (" + required(md.parameter_abbr) + ") - " + (v.is_calculated ? "calculated" : "measured"),
       "Result: " + reportValue(v,md) + " " + required(v.canonical_unit),
+      ...(Object.prototype.hasOwnProperty.call(v,"analysis_date") ? [
+        "Recorded analysis date: " + analysisDate(v.analysis_date)
+      ] : []),
       "MDL: " + mdl + " | LOQ: " + loq + " | Method: " + required(md.method_code),
       "Approved by: " + required(r.approver_name) + " | " + approvedTimestamp(r.approved_at), ""
     );

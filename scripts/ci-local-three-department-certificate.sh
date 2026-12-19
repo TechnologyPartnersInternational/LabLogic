@@ -54,7 +54,10 @@ SQL
   # Poppler independently extracts the real edge-issued PDF, not a mock.
   grep -Eq '[µμ]g/m³ NO_\(3\)\^\(-\) 7\.50×10¹' "$work/pilot.txt"
   grep -Fq 'Authenticated QA issuance authorization: CI Pilot QA' "$work/pilot.txt"
-  awk -f scripts/verify-three-department-certificate.awk "$work/pilot.txt"
+  local pilot_analysis_date
+  pilot_analysis_date=$("${db[@]}" psql "${psql_args[@]}" -c "SELECT analytical_value->>'analysis_date' FROM public.result_approval_snapshots WHERE result_id='f4700000-0000-4000-8000-000000000060'")
+  [[ "$pilot_analysis_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+  awk -v analysis_date="$pilot_analysis_date" -f scripts/verify-three-department-certificate.awk "$work/pilot.txt"
   # A single-department supervisor cannot receive the three-department report.
   retrieval=$(jq --arg a "$pilot_reader_id" '._expected_actor=$a' <<<"$retrieval")
   request "$pilot_reader_token" rest/v1/rpc/get_issued_certificate_for_actor "$retrieval" 403
