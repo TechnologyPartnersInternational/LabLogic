@@ -117,11 +117,18 @@ cancel_id=$(reserve_invitation "$new_email" "$cancel_ticket")
 invite_context "$cancel_ticket" ci-laboratory | jq -e 'length==1' >/dev/null
 curl "${H[@]}" --fail -X DELETE -H "Authorization: Bearer $token" -H 'Prefer: return=representation' "$api/rest/v1/pending_invitations?organization_id=eq.$lab&id=eq.$cancel_id&accepted_at=is.null" | jq -e --arg id "$cancel_id" 'length==1 and .[0].id==$id' >/dev/null
 invite_context "$cancel_ticket" ci-laboratory | jq -e '.==[]' >/dev/null
+# Explicitly aged invitation, synthetic and confined to this local stack.
+expired_ticket=ci-local-expired-invitation-only
+expired_id=$(reserve_invitation "$new_email" "$expired_ticket")
+curl "${H[@]}" --fail -X PATCH -H "Authorization: Bearer $token" -H 'Prefer: return=representation' --data '{"expires_at":"2000-01-01T00:00:00Z"}' "$api/rest/v1/pending_invitations?organization_id=eq.$lab&id=eq.$expired_id&accepted_at=is.null" | jq -e --arg id "$expired_id" 'length==1 and .[0].id==$id' >/dev/null
+invite_context "$expired_ticket" ci-laboratory | jq -e '.==[]' >/dev/null
 reserve_invitation "$new_email" "$new_ticket" >/dev/null
 new_account=$(post auth/v1/signup "$(credentials "$new_email" "$TEST_PASSWORD")")
 new_id=$(jq -er '.user.id // .id' <<<"$new_account")
 new_jwt=$(login "$new_email" "$TEST_PASSWORD" | jq -er '.access_token')
 accept_invitation_http "$new_jwt" "$cancel_ticket" "$new_id" | jq -e '.==false' >/dev/null
+accept_invitation_http "$new_jwt" "$expired_ticket" "$new_id" | jq -e '.==false' >/dev/null
+get "$new_jwt" "profiles?select=id,organization_id&id=eq.$new_id" | jq -e --arg u "$new_id" '.==[{id:$u,organization_id:null}]' >/dev/null
 accept_invitation_http "$new_jwt" "$new_ticket" "$new_id" | jq -e '.==true' >/dev/null
 verify_invited_account "$(login "$new_email" "$TEST_PASSWORD" | jq -er '.access_token')" "$new_id"
 printf 'Real local new/existing account invitation acceptance, exact role and department, wrong slug, used and cancelled link refusal verified.\n'

@@ -1,3 +1,4 @@
+import { newPasswordError } from '@/lib/newPasswordPolicy';
 import { Fragment, createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
@@ -275,6 +276,8 @@ export function AuthProvider({ children, clearSessionCache }: { children: ReactN
   };
 
   const signUp = async (email: string, password: string, fullName?: string) => {
+    const passwordError = newPasswordError(password);
+    if (passwordError) return { error: new Error(passwordError) };
     const redirectUrl = `${window.location.origin}/`;
     
     const { error } = await supabase.auth.signUp({

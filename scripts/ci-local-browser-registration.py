@@ -89,6 +89,14 @@ def main():
     check(account_count(email) == account_count(second) == "0", "fresh synthetic accounts")
     first_name, first_slug = "CI Browser Environmental Lab", "ci-browser-environmental"
     with Browser() as browser:
+        browser.go(ORIGIN + "/register-lab")
+        browser.fill("#register-full-name", "CI Browser Founder")
+        browser.fill("#register-email", email)
+        for weak in ("password", "12345678"):
+            browser.fill("#register-password", weak)
+            browser.button("Next")
+            browser.expect_text("Choose a less common password")
+            check(account_count(email) == "0", "weak registration created no account")
         start(browser, email, first_name, first_slug)
         browser.expect_text("Your laboratory and selected starter departments have been created.")
         browser.click("//a[normalize-space(.)='Open laboratory']", "xpath")
@@ -434,6 +442,77 @@ COMMIT;
         code, data = request("/rest/v1/departments?select=id&organization_id=eq." + other, jwt=jwt)
         check(code == 200 and data == [], "new laboratories isolated")
     print("Duplicate web name refused before signup; corrected wizard recovered and created exactly one independent laboratory.", flush=True)
+
+
+    # AUTH-13/15, TEN-11, ROLE-05/AUTH-20: real invitation UI -> exact role
+    # -> direct URL refusals. Reserve the invitation as its actual lab admin;
+    # this disposable test intentionally does not contact a mail provider.
+    invite_email = "ci-browser-invited-analyst@lablogic.test"
+    invite_token = "ci-browser-route-invitation-only"
+    code, admin_auth = request("/auth/v1/token?grant_type=password", {"email": email, "password": password})
+    check(code == 200 and admin_auth.get("access_token"), "fresh invitation administrator")
+    admin_jwt, admin_id = admin_auth["access_token"], admin_auth["user"]["id"]
+    code, departments = request("/rest/v1/departments?select=id&organization_id=eq." + first_lab + "&slug=eq.wet-chemistry", jwt=admin_jwt)
+    check(code == 200 and len(departments) == 1, "exact invited department")
+    department_id = departments[0]["id"]
+    code, _ = request("/rest/v1/pending_invitations", {
+        "email": invite_email, "token": invite_token, "organization_id": first_lab,
+        "invited_by": admin_id, "roles": [{"role": "wet_chemistry_analyst", "department_id": department_id,
+                                         "lab_section": "wet_chemistry"}]}, jwt=admin_jwt)
+    check(code == 201, "actual administrator reserved invitation")
+    context = {"_token": invite_token, "_slug": first_slug}
+    code, invitation = request("/rest/v1/rpc/get_invitation_context", context)
+    check(code == 200 and len(invitation) == 1 and invitation[0]["email"] == invite_email,
+          "pending invitation is available only with its token")
+    with Browser() as browser:
+        browser.go(ORIGIN + "/join/" + first_slug)
+        browser.expect_text("CI Browser Branded Laboratory")
+        browser.expect_text("An invitation link is required")
+        check(invite_email not in browser.text() and "Create account and join" not in browser.text(),
+              "tokenless join shows no private invitation or registration control")
+        browser.go(ORIGIN + "/join/" + second_slug + "?token=" + invite_token)
+        browser.expect_text("This invitation is invalid, expired, already used or does not belong to this laboratory.")
+        check(invite_email not in browser.text(), "wrong laboratory does not disclose invited identity")
+        browser.go(ORIGIN + "/join/" + first_slug + "?token=" + invite_token)
+        browser.expect_text(invite_email)
+        browser.fill("#join-name", "Synthetic Browser Analyst")
+        for weak in ("password", "12345678"):
+            browser.fill("#join-password", weak)
+            browser.button("Create account and join")
+            browser.expect_text("Choose a less common password")
+            code, pending = request("/rest/v1/rpc/get_invitation_context", context)
+            check(code == 200 and len(pending) == 1, "weak password did not consume invitation")
+            code, refusal = request("/auth/v1/token?grant_type=password", {"email": invite_email, "password": weak})
+            check(code == 400 and not refusal.get("access_token"), "weak invitation credential not usable")
+        browser.fill("#join-password", password)
+        browser.button("Create account and join")
+        browser.expect_text("Invitation accepted. Your laboratory workspace is ready.")
+        code, auth = request("/auth/v1/token?grant_type=password", {"email": invite_email, "password": password})
+        check(code == 200 and auth.get("access_token"), "accepted analyst credentials")
+        analyst_id, analyst_jwt = auth["user"]["id"], auth["access_token"]
+        code, roles = request("/rest/v1/user_roles?select=role,organization_id,department_id&user_id=eq." + analyst_id, jwt=analyst_jwt)
+        check(code == 200 and roles == [{"role": "wet_chemistry_analyst", "organization_id": first_lab,
+                                         "department_id": department_id}], "exact analyst-only invitation assignment")
+        code, foreign = request("/rest/v1/departments?select=id&organization_id=eq." + second_lab, jwt=analyst_jwt)
+        check(code == 200 and foreign == [], "invited analyst cannot read foreign laboratory")
+        # A fresh browser session after acceptance refreshes the role claims.
+    with Browser() as browser:
+        browser.go(ORIGIN + "/auth")
+        browser.fill("#login-email", invite_email)
+        browser.fill("#login-password", password)
+        browser.button("Sign In")
+        wait_for(lambda: browser.path() != "/auth", "assigned analyst sign-in")
+        for route in ("/review", "/reports", "/completed", "/validations", "/audit", "/config/parameters", "/admin/users", "/setup"):
+            browser.go(ORIGIN + route)
+            browser.expect_text("Access Denied")
+            browser.expect_text("Return to dashboard")
+        browser.click("//a[normalize-space(.)='Return to dashboard']", "xpath")
+        wait_for(lambda: browser.path() == "/", "denied route provides working navigation")
+        browser.go(ORIGIN + "/join/" + first_slug + "?token=" + invite_token)
+        browser.expect_text("This invitation is invalid, expired, already used or does not belong to this laboratory.")
+    code, consumed = request("/rest/v1/rpc/get_invitation_context", context)
+    check(code == 200 and consumed == [], "accepted token cannot be replayed")
+    print("AUTH-13/15, TEN-11, ROLE-05/AUTH-20: actual invite registration, weak refusal, exact single analyst role, token replay refusal and direct route guards verified.", flush=True)
 
 
 if __name__ == "__main__":

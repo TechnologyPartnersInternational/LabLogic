@@ -124,6 +124,13 @@ def main():
         link = recovery_link(email, request_email=False)
         browser.go(link)
         print("Browser navigated to captured recovery link.", flush=True)
+        for weak in ("password", "12345678"):
+            browser.fill("#new-password", weak)
+            browser.fill("#confirm-password", weak)
+            browser.button("Update Password")
+            browser.expect_text("Choose a less common password")
+        # Recovery remains available after a local refusal; the eventual
+        # successful update and login below verify the intended account.
         browser.fill("#new-password", new)
         browser.fill("#confirm-password", new)
         browser.button("Update Password")

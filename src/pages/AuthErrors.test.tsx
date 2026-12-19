@@ -138,6 +138,16 @@ describe('AUTH-07/08: recovery event, identity and reset completion', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Invalid or expired reset link');
     expect(mock.updateUser).not.toHaveBeenCalled();
   });
+  it.each(['password','12345678'])('refuses a common replacement password: %s',async(password)=>{
+    mock.recoveryActor = 'synthetic';
+    render(<MemoryRouter><ResetPassword /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText('New Password'),{target:{value:password}});
+    fireEvent.change(screen.getByLabelText('Confirm Password'),{target:{value:password}});
+    fireEvent.click(screen.getByRole('button',{name:'Update Password'}));
+    expect(await screen.findByRole('alert')).toHaveTextContent('common password');
+    expect(mock.updateUser).not.toHaveBeenCalled();
+    expect(mock.recoveryActor).toBe('synthetic');
+  });
   it('rechecks the recovery session before writing the password', async () => {
     mock.recoveryActor = 'synthetic';
     mock.getSession.mockResolvedValueOnce({ data: { session: { user: { id: 'synthetic' } } }, error: null })

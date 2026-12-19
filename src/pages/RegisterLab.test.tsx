@@ -20,6 +20,16 @@ function fill(){
 describe('registration workspace entry point (#11)',()=>{
  beforeEach(()=>vi.resetAllMocks());
  afterEach(cleanup);
+ it.each(['password','12345678'])('refuses a common new password before registration: %s',async(password)=>{
+   render(<MemoryRouter><RegisterLab/></MemoryRouter>);
+   fireEvent.change(screen.getByLabelText('Full Name'),{target:{value:'Synthetic Founder'}});
+   fireEvent.change(screen.getByLabelText('Work Email'),{target:{value:'founder@synthetic.test'}});
+   fireEvent.change(screen.getByLabelText('Password'),{target:{value:password}});
+   fireEvent.click(screen.getByRole('button',{name:'Next'}));
+   expect(await screen.findByRole('alert')).toHaveTextContent('common password');
+   expect(mock.signUp).not.toHaveBeenCalled();
+   expect(mock.rpc).not.toHaveBeenCalled();
+ });
  it('rejects a known duplicate before auth signup',async()=>{
    mock.rpc.mockResolvedValue({data:[{name:'Existing Lab'}],error:null});
    fill();

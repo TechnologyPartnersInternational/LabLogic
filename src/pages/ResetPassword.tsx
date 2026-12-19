@@ -1,3 +1,4 @@
+import { newPasswordError } from '@/lib/newPasswordPolicy';
 import { providerErrorMessage } from '@/lib/errorMessage';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -10,11 +11,8 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { AlertCircle, Loader2, Eye, EyeOff, CheckCircle, Shield } from 'lucide-react';
-import { z } from 'zod';
 import { toast } from 'sonner';
 import appLogo from '@/assets/lablogic-logo.png';
-
-const passwordSchema = z.string().min(8, { message: "Password must be at least 8 characters" });
 
 export default function ResetPassword() {
   const navigate = useNavigate();
@@ -71,13 +69,10 @@ export default function ResetPassword() {
     }
     
     // Validate password
-    try {
-      passwordSchema.parse(password);
-    } catch (err) {
-      if (err instanceof z.ZodError) {
-        setError(err.errors[0].message);
-        return;
-      }
+    const passwordError = newPasswordError(password);
+    if (passwordError) {
+      setError(passwordError);
+      return;
     }
     
     // Check password match
@@ -223,7 +218,7 @@ export default function ResetPassword() {
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
                   </div>
-                  <p className="text-xs text-muted-foreground">Must be at least 8 characters</p>
+                  <p className="text-xs text-muted-foreground">At least 8 characters; avoid common passwords</p>
                 </div>
                 
                 <div className="space-y-2">

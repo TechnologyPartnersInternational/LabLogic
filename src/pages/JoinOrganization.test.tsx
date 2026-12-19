@@ -33,6 +33,14 @@ describe('single authenticated invitation workflow (#12)',()=>{
     expect(mock.rpc).toHaveBeenCalledWith('accept_invitation',{_token:'token',_user_id:'person'});
     expect(mock.signUp).not.toHaveBeenCalled();
   });
+  it.each(['password','12345678'])('refuses a common new invitation password: %s',async(password)=>{
+    start();await screen.findByText(invite.name);
+    fireEvent.change(screen.getByLabelText('Password'),{target:{value:password}});
+    fireEvent.click(screen.getByRole('button',{name:'Create account and join'}));
+    expect(await screen.findByRole('alert')).toHaveTextContent('common password');
+    expect(mock.signUp).not.toHaveBeenCalled();
+    expect(mock.rpc).not.toHaveBeenCalledWith('accept_invitation',expect.anything());
+  });
   it('does not consume the token before a new account has a session',async()=>{
     mock.signUp.mockResolvedValue({data:{user:account,session:null},error:null});
     start();await screen.findByText(invite.name);

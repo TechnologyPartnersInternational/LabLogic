@@ -1,3 +1,4 @@
+import { newPasswordError } from '@/lib/newPasswordPolicy';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -116,7 +117,10 @@ function JoinSession({slug,token}:{slug?:string;token:string|null}) {
   function submit(e:React.FormEvent) {
     e.preventDefault();
     if(!invite || authLoading || user || !password || busy)return;
-    if(mode==='create' && password.length<8){setError('Password must be at least 8 characters.');return;}
+    if(mode==='create') {
+      const passwordError = newPasswordError(password);
+      if(passwordError){setError(passwordError);return;}
+    }
     void run(async()=>{
       if(mode==='signin'){
         const {data,error:signInError}=await supabase.auth.signInWithPassword({email:invite.email,password});
