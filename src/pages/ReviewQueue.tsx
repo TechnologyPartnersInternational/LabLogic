@@ -116,6 +116,7 @@ function SessionReviewQueue() {
   const [rejectReason, setRejectReason] = useState('');
   const [correctionTarget, setCorrectionTarget] = useState<ResultWithDetails | null>(null);
   const [correctionReason, setCorrectionReason] = useState('');
+  const [confirmedCorrection,setConfirmedCorrection]=useState<{id:string;updatedAt:string;approvedAt:string;reason:string}|null>(null);
 
   const { data: projects, isLoading: projectsLoading, isError: projectsError } = useProjects();
   const [projectSearch, setProjectSearch] = useState('');
@@ -227,6 +228,7 @@ function SessionReviewQueue() {
     setDepartment('');
     setCorrectionTarget(null);
     setCorrectionReason('');
+    setConfirmedCorrection(null);
     resetSelection();
   };
 
@@ -328,9 +330,12 @@ function SessionReviewQueue() {
     currentCorrection.approved_at === correctionTarget.approved_at &&
     !!correctionTarget.approved_at && !!correctionReason.trim() && correctionReason.trim().length <= 2000 &&
     !refreshing && !transition.isPending;
+  const correctionConfirmed = !!confirmedCorrection && !!correctionTarget &&
+    confirmedCorrection.id===correctionTarget.id && confirmedCorrection.updatedAt===correctionTarget.updated_at &&
+    confirmedCorrection.approvedAt===correctionTarget.approved_at && confirmedCorrection.reason===correctionReason.trim();
   const correction = useMutation({
     mutationFn: async () => {
-      if (!active.current || !correctionReady || !correctionTarget?.approved_at || !user || !scope.orgId) throw new Error('Refresh and select an eligible approval.');
+      if (!active.current || !correctionReady || !correctionConfirmed || !correctionTarget?.approved_at || !user || !scope.orgId) throw new Error('Refresh and select an eligible approval.');
       const { error } = await supabase.rpc('reopen_approval_for_actor', {
         _expected_actor:user.id,_expected_lab:scope.orgId,
         _project_id: selectedProjectId, _result_id: correctionTarget.id,
@@ -341,10 +346,10 @@ function SessionReviewQueue() {
     },
     onSuccess: () => {
       if(!active.current)return;
-      setCorrectionTarget(null); setCorrectionReason(''); resetSelection();
+      setCorrectionTarget(null); setCorrectionReason(''); setConfirmedCorrection(null); resetSelection();
       toast.success('Returned to the original analyst for correction and independent re-approval.');
     },
-    onError: () => {if(active.current)toast.error('Correction was blocked or acknowledgement was lost. Refresh and verify before retrying.');},
+    onError: () => {if(active.current){setConfirmedCorrection(null);toast.error('Correction was blocked or acknowledgement was lost. Refresh and verify before retrying.');}},
     onSettled: () => {
       running.current=false;
       for (const key of ['review-queue','results','samples','sample','dashboard-exact-counts','sample-progress','project-samples-progress','releasable-projects','project-report','all-validations','duplicate-qc','notifications'])
@@ -367,8 +372,12 @@ function SessionReviewQueue() {
     running.current=true;transition.mutate(action);
   };
   const handleRejectAll=()=>runTransition('reject');
+  const requestCorrection=()=>{
+    if(!correctionReady||isPending||!correctionTarget?.approved_at)return;
+    setConfirmedCorrection({id:correctionTarget.id,updatedAt:correctionTarget.updated_at,approvedAt:correctionTarget.approved_at,reason:correctionReason.trim()});
+  };
   const runCorrection=()=>{
-    if(!active.current||running.current||isPending||!correctionReady)return;
+    if(!active.current||running.current||isPending||!correctionReady||!correctionConfirmed)return;
     running.current=true;correction.mutate();
   };
 
@@ -529,12 +538,27 @@ function SessionReviewQueue() {
               disabled={isPending} onChange={e => setCorrectionReason(e.target.value)} />
             {!currentCorrection || currentCorrection.updated_at !== correctionTarget.updated_at || currentCorrection.approved_at !== correctionTarget.approved_at
               ? <p role="alert" className="text-sm text-destructive">Approval changed. Select it again after refreshing.</p> : null}
-            <Button variant="destructive" disabled={isPending || !correctionReady} onClick={runCorrection}>
+            <Button variant="destructive" disabled={isPending || !correctionReady} onClick={requestCorrection}>
               Return approval for correction
             </Button>
           </>}
           {!correctionCandidates.length && <p className="text-sm text-muted-foreground">No eligible approved results.</p>}
         </section>}
+
+        <AlertDialog open={!!confirmedCorrection} onOpenChange={open=>{if(!open&&!running.current)setConfirmedCorrection(null);}}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Confirm return for correction</AlertDialogTitle>
+              <AlertDialogDescription>Return {samples?.find(s=>s.id===correctionTarget?.sample_id)?.sample_id} — {correctionTarget?.parameter_config.parameter.name} to its original analyst? The original approval will be retained; dependent calculations may be invalidated and independent re-approval is required.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <p className="whitespace-pre-wrap break-words text-sm">Reason: {confirmedCorrection?.reason}</p>
+            {(!correctionReady||!correctionConfirmed)&&<p role="alert" className="text-sm text-destructive">Approval or reason changed. Cancel and select the current approval again.</p>}
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={isPending}>Cancel</AlertDialogCancel>
+              <AlertDialogAction className="bg-destructive text-destructive-foreground" disabled={isPending||!correctionReady||!correctionConfirmed} onClick={event=>{event.preventDefault();runCorrection();}}>Confirm return</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
         <AlertDialog open={showApproveDialog} onOpenChange={setShowApproveDialog}>
           <AlertDialogContent>
