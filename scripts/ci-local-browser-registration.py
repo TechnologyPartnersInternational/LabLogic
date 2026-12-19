@@ -94,7 +94,303 @@ def main():
         browser.click("//a[normalize-space(.)='Open laboratory']", "xpath")
         browser.element("#nav-projects")
         wait_for(lambda: browser.path() != "/register-lab", "registered workspace opens")
-    first_lab, first_jwt = verify_workspace(email, first_name, first_slug)
+        first_lab, first_jwt = verify_workspace(email, first_name, first_slug)
+        # A newly registered founder has an asynchronous, modal Joyride tour.
+        # Complete its actual skip action before testing the workspace below;
+        # otherwise the delayed overlay can intercept unrelated row controls.
+        def founder_tour_status():
+            code, data = request("/rest/v1/profiles?select=has_completed_tour&organization_id=eq." + first_lab, jwt=first_jwt)
+            check(code == 200 and isinstance(data, list) and len(data) == 1, "founder tour state")
+            return data[0]["has_completed_tour"] is True
+        if not founder_tour_status():
+            browser.button("Skip Tour")
+            wait_for(founder_tour_status, "founder tour dismissal persisted")
+        wait_for(lambda: browser.command("POST", "/execute/sync", {"args": [], "script":
+            "return !document.querySelector('.react-joyride__overlay');"}), "welcome overlay removed")
+        # Exercise the real Configuration navigation and department lifecycle
+        # on the registered admin, not a combined-role or service account.
+        browser.click("#nav-configuration")
+        wait_for(lambda: browser.path() == "/config/departments", "Configuration opens Departments")
+        browser.expect_text("Department Management")
+        browser.expect_text("Wet Chemistry")
+        browser.button("Add Department")
+        browser.fill('input[placeholder="e.g. Wet Chemistry"]', "CI Temporary Department")
+        browser.fill('input[placeholder="e.g. Heavy Metals, Hydrocarbons, Organics"]', "Synthetic group")
+        browser.button("Create")
+        browser.expect_text("CI Temporary Department")
+        def department_row(slug):
+            code, data = request("/rest/v1/departments?select=id,name,slug,is_active,organization_id,analyte_groups&slug=eq." + slug, jwt=first_jwt)
+            check(code == 200 and isinstance(data, list), "administrator department read")
+            return data
+        created = department_row("ci-temporary-department")
+        check(len(created) == 1 and created[0]["organization_id"] == first_lab and created[0]["is_active"]
+              and created[0]["analyte_groups"] == [{"key":"synthetic_group","label":"Synthetic group"}], "exact department persisted")
+        # Wait for the modal's exit animation and refreshed register, then
+        # reacquire the actual row action on each retry (React may replace it).
+        def dialog_closed():
+            return browser.command("POST", "/execute/sync", {"args": [], "script":
+                "return !document.querySelector('[role=dialog]') && getComputedStyle(document.body).pointerEvents !== 'none';"})
+        def fresh_click(selector, using="css selector"):
+            def attempt():
+                ident = browser.element(selector, using)
+                browser.command("POST", "/execute/sync", {"args": [{"element-6066-11e4-a52e-4f735466cecf": ident}], "script":
+                    "if(arguments[0].tagName!=='OPTION')arguments[0].scrollIntoView({block:'center',inline:'nearest'});"})
+                return browser._click(ident)
+            try:
+                wait_for(attempt, "fresh click failed: " + selector)
+            except AssertionError:
+                # Synthetic local fixture only; log hit-test structure, not DOM
+                # text, credentials, session identifiers or response bodies.
+                ident = browser.element(selector, using)
+                print("Click target geometry:", browser.command("POST", "/execute/sync", {
+                    "args": [{"element-6066-11e4-a52e-4f735466cecf": ident}], "script":
+                    "const e=arguments[0],r=e.getBoundingClientRect(),h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {rect:[r.x,r.y,r.width,r.height],hit:h?.tagName,hitClass:typeof h?.className==='string'?h.className:'',tour:!!document.querySelector('.react-joyride__overlay'),dialog:!!document.querySelector('[role=dialog]')};"
+                }), flush=True)
+                raise
+        wait_for(dialog_closed, "department create dialog fully closed")
+        fresh_click('button[aria-label="Edit CI Temporary Department"]')
+        browser.fill('input[placeholder="e.g. Wet Chemistry"]', "CI Renamed Department")
+        browser.button("Update")
+        browser.expect_text("CI Renamed Department")
+        renamed = department_row("ci-renamed-department")
+        check(len(renamed) == 1 and renamed[0]["id"] == created[0]["id"] and department_row("ci-temporary-department") == [], "rename preserves department identity")
+        wait_for(dialog_closed, "department edit dialog fully closed")
+        fresh_click("//tr[.//span[normalize-space(.)='CI Renamed Department']]//button[normalize-space(.)='Deactivate']", "xpath")
+        browser.command("POST", "/alert/accept", {})
+        browser.element("//tr[.//span[normalize-space(.)='CI Renamed Department']]//button[normalize-space(.)='Reactivate']", "xpath")
+        deactivated = department_row("ci-renamed-department")
+        check(len(deactivated) == 1 and deactivated[0]["id"] == created[0]["id"] and deactivated[0]["is_active"] is False, "deactivation preserves historical identity")
+        print("Configuration opened Departments; actual create, rename and deactivate verified against authenticated persisted rows.", flush=True)
+        # Seed only a disposable, explicitly identified catalogue and project;
+        # create and apply the reusable test package through the real UI.
+        wet = department_row("wet-chemistry")
+        check(len(wet) == 1 and wet[0]["organization_id"] == first_lab and wet[0]["is_active"], "active synthetic laboratory department")
+        dept = wet[0]["id"]
+        check(all(re.fullmatch(r"[0-9a-f-]{36}", value) for value in (first_lab, dept)), "fixture identifiers")
+        project_id = "f1801000-0000-4000-8000-000000000002"
+        parameter_id = "f1801000-0000-4000-8000-000000000004"
+        config_id = "f1801000-0000-4000-8000-000000000005"
+        fixture_sql = """
+BEGIN;
+INSERT INTO public.clients(id,name,organization_id) VALUES
+ ('f1801000-0000-4000-8000-000000000001','CI Package Client',:'lab');
+INSERT INTO public.projects(id,code,title,client_id,organization_id) VALUES
+ (:'project','CI-PKG','CI Package Project','f1801000-0000-4000-8000-000000000001',:'lab');
+INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES
+ ('f1801000-0000-4000-8000-000000000003','CI-PKG-M','Synthetic package method','Laboratory',:'lab');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type) VALUES
+ (:'parameter','CI Package Analyte','PKG-A','wet_chemistry','Synthetic',:'dept',:'lab','numeric');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id) VALUES
+ (:'config',:'parameter','surface_water','f1801000-0000-4000-8000-000000000003','mg/L',0.1,0.5,2,:'lab');
+COMMIT;
+"""
+        subprocess.run(["docker", "exec", "-i", container, "sh", "-c",
+                        'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"', "sh",
+                        "psql", "-X", "-w", "-h", "/var/run/postgresql", "-U", "supabase_admin",
+                        "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-qAt",
+                        "-v", "lab=" + first_lab, "-v", "dept=" + dept,
+                        "-v", "project=" + project_id, "-v", "parameter=" + parameter_id,
+                        "-v", "config=" + config_id],
+                       input=fixture_sql, text=True, check=True, timeout=30, stdout=subprocess.DEVNULL)
+        def admin_rows(path):
+            code, data = request("/rest/v1/" + path, jwt=first_jwt)
+            check(code == 200 and isinstance(data, list), "package administrator data")
+            return data
+        def select_native(selector, value):
+            # Interact with the visible native control, not its browser popup:
+            # ChromeDriver option clicks in nested dialogs can return before
+            # the selection is committed. Drive the normal DOM change event
+            # and verify both the exact selection and downstream persisted data.
+            def choose():
+                ident = browser.element(selector)
+                return browser.command("POST", "/execute/sync", {
+                    "args": [{"element-6066-11e4-a52e-4f735466cecf": ident}, value],
+                    "script": """
+                      const [select,value] = arguments;
+                      if(select.tagName !== 'SELECT' || select.disabled ||
+                         !Array.from(select.options).some(o=>o.value===value&&!o.disabled)) return false;
+                      select.scrollIntoView({block:'center',inline:'nearest'});
+                      if(select.value!==value) {
+                        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,value);
+                        select.dispatchEvent(new Event('input',{bubbles:true}));
+                        select.dispatchEvent(new Event('change',{bubbles:true}));
+                      }
+                      return select.value===value;
+                    """
+                })
+            wait_for(choose, "available exact option " + selector)
+            wait_for(lambda: browser.command("GET", "/element/" + browser.element(selector) + "/property/value") == value,
+                     "selected exact option " + selector)
+
+        browser.go(ORIGIN + "/config/departments")
+        browser.expect_text("Test packages")
+        browser.fill("#package-name", "CI Surface Water Package")
+        select_native("#package-department", dept)
+        select_native("#package-matrix", "surface_water")
+        browser.click('input[aria-label="Include CI Package Analyte / CI-PKG-M"]')
+        browser.button("Create test package")
+        browser.expect_text("Test package created")
+        package = admin_rows("test_packages?select=id,department_id,matrices,organization_id&name=eq.CI%20Surface%20Water%20Package")
+        check(len(package) == 1 and package[0]["department_id"] == dept and package[0]["matrices"] == ["surface_water"]
+              and package[0]["organization_id"] == first_lab, "exact package persisted")
+        check(admin_rows("test_package_parameters?select=parameter_id&test_package_id=eq." + package[0]["id"]) == [{"parameter_id": parameter_id}],
+              "exact reusable member")
+        browser.go(ORIGIN + "/samples")
+        browser.button("Register Samples")
+        browser.click('button[aria-label="Registration project"]')
+        browser.click("//*[(@role='option') and contains(normalize-space(.),'CI Package Project')]", "xpath")
+        browser.button("Generate Series")
+        browser.fill('input[placeholder="e.g. SW, GW, WW, SL, SD"]', "PKG")
+        browser.fill("#sample-series-count", "1")
+        browser.button("Generate 1 Sample")
+        # Explicitly set the sample's matrix rather than assuming the
+        # laboratory's default matrix matches the package fixture.
+        fresh_click('button[aria-label="Sample 1 matrix"]')
+        fresh_click("//*[(@role='option') and normalize-space(.)='Surface Water']", "xpath")
+        browser.expect_text("Apply a saved test package")
+        select_native("#package-registration-matrix", "surface_water")
+        select_native("#package-registration-choice", package[0]["id"])
+        browser.expect_text("CI Package Analyte · CI-PKG-M · mg/L")
+        wait_for(lambda: browser.command("GET", "/element/" + browser.element("//button[normalize-space(.)='Apply package tests']", "xpath") + "/enabled"), "resolved package ready")
+        browser.button("Apply package tests")
+        browser.expect_text("Assign Parameters (1 selected)")
+        browser.button("Register 1 Sample(s)")
+        browser.expect_text("1 sample(s) registered with their matrix-specific tests")
+        samples = admin_rows("samples?select=id,field_id,matrix,organization_id&project_id=eq." + project_id)
+        check(len(samples) == 1 and samples[0]["field_id"] == "PKG-001" and samples[0]["matrix"] == "surface_water"
+              and samples[0]["organization_id"] == first_lab, "exact sample identity")
+        check(admin_rows("results?select=parameter_config_id,status,organization_id&sample_id=eq." + samples[0]["id"])
+              == [{"parameter_config_id": config_id, "status": "draft", "organization_id": first_lab}], "only exact resolved package test assigned")
+        print("Actual admin browser: reusable test package created, resolved and applied to registered sample; exact tenant, member, matrix, method, unit and result assignment verified.", flush=True)
+
+        # CFG-05/09/11: configure one parameter for two additional matrices in
+        # the real browser. Invalid entries cannot partially save; the original
+        # assigned surface-water configuration must remain unchanged.
+        browser.go(ORIGIN + "/config/parameters")
+        browser.expect_text("Parameter Library")
+        browser.fill('input[aria-label="Search parameters"]', "CI Package Analyte")
+        browser.button("Add Configuration")
+        browser.expect_text("Select a parameter before entering its reporting unit and limits.")
+        check(browser.command("POST", "/execute/sync", {
+            "args": [], "script": "return !document.querySelector('[role=dialog] input[name=mdl]') && !document.querySelector('[role=dialog] input[name=canonical_unit]');"
+        }), "limits and unit hidden until parameter chosen")
+        browser.button("Cancel")
+        def config_rows():
+            return admin_rows("parameter_configs?select=id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id&parameter_id=eq." + parameter_id + "&order=matrix")
+        original_config = config_rows()
+        check(len(original_config) == 1 and original_config[0]["id"] == config_id, "one preexisting assigned configuration")
+        wait_for(dialog_closed, "cancelled configuration dialog fully closed")
+        fresh_click('button[aria-label="Configure multiple matrices for CI Package Analyte"]')
+        browser.expect_text("Configure matrices — CI Package Analyte")
+        method_id = "f1801000-0000-4000-8000-000000000003"
+        for matrix, mdl, loq, unit, places in (
+            ("groundwater", "0.2", "0.1", "mg/L", "3"),
+            ("sediment", "0.3", "0.9", "mg/kg", "2"),
+        ):
+            fieldset = 'fieldset[data-matrix="' + matrix + '"]'
+            wait_for(lambda: browser.command("GET", "/element/" + browser.element(fieldset + ' input[type=checkbox]') + "/enabled"), "matrix ready")
+            browser.click(fieldset + ' input[type=checkbox]')
+            select_native(fieldset + ' select[name=method_id]', method_id)
+            for field, value in (("canonical_unit", unit), ("mdl", mdl), ("loq", loq), ("decimal_places", places)):
+                browser.fill(fieldset + ' input[name="' + field + '"]', value)
+        check(browser.command("POST", "/execute/sync", {
+            "args": [], "script": "return !document.querySelector('fieldset[data-matrix=surface_water]');"
+        }), "assigned matrix unavailable for duplicate creation")
+        browser.button("Save 2 configurations")
+        browser.expect_text("LOQ must be at least MDL.")
+        check(config_rows() == original_config, "invalid LOQ prevents all writes")
+        gw = 'fieldset[data-matrix="groundwater"]'
+        browser.fill(gw + ' input[name=loq]', "0.6")
+        browser.fill(gw + ' input[name=mdl]', "-0.2")
+        browser.button("Save 2 configurations")
+        browser.expect_text("MDL cannot be negative.")
+        check(config_rows() == original_config, "negative MDL prevents all writes")
+        browser.fill(gw + ' input[name=mdl]', "0.2")
+        browser.button("Save 2 configurations")
+        wait_for(lambda: len(config_rows()) == 3, "both new configurations persisted")
+        configured = {row["matrix"]: row for row in config_rows()}
+        check(configured["surface_water"] == original_config[0], "assigned configuration preserved exactly")
+        for matrix, mdl, loq, unit, places in (("groundwater", 0.2, 0.6, "mg/L", 3), ("sediment", 0.3, 0.9, "mg/kg", 2)):
+            row = configured[matrix]
+            check(row["method_id"] == method_id and row["organization_id"] == first_lab
+                  and row["mdl"] == mdl and row["loq"] == loq and row["canonical_unit"] == unit
+                  and row["decimal_places"] == places, "exact per-matrix configuration " + matrix)
+        browser.go(ORIGIN + "/config/parameters")
+        browser.fill('input[aria-label="Search parameters"]', "CI Package Analyte")
+        gw_row = "//tr[.//span[normalize-space(.)='CI Package Analyte'] and .//td[normalize-space(.)='Groundwater']]"
+        fresh_click(gw_row + "//button[normalize-space(.)='Edit limits']", "xpath")
+        browser.expect_text("Edit Parameter Configuration")
+        # Replacing a pre-populated controlled numeric input with WebDriver
+        # clear/send_keys can desynchronise the DOM and React form state.
+        # Drive the native input event, verify the visible value, then require
+        # the same authenticated browser save and exact persisted row.
+        def replace_edit_limit(name, value):
+            selector = '[role=dialog] input[name="' + name + '"]'
+            def replace():
+                ident = browser.element(selector)
+                return browser.command("POST", "/execute/sync", {
+                    "args": [{"element-6066-11e4-a52e-4f735466cecf": ident}, value],
+                    "script": """
+                      const [input,value] = arguments;
+                      if(input.disabled || input.readOnly || input.type !== 'number') return false;
+                      input.focus();
+                      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value);
+                      input.dispatchEvent(new Event('input',{bubbles:true}));
+                      input.dispatchEvent(new Event('change',{bubbles:true}));
+                      input.blur();
+                      return input.value===value && input.validity.valid;
+                    """
+                })
+            wait_for(replace, "replace exact visible limit " + name)
+            wait_for(lambda: browser.command("GET", "/element/" + browser.element(selector) + "/property/value") == value,
+                     "edited limit displayed " + name)
+        replace_edit_limit("mdl", "0.24")
+        replace_edit_limit("loq", "0.7")
+        browser.button("Save configuration")
+        try:
+            wait_for(lambda: any(row["id"] == configured["groundwater"]["id"] and row["mdl"] == 0.24 and row["loq"] == 0.7
+                                 for row in config_rows()), "edited limits persist on the same unassigned configuration")
+        except (AssertionError, SystemExit):
+            print("Synthetic edit dialog diagnostic:", browser.text()[-5000:], flush=True)
+            print("Synthetic configuration rows after edit:", config_rows(), flush=True)
+            raise
+        wait_for(lambda: browser.command("POST", "/execute/sync", {
+            "args": [gw_row], "script": "const r=document.evaluate(arguments[0],document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null).singleNodeValue;return !!r&&r.innerText.includes('0.24')&&r.innerText.includes('0.7');"
+        }), "updated limits visible in actual parameter register")
+        after_edit = {row["matrix"]: row for row in config_rows()}
+        check(after_edit["surface_water"] == original_config[0] and after_edit["sediment"] == configured["sediment"],
+              "edit preserved other matrix configurations")
+        print("Actual browser: multi-matrix configuration, invalid-batch refusal, existing matrix exclusion and exact limit editing verified.", flush=True)
+        # CFG-20: actual registered administrator edits all supported certificate
+        # identity/contact fields. These names never imply an approval role.
+        browser.go(ORIGIN + "/admin/users")
+        browser.expect_text("Laboratory Settings")
+        branding = [
+            ("lab_name", "Laboratory Name", "CI Browser Branded Laboratory"),
+            ("lab_address", "Address", "Synthetic laboratory address"),
+            ("lab_accreditation", "Accreditation", "Synthetic accreditation label"),
+            ("lab_manager_name", "Laboratory Manager", "Recorded synthetic manager"),
+            ("lab_qa_contact_name", "QA Contact", "Recorded synthetic QA contact"),
+        ]
+        for setting, label, value in branding:
+            selector = 'button[aria-label="Edit ' + label + '"]'
+            wait_for(lambda: browser.command("GET", "/element/" + browser.element(selector) + "/enabled"), "setting editable")
+            browser.click(selector)
+            browser.fill("#lab-setting-" + setting, value)
+            browser.click('button[aria-label="Save ' + label + '"]')
+            wait_for(lambda: admin_rows("lab_settings?select=setting_value&setting_key=eq." + setting)
+                     == [{"setting_value": value}], "exact persisted branding setting " + setting)
+            wait_for(lambda: browser.command("POST", "/execute/sync", {"args":[selector], "script":
+                     "const b=document.querySelector(arguments[0]);return !!b&&!b.disabled;"}), "branding save confirmed in UI")
+        browser.go(ORIGIN + "/admin/users")
+        for _, _, value in branding:
+            browser.expect_text(value)
+        check(admin_rows("organizations?select=id,name,slug,accreditation&id=eq." + first_lab)
+              == [{"id": first_lab, "name": branding[0][2], "slug": first_slug, "accreditation": branding[2][2]}],
+              "authoritative laboratory identity persisted, slug unchanged")
+        check(admin_rows("user_roles?select=role&organization_id=eq." + first_lab) == [{"role":"admin"}],
+              "recorded contacts did not confer analytical approval roles")
+        print("Actual admin browser: registered identity, address, accreditation and named contacts saved and reread; approval roles unchanged.", flush=True)
     check(account_count(email) == "1", "one new founder account")
     print("Browser wizard created a laboratory, exact administrator, three departments and selected starter data.", flush=True)
 

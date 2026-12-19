@@ -5,16 +5,18 @@ import { AddParameterDialog } from './AddParameterDialog';
 import { ParameterLibrary } from './ParameterLibrary';
 import { RegisterSamplesDialog } from '@/components/samples/RegisterSamplesDialog';
 
-const fixture = vi.hoisted(() => ({ configs: [] as unknown[], error: false, fetching: false, create: vi.fn(), restore: vi.fn(), refresh: vi.fn(), batch: vi.fn() }));
+const fixture = vi.hoisted(() => ({ configs: [] as unknown[], error: false, fetching: false, create: vi.fn(), restore: vi.fn(), refresh: vi.fn(), batch: vi.fn(), matrices: vi.fn() }));
 const parameter = {id:'p1',name:'Total Nitrogen',abbreviation:'N',lab_section:'wet_chemistry',analyte_group:'Nutrients',result_type:'numeric'};
 const method = {id:'f9700000-0000-4000-8000-000000000031',code:'SYN',name:'Synthetic lab method'};
 const config = {id:'cfg1',parameter_id:parameter.id,matrix:'surface_water',parameter,method,canonical_unit:'mg/L',mdl:0.1,loq:0.2};
-vi.mock('@/hooks/useStarterCatalogue',()=>({useCreateParameterWithMatrices:()=>({mutateAsync:fixture.create,isPending:false}),useRestoreStarterCatalogue:()=>({mutateAsync:fixture.restore,isPending:false}),useConfigureStarterMatrixTests:()=>({mutateAsync:fixture.batch,isPending:false})}));
+vi.mock('@/hooks/useStarterCatalogue',()=>({useCreateParameterWithMatrices:()=>({mutateAsync:fixture.create,isPending:false}),useRestoreStarterCatalogue:()=>({mutateAsync:fixture.restore,isPending:false}),useConfigureStarterMatrixTests:()=>({mutateAsync:fixture.batch,isPending:false}),useConfigureParameterMatrices:()=>({mutateAsync:fixture.matrices,isPending:false})}));
 vi.mock('@/hooks/useMethods',()=>({ useMethods:()=>({data:[method],isSuccess:true,isFetching:false,isError:false}) }));
 vi.mock('@/hooks/useParameters',()=>({useParameters:()=>({data:[parameter],isLoading:false,isError:false})}));
 vi.mock('@/hooks/useParameterConfigs',()=>({useParameterConfigs:()=>({data:fixture.error ? undefined : fixture.configs,isSuccess:!fixture.error&&!fixture.fetching,isError:fixture.error,isLoading:fixture.fetching,isFetching:fixture.fetching,refetch:fixture.refresh})}));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({isAdmin:true,isLabSupervisor:false})}));
 vi.mock('@/hooks/useProjects',()=>({useProjects:()=>({data:[]})}));
+// Package queries are independent of the starter catalogue refresh scenario.
+vi.mock('@/hooks/useTestPackages',()=>({useTestPackages:()=>({data:[],isSuccess:true,isFetching:false,isError:false}),useResolvedTestPackage:()=>({data:undefined,isSuccess:false,isFetching:false,isError:false})}));
 vi.mock('@/hooks/useSamples',()=>({useRegisterSamples:()=>({isPending:false,mutateAsync:vi.fn()}),useSampleCountByProject:()=>({data:0,isSuccess:true,isFetching:false})}));
 vi.mock('@/hooks/useMatrixDepths',()=>({useMatrixDepths:()=>({data:[]})}));
 vi.mock('@/components/samples/SampleIdGenerator',()=>({SampleIdGenerator:({onGenerate}:{onGenerate:(ids:string[])=>void})=><button type="button" onClick={()=>onGenerate(['SW-001'])}>Generate Series</button>}));
@@ -29,7 +31,7 @@ const mountRegistration = () => {
   fireEvent.click(screen.getByRole('button',{name:'Generate Series'}));
   return {view};
 };
-beforeEach(()=>{fixture.configs=[];fixture.error=false;fixture.fetching=false;fixture.create.mockReset().mockResolvedValue('created');fixture.restore.mockReset().mockResolvedValue({methods:7,parameters:50,configurations:159});fixture.refresh.mockReset();fixture.batch.mockReset().mockResolvedValue(1);});
+beforeEach(()=>{fixture.configs=[];fixture.error=false;fixture.fetching=false;fixture.create.mockReset().mockResolvedValue('created');fixture.restore.mockReset().mockResolvedValue({methods:7,parameters:50,configurations:159});fixture.refresh.mockReset();fixture.batch.mockReset().mockResolvedValue(1);fixture.matrices.mockReset().mockResolvedValue(2);});
 beforeEach(()=>vi.stubGlobal("ResizeObserver",class { observe(){} unobserve(){} disconnect(){} }));
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 
@@ -87,6 +89,34 @@ describe('Starter catalogue and matrix association',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Create Parameter & Matrices'}));
     await waitFor(()=>expect(fixture.create).toHaveBeenCalledWith(expect.objectContaining({parameter:expect.objectContaining({name:'Synthetic nutrient'}),configs:[expect.objectContaining({matrix:'groundwater',mdl:0.1,loq:0.2}),expect.objectContaining({matrix:'surface_water',mdl:0.3,loq:0.5})]})));
     expect(fixture.create).toHaveBeenCalledTimes(1);
+  });
+  it('adds multiple matrices to an existing parameter atomically with independent limits',async()=>{
+    fixture.configs=[config];
+    render(wrap(<ParameterLibrary/>));
+    fireEvent.click(screen.getByRole('button',{name:'Configure multiple matrices for Total Nitrogen'}));
+    const dialog=screen.getByRole('dialog');
+    expect(within(dialog).queryByRole('checkbox',{name:'Configure Surface Water'})).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('checkbox',{name:'Configure Groundwater'}));
+    fireEvent.click(within(dialog).getByRole('checkbox',{name:'Configure Soil'}));
+    const first=within(dialog).getByRole('group',{name:'Groundwater'});
+    const second=within(dialog).getByRole('group',{name:'Soil'});
+    expect(within(first).getByLabelText('MDL',{exact:true})).toHaveValue('');
+    for(const [group,unit,mdl,loq] of [[first,'mg/L','0.1','0.2'],[second,'mg/kg','0.3','0.2']] as const){
+      fireEvent.change(within(group).getByLabelText('Analytical method'),{target:{value:method.id}});
+      fireEvent.change(within(group).getByLabelText('Reporting unit'),{target:{value:unit}});
+      fireEvent.change(within(group).getByLabelText('MDL',{exact:true}),{target:{value:mdl}});
+      fireEvent.change(within(group).getByLabelText('LOQ',{exact:true}),{target:{value:loq}});
+    }
+    fireEvent.click(within(dialog).getByRole('button',{name:'Save 2 configurations'}));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('LOQ must be at least MDL');
+    expect(fixture.matrices).not.toHaveBeenCalled();
+    fireEvent.change(within(second).getByLabelText('LOQ',{exact:true}),{target:{value:'0.5'}});
+    fireEvent.click(within(dialog).getByRole('button',{name:'Save 2 configurations'}));
+    await waitFor(()=>expect(fixture.matrices).toHaveBeenCalledWith({parameterId:'p1',configs:[
+      expect.objectContaining({matrix:'groundwater',canonical_unit:'mg/L',mdl:0.1,loq:0.2}),
+      expect.objectContaining({matrix:'soil',canonical_unit:'mg/kg',mdl:0.3,loq:0.5})
+    ]}));
+    expect(fixture.matrices).toHaveBeenCalledTimes(1);
   });
   it('distinguishes an unsuccessful catalogue query from no configured tests',()=>{
     fixture.error=true;

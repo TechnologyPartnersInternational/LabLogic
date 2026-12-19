@@ -25,6 +25,7 @@ import {
   useAllDepartments, useCreateDepartment, useUpdateDepartment,
   type Department,
 } from '@/hooks/useDepartments';
+import { TestPackageCard } from '@/components/config/TestPackages';
 import { LabTemplateSelector } from '@/components/config/LabTemplateSelector';
 
 const iconOptions = [
@@ -237,7 +238,7 @@ export default function DepartmentManagement() {
                         <TableCell><Badge variant="outline" className={dept.is_active ? "status-approved" : "status-draft"}>{dept.is_active ? "Active" : "Inactive"}</Badge></TableCell>
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-1">
-                            <Button variant="ghost" size="icon" onClick={() => openEdit(dept)}>
+                            <Button variant="ghost" size="icon" aria-label={`Edit ${dept.name}`} onClick={() => openEdit(dept)}>
                               <Pencil className="w-4 h-4" />
                             </Button>
                             <Button variant="outline" size="sm" disabled={updateDept.isPending} onClick={() => void handleToggleActive(dept)}>
@@ -255,6 +256,7 @@ export default function DepartmentManagement() {
         </div>
       )}
 
+      <TestPackageCard />
       {/* Add/Edit Dialog */}
       <Dialog open={showForm} onOpenChange={setShowForm}>
         <DialogContent>

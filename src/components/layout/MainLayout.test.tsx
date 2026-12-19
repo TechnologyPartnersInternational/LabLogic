@@ -26,7 +26,8 @@ describe('Shared authenticated layout', () => {
             <Route path="/validations" element={<h1>Validation page</h1>} />
             <Route path="/audit" element={<h1>Audit page</h1>} />
             <Route path="/reports" element={<h1>Reports page</h1>} />
-            <Route path="/config/parameters" element={<h1>Configuration page</h1>} />
+            <Route path="/config/departments" element={<h1>Departments page</h1>} />
+            <Route path="/config/parameters" element={<h1>Parameter Library page</h1>} />
             <Route path="/admin/users" element={<h1>Staff page</h1>} />
           </Route>
         </Routes>
@@ -46,7 +47,7 @@ describe('Shared authenticated layout', () => {
     for (const [link, heading] of [
       ['Projects', 'Projects page'], ['Samples', 'Samples page'], ['Review & Approval', 'Review page'],
       ['Validation Dashboard', 'Validation page'], ['Audit History', 'Audit page'], ['Reports', 'Reports page'],
-      ['Configuration', 'Configuration page'], ['User Management', 'Staff page'], ['Dashboard', 'Dashboard page'],
+      ['Configuration', 'Departments page'], ['User Management', 'Staff page'], ['Dashboard', 'Dashboard page'],
     ]) {
       fireEvent.click(screen.getByRole('link', { name: link }));
       expect(screen.getByRole('heading', { name: heading })).toBeInTheDocument();
