@@ -33,6 +33,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { AddParametersDialog } from '@/components/samples/AddParametersDialog';
+import { RemoveUnusedTestsDialog } from '@/components/samples/RemoveUnusedTestsDialog';
 import { cn } from '@/lib/utils';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -204,7 +205,9 @@ export default function ProjectDetail() {
                   <Plus className="w-4 h-4 mr-1" />
                   Add Parameters
                 </Button>
-              </AddParametersDialog></div>
+              </AddParametersDialog>
+              {project.status === 'active' && <RemoveUnusedTestsDialog projectId={id!} samples={samples}/>}
+              </div>
             )}
           </div>
           

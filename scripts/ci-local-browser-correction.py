@@ -227,6 +227,7 @@ COMMIT;""", admin=actors['admin'], before_result=RESULT[:-1]).splitlines()[-1])
     verify_department_work(sql, sign_in, actors)
     verify_qc_evidence(sql, sign_in, actors)
     verify_project_register(sql, sign_in, actors)
+    verify_unused_test_removal(sql, sign_in, actors)
 
 
 def verify_status_views(sign_in, sample_state, ready, released=False):
@@ -1033,6 +1034,63 @@ def verify_project_register(sql, sign_in, actors):
         wait_for(lambda:quick_code not in projects(),'confirmed empty project deleted')
         check(projects()=={full_code:full},'unrelated full project unchanged')
     print('PRJ-01/02/03/05/06/07/09: actual browser client creation and duplicate warning, full/quick projects, invalid dates and duplicate code refused, overdue flag, exact action routes and sample counts, nonempty deletion refusal and empty deletion verified.',flush=True)
+
+
+def verify_unused_test_removal(sql, sign_in, actors):
+    """SMP-06: real admin removal, measured evidence and final assignment retained."""
+    project = 'f3504500-0000-4000-8000-000000000001'
+    sql("""
+BEGIN;
+INSERT INTO public.projects(id,code,title,client_id,organization_id)
+ VALUES(:'rem_project','CI-REMOVE-TEST','CI Browser Assignment Removal','f3504000-0000-4000-8000-000000000003',:'lab');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type)
+ VALUES('f3504500-0000-4000-8000-000000000002','Synthetic unused test','REM1','wet_chemistry','Physico-Chemical',
+ 'f3504000-0000-4000-8000-000000000002',:'lab','numeric'),
+ ('f3504500-0000-4000-8000-000000000003','Synthetic measured test','REM2','wet_chemistry','Physico-Chemical',
+ 'f3504000-0000-4000-8000-000000000002',:'lab','numeric');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id)
+ VALUES('f3504500-0000-4000-8000-000000000004','f3504500-0000-4000-8000-000000000002','surface_water',
+ 'f3504000-0000-4000-8000-000000000005','mg/L',0.1,0.5,3,:'lab'),
+ ('f3504500-0000-4000-8000-000000000005','f3504500-0000-4000-8000-000000000003','surface_water',
+ 'f3504000-0000-4000-8000-000000000005','mg/L',0.1,0.5,3,:'lab');
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id)
+ VALUES('f3504500-0000-4000-8000-000000000006',:'rem_project','REM-S1','surface_water',current_date,:'lab'),
+ ('f3504500-0000-4000-8000-000000000007',:'rem_project','REM-S2','surface_water',current_date,:'lab');
+INSERT INTO public.results(id,sample_id,parameter_config_id,organization_id,status,entered_by,entered_value,canonical_value,entered_unit,canonical_unit,entered_at,is_below_mdl)
+ VALUES('f3504500-0000-4000-8000-000000000008','f3504500-0000-4000-8000-000000000006','f3504500-0000-4000-8000-000000000004',:'lab','draft',NULL,NULL,NULL,NULL,NULL,NULL,false),
+ ('f3504500-0000-4000-8000-000000000009','f3504500-0000-4000-8000-000000000006','f3504500-0000-4000-8000-000000000005',:'lab','draft',:'analyst','3.2',3.2,'mg/L','mg/L',now(),false),
+ ('f3504500-0000-4000-8000-000000000010','f3504500-0000-4000-8000-000000000007','f3504500-0000-4000-8000-000000000004',:'lab','draft',NULL,NULL,NULL,NULL,NULL,NULL,false);
+COMMIT;
+""", rem_project=project, analyst=actors['analyst'])
+
+    def rows():
+        return json.loads(sql("""
+SELECT coalesce(jsonb_object_agg(r.id,to_jsonb(r)),'{}'::jsonb)
+ FROM public.results r JOIN public.samples s ON s.id=r.sample_id AND s.organization_id=r.organization_id
+ WHERE s.project_id=:'rem_project'::uuid AND r.organization_id=:'lab'::uuid;
+""", rem_project=project))
+
+    unused = 'f3504500-0000-4000-8000-000000000008'
+    before = rows()
+    check(len(before)==3 and before[unused]['entered_value'] is None,'unused test fixture')
+    with Browser() as admin:
+        sign_in(admin, 'admin')
+        admin.go(ORIGIN+'/projects/'+project)
+        admin.button('Remove Unused Tests')
+        admin.expect_text('REM-S1 — Synthetic unused test')
+        check(admin.command('POST','/execute/sync',{'args':[],'script':
+            "return [...document.querySelectorAll('[role=dialog] button')].filter(b=>b.textContent.includes('Synthetic')).map(b=>b.textContent.trim());"})
+            and not admin.command('POST','/execute/sync',{'args':[],'script':
+            "return [...document.querySelectorAll('[role=dialog] button')].some(b=>b.textContent.includes('Synthetic measured test')||b.textContent.includes('REM-S2'));"}),
+            'measured and final assignments not offered')
+        admin.click("//div[@role='dialog']//button[contains(normalize-space(.),'REM-S1 — Synthetic unused test')]",'xpath')
+        admin.button('Confirm removal')
+        wait_for(lambda: unused not in rows(),'confirmed unused assignment deletion')
+        admin.expect_text('Unused test assignment removed.')
+        check(rows()=={key:value for key,value in before.items() if key!=unused},'other analytical rows unchanged')
+        check(sql("SELECT count(*) FROM public.audit_logs WHERE entity_type='results' AND entity_id=:'unused'::uuid AND organization_id=:'lab'::uuid AND previous_value IS NOT NULL AND new_value IS NULL;",unused=unused)=='1','deletion audit retains original assignment')
+    print('SMP-06: actual administrator removal, measured evidence and final test preserved, deletion audited.',flush=True)
+
 
 if __name__ == '__main__':
     try:

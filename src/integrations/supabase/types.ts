@@ -1708,6 +1708,10 @@ export type Database = {
         Args: { _expected_actor: string; _expected_lab: string; _parameter: Json; _configs: Json }
         Returns: string
       }
+      remove_unused_sample_test: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _result_id: string; _expected_updated_at: string }
+        Returns: string
+      }
       register_samples_with_tests: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _samples: Json; _config_ids: string[] }
         Returns: number
