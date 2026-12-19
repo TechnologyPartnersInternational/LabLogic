@@ -20,6 +20,11 @@ BEGIN {
     }
     state=2; values++; next
   }
+  if (/^Recorded analysis date:/ && analysis_date!="") {
+    expected_date=(label=="Calcium (Ca) - measured" ? analysis_date : "Not recorded")
+    if (state!=2 || date_seen[label]++ || $0!="Recorded analysis date: " expected_date) bad=1
+    dates++; next
+  }
   if (/^MDL:/) {
     if (state!=2 || $0 !~ /^MDL: 0(\.0+)? \| LOQ: 0(\.0+)? \| Method: SYN-M$/) bad=1
     state=3; next
@@ -29,4 +34,4 @@ BEGIN {
     state=0; approvals++; next
   }
 }
-END { if (bad || state || values!=3 || approvals!=3 || length(seen)!=3) exit 1 }
+END { if (bad || state || values!=3 || approvals!=3 || length(seen)!=3 || (analysis_date!="" && dates!=3)) exit 1 }

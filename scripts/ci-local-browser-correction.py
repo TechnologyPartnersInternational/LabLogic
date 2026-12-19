@@ -123,6 +123,7 @@ COMMIT;
     check(reopened['entered_by'] == actors['analyst'] and reopened['canonical_value'] == 1.2
           and reopened['revision_reason'] == REASON and reopened['revision_number'] == 1 and reopened['approved_at'] is None
           and reopened['updated_at'] != old['updated_at'] and snapshots() == history and sample_status() == 'in_progress', 'return reason, analyst ownership, exact historical evidence and sample rollback')
+    verify_status_views(sign_in, 'in_progress', False)
     with Browser() as analyst:
         sign_in(analyst, 'analyst')
         analyst.go(ORIGIN + '/results/scale-chemistry?project=' + PROJECT)
@@ -174,12 +175,14 @@ COMMIT;
     check(new['canonical_value'] == 1.5 and new['entered_by'] == actors['analyst'] and new['reviewed_by'] == actors['supervisor'] and new['approved_by'] == actors['qa']
           and new['approved_at'] != old['approved_at'] and len(final_history) == 2 and final_history[0] == history[0]
           and sample_status() == 'completed', 'new independent approval, original snapshot retained, completion without Reports')
+    verify_status_views(sign_in, 'completed', True)
     # Release only the synthetic project via the independently bound admin RPC.
     sql("""BEGIN; SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'admin','role','authenticated')::text,true);
 SELECT public.release_project_for_actor(:'admin',:'lab',:'project','Synthetic release after corrected independent approval');
 COMMIT;""", admin=actors['admin'])
     check(sample_status() == 'released', 'corrected project released')
+    verify_status_views(sign_in, 'released', False, released=True)
     with Browser() as qa:
         sign_in(qa, 'qa')
         review(qa)
@@ -187,10 +190,141 @@ COMMIT;""", admin=actors['admin'])
         check(qa.command('POST', '/execute/sync', {'args': [], 'script': "return document.querySelector('#approved-correction-result')===null;"}) is True, 'released project correction absent')
     check(result() == new and snapshots() == final_history, 'released analytical values and both approvals immutable')
     print('REV-12: actual QA reasoned correction, original analyst edit/resubmit, independent supervisor/QA reapproval, retained old snapshot, sample status and post-release browser safeguard verified.', flush=True)
+    # DATA-06/08: preserve corrected metadata and both approvals in released
+    # and bounded laboratory exports. Only the disposable fixture is queried.
+    archive = json.loads(sql("""BEGIN; SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'admin','role','authenticated')::text,true);
+SELECT jsonb_build_object(
+ 'project',public.export_released_project_records(:'project')::jsonb,
+ 'results_page',public.export_laboratory_archive_page(:'admin',:'lab','results',:'before_result',1)::jsonb,
+ 'approvals_page',public.export_laboratory_archive_page(:'admin',:'lab','approval_snapshots',:'result',2)::jsonb);
+COMMIT;""", admin=actors['admin'], before_result=RESULT[:-1]).splitlines()[-1])
+    project_archive = archive['project']
+    check(project_archive['organization_id'] == LAB and project_archive['exported_by'] == actors['admin']
+          and project_archive['project']['id'] == PROJECT
+          and len(project_archive['results']) == 1 and project_archive['results'][0]['id'] == RESULT,
+          'released archive exact laboratory, actor and result')
+    fields = ('analysis_date', 'batch_id', 'instrument_id', 'canonical_value', 'revision_reason')
+    check(all(project_archive['results'][0][k] == new[k] for k in fields),
+          'released archive retains new analytical metadata and correction reason')
+    check(len(project_archive['approval_snapshots']) == 2 and
+          all(a['result_id'] == RESULT and a['organization_id'] == LAB and
+              a['analytical_value'] == b['analytical_value']
+              for a,b in zip(project_archive['approval_snapshots'], final_history)),
+          'released archive retains both original and corrected analytical snapshots')
+    for key, count in (('results_page', 1), ('approvals_page', 2)):
+        page = archive[key]
+        check(page['organization_id'] == LAB and page['exported_by'] == actors['admin']
+              and len(page['records']) == count, 'bounded archive identity and record count: ' + key)
+    check(archive['results_page']['records'][0]['key'] == RESULT and
+          archive['results_page']['records'][0]['record'] == project_archive['results'][0],
+          'paged result matches released archive exactly')
+    check([row['record'] for row in archive['approvals_page']['records']] == project_archive['approval_snapshots'],
+          'paged approvals match both released archive snapshots exactly')
+    check(result() == new and snapshots() == final_history, 'archive retrieval leaves released evidence unchanged')
+    print('DATA-06/08: released and paged archives retain corrected metadata, original approval and revised evidence.', flush=True)
     verify_entry_batch(sql, sign_in, actors, status)
     verify_department_work(sql, sign_in, actors)
     verify_qc_evidence(sql, sign_in, actors)
     verify_project_register(sql, sign_in, actors)
+
+
+def verify_status_views(sign_in, sample_state, ready, released=False):
+    """REV-10/PRJ-08/REP-01: compare recorded lifecycle and ready actions across actual views."""
+    finished = int(sample_state in ('completed', 'released'))
+    status_label = sample_state.replace('_', ' ')
+    project_state = 'completed' if released else 'active'
+    with Browser() as admin:
+        sign_in(admin, 'admin')
+        admin.go(ORIGIN + '/')
+        def dashboard_ready():
+            return admin.command('POST', '/execute/sync', {'args': [], 'script': r"""
+const d=[...document.querySelectorAll('section[aria-label="Current workflow totals"] dt')]
+ .find(e=>e.textContent.trim()==='Projects ready for release');
+const n=d?.nextElementSibling?.textContent?.trim().replaceAll(',','');
+return n && /^\d+$/.test(n) ? {count:Number(n)} : null;
+"""})
+        ready_count = wait_for(dashboard_ready, 'dashboard authoritative ready count')['count']
+        if not released:
+            admin.fill('input[aria-label="Search active projects"]', 'CI-BROWSER-CORR')
+            wait_for(lambda: admin.command('POST', '/execute/sync', {'args': [TITLE, finished], 'script': r"""
+const row=[...document.querySelectorAll('section[aria-label="Active work"] tbody tr')]
+ .find(r=>r.querySelector('a')?.textContent.trim()===arguments[0]);
+const progress=row?.querySelector('.wfc-progress-label');
+return progress?.textContent.replace(/\s/g,'')===String(arguments[1])+'/1'+String(100*arguments[1])+'%';
+"""}), 'dashboard target sample completion')
+        admin.go(ORIGIN + '/projects')
+        admin.fill('input[aria-label="Search projects"]', 'CI-BROWSER-CORR')
+        wait_for(lambda: admin.command('POST', '/execute/sync', {'args': [TITLE, finished, project_state], 'script': r"""
+const row=[...document.querySelectorAll('tbody tr')].find(r=>r.querySelector('a')?.textContent.trim()===arguments[0]);
+return row?.querySelector('.workspace-progress .font-medium')?.textContent.trim()===String(arguments[1])+' / 1'
+ && row?.querySelector('.status-badge')?.textContent.trim().toLowerCase()===arguments[2];
+"""}), 'project register agrees with lifecycle')
+        admin.go(ORIGIN + '/projects/' + PROJECT)
+        admin.expect_text(f'{finished}/1 completed / released (recorded sample status)')
+        wait_for(lambda: admin.command('POST', '/execute/sync', {'args': [status_label], 'script': r"""
+const row=[...document.querySelectorAll('tbody tr')].find(r=>r.cells[0]?.textContent.trim()==='CORR-S1');
+return row?.querySelector('.status-badge')?.textContent.trim().toLowerCase()===arguments[0];
+"""}), 'project detail sample status')
+        admin.go(ORIGIN + '/samples?project=' + PROJECT)
+        wait_for(lambda: admin.command('POST', '/execute/sync', {'args': [status_label], 'script': r"""
+const row=[...document.querySelectorAll('tbody tr')].find(r=>r.querySelector('button.workspace-identity')?.textContent.trim()==='CORR-S1');
+return row?.querySelector('.status-badge')?.textContent.trim().toLowerCase()===arguments[0];
+"""}), 'sample register agrees with lifecycle')
+        admin.go(ORIGIN + '/reports')
+        wait_for(lambda: admin.command('POST', '/execute/sync', {'args': [TITLE, ready_count, ready, released], 'script': r"""
+const metrics=[...document.querySelectorAll('[aria-label="Release readiness"] button strong')];
+if(metrics.length!==3 || !metrics.every(m=>/^\d+$/.test(m.textContent.trim())))return false;
+const rows=[...document.querySelectorAll('tbody tr')];
+if(rows.length!==Number(metrics[0].textContent))return false;
+const buttons=rows.flatMap(r=>[...r.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Release to Client'));
+const target=rows.find(r=>r.cells[0]?.querySelector('span')?.textContent.trim()===arguments[0]);
+if(Number(metrics[1].textContent)!==arguments[1] || buttons.length!==rows.length || buttons.filter(b=>!b.disabled).length!==arguments[1])return false;
+if(arguments[3])return !target;
+const action=[...(target?.querySelectorAll('button')||[])].find(b=>b.textContent.trim()==='Release to Client');
+return !!action && action.disabled===!arguments[2];
+"""}), 'report count and enabled release actions agree with dashboard and target lifecycle')
+    with Browser() as analyst:
+        sign_in(analyst, 'analyst')
+        analyst.go(ORIGIN + '/results/scale-chemistry?project=' + PROJECT)
+        analyst.element('input[aria-label="CORR-S1 / SP1"]')
+        analyst.click("//summary[normalize-space(.)='Sample status and visible approval progress']", 'xpath')
+        analyst.expect_text(f'{finished}/1 visible samples completed / released')
+        analyst.expect_text(f'{100 * finished}% of visible results approved')
+        check(analyst.command('POST', '/execute/sync', {'args': [], 'script': "return document.querySelector('input[aria-label=\"CORR-S1 / SP1\"]').disabled;"}) == bool(finished), 'assigned analyst editability agrees with workflow')
+    print('REV-10/PRJ-08/REP-01: cross-view sample and release status verified for ' + sample_state, flush=True)
+
+
+def verify_incomplete_review(sign_in, open_review, rows, target, actors, resubmitted, others_unchanged):
+    """REV-02/08 and UX-03: positive and negative confirmation for a partial project."""
+    selection = 'input[aria-label^="Select QENT-2 / "]'
+    before = resubmitted
+    for role, complete, button, next_status in (
+        ('supervisor', 4, 'Approve Selected for QA', 'reviewed'),
+        ('qa', 1, 'Final Approve Selected', 'approved'),
+    ):
+        with Browser() as browser:
+            sign_in(browser, role)
+            open_review(browser)
+            browser.click(selection)
+            browser.button(button)
+            browser.expect_text('Authorize 1 selected results.')
+            browser.expect_text(f'{complete} complete samples, {6-complete} incomplete samples. This is not project release.')
+            browser.click("//*[@role='alertdialog']//button[normalize-space(.)='Cancel']", 'xpath')
+            wait_for(lambda: browser.command('POST', '/execute/sync', {'args': [], 'script': "return !document.querySelector('[role=alertdialog]');"}), 'approval cancellation closes confirmation')
+            check(rows() == before, 'cancelled ' + role + ' approval preserves every result')
+            browser.button(button)
+            browser.expect_text(f'{complete} complete samples, {6-complete} incomplete samples. This is not project release.')
+            browser.button('Confirm approval')
+            wait_for(lambda: rows()[target]['status'] == next_status, 'selected result reaches ' + next_status)
+        after = rows()
+        others_unchanged(before, after, 'unselected records unchanged after ' + role + ' approval')
+        check(after[target]['canonical_value'] == before[target]['canonical_value'] and after[target]['entered_by'] == actors['analyst'], 'review does not change analytical evidence')
+        check(after[target]['reviewed_by'] == actors['supervisor'], 'independent supervisor retained')
+        if role == 'qa':
+            check(after[target]['approved_by'] == actors['qa'], 'independent QA approver recorded')
+        before = after
+    print('REV-02/08 and UX-03: exact incomplete-project warning, cancellation and independent selected approval verified without changing unselected rows.', flush=True)
 
 
 def verify_entry_batch(sql, sign_in, actors, status):
@@ -487,6 +621,7 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         supervisor.expect_text('Resubmitted — note at submission')
         supervisor.expect_text(specific)
     print('RES-19/21 REV-04/05: actual note-only save, independent selective rejection, analyst reply and resubmission, exact reviewer comment indicator and durable history verified.', flush=True)
+    verify_incomplete_review(sign_in, open_review, rows, target, actors, resubmitted, others_unchanged)
 
 
 

@@ -27,6 +27,25 @@ describe('permanent certificate content',()=>{
    expect(raw).not.toContain('149.3 mg/L as CaCO3');
    expect(doc.getNumberOfPages()).toBeGreaterThan(0);
  });
+ it('renders each recorded analysis date from its own immutable result evidence and never invents missing dates',()=>{
+   const manifest={...source,analysis_start:'2026-12-01',analysis_end:'2026-12-12',results:[
+     {...source.results[0],analytical_value:{...source.results[0].analytical_value,analysis_date:'2026-12-09'}},
+     {...source.results[1],analytical_value:{...source.results[1].analytical_value,analysis_date:null}}
+   ]};
+   const original=JSON.stringify(manifest);
+   const blocks=certificateLines(manifest).join('\n').split('\n\n');
+   expect(blocks[1]).toContain('Result: 174.3 mg/L as CaCO3\nRecorded analysis date: 2026-12-09');
+   expect(blocks[2]).toContain('Result: 150 mg/L as CaCO3\nRecorded analysis date: Not recorded');
+   const raw=atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   expect(raw).toContain('Recorded analysis date: 2026-12-09');
+   expect(raw).toContain('Recorded analysis date: Not recorded');
+   expect(certificateLines(source).join('\n')).not.toContain('Recorded analysis date:');
+   expect(JSON.stringify(manifest)).toBe(original);
+   for(const invalid of ['2026-02-30','2026-12-09T00:00:00Z','',5]){
+     expect(()=>certificateLines({...manifest,results:[{...manifest.results[0],analytical_value:{
+       ...manifest.results[0].analytical_value,analysis_date:invalid}}]})).toThrow();
+   }
+ });
  it('renders actual approval instants in WAT across midnight without changing the recorded release date or source',()=>{
    const manifest={...source,release_date:'2027-01-01',results:[
      {...source.results[0],approved_at:'2026-12-31T22:59:59.999999Z'},
