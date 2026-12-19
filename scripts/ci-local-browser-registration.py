@@ -200,6 +200,75 @@ COMMIT;
         check(admin_rows("results?select=parameter_config_id,status,organization_id&sample_id=eq." + samples[0]["id"])
               == [{"parameter_config_id": config_id, "status": "draft", "organization_id": first_lab}], "only exact resolved package test assigned")
         print("Actual admin browser: reusable test package created, resolved and applied to registered sample; exact tenant, member, matrix, method, unit and result assignment verified.", flush=True)
+
+        # CFG-05/09/11: configure one parameter for two additional matrices in
+        # the real browser. Invalid entries cannot partially save; the original
+        # assigned surface-water configuration must remain unchanged.
+        browser.go(ORIGIN + "/config/parameters")
+        browser.expect_text("Parameter Library")
+        browser.fill('input[aria-label="Search parameters"]', "CI Package Analyte")
+        browser.button("Add Configuration")
+        browser.expect_text("Select a parameter before entering its reporting unit and limits.")
+        check(browser.command("POST", "/execute/sync", {
+            "args": [], "script": "return !document.querySelector('[role=dialog] input[name=mdl]') && !document.querySelector('[role=dialog] input[name=canonical_unit]');"
+        }), "limits and unit hidden until parameter chosen")
+        browser.button("Cancel")
+        def config_rows():
+            return admin_rows("parameter_configs?select=id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id&parameter_id=eq." + parameter_id + "&order=matrix")
+        original_config = config_rows()
+        check(len(original_config) == 1 and original_config[0]["id"] == config_id, "one preexisting assigned configuration")
+        browser.click('button[aria-label="Configure multiple matrices for CI Package Analyte"]')
+        browser.expect_text("Configure matrices — CI Package Analyte")
+        method_id = "f1801000-0000-4000-8000-000000000003"
+        for matrix, mdl, loq, unit, places in (
+            ("groundwater", "0.2", "0.1", "mg/L", "3"),
+            ("sediment", "0.3", "0.9", "mg/kg", "2"),
+        ):
+            fieldset = 'fieldset[data-matrix="' + matrix + '"]'
+            wait_for(lambda: browser.command("GET", "/element/" + browser.element(fieldset + ' input[type=checkbox]') + "/enabled"), "matrix ready")
+            browser.click(fieldset + ' input[type=checkbox]')
+            select_native(fieldset + ' select[name=method_id]', method_id)
+            for field, value in (("canonical_unit", unit), ("mdl", mdl), ("loq", loq), ("decimal_places", places)):
+                browser.fill(fieldset + ' input[name="' + field + '"]', value)
+        check(browser.command("POST", "/execute/sync", {
+            "args": [], "script": "return !document.querySelector('fieldset[data-matrix=surface_water]');"
+        }), "assigned matrix unavailable for duplicate creation")
+        browser.button("Save 2 configurations")
+        browser.expect_text("LOQ must be at least MDL.")
+        check(config_rows() == original_config, "invalid LOQ prevents all writes")
+        gw = 'fieldset[data-matrix="groundwater"]'
+        browser.fill(gw + ' input[name=loq]', "0.6")
+        browser.fill(gw + ' input[name=mdl]', "-0.2")
+        browser.button("Save 2 configurations")
+        browser.expect_text("MDL cannot be negative.")
+        check(config_rows() == original_config, "negative MDL prevents all writes")
+        browser.fill(gw + ' input[name=mdl]', "0.2")
+        browser.button("Save 2 configurations")
+        wait_for(lambda: len(config_rows()) == 3, "both new configurations persisted")
+        configured = {row["matrix"]: row for row in config_rows()}
+        check(configured["surface_water"] == original_config[0], "assigned configuration preserved exactly")
+        for matrix, mdl, loq, unit, places in (("groundwater", 0.2, 0.6, "mg/L", 3), ("sediment", 0.3, 0.9, "mg/kg", 2)):
+            row = configured[matrix]
+            check(row["method_id"] == method_id and row["organization_id"] == first_lab
+                  and row["mdl"] == mdl and row["loq"] == loq and row["canonical_unit"] == unit
+                  and row["decimal_places"] == places, "exact per-matrix configuration " + matrix)
+        browser.go(ORIGIN + "/config/parameters")
+        browser.fill('input[aria-label="Search parameters"]', "CI Package Analyte")
+        gw_row = "//tr[.//span[normalize-space(.)='CI Package Analyte'] and .//td[normalize-space(.)='Groundwater']]"
+        browser.click(gw_row + "//button[normalize-space(.)='Edit limits']", "xpath")
+        browser.expect_text("Edit Parameter Configuration")
+        browser.fill('input[name=mdl]', "0.24")
+        browser.fill('input[name=loq]', "0.7")
+        browser.button("Save configuration")
+        wait_for(lambda: any(row["id"] == configured["groundwater"]["id"] and row["mdl"] == 0.24 and row["loq"] == 0.7
+                             for row in config_rows()), "edited limits persist on the same unassigned configuration")
+        wait_for(lambda: browser.command("POST", "/execute/sync", {
+            "args": [gw_row], "script": "const r=document.evaluate(arguments[0],document,null,XPathResult.FIRST_ORDERED_NODE_TYPE,null).singleNodeValue;return !!r&&r.innerText.includes('0.24')&&r.innerText.includes('0.7');"
+        }), "updated limits visible in actual parameter register")
+        after_edit = {row["matrix"]: row for row in config_rows()}
+        check(after_edit["surface_water"] == original_config[0] and after_edit["sediment"] == configured["sediment"],
+              "edit preserved other matrix configurations")
+        print("Actual browser: multi-matrix configuration, invalid-batch refusal, existing matrix exclusion and exact limit editing verified.", flush=True)
         # CFG-20: actual registered administrator edits all supported certificate
         # identity/contact fields. These names never imply an approval role.
         browser.go(ORIGIN + "/admin/users")
