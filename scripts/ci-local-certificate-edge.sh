@@ -153,6 +153,14 @@ INSERT INTO public.lab_settings(organization_id,setting_key,setting_value) VALUE
  (:'lab'::uuid,'lab_manager_name','Synthetic manager contact'),(:'lab'::uuid,'lab_qa_contact_name','Synthetic QA contact')
  ON CONFLICT (organization_id,setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value;
 SQL
+# REP-12: capture the recorded release date before any certificate request.
+release_date=$("${db[@]}" psql "${psql_args[@]}" -c "SELECT to_char(results_issued_date,'YYYY-MM-DD') FROM public.projects WHERE id='$project' AND organization_id='$lab' AND status='completed' AND released_at IS NOT NULL")
+[[ "$release_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+verify_release_date() {
+  local text=$1
+  grep -Fq "Recorded release date: $release_date" "$text"
+  test "$(grep -Fc 'Recorded release date:' "$text")" = 1
+}
 registered_name=$("${db[@]}" psql "${psql_args[@]}" -c "SELECT name FROM public.organizations WHERE id='$lab'")
 test -n "$registered_name"
 request "$qa_token" functions/v1/issue-certificate "$issue_body" 200
@@ -163,6 +171,7 @@ retrieve() {
 }
 retrieve "$work/first.pdf"
 pdftotext "$work/first.pdf" "$work/text.txt"
+verify_release_date "$work/text.txt"
 grep -Fq "$registered_name" "$work/text.txt"
 # Poppler extracts every page of the actual issued artifact. Every page must
 # identify the registered lab and certificate, not an optional contact field.
@@ -246,6 +255,7 @@ jq -e --arg number "$number" '.number==$number and .version==2' "$work/response.
 request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$version_body" 200
 jq -er 'fromjson | select(.version==2 and .include_calculated==false) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/amended.pdf"
 pdftotext "$work/amended.pdf" "$work/amended.txt"
+verify_release_date "$work/amended.txt"
 grep -Fq "$registered_name" "$work/amended.txt"
 grep -Fq 'Laboratory email: certificate@synthetic.test' "$work/amended.txt"
 grep -Fq 'Recorded laboratory manager (contact): Synthetic manager contact' "$work/amended.txt"
@@ -279,6 +289,7 @@ jq -e --arg number "$number" '.number==$number and .version==3' "$work/response.
 request "$qa_token" rest/v1/rpc/get_issued_certificate_version "$version_body" 200
 jq -er 'fromjson | select(.version==3 and .include_calculated==true) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/third.pdf"
 pdftotext "$work/third.pdf" "$work/third.txt"
+verify_release_date "$work/third.txt"
 grep -Fq 'Sample condition: glass: seal_broken; plastic: intact' "$work/third.txt"
 grep -Fq 'Preservation: Ice (4 C)' "$work/third.txt"
 grep -Fq 'AMENDED CERTIFICATE - supersedes version 2' "$work/third.txt"
