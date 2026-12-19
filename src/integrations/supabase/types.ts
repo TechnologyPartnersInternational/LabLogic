@@ -1683,6 +1683,10 @@ export type Database = {
         Args: { _user_id: string; _org_name: string; _org_slug: string; _packs: string[] }
         Returns: string
       }
+      configure_parameter_matrices: {
+        Args: { _expected_actor: string; _expected_lab: string; _parameter_id: string; _configs: Json }
+        Returns: number
+      }
       configure_starter_matrix_tests: {
         Args: {
           _expected_actor: string

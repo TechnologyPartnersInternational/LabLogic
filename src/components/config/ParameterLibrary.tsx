@@ -27,6 +27,7 @@ import { AddParameterDialog } from './AddParameterDialog';
 import { EditParameterDialog } from './EditParameterDialog';
 import { ChemicalFormula } from '@/components/ui/chemical-formula';
 import { AddParameterConfigDialog } from './AddParameterConfigDialog';
+import { ConfigureParameterMatricesDialog } from './ConfigureParameterMatricesDialog';
 import { ConfigureStarterTestsDialog } from './ConfigureStarterTestsDialog';
 import { Database } from '@/integrations/supabase/types';
 import { matrixLabel, type MatrixType } from '@/constants/matrices';
@@ -71,6 +72,7 @@ export function ParameterLibrary() {
   const [addConfigDialogOpen, setAddConfigDialogOpen] = useState(false);
   const [selectedParameterId, setSelectedParameterId] = useState<string | undefined>();
   const [selectedParameter, setSelectedParameter] = useState<Parameter | null>(null);
+  const [matrixParameter, setMatrixParameter] = useState<Parameter | null>(null);
   const [selectedConfig, setSelectedConfig] = useState<ParameterConfigWithRelations | null>(null);
   
   const { data: parameters = [], isLoading, isError: parametersError } = useParameters();
@@ -294,6 +296,7 @@ export function ParameterLibrary() {
                     <TableCell className="whitespace-nowrap">
                       {config ? <Button variant="outline" size="sm" onClick={() => { setSelectedConfig(config); setSelectedParameterId(undefined); setAddConfigDialogOpen(true); }}>Edit limits</Button> : null}
                       <Button variant={config ? "ghost" : "outline"} size="sm" title="Add matrix configuration" aria-label={`Configure matrices for ${param.name}`} onClick={() => handleConfigureParameter(param.id)}><Settings2 className="w-4 h-4" />{!config && "Configure matrix"}</Button>
+                      {isAdmin && <Button variant="ghost" size="sm" onClick={() => setMatrixParameter(param)} aria-label={`Configure multiple matrices for ${param.name}`}>Multiple matrices</Button>}
                       <Button 
                         variant="ghost" 
                         size="icon"
@@ -328,6 +331,7 @@ export function ParameterLibrary() {
         }}
         parameter={selectedParameter}
       />
+      {matrixParameter && <ConfigureParameterMatricesDialog key={matrixParameter.id} parameter={matrixParameter} onClose={() => setMatrixParameter(null)} />}
       <AddParameterConfigDialog 
         open={addConfigDialogOpen} 
         onOpenChange={(open) => {

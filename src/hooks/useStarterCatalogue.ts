@@ -61,3 +61,21 @@ export function useConfigureStarterMatrixTests() {
     onSuccess: async () => { await client.invalidateQueries({ queryKey: ['parameter_configs'] }); },
   });
 }
+
+/** Add independently specified configurations for an existing parameter in one transaction. */
+export function useConfigureParameterMatrices() {
+  const scope = useCommercialScope();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({parameterId, configs}: {parameterId: string; configs: Config[]}) => {
+      const {userId, orgId} = await requireCommercialIdentity(scope);
+      const {data, error} = await supabase.rpc('configure_parameter_matrices', {
+        _expected_actor: userId, _expected_lab: orgId, _parameter_id: parameterId, _configs: configs as Json,
+      });
+      if (error) throw error;
+      if (data !== configs.length) throw new Error('Unable to verify the configured matrix count. Refresh before retrying.');
+      return data;
+    },
+    onSuccess: async () => { await client.invalidateQueries({queryKey: ['parameter_configs']}); },
+  });
+}
