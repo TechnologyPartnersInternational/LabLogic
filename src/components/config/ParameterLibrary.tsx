@@ -157,7 +157,7 @@ export function ParameterLibrary() {
         <div>
           <h1 className="text-2xl font-semibold text-foreground">Parameter Library</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Configure detection limits, units, and validation rules for each parameter
+            Configure detection limits, units, and validation rules for each parameter. Configured parameters cannot be deleted.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

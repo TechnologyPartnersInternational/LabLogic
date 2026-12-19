@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(11);
+SELECT plan(17);
 INSERT INTO auth.users(id,email) VALUES ('f9810000-0000-4000-8000-000000000001','department-catalogue@test.invalid');
 INSERT INTO public.organizations(id,name,slug) VALUES
  ('f9810000-0000-4000-8000-000000000011','Department Catalogue A','department-catalogue-a'),
@@ -33,6 +33,12 @@ SELECT throws_ok($$ INSERT INTO public.parameters(name,abbreviation,lab_section,
 SELECT throws_ok($$ UPDATE public.parameters SET department_id=NULL WHERE name='Custom active test' $$,'23514',NULL,'Direct removal of explicit department denied');
 SELECT throws_ok($$ UPDATE public.parameters SET lab_section='instrumentation' WHERE name='Custom active test' $$,'23514',NULL,'Direct legacy access identity change denied');
 SELECT lives_ok($$ UPDATE public.parameters SET abbreviation='CT-UPDATED' WHERE name='Custom active test' $$,'Non-identity metadata remains editable');
+SELECT throws_ok($ DELETE FROM public.parameters WHERE name='Custom active test' $,'23503',NULL,'Configured parameter cannot be deleted');
+SELECT throws_ok($ DELETE FROM public.methods WHERE id='f9810000-0000-4000-8000-000000000031' $,'23503',NULL,'Referenced method cannot be deleted');
+SELECT throws_ok($ DELETE FROM public.departments WHERE id='f9810000-0000-4000-8000-000000000021' $,'23503',NULL,'Assigned department cannot be hard deleted');
+SELECT is((SELECT count(*) FROM public.parameter_configs c JOIN public.parameters p ON p.id=c.parameter_id WHERE p.name='Custom active test'),1::bigint,'Configuration remains after deletion attempts');
+SELECT is((SELECT count(*) FROM public.methods WHERE id='f9810000-0000-4000-8000-000000000031'),1::bigint,'Method remains');
+SELECT is((SELECT count(*) FROM public.departments WHERE id='f9810000-0000-4000-8000-000000000021'),1::bigint,'Department remains');
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

@@ -152,7 +152,7 @@ export default function DepartmentManagement() {
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold text-foreground">Department Management</h1>
-          <p className="text-sm text-muted-foreground">Configure laboratory departments and analyte groups</p>
+          <p className="text-sm text-muted-foreground">Configure laboratory departments and analyte groups. Deactivate obsolete departments to retain existing assignments.</p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => setShowTemplate(true)} disabled={isLoading}>
