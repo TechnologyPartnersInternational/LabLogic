@@ -105,32 +105,12 @@ for case_name in success scopedtap edgefail pilotsourceempty pilotrestoreempty p
   else
     test "$case_name" != success
     if [[ "$case_name" = scopedtap ]]; then
-      if grep -q '^edge
-      if grep -Eq '^(pg_dump|createdb) ' "$MOCK_LOG"; then exit 1; fi
-    else
-      grep -q '^pg_restore ' "$MOCK_LOG"
-      grep -q '^dropdb ' "$MOCK_LOG"
-    fi
-  fi
-  echo "PASS: edge mode $case_name"
-done
-
- "$MOCK_LOG"; then
+      if grep -q '^edge$' "$MOCK_LOG"; then
         echo 'Unexpected edge issuance after a failed scoped fixture' >&2
         exit 1
       fi
     else
-      grep -q '^edge
-      if grep -Eq '^(pg_dump|createdb) ' "$MOCK_LOG"; then exit 1; fi
-    else
-      grep -q '^pg_restore ' "$MOCK_LOG"
-      grep -q '^dropdb ' "$MOCK_LOG"
-    fi
-  fi
-  echo "PASS: edge mode $case_name"
-done
-
- "$MOCK_LOG"
+      grep -q '^edge$' "$MOCK_LOG"
     fi
     if [[ "$case_name" = scopedtap || "$case_name" = edgefail || "$case_name" = pilotsourceempty || "$case_name" = scopedsourceempty ]]; then
       if grep -Eq '^(pg_dump|createdb) ' "$MOCK_LOG"; then exit 1; fi
