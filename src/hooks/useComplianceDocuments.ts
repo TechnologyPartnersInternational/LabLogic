@@ -88,18 +88,17 @@ export async function openComplianceFile(fileUrl: string): Promise<void> {
     window.open(fileUrl, '_blank', 'noopener,noreferrer');
     return;
   }
-  const tab = window.open('about:blank', '_blank');
-  const { data, error } = await supabase.storage.from(COMPLIANCE_BUCKET).createSignedUrl(fileUrl, 300);
-  if (error || !data?.signedUrl) {
+  let tab: Window | null = null;
+  try {
+    tab = window.open('about:blank', '_blank');
+    if (tab) tab.opener = null;
+    const { data, error } = await supabase.storage.from(COMPLIANCE_BUCKET).createSignedUrl(fileUrl, 300);
+    if (error || !data?.signedUrl) throw new Error('Document access not confirmed');
+    if (tab) tab.location.href = data.signedUrl;
+    else window.location.assign(data.signedUrl);
+  } catch {
     tab?.close();
-    toast.error('Could not open the file. You may not have access to it.');
-    return;
-  }
-  if (tab) {
-    tab.opener = null;
-    tab.location.href = data.signedUrl;
-  } else {
-    window.location.assign(data.signedUrl);
+    toast.error('Document could not be opened. Verify access and your connection, then retry.');
   }
 }
 
@@ -162,12 +161,13 @@ export function useUpdateComplianceDocument() {
     mutationFn: async ({ id, updates }: { id: string; updates: Partial<ComplianceDocumentInsert> }) => {
       if (!isAdmin) throw new Error('Laboratory administrator required.');
       const { orgId } = await requireCommercialIdentity(scope);
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('compliance_documents')
         .update(updates)
         .eq('organization_id', orgId).eq('id', id).select('id').single();
 
-      if (error) throw error;
+      if (error || data?.id !== id) throw new Error('Document update not confirmed');
+      await requireCommercialIdentity(scope);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['compliance-documents'] });
@@ -175,7 +175,7 @@ export function useUpdateComplianceDocument() {
     },
     onError: (error) => {
       console.error('Error updating compliance document:', error);
-      toast.error('Failed to update document');
+      toast.error('Document update could not be confirmed. Refresh the record and check the saved details before retrying.');
     },
   });
 }
@@ -189,13 +189,14 @@ export function useDeleteComplianceDocument() {
     mutationFn: async (document: Pick<ComplianceDocument, 'id' | 'updated_at'>) => {
       if (!isAdmin) throw new Error('Laboratory administrator required.');
       const { orgId } = await requireCommercialIdentity(scope);
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('compliance_documents')
         .delete()
         .eq('organization_id', orgId).eq('id', document.id)
         .eq('updated_at', document.updated_at).select('id').single();
 
-      if (error) throw error;
+      if (error || data?.id !== document.id) throw new Error('Document removal not confirmed');
+      await requireCommercialIdentity(scope);
       // Retain uploaded objects until an approved retention/disposal process
       // exists; a stale caller path or a shared object must not destroy evidence.
     },
@@ -205,7 +206,7 @@ export function useDeleteComplianceDocument() {
     },
     onError: (error) => {
       console.error('Error deleting compliance document:', error);
-      toast.error('Failed to delete document');
+      toast.error('Document removal could not be confirmed. Refresh the register before retrying; any uploaded file is retained.');
     },
   });
 }
