@@ -97,7 +97,7 @@ BEGIN
  SELECT coalesce(jsonb_agg(v ORDER BY v#>>'{}'),'[]'::jsonb) INTO supplied_ids
  FROM jsonb_array_elements(supplied->'flagIds') v;
  IF (supplied->>'sourceRevision')::timestamptz IS DISTINCT FROM OLD.updated_at OR supplied_ids IS DISTINCT FROM flag_ids THEN
-   RAISE EXCEPTION 'Draft warnings changed; refresh and explain the current selection' USING ERRCODE='40001';
+   RAISE EXCEPTION 'Draft warnings changed; refresh and explain the current selection' USING ERRCODE='PT409';
  END IF;
  IF jsonb_array_length(flags)=0 AND jsonb_array_length(advisories)=0 THEN
    RAISE EXCEPTION 'No warning supplied for explanation' USING ERRCODE='22023';
@@ -160,7 +160,7 @@ BEGIN
            AND p.lab_section::text=legacy_section)));
    GET DIAGNOSTICS affected=ROW_COUNT;
    IF affected<>1 THEN
-     RAISE EXCEPTION 'Submission conflict: a draft changed or is not yours. No submission changes committed.' USING ERRCODE='40001';
+     RAISE EXCEPTION 'Submission conflict: a draft changed or is not yours. No submission changes committed.' USING ERRCODE='PT409';
    END IF;
    submitted:=submitted+1;
  END LOOP;

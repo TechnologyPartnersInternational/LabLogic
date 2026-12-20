@@ -346,7 +346,7 @@ BEGIN
       'canonical_value', n.canonical_value, 'canonical_unit', n.canonical_unit,
       'is_below_mdl', n.is_below_mdl, 'qualifier', n.qualifier,
       'is_calculated', n.is_calculated, 'calculation_provenance_id', n.calculation_provenance_id, 'entered_by', n.entered_by,
-      'entered_at', n.entered_at, 'draft_handover_history', n.draft_handover_history, 'submission_warning_explanation', n.submission_warning_explanation, 'reviewed_by', n.reviewed_by,
+      'entered_at', n.entered_at, 'analysis_date', n.analysis_date, 'batch_id', n.batch_id, 'instrument_id', n.instrument_id, 'draft_edit_reason', n.draft_edit_reason, 'draft_edit_number', n.draft_edit_number, 'draft_handover_history', n.draft_handover_history, 'submission_warning_explanation', n.submission_warning_explanation, 'reviewed_by', n.reviewed_by,
       'reviewed_at', n.reviewed_at, 'revision_number', n.revision_number
     )
  FROM approval_new n JOIN approval_old o ON o.id=n.id
@@ -363,3 +363,18 @@ BEGIN
  RETURN NULL;
 END;
 $capture$;
+
+-- Legacy generic updated_at uses transaction time. Advance transferred result
+-- revisions monotonically, including subsequent edits in the same transaction.
+CREATE FUNCTION public.advance_draft_handover_revision() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $revision$
+BEGIN
+ IF NEW.draft_handover_history<>'[]'::jsonb OR OLD.draft_handover_history<>'[]'::jsonb THEN
+   NEW.updated_at:=greatest(clock_timestamp(),OLD.updated_at+interval '1 microsecond');
+ END IF;
+ RETURN NEW;
+END;
+$revision$;
+REVOKE ALL ON FUNCTION public.advance_draft_handover_revision() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER zzzzzzzz_advance_draft_handover_revision BEFORE UPDATE ON public.results
+ FOR EACH ROW EXECUTE FUNCTION public.advance_draft_handover_revision();

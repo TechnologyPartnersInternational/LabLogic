@@ -37,6 +37,7 @@ const component=(group='Physico-Chemical')=><ResultsEntryGrid projectId="project
 const cell=()=>screen.getByRole('textbox',{name:'S-01 / Ca'});
 const quantitationCell=()=>within(cell().closest('td')!);
 const save=()=>screen.getByRole('button',{name:'Save All'});
+const explain=()=>fireEvent.change(screen.getByLabelText('Reason for changing saved results'),{target:{value:'Verified transcription correction'}});
 beforeEach(()=>{
   state.owner='analyst';state.value='3';state.canonical=3;state.role='wet_chemistry_analyst';state.department='dept';
   state.version='v1';state.configVersion='c1';state.qualifier=null;state.belowMdl=false;state.unavailable=false;state.group='Physico-Chemical';state.status='draft';state.resultType='numeric';
@@ -74,6 +75,7 @@ describe('manual analytical entry transaction (#27)',()=>{
   });
   it.each(['result','configuration'])('retains a local edit and refuses to submit after %s revision drift',kind=>{
     const view=render(component());fireEvent.change(cell(),{target:{value:'25'}});
+    expect(save()).toBeDisabled();explain();
     if(kind==='result')state.version='v2';else state.configVersion='c2';
     view.rerender(component());fireEvent.click(save());
     expect(screen.getByText(/changed since editing began/)).toBeInTheDocument();
@@ -84,6 +86,7 @@ describe('manual analytical entry transaction (#27)',()=>{
     state.unavailable=true;view.rerender(component());
     expect(screen.getByText('Unsaved edits have been retained.')).toBeInTheDocument();
     state.unavailable=false;view.rerender(component());expect(cell()).toHaveValue('25');
+    explain();
     state.save.mockRejectedValue(new Error('raw database or network failure'));
     fireEvent.click(save());
     await waitFor(()=>expect(state.errorToast).toHaveBeenCalledWith(UNCONFIRMED_DRAFT_SAVE));
@@ -94,11 +97,19 @@ describe('manual analytical entry transaction (#27)',()=>{
   it('locks input and Save All while an acknowledgement is outstanding',async()=>{
     let finish:()=>void=()=>{};
     state.save.mockImplementation(()=>new Promise<number>(resolve=>{finish=()=>resolve(1);}));
-    render(component());fireEvent.change(cell(),{target:{value:'25'}});fireEvent.click(save());
+    render(component());fireEvent.change(cell(),{target:{value:'25'}});explain();fireEvent.click(save());
     await waitFor(()=>expect(save()).toBeDisabled());expect(cell()).toBeDisabled();
     expect(state.activity).toHaveBeenCalledWith({dirty:true,saving:true});
     await act(async()=>finish());
     await waitFor(()=>expect(state.successToast).toHaveBeenCalled());
+  });
+  it('requires a fresh reason for a saved analytical change and records it with the exact patch',async()=>{
+    render(component());fireEvent.change(cell(),{target:{value:'25'}});
+    expect(save()).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Reason for changing saved results'),{target:{value:'   '}});
+    expect(save()).toBeDisabled();expect(state.save).not.toHaveBeenCalled();
+    explain();fireEvent.click(save());
+    await waitFor(()=>expect(state.save).toHaveBeenCalledWith([expect.objectContaining({id:'result',expectedUpdatedAt:'v1',entered_value:'25',canonical_value:25,draft_edit_reason:'Verified transcription correction'})]));
   });
   it('previews current quantitation rather than reusing the saved qualifier (#19, #25)',()=>{
     state.value='0.2';state.canonical=0.2;state.qualifier='below_loq';
