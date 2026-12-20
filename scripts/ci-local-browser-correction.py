@@ -769,22 +769,35 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         supervisor.click(warning_cell)
         supervisor.expect_text(warning_reason)
         supervisor.expect_text('Synthetic first-submission warning')
-        supervisor.click(warning_cell)
         print('RES-18: first submission blocks unexplained recorded warning; exact actor, revision and reason retained and visible to independent supervisor.', flush=True)
+    # Exercise the existing rejection workflow in a fresh reviewer session:
+    # closing one Radix popover can leave focus restoration pending.
+    with Browser() as supervisor:
+        sign_in(supervisor, 'supervisor')
+        open_review(supervisor)
         supervisor.click('input[aria-label^="Select QENT-2 / "]')
         supervisor.click(cell_feedback)
         supervisor.expect_text(ordinary_note)
         supervisor.fill('textarea[aria-label="Feedback draft"]', specific)
+        wait_for(lambda: supervisor.command('POST', '/execute/sync', {
+            'args': [specific], 'script': 'return document.querySelector(\'textarea[aria-label="Feedback draft"]\')?.value === arguments[0];'}),
+            'specific feedback input contains the complete intended text')
         supervisor.button('Save draft')
+        wait_for(lambda: supervisor.command('POST', '/execute/sync', {
+            'args': [cell_feedback], 'script': 'return document.querySelector(arguments[0])?.getAttribute("aria-expanded") === "false";'}),
+            'saved reviewer feedback popover closed')
         supervisor.button('Reject Selected')
         supervisor.expect_text('This will send 1 selected results back')
+        supervisor.expect_text('Individual comments (1):')
+        supervisor.expect_text(specific)
         supervisor.fill('textarea[aria-label="General rejection reason"]', general)
         supervisor.button('Reject Selected Results')
         wait_for(lambda: rows()[target]['status'] == 'draft', 'only selected result returned')
     rejected = rows()
-    check(general in rejected[target]['rejection_reason'] and specific in rejected[target]['rejection_reason']
-          and rejected[target]['analyst_notes'] == ordinary_note
-          and rejected[target]['entered_by'] == actors['analyst'], 'rejection is bound to the original analyst and exact result')
+    check(general in (rejected[target]['rejection_reason'] or ''), 'general rejection reason retained')
+    check(specific in (rejected[target]['rejection_reason'] or ''), 'individual rejection reason retained')
+    check(rejected[target]['analyst_notes'] == ordinary_note, 'rejection retains original analyst note')
+    check(rejected[target]['entered_by'] == actors['analyst'], 'rejection retains original analyst identity')
     others_unchanged(final, rejected, 'unselected results unchanged after rejection')
 
     with Browser() as analyst:
