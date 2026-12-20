@@ -1,5 +1,5 @@
 import { labToday } from '@/lib/labDates';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useForm, useFieldArray } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -36,6 +36,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { useProjects } from '@/hooks/useProjects';
 import { useRegisterSamples, useSampleCountByProject } from '@/hooks/useSamples';
 import { useAuth } from '@/hooks/useAuth';
+import { useCommercialScope } from '@/hooks/useCommercialScope';
 import { validateRegistrationSelection, planSampleIds } from '@/lib/sampleRegistration';
 import { useParameterConfigs } from '@/hooks/useParameterConfigs';
 import { useMatrixDepths } from '@/hooks/useMatrixDepths';
@@ -101,6 +102,7 @@ const formSchema = z.object({
 });
 
 type FormValues = z.infer<typeof formSchema>;
+type RegistrationAttempt = { scope: string; samples: Database['public']['Tables']['samples']['Insert'][]; configIds: string[] };
 
 interface RegisterSamplesDialogProps {
   children: React.ReactNode;
@@ -108,6 +110,12 @@ interface RegisterSamplesDialogProps {
 
 export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) {
   const [open, setOpen] = useState(false);
+  const scope = useCommercialScope();
+  const scopeKey = JSON.stringify(scope.key);
+  const [openedScope, setOpenedScope] = useState('');
+  const [recovery, setRecovery] = useState<RegistrationAttempt | null>(null);
+  const busy = useRef(false);
+  const current = scope.enabled && openedScope === scopeKey;
   const registry=useMatrixRegistry();
   const {matrices,defaultMatrix,labels:matrixLabels}=registry;
   const { data: projects } = useProjects();
@@ -134,14 +142,14 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
 
   // Reset form completely when dialog opens to give a clean slate
   useEffect(() => {
-    if (open) {
+    if (open && !recovery) {
       form.reset({
         project_id: '',
         samples: [],
         selected_parameters: [],
       });
     }
-  }, [open, form]);
+  }, [open, form, recovery]);
 
   // Watch project_id to get project code for Lab ID generation
   const watchedProjectId = form.watch('project_id');
@@ -170,7 +178,27 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
     return acc;
   }, {} as Record<string, typeof availableConfigs>);
 
+  const runRegistration = async (attempt: RegistrationAttempt) => {
+    if (!current || attempt.scope !== scopeKey || busy.current || registerSamples.isPending) return;
+    busy.current = true;
+    try {
+      const createdCount = await registerSamples.mutateAsync({ samples: attempt.samples, configIds: attempt.configIds });
+      toast.success(`${createdCount} sample(s) registered with their matrix-specific tests`);
+      setRecovery(null);
+      setOpen(false);
+      form.reset();
+    } catch {
+      // Retain the exact physical IDs and configuration, not a regenerated
+      // sequence after a refetch. The database rejects duplicate IDs atomically.
+      setRecovery(attempt);
+      toast.error('Registration outcome not confirmed. Check the sample register before retrying.');
+    } finally {
+      busy.current = false;
+    }
+  };
+
   const onSubmit = async (values: FormValues) => {
+    if (!current || recovery || busy.current || registerSamples.isPending) return;
     if (!registry.ready || values.samples.some(s=>!matrices.some(m=>m.value===s.matrix))) {toast.error('Verify the current laboratory matrix registry before registering.');return;}
     if (values.samples.some(sample => sample.sample_type === 'qc' && !isQcSampleType(sample.qc_type))) {
       toast.error('Choose a valid QC sample type before registering.');
@@ -185,7 +213,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
       toast.error(selectionError);
       return;
     }
-    try {
+    {
       // Create samples - split rows with multiple depths into multiple records
       const samplesData: Database['public']['Tables']['samples']['Insert'][] = [];
       const ids = planSampleIds(projectCode, labIdCounter, values.samples);
@@ -209,12 +237,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
         }
       });
 
-      const createdCount = await registerSamples.mutateAsync({ samples: samplesData, configIds: values.selected_parameters });
-      toast.success(`${createdCount} sample(s) registered with their matrix-specific tests`);
-      setOpen(false);
-      form.reset();
-    } catch {
-      toast.error('Registration failed. No partial samples were saved if the server rejected the transaction. Refresh and check the IDs and test selections before retrying.');
+      await runRegistration({ scope: scopeKey, samples: samplesData, configIds: [...values.selected_parameters] });
     }
   };
 
@@ -327,7 +350,11 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
   if (!isAdmin && !isLabSupervisor) return null;
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(next) => {
+      if (busy.current || registerSamples.isPending) return;
+      if (next && !recovery) setOpenedScope(scopeKey);
+      setOpen(next);
+    }}>
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
@@ -337,7 +364,23 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
           </DialogDescription>
         </DialogHeader>
 
-        <Form {...form}>
+        {!current ? <div role="alert" className="space-y-3 text-sm text-destructive">
+          <p>Laboratory session changed. A previous registration may have completed. Reopen the dialog for the current laboratory.</p>
+          <Button type="button" variant="outline" disabled={registerSamples.isPending} onClick={() => { setRecovery(null); setOpen(false); }}>Discard previous dialog and reopen</Button>
+        </div> : recovery ? <div className="space-y-4">
+          <div role="alert" className="space-y-2 text-sm text-destructive">
+            <p>The registration request may have completed. Check these exact laboratory IDs in the sample register before retrying.</p>
+            <ul className="max-h-40 overflow-y-auto list-disc pl-5">
+              {recovery.samples.map(sample => <li key={sample.sample_id}>{sample.sample_id} — {sample.field_id}</li>)}
+            </ul>
+            <p>If none exists, retry the same registration. It will use the original IDs and tests, not new ones. If any exists, reconcile the register before starting a new batch.</p>
+          </div>
+          <DialogFooter className="flex-wrap gap-2">
+            <Button type="button" variant="outline" disabled={registerSamples.isPending} onClick={() => setOpen(false)}>Close and check register</Button>
+            <Button type="button" disabled={registerSamples.isPending} onClick={() => void runRegistration(recovery)}>Retry exact registration</Button>
+            <Button type="button" variant="outline" disabled={registerSamples.isPending} onClick={() => {setRecovery(null); form.reset({project_id:'',samples:[],selected_parameters:[]});}}>I checked the sample register; start a new registration</Button>
+          </DialogFooter>
+        </div> : <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
             {/* Project Selection */}
             <FormField
@@ -836,12 +879,12 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
             </div>
 
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+              <Button type="button" variant="outline" disabled={registerSamples.isPending} onClick={() => { if (!busy.current) setOpen(false); }}>
                 Cancel
               </Button>
               <Button
                 type="submit"
-                disabled={!registry.ready || registerSamples.isPending || !sampleCount.isSuccess || sampleCount.isFetching || !configsVerified || missingMatrices.length > 0 || selectedParams.length === 0 || staleParams.length > 0}
+                disabled={!current || !registry.ready || registerSamples.isPending || !sampleCount.isSuccess || sampleCount.isFetching || !configsVerified || missingMatrices.length > 0 || selectedParams.length === 0 || staleParams.length > 0}
               >
                 {(registerSamples.isPending) && (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
@@ -850,7 +893,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
               </Button>
             </DialogFooter>
           </form>
-        </Form>
+        </Form>}
       </DialogContent>
     </Dialog>
   );

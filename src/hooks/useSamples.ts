@@ -5,6 +5,7 @@ import { maxSampleSequence } from '@/lib/sampleRegistration';
 import { useAuth } from '@/hooks/useAuth';
 import { readReportPages } from '@/lib/reportIntegrity';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
+import { useCommercialScope, requireCommercialIdentity } from '@/hooks/useCommercialScope';
 
 type SampleInsert = Database['public']['Tables']['samples']['Insert'];
 type SampleUpdate = Database['public']['Tables']['samples']['Update'];
@@ -120,17 +121,26 @@ export function useSampleCountByProject(projectId: string) {
 /** Create sample metadata and matching draft tests in a single RLS-bound transaction. */
 export function useRegisterSamples() {
   const queryClient = useQueryClient();
-  const { user, profile, roles, loading } = useAuth();
-  const scope = analyticalReadScope(user?.id, profile, roles, loading);
+  const scope = useCommercialScope();
   return useMutation({
+    // A lost response does not establish that the transaction rolled back.
+    retry: false,
     mutationFn: async ({ samples, configIds }: { samples: SampleInsert[]; configIds: string[] }) => {
-      if (!user || !scope.enabled || !scope.orgId || !samples.length) throw new Error('Laboratory registration access required');
+      const { userId, orgId } = await requireCommercialIdentity(scope);
+      const projectId = samples[0]?.project_id;
+      const ids = samples.map(sample => sample.sample_id.trim());
+      if (!projectId || !samples.length || ids.some(id => !id) || new Set(ids).size !== ids.length ||
+          samples.some(sample => sample.project_id !== projectId) ||
+          !configIds.length || new Set(configIds).size !== configIds.length) {
+        throw new Error('Choose a single project, distinct sample IDs and current tests.');
+      }
       const { data, error } = await supabase.rpc('register_samples_with_tests', {
-        _expected_actor: user.id, _expected_lab: scope.orgId,
-        _project_id: samples[0].project_id, _samples: samples, _config_ids: configIds,
+        _expected_actor: userId, _expected_lab: orgId,
+        _project_id: projectId, _samples: samples, _config_ids: configIds,
       });
       if (error) throw error;
       if (data !== samples.length) throw new Error('Unexpected sample registration response');
+      await requireCommercialIdentity(scope);
       return data;
     },
     onSettled: () => {

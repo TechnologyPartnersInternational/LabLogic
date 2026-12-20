@@ -370,6 +370,66 @@ COMMIT;
               and all(v['status']=='draft' and v['organization_id']==first_lab for v in assigned),'all three exact departmental assignments persisted')
         print('SMP-04: actual sample registration with independently selected Wet Chemistry, Instrumentation and Microbiology tests verified.',flush=True)
 
+        # A committed registration can lose its response. Never generate
+        # new sample IDs for a retry of that physical specimen.
+        browser.go(ORIGIN+'/samples')
+        browser.button('Register Samples')
+        fresh_click('button[aria-label="Registration project"]')
+        fresh_click("//*[@role='option' and contains(normalize-space(.),'CI Three Department Registration')]",'xpath')
+        browser.button('Generate Series')
+        browser.fill('input[placeholder="e.g. SW, GW, WW, SL, SD"]','RECOVER')
+        browser.fill('#sample-series-count','1')
+        browser.button('Generate 1 Sample')
+        fresh_click('button[aria-label="Sample 1 matrix"]')
+        fresh_click("//*[@role='option' and normalize-space(.)='Surface Water']",'xpath')
+        fresh_click('button[id="'+config_id+'"]')
+        wait_for(lambda: browser.command('GET','/element/'+browser.element('button[id="'+config_id+'"]')+'/attribute/aria-checked')=='true','recovery test selected')
+        browser.expect_text('Assign Parameters (1 selected)')
+        browser.command('POST','/execute/sync',{'args':[],'script':"""
+            const original = window.fetch;
+            const probe = {payloads:[], statuses:[]};
+            window.__ciRegistrationProbe=probe;
+            window.__ciRegistrationRestore=()=>{window.fetch=original;};
+            window.fetch=async function(input,init){
+              const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url,location.href);
+              if (!['127.0.0.1','localhost'].includes(url.hostname) ||
+                  !url.pathname.endsWith('/rpc/register_samples_with_tests')) return original.call(this,input,init);
+              probe.payloads.push(typeof init?.body==='string'?JSON.parse(init.body):null);
+              const response=await original.call(this,input,init);
+              probe.statuses.push(response.status);
+              if(probe.statuses.length===1 && response.ok) throw new TypeError('Synthetic lost registration acknowledgement');
+              return response;
+            };
+        """})
+        try:
+            browser.button('Register 1 Sample(s)')
+            browser.expect_text('The registration request may have completed.')
+            recovered=admin_rows('samples?select=id,sample_id,field_id,organization_id&project_id=eq.'+three_project+'&field_id=eq.RECOVER-001')
+            check(len(recovered)==1 and recovered[0]['organization_id']==first_lab,'one committed recovery sample')
+            browser.expect_text(recovered[0]['sample_id']+' — RECOVER-001')
+            # Negative control: despite the committed first write, an exact
+            # retry must fail atomically rather than create a new physical ID.
+            browser.button('Retry exact registration')
+            wait_for(lambda: browser.command('POST','/execute/sync',{'args':[],'script':'return window.__ciRegistrationProbe.statuses.length===2;'}),'exact retry returned')
+            probe=browser.command('POST','/execute/sync',{'args':[],'script':'return window.__ciRegistrationProbe;'})
+            check(probe['payloads'][0] is not None and probe['payloads'][0]==probe['payloads'][1]
+                  and probe['statuses'][0]==200 and probe['statuses'][1]>=400,'exact retry refused, original payload preserved')
+            check(admin_rows('samples?select=id,sample_id,field_id,organization_id&project_id=eq.'+three_project+'&field_id=eq.RECOVER-001')==recovered,
+                  'no duplicated physical registration')
+            check(admin_rows('results?select=parameter_config_id,status,organization_id&sample_id=eq.'+recovered[0]['id'])
+                  ==[{'parameter_config_id':config_id,'status':'draft','organization_id':first_lab}],'only original exact assignment retained')
+            wait_for(lambda: browser.command('GET','/element/'+browser.element("//button[normalize-space(.)='Close and check register']",'xpath')+'/enabled'),'recovery dialog ready')
+            browser.button('Close and check register')
+            browser.button('Register Samples')
+            browser.expect_text(recovered[0]['sample_id']+' — RECOVER-001')
+            browser.button('I checked the sample register; start a new registration')
+            browser.element('button[aria-label="Registration project"]')
+            browser.button('Cancel')
+            print('SMP-06/UX-01: actual committed-but-disconnected registration preserved exact physical IDs, refused duplicate retry, retained single assignment and required explicit recovery.',flush=True)
+        finally:
+            browser.command('POST','/execute/sync',{'args':[],'script':'window.__ciRegistrationRestore?.();delete window.__ciRegistrationProbe;delete window.__ciRegistrationRestore;'})
+
+
         # CFG-05/09/11: configure one parameter for two additional matrices in
         # the real browser. Invalid entries cannot partially save; the original
         # assigned surface-water configuration must remain unchanged.
