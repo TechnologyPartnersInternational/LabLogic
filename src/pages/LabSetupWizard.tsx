@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCommercialScope, requireCommercialIdentity } from '@/hooks/useCommercialScope';
 import { supabase } from '@/integrations/supabase/client';
 import { useNavigate } from 'react-router-dom';
-import { labTemplates, type LabTemplate } from '@/data/labTemplates';
+import { workspaceLabTemplates, type LabTemplate } from '@/data/labTemplates';
 import { decodeDepartmentGroups } from '@/lib/departmentIntegrity';
 import { verifyWorkspaceSetupReceipt } from '@/lib/workspaceSetupReceipt';
 import { Card, CardContent } from '@/components/ui/card';
@@ -144,7 +144,7 @@ function WorkspaceSetup({scope}:{scope:ReturnType<typeof useCommercialScope>}) {
     } catch {
       if(active.current){
         setFailure(true);
-        toast.error('Workspace configuration could not be confirmed. Review your current departments and settings before retrying.');
+        toast.error('Workspace configuration could not be confirmed. Review your current departments, starter catalogue and settings before retrying.');
       }
     } finally {
       busy.current=false;
@@ -261,7 +261,7 @@ function WorkspaceSetup({scope}:{scope:ReturnType<typeof useCommercialScope>}) {
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {labTemplates.map((template) => {
+                {workspaceLabTemplates.map((template) => {
                   const Icon = suiteIcons[template.id] ?? Beaker;
                   const colorClass = suiteColors[template.id] ?? '';
                   const iconBg = suiteIconBg[template.id] ?? '';
@@ -526,7 +526,7 @@ function WorkspaceSetup({scope}:{scope:ReturnType<typeof useCommercialScope>}) {
                   </h3>
                   <ul className="space-y-2">
                     {[
-                      'Missing template departments and starter references will be added; existing departments and assignments are retained',
+                      'Missing standard departments and starter references will be added; existing departments and assignments are retained',
                       'Only the entered contact details and selected laboratory type will be saved; accreditation must be configured separately',
                       'You\'ll be redirected to your dashboard',
                       'You can invite team members and start creating projects',
@@ -584,7 +584,7 @@ function WorkspaceSetup({scope}:{scope:ReturnType<typeof useCommercialScope>}) {
               This will add the missing departments and starter references for <strong>{selectedTemplate?.name}</strong>, from a template with{' '}
               <strong>{selectedTemplate?.departments.length} departments</strong> and{' '}
               <strong>{selectedTemplate?.departments.reduce((s, d) => s + d.analyteGroups.length, 0)} analyte groups</strong>.
-              Existing departments (including inactive departments), their assignments and blank optional settings are preserved. You can customize settings later.
+              Starter tests use the shared standard departments. Existing departments (including inactive departments), their assignments and blank optional settings are preserved. Review staff assignments before using the new tests.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

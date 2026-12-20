@@ -22,7 +22,8 @@ export interface LabTemplate {
 
 import industry from './industryStarterPacks.json';
 
-export const labTemplates: LabTemplate[] = [
+function buildLabTemplates(sharedStarterDepartments: boolean): LabTemplate[] {
+return [
   {
     id: 'environmental',
     name: 'Environmental Laboratory',
@@ -73,11 +74,17 @@ export const labTemplates: LabTemplate[] = [
     ] as const).flatMap(([section, name, icon]) => {
       const groups = [...new Set(pack.profiles.filter(p => p.labSection === section).map(p => p.analyteGroup))];
       return groups.length ? [{
-        name: name + ' — ' + pack.name,
-        slug: pack.id.replace(/_/g, '-') + '-' + section.replace(/_/g, '-'),
+        name: sharedStarterDepartments ? ({wet_chemistry:'Wet Chemistry',instrumentation:'Instrumentation',microbiology:'Microbiology'} as const)[section] : name + ' — ' + pack.name,
+        slug: (sharedStarterDepartments ? '' : pack.id.replace(/_/g, '-') + '-') + section.replace(/_/g, '-'),
         icon,
         analyteGroups: groups.map(label => ({ key: label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/_$/, ''), label })),
       }] : [];
     }),
   })),
 ];
+
+}
+// The department-only template selector retains its custom industry departments.
+export const labTemplates=buildLabTemplates(false);
+// Starter catalogue parameters are owned by the stable standard sections.
+export const workspaceLabTemplates=buildLabTemplates(true);

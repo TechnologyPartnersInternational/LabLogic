@@ -5,7 +5,7 @@ CREATE FUNCTION public.configure_existing_lab_workspace(
   _expected_actor uuid, _expected_lab uuid, _pack text, _departments jsonb, _settings jsonb
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE actor uuid:=auth.uid(); lab uuid:=public.get_my_org_id();
-  start_order integer; setting record; saved_settings jsonb; requested_slugs jsonb;
+  start_order integer; setting record; saved_settings jsonb; requested_slugs jsonb; expected_slugs jsonb;
 BEGIN
   IF actor IS NULL OR lab IS NULL OR actor IS DISTINCT FROM _expected_actor
      OR lab IS DISTINCT FROM _expected_lab OR NOT coalesce(public.is_admin(actor),false) THEN
@@ -43,6 +43,22 @@ BEGIN
        OR jsonb_typeof(s.value) IS DISTINCT FROM 'string'
        OR length(btrim(s.value #>> '{}')) NOT BETWEEN 1 AND 2000)
   THEN RAISE EXCEPTION 'Invalid workspace contact settings' USING ERRCODE='23514'; END IF;
+  -- Use exactly the standard section identities consumed by the starter installer.
+  -- Reject stale clients sending prefixed custom department slugs, before writes.
+  IF NOT EXISTS (SELECT 1 FROM public.starter_packs WHERE id=_pack) THEN
+    RAISE EXCEPTION 'Select an available starter pack' USING ERRCODE='23514';
+  END IF;
+  SELECT jsonb_agg(d->>'slug' ORDER BY d->>'slug') INTO requested_slugs FROM jsonb_array_elements(_departments) d;
+  IF _pack='environmental' THEN
+    expected_slugs:='["instrumentation","microbiology","wet-chemistry"]'::jsonb;
+  ELSE
+    SELECT jsonb_agg(section ORDER BY section) INTO expected_slugs FROM (
+      SELECT DISTINCT replace(lab_section::text,'_','-') AS section FROM public.industry_starter_profiles WHERE pack_id=_pack
+    ) sections;
+  END IF;
+  IF expected_slugs IS NULL OR requested_slugs IS DISTINCT FROM expected_slugs THEN
+    RAISE EXCEPTION 'Starter departments do not match the selected pack' USING ERRCODE='23514';
+  END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended(lab::text,97));
   SELECT coalesce(max(sort_order),0) INTO start_order FROM public.departments WHERE organization_id=lab;
   INSERT INTO public.departments(name,slug,icon,analyte_groups,sort_order,organization_id,created_by)
@@ -56,12 +72,22 @@ BEGIN
   -- Existing installer validates the pack and actor; any failure rolls back the
   -- new departments as well. Install after department creation for identity.
   PERFORM public.install_lab_starter_packs(actor,lab,ARRAY[_pack]);
+  -- An existing unmapped legacy parameter can prevent the installer creating
+  -- a standard-owned identity. Never reassign historical parameters or return
+  -- a success receipt for inaccessible industry references. Roll back instead.
+  IF _pack<>'environmental' AND EXISTS (
+    SELECT 1 FROM public.industry_starter_profiles sp WHERE sp.pack_id=_pack
+    AND NOT EXISTS (SELECT 1 FROM public.parameters p JOIN public.departments d
+      ON d.id=p.department_id AND d.organization_id=lab
+      WHERE p.organization_id=lab AND p.lab_section=sp.lab_section
+        AND lower(btrim(p.name))=lower(btrim(sp.parameter_name))
+        AND d.slug=replace(sp.lab_section::text,'_','-'))
+  ) THEN RAISE EXCEPTION 'Starter references have unmapped legacy departments; review the catalogue before retrying' USING ERRCODE='23514'; END IF;
   saved_settings:=jsonb_build_object('lab_type',public.save_lab_setting_for_actor(actor,lab,'lab_type',_pack));
   FOR setting IN SELECT key,value FROM jsonb_each_text(_settings) ORDER BY key LOOP
     saved_settings:=saved_settings || jsonb_build_object(setting.key,
       public.save_lab_setting_for_actor(actor,lab,setting.key,setting.value));
   END LOOP;
-  SELECT jsonb_agg(d->>'slug' ORDER BY d->>'slug') INTO requested_slugs FROM jsonb_array_elements(_departments) d;
   RETURN jsonb_build_object('lab_id',lab,'pack',_pack,'department_slugs',requested_slugs,'settings',saved_settings);
 END;
 $$;

@@ -325,6 +325,26 @@ COMMIT;
               "existing workspace setup preserves registered samples")
         print("Actual existing workspace wizard completed atomically; exact settings, departments, roles, samples and analytical assignments verified.", flush=True)
 
+        # The industry wizard must use the same stable identities as its
+        # installer, even when an environmental workspace already exists.
+        browser.go(ORIGIN + "/setup")
+        browser.expect_text("Welcome to LabLogic")
+        browser.button("Next")
+        fresh_click("//button[.//h3[normalize-space(.)='Food & Beverage Laboratory']]", "xpath")
+        browser.button("Next")
+        browser.button("Next")
+        browser.button("Configure Workspace")
+        browser.button("Confirm & Launch")
+        wait_for(lambda: browser.path() != "/setup", "industry workspace configuration completed")
+        check(admin_rows(dept_query) == before_departments, "industry setup retains existing standard and custom department identities")
+        check(admin_rows(role_query) == before_roles and admin_rows(test_query) == before_tests,
+              "industry setup retains existing role and analytical assignments")
+        micro = next(d["id"] for d in before_departments if d["slug"] == "microbiology")
+        pathogen = admin_rows("parameters?select=name,department_id,organization_id&name=eq.Salmonella%20Presence%2FAbsence&organization_id=eq." + first_lab)
+        check(pathogen == [{"name":"Salmonella Presence/Absence","department_id":micro,"organization_id":first_lab}],
+              "industry pathogen reference belongs to the exact pre-existing microbiology department")
+        print("Actual industry wizard installed food references into existing standard department identities without moving records.", flush=True)
+
         # SMP-05: a real registered matrix with no tests must show the
         # configuration route and prevent an orphan sample from being saved.
         browser.go(ORIGIN + "/samples")

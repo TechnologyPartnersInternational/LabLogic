@@ -10,11 +10,11 @@ vi.mock('@/hooks/useCommercialScope',()=>({
 }));
 vi.mock('@/integrations/supabase/client',()=>({supabase:{rpc:mock.rpc}}));
 vi.mock('sonner',()=>({toast:{success:mock.success,error:mock.error}}));
-function fill(){
+function fill(template:RegExp=/Environmental Laboratory/){
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
   render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/setup']}><Routes><Route path="/setup" element={<LabSetupWizard/>}/><Route path="/" element={<p>Current workspace</p>}/></Routes></MemoryRouter></QueryClientProvider>);
   fireEvent.click(screen.getByRole('button',{name:'Next'}));
-  fireEvent.click(screen.getByRole('button',{name:/Environmental Laboratory/}));
+  fireEvent.click(screen.getByRole('button',{name:template}));
   fireEvent.click(screen.getByRole('button',{name:'Next'}));
   fireEvent.change(screen.getByLabelText('Lab Address'),{target:{value:' Synthetic address '}});
   fireEvent.click(screen.getByRole('button',{name:'Next'}));
@@ -32,6 +32,16 @@ describe('existing workspace setup',()=>{
     expect(mock.rpc).toHaveBeenCalledTimes(1);
     expect(mock.rpc).toHaveBeenCalledWith('configure_existing_lab_workspace',expect.objectContaining({_expected_actor:'actor',_expected_lab:'lab-a',_pack:'environmental',_settings:{lab_address:'Synthetic address'},_departments:expect.arrayContaining([expect.objectContaining({slug:'wet-chemistry'})])}));
     expect(mock.success).toHaveBeenCalledTimes(1);
+  });
+  it('uses the canonical section identities for the selected food starter pack',async()=>{
+    mock.rpc.mockResolvedValue({data:{...receipt,pack:'food_beverage',settings:{...receipt.settings,lab_type:'food_beverage'}},error:null});
+    fill(/Food & Beverage Laboratory/);
+    expect(await screen.findByText('Current workspace')).toBeInTheDocument();
+    expect(mock.rpc).toHaveBeenCalledTimes(1);
+    const [rpc,args]=mock.rpc.mock.calls[0];
+    expect(rpc).toBe('configure_existing_lab_workspace');
+    expect(args._pack).toBe('food_beverage');
+    expect(args._departments.map((d:{slug:string})=>d.slug).sort()).toEqual(['instrumentation','microbiology','wet-chemistry']);
   });
   it.each([{data:null,error:{message:'private SQL error'}},{data:{...receipt,lab_id:'lab-b'},error:null}])('does not claim success or replay an uncertain write',async response=>{
     mock.rpc.mockResolvedValue(response);
