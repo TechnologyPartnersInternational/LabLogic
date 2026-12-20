@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { Building2, Save, Loader2, Pencil, X, Phone, Mail, MapPin } from 'lucide-react';
 import { useLabSettings, useUpdateLabSetting } from '@/hooks/useLabSettings';
+import { DEFAULT_PROJECT_NUMBER_FORMAT, isProjectNumberFormat } from '@/lib/projectNumbering';
 import { LabCertificateLogo } from './LabCertificateLogo';
 
 export function LabSettingsCard() {
@@ -29,7 +30,7 @@ function LabSettingsSession() {
   };
 
   const handleSave = () => {
-    if (!editingField || updateSetting.isPending || isFetching || isError || !settings || editValue.length>2000 || (editingField==='lab_name'&&!editValue.trim())) return;
+    if (!editingField || updateSetting.isPending || isFetching || isError || !settings || editValue.length>2000 || (editingField==='lab_name'&&!editValue.trim()) || (editingField==='project_number_format'&&!isProjectNumberFormat(editValue.trim()))) return;
     
     updateSetting.mutate(
       { key: editingField, value: editValue },
@@ -71,7 +72,7 @@ function LabSettingsSession() {
                 className="h-8"
                 aria-label={'Save '+label}
                 onClick={handleSave}
-                disabled={updateSetting.isPending||isFetching||isError||(key==='lab_name'&&!editValue.trim())}
+                disabled={updateSetting.isPending||isFetching||isError||(key==='lab_name'&&!editValue.trim())||(key==='project_number_format'&&!isProjectNumberFormat(editValue.trim()))}
               >
                 {updateSetting.isPending ? (
                   <Loader2 className="w-3 h-3 animate-spin" />
@@ -166,6 +167,14 @@ function LabSettingsSession() {
             </div>
           </div>
         </div>
+
+        <div className="space-y-2">
+          <h3 className="text-sm font-semibold text-foreground">Project numbering</h3>
+          <p className="text-xs text-muted-foreground">Use {'{YYYY}'} for the UTC year and {'{SEQ:4}'} for the sequence (3–8 minimum digits). Letters, numbers, hyphens, underscores, dots and slashes may surround the tokens. Existing references remain unchanged.</p>
+          {renderField('project_number_format', 'Project number format', settings?.project_number_format ?? DEFAULT_PROJECT_NUMBER_FORMAT)}
+          {editingField==='project_number_format'&&!isProjectNumberFormat(editValue.trim())&&<p role="alert" className="text-xs text-destructive">Enter a valid format, for example {'LAB/{YYYY}/{SEQ:3}'}.</p>}
+        </div>
+        <Separator />
 
         <LabCertificateLogo value={settings?.lab_certificate_logo_rgb ?? ''}
           disabled={updateSetting.isPending || isFetching || !!editingField}
