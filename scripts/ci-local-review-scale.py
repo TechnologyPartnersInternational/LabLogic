@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -131,11 +132,35 @@ def main():
                "psql", "-X", "-w", "-h", "/var/run/postgresql", "-U", "supabase_admin",
                "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-qAt"]
 
-    def sql(source, variables=None):
+    def sql(source, variables=None, timeout=240):
         args = command.copy()
         for name, value in (variables or {}).items():
             args.extend(["-v", name + "=" + value])
-        return subprocess.check_output(args, input=source, text=True, timeout=240).strip()
+        return subprocess.check_output(args, input=source, text=True, timeout=timeout).strip()
+
+    def observe_review(stop, observations):
+        # Observe the real API backend, not the subsequent warm psql replay.
+        # CI is isolated above. Never emit the query, arguments, JWT or values.
+        statement = """
+SELECT coalesce(jsonb_agg(jsonb_build_object(
+ 'pid',pid,'age_ms',round(extract(epoch FROM (clock_timestamp()-query_start))*1000),
+ 'wait_type',wait_event_type,'wait_event',wait_event,
+ 'blocker_count',cardinality(pg_blocking_pids(pid))
+)), '[]'::jsonb)
+FROM pg_stat_activity
+WHERE pid<>pg_backend_pid() AND backend_type='client backend'
+ AND state='active' AND query LIKE '%approve_confirmed_review_for_actor%';
+"""
+        for _ in range(120):
+            if stop.wait(0.75):
+                return
+            try:
+                rows = json.loads(sql(statement, timeout=2))
+                if rows:
+                    observations.append(rows)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as exc:
+                observations.append({"observer_error": type(exc).__name__})
+                return
 
     check(sql("SELECT count(*) FROM public.organizations WHERE slug='ci-laboratory' AND name='CI Laboratory';") == "1",
           "disposable CI registration fixture required")
@@ -252,8 +277,6 @@ COMMIT;
                 return value;
               };
             """})
-            start = time.monotonic()
-            browser.button("Confirm approval")
             def settled():
                 body = browser.text()
                 if "No results pending review" in body:
@@ -265,11 +288,23 @@ COMMIT;
                 return None
 
             outcome = "timeout"
+            stop = threading.Event()
+            observations = []
+            observer = threading.Thread(target=observe_review, args=(stop, observations), daemon=True)
+            observer.start()
+            start = time.monotonic()
             try:
-                outcome = wait_for(settled, "actual review mutation and grid refresh", seconds=120)
-            except AssertionError:
-                pass
-            action_time = time.monotonic() - start
+                browser.button("Confirm approval")
+                try:
+                    outcome = wait_for(settled, "actual review mutation and grid refresh", seconds=120)
+                except AssertionError:
+                    pass
+                action_time = time.monotonic() - start
+            finally:
+                stop.set()
+                observer.join(timeout=3)
+            if outcome != "success":
+                print("REV-15 live API wait samples: " + json.dumps(list(observations)), flush=True)
             probe = browser.command("POST", "/execute/sync", {"args": [], "script": """
               return {responses: window.__reviewProbe,
                 requests: performance.getEntriesByType('resource')
