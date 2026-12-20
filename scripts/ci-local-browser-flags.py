@@ -380,7 +380,7 @@ COMMIT;
         sign_in(analyst,'analyst')
         analyst.go(ORIGIN+'/results/rule-chemistry?project='+project)
         analyst.expect_text('2 warnings')
-        analyst.button('Submit for Review')
+        wait_for(lambda: analyst._click(analyst.element("//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')), 'open warning confirmation')
         analyst.expect_text('Explain unresolved warnings before submitting.')
         analyst.expect_text('OD_001')
         confirm="return [...document.querySelectorAll('[role=alertdialog] button')].find(b=>b.textContent.trim()==='Submit for Review')?.disabled;"

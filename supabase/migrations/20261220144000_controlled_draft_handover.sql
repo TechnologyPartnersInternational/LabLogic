@@ -71,9 +71,9 @@ BEGIN
    AND (public.is_admin(actor) OR public.result_department_role(row_config,true))
    AND jsonb_array_length(NEW.draft_handover_history)=jsonb_array_length(OLD.draft_handover_history)+1
    AND NEW.draft_handover_history - (jsonb_array_length(NEW.draft_handover_history)-1)=OLD.draft_handover_history
-   AND NEW.draft_handover_history->-1->>'from_actor'=OLD.entered_by::text
-   AND NEW.draft_handover_history->-1->>'to_actor'=NEW.entered_by::text
-   AND NEW.draft_handover_history->-1->>'authorized_by'=actor::text
+   AND NEW.draft_handover_history->(-1)->>'from_actor'=OLD.entered_by::text
+   AND NEW.draft_handover_history->(-1)->>'to_actor'=NEW.entered_by::text
+   AND NEW.draft_handover_history->(-1)->>'authorized_by'=actor::text
    AND (to_jsonb(NEW)-ARRAY['entered_by','draft_handover_history','updated_at'])
      IS NOT DISTINCT FROM (to_jsonb(OLD)-ARRAY['entered_by','draft_handover_history','updated_at']) THEN
    RETURN NEW;

@@ -25,7 +25,7 @@ SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000003","role":"authenticated"}';
 INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl)
  VALUES('f6100000-0000-4000-8000-000000000015','f6100000-0000-4000-8000-000000000011','f6100000-0000-4000-8000-000000000014',auth.uid(),public.get_my_org_id(),'draft','25.00',25,'mg/L','mg/L',false);
-DO $capture$ BEGIN PERFORM set_config('lablogic.test_handover_revision',(SELECT updated_at FROM public.results WHERE id='f6100000-0000-4000-8000-000000000015')::text,true); END $capture$;
+DO $capture$ BEGIN PERFORM set_config('lablogic.test_handover_revision',(SELECT updated_at FROM public.results WHERE id='f6100000-0000-4000-8000-000000000015')::text,true); END; $capture$;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000006","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM public.results WHERE id='f6100000-0000-4000-8000-000000000015'),0::bigint,'Receiving analyst cannot read a colleague draft before transfer');
 SELECT throws_ok($q$SELECT public.transfer_draft_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010','f6100000-0000-4000-8000-000000000007','f6100000-0000-4000-8000-000000000015',current_setting('lablogic.test_handover_revision')::timestamptz,auth.uid(),'Self claim')$q$,'42501',NULL,'Analyst cannot self-authorize handover');

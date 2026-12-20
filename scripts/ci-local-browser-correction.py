@@ -817,6 +817,55 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
     print('RES-19/21 REV-04/05: actual note-only save, independent selective rejection, analyst reply and resubmission, exact reviewer comment indicator and durable history verified.', flush=True)
     verify_incomplete_review(sign_in, open_review, rows, target, actors, resubmitted, others_unchanged)
 
+    # RES-14: use a separate supervisor and receiving analyst through the
+    # actual UI. The previous colleague remained protected until authorization.
+    handover_target = 'QENT-6'
+    before_handover = rows()
+    check(before_handover[handover_target]['entered_by'] == colleague
+          and before_handover[handover_target]['entered_value'] == '3.2'
+          and before_handover[handover_target]['status'] == 'draft', 'original colleague measurement before handover')
+    handover_reason = 'Synthetic authorized shift handover'
+    with Browser() as supervisor:
+        sign_in(supervisor, 'supervisor')
+        supervisor.go(entry_route)
+        supervisor.button('Transfer draft')
+        supervisor.expect_text('Controlled analyst handover')
+        supervisor.click('select[aria-label="Saved draft"]')
+        supervisor.click("//select[@aria-label='Saved draft']/option[contains(.,'QENT-6')]", 'xpath')
+        supervisor.click('select[aria-label="Receiving analyst"]')
+        supervisor.click("//select[@aria-label='Receiving analyst']/option[@value='"+actors['analyst']+"']", 'xpath')
+        confirm = "return [...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent.trim()==='Authorize handover')?.disabled;"
+        check(supervisor.command('POST','/execute/sync',{'args':[],'script':confirm}) is True,'handover requires reason')
+        supervisor.fill('textarea[aria-label="Handover reason"]', handover_reason)
+        supervisor.button('Authorize handover')
+        wait_for(lambda: rows()[handover_target]['entered_by'] == actors['analyst'], 'authorized draft custody transfer')
+    handed = rows()
+    old = before_handover[handover_target]
+    transferred = handed[handover_target]
+    check(all(old[k] == transferred[k] for k in ('entered_value','canonical_value','entered_at','status','analyst_notes')), 'transfer does not rewrite the measurement')
+    history = transferred['draft_handover_history']
+    check(len(history)==1 and history[0]['from_actor']==colleague and history[0]['to_actor']==actors['analyst']
+          and history[0]['authorized_by']==actors['supervisor'] and history[0]['reason']==handover_reason,
+          'original actor, receiving actor, independent authorizer and reason preserved')
+    check(all(handed[k]==before_handover[k] for k in handed if k!=handover_target),'transfer changes only selected draft')
+    with Browser() as receiver:
+        sign_in(receiver,'analyst')
+        receiver.go(entry_route)
+        receiver.element(selector(6))
+        check(cell_value(receiver,6)=='3.2','receiving analyst sees exact original value')
+        receiver.click("//td[.//input[@aria-label='QENT-6 / QENTRY']]//summary[contains(.,'Analyst handover history')]", 'xpath')
+        receiver.expect_text(handover_reason)
+        receiver.expect_text('Synthetic Entry Colleague')
+        receiver.fill(selector(6),'3.4')
+        receiver.fill('textarea[id="saved-draft-change-reason"]','Synthetic receiving analyst correction')
+        receiver.button('Save All')
+        wait_for(lambda: rows()[handover_target]['entered_value']=='3.4','receiving analyst correction persisted')
+    corrected = rows()
+    check(corrected[handover_target]['draft_handover_history']==history and corrected[handover_target]['entered_by']==actors['analyst']
+          and corrected[handover_target]['draft_edit_reason']=='Synthetic receiving analyst correction','corrected draft preserves handover and actual correcting identity')
+    check(all(corrected[k]==handed[k] for k in corrected if k!=handover_target),'correction changes only selected draft')
+    print('RES-14: actual supervisor-authorized handover, original and receiving identities, exact unchanged source measurement and receiving analyst reasoned correction verified.',flush=True)
+
 
 
 def verify_department_work(sql, sign_in, actors, status):
