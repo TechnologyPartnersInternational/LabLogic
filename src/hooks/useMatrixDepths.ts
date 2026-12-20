@@ -41,9 +41,12 @@ export function useMatrixDepths() {
     enabled: scope.enabled,
   });
 
+  // Tie the editor's draft to the exact actor, tenant and observed row version.
+  // A background refetch must not silently rebase an older draft onto a new row.
+  const revision = query.data ? JSON.stringify([scope.key, query.data.id, query.data.updatedAt]) : null;
   const updateMutation = useMutation({
-    mutationFn: async (newConfig: MatrixDepthsConfig) => {
-      if (!isAdmin || !query.data || query.isError || query.isFetching)
+    mutationFn: async ({ config: newConfig, expectedRevision }: { config: MatrixDepthsConfig; expectedRevision: string | null }) => {
+      if (!isAdmin || !query.data || query.isError || query.isFetching || !revision || expectedRevision !== revision)
         throw new Error('Verified administrator and current depth configuration required');
       const { orgId } = await requireCommercialIdentity(scope);
       const baseline = query.data;
@@ -77,5 +80,5 @@ export function useMatrixDepths() {
     },
   });
 
-  return { ...query, data: query.data?.config, updateConfig: updateMutation };
+  return { ...query, data: query.data?.config, revision, updateConfig: updateMutation };
 }
