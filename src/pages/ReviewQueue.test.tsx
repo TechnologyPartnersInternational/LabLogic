@@ -216,6 +216,18 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
     _items:[{id:'pending',expectedUpdatedAt:updated,reason:'Repeat checks\n\nSpecific issue: Check transcription'},{id:'second',expectedUpdatedAt:updated,reason:'Repeat checks\n\nSpecific issue: Check dilution'}],
   }));
  });
+ it('does not reject selected reviewed results if the confirmation is cancelled',async()=>{
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
+  fireEvent.click(screen.getByRole('button',{name:'Reject Selected'}));
+  const dialog=await screen.findByRole('alertdialog',{name:'Reject Selected Results'});
+  fireEvent.change(screen.getByLabelText('General rejection reason'),{target:{value:'Synthetic correction reason'}});
+  expect(screen.getByRole('button',{name:'Reject Selected Results'})).toBeEnabled();
+  fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+  await waitFor(()=>expect(dialog).not.toBeInTheDocument());
+  expect(state.rpc.mock.calls.some(call=>call[0]==='transition_review_results_for_actor')).toBe(false);
+  expect(screen.getByLabelText('Select SYN-1 / Other analyte')).toBeChecked();
+ });
  it('limits bulk actions to the displayed department',async()=>{
   const extra=row('metal','Metal',3,false,'reviewed');
   extra.parameter_config.parameter.department_id='instrumentation';

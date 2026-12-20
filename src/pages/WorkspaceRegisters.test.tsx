@@ -118,6 +118,16 @@ describe('Unified workspace registers',()=>{
     expect(screen.getByRole('alertdialog')).toBeInTheDocument();
     expect(fixture.mutateAsync).toHaveBeenCalledWith('p3');
   });
+  it('cancels deletion of an eligible empty project without writing',async()=>{
+    fixture.projects.push({...fixture.projects[0],id:'p3',code:'LL-003',title:'Empty project'});
+    renderPage(<Projects/>);
+    fireEvent.click(screen.getByRole('button',{name:'Delete project LL-003'}));
+    expect(screen.getByRole('button',{name:'Delete'})).toBeEnabled();
+    fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+    await waitFor(()=>expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(fixture.mutateAsync).not.toHaveBeenCalled();
+    expect(screen.getByRole('row',{name:/LL-003/})).toBeInTheDocument();
+  });
   it('closes confirmation after a successful empty project deletion',async()=>{
     fixture.projects.push({...fixture.projects[0],id:'p3',code:'LL-003',title:'Empty project'});
     fixture.mutateAsync.mockResolvedValueOnce(undefined);

@@ -81,6 +81,17 @@ describe('Staff assignment controls (#16)',()=>{
     fireEvent.click(dialog.getByRole('button',{name:'Assign Role'}));
     expect(fixture.mutate).not.toHaveBeenCalled();
   });
+  it('cancels a staff deactivation even after a reason has been entered',()=>{
+    fixture.staff.push({id:'qa',email:'qa@synthetic.test',full_name:'Synthetic QA',created_at:'2026-12-16T00:00:00Z',roles:[{id:'q',role:'qa_officer',department_id:null,lab_section:null}]});
+    render(<UserManagement/>);
+    fireEvent.click(screen.getByRole('button',{name:'Deactivate Synthetic QA'}));
+    const dialog=within(screen.getByRole('dialog',{name:'Deactivate staff access'}));
+    fireEvent.change(dialog.getByRole('textbox'),{target:{value:'Synthetic reason'}});
+    expect(dialog.getByRole('button',{name:'Confirm deactivation'})).toBeEnabled();
+    fireEvent.click(dialog.getByRole('button',{name:'Cancel'}));
+    expect(fixture.mutate).not.toHaveBeenCalled();
+    expect(screen.getByRole('button',{name:'Deactivate Synthetic QA'})).toBeEnabled();
+  });
   it('requires a reason and blocks self-deactivation and inactive staff assignments',()=>{
     fixture.staff.push({id:'qa',email:'qa@synthetic.test',full_name:'Synthetic QA',created_at:'2026-12-16T00:00:00Z',roles:[{id:'q',role:'qa_officer',department_id:null,lab_section:null}]});
     const view=render(<UserManagement/>);
