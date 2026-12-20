@@ -28,6 +28,19 @@ SELECT isnt_empty($q$DELETE FROM public.projects WHERE id='f2100000-0000-4000-80
 SELECT throws_ok($q$DELETE FROM public.projects WHERE id='f2100000-0000-4000-8000-000000000007'$q$,'23503',NULL,'Project with sample cannot be deleted');
 SELECT is((SELECT count(*) FROM public.projects WHERE id='f2100000-0000-4000-8000-000000000007'),1::bigint,'Rejected deletion preserves project');
 SELECT is((SELECT count(*) FROM public.samples WHERE id='f2100000-0000-4000-8000-000000000008'),1::bigint,'Rejected deletion preserves sample');
+-- PRJ-04: collision with manual reference, automatic allocation, configurable
+-- format, non-reuse after deletion, and actor-bound configuration.
+SELECT lives_ok($q$INSERT INTO public.projects(code,title,client_id,organization_id) VALUES ('PRJ-'||extract(year FROM (statement_timestamp() AT TIME ZONE 'UTC'))::integer::text||'-0001','Reserved manually','f2100000-0000-4000-8000-000000000004','f2100000-0000-4000-8000-000000000001')$q$,'Manual reservation succeeds');
+SELECT lives_ok($q$INSERT INTO public.projects(id,code,title,client_id,organization_id) VALUES ('f2100000-0000-4000-8000-000000000010','','Automatic one','f2100000-0000-4000-8000-000000000004','f2100000-0000-4000-8000-000000000001')$q$,'Blank reference allocated');
+SELECT is((SELECT code FROM public.projects WHERE id='f2100000-0000-4000-8000-000000000010'),'PRJ-'||extract(year FROM (statement_timestamp() AT TIME ZONE 'UTC'))::integer::text||'-0002','Automatic reference skips manual collision');
+SELECT throws_ok($q$SELECT public.save_lab_setting_for_actor(auth.uid(),'f2100000-0000-4000-8000-000000000001','project_number_format','invalid')$q$,'23514',NULL,'Malformed numbering format refused');
+SELECT throws_ok($q$SELECT public.save_lab_setting_for_actor(auth.uid(),'f2100000-0000-4000-8000-000000000002','project_number_format','OTHER/{YYYY}/{SEQ:3}')$q$,'42501',NULL,'Cross-laboratory format update refused');
+SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f2100000-0000-4000-8000-000000000001','project_number_format','ENV/{YYYY}/{SEQ:3}'),'ENV/{YYYY}/{SEQ:3}','Administrator can configure numbering');
+SELECT lives_ok($q$DELETE FROM public.projects WHERE id='f2100000-0000-4000-8000-000000000010'$q$,'Delete empty project without resetting number');
+SELECT lives_ok($q$INSERT INTO public.projects(id,code,title,client_id,organization_id) VALUES ('f2100000-0000-4000-8000-000000000011','','Automatic two','f2100000-0000-4000-8000-000000000004','f2100000-0000-4000-8000-000000000001')$q$,'Configured automatic reference allocated');
+SELECT is((SELECT code FROM public.projects WHERE id='f2100000-0000-4000-8000-000000000011'),'ENV/'||extract(year FROM (statement_timestamp() AT TIME ZONE 'UTC'))::integer::text||'/003','Format change preserves tenant/year counter');
+SELECT throws_ok($q$UPDATE public.projects SET code='' WHERE id='f2100000-0000-4000-8000-000000000011'$q$,'23514',NULL,'Cannot clear existing reference');
+SELECT throws_ok($q$SELECT * FROM public.project_number_counters$q$,'42501',NULL,'Authenticated user cannot directly access numbering counters');
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

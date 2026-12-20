@@ -94,7 +94,7 @@ SET LOCAL application_name='lablogic-review-race-writer';
 SET LOCAL statement_timeout='40s';
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3510000-0000-4000-8000-000000000003","role":"authenticated"}';
-UPDATE public.results SET entered_value='2.4',canonical_value=2.4 WHERE id='f3510000-0000-4000-8000-000000000025' RETURNING id;
+UPDATE public.results SET entered_value='2.4',canonical_value=2.4,draft_edit_reason='Synthetic concurrent correction',draft_edit_number=draft_edit_number+1 WHERE id='f3510000-0000-4000-8000-000000000025' RETURNING id;
 SELECT pg_sleep(15);
 COMMIT;
 SQL

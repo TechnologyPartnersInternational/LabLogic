@@ -1,8 +1,9 @@
+import {priorAnalyticalOwner} from './draftHandover';
 import type { ReviewEvidence } from './reviewEvidence';
 type Role = {role:string;department_id:string|null;lab_section:string|null};
-export type ReviewRow = {id:string;sample_id:string;status:string;entered_value:string|null;entered_by:string|null;reviewed_by:string|null;updated_at:string;parameter_config:{id:string;parameter:{department_id:string|null;lab_section:string}}};
+export type ReviewRow = {id:string;sample_id:string;status:string;entered_value:string|null;entered_by:string|null;reviewed_by:string|null;draft_handover_history?:unknown;updated_at:string;parameter_config:{id:string;parameter:{department_id:string|null;lab_section:string}}};
 export function canSelectReview(row:ReviewRow, stage:'pending_review'|'reviewed', actor:string|undefined, roles:readonly Role[]) {
-  if (!actor || !row.entered_by || actor===row.entered_by || row.status!==stage || !row.entered_value?.trim()) return false;
+  if (!actor || !row.entered_by || actor===row.entered_by || priorAnalyticalOwner(row.draft_handover_history,actor) || row.status!==stage || !row.entered_value?.trim()) return false;
   const parameter=row.parameter_config?.parameter;
   if (!parameter) return false;
   if (stage==='reviewed') return !!row.reviewed_by && row.reviewed_by!==actor && row.reviewed_by!==row.entered_by && roles.some(r=>r.role==='qa_officer');

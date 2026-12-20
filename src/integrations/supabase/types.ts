@@ -926,6 +926,10 @@ export type Database = {
           canonical_unit: string | null
           canonical_value: number | null
           created_at: string
+          draft_edit_reason: string | null
+          draft_edit_number: number
+          draft_handover_history: Json
+          submission_warning_explanation: Json | null
           entered_at: string | null
           entered_by: string | null
           entered_unit: string | null
@@ -962,6 +966,10 @@ export type Database = {
           canonical_unit?: string | null
           canonical_value?: number | null
           created_at?: string
+          draft_edit_reason?: string | null
+          draft_edit_number?: number
+          draft_handover_history?: Json
+          submission_warning_explanation?: Json | null
           entered_at?: string | null
           entered_by?: string | null
           entered_unit?: string | null
@@ -997,6 +1005,10 @@ export type Database = {
           canonical_unit?: string | null
           canonical_value?: number | null
           created_at?: string
+          draft_edit_reason?: string | null
+          draft_edit_number?: number
+          draft_handover_history?: Json
+          submission_warning_explanation?: Json | null
           entered_at?: string | null
           entered_by?: string | null
           entered_unit?: string | null
@@ -1861,6 +1873,18 @@ export type Database = {
       transition_review_results_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _stage: Database['public']['Enums']['result_status']; _action: string; _items: Json }
         Returns: number
+      }
+      draft_handover_candidates_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _department_id: string; _result_id: string; _expected_revision: string }
+        Returns: { id: string; name: string }[]
+      }
+      transfer_draft_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _department_id: string; _result_id: string; _expected_revision: string; _recipient: string; _reason: string }
+        Returns: Json
+      }
+      read_draft_submission_warnings_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _department_id: string; _result_ids: string[] }
+        Returns: Json
       }
       submit_draft_results_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _department_id: string; _items: Json }

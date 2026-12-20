@@ -83,7 +83,9 @@ INSERT INTO public.validation_errors(id,result_id,error_code,message,severity,or
  VALUES(:'flag',:'result','BROWSER-FLAG-1','Synthetic first recorded warning','warning',:'lab'),
  ('f6010000-0000-4000-8000-000000000018',:'result','BROWSER-FLAG-2','Synthetic second recorded warning','warning',:'lab');
 SELECT public.submit_draft_results_for_actor(auth.uid(),public.get_my_org_id(),:'project','f6000000-0000-4000-8000-000000000007',
- jsonb_build_array(jsonb_build_object('id',:'result','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id=:'result'::uuid))));
+ jsonb_build_array(jsonb_build_object('id',:'result','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id=:'result'::uuid),
+ 'warningExplanation',jsonb_build_object('reason','Synthetic explanation before review','sourceRevision',(SELECT updated_at FROM public.results WHERE id=:'result'::uuid),
+ 'flagIds',jsonb_build_array(:'flag','f6010000-0000-4000-8000-000000000018'),'advisories','[]'::jsonb))));
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),:'project','pending_review','approve',
  jsonb_build_array(jsonb_build_object('id',:'result','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id=:'result'::uuid))));
@@ -206,6 +208,8 @@ def verify_review_flag_evidence(browser, supervisor, review_meta):
               'review field matches persisted result: '+label)
     browser.expect_text('Recorded actor: f6000000-0000-4000-8000-000000000003')
     browser.expect_text('Synthetic recorded analyst observation')
+    browser.expect_text('Analyst warning explanation')
+    browser.expect_text('Synthetic explanation before review')
     browser.expect_text('Recorded result validation flags')
     browser.expect_text('Recorded reason: ' + REASON)
     browser.expect_text('Acknowledged at this result revision')
@@ -307,6 +311,7 @@ COMMIT;
                 analyst.fill('input[aria-label="CFG-WARN-A / COD"]','20')
                 analyst.fill('input[aria-label="CFG-WARN-B / COD"]','30')
                 analyst.expect_text('2 warnings')
+                analyst.fill('#saved-draft-change-reason','Synthetic bench recheck before rule configuration test')
                 analyst.button('Save All')
                 wait_for(lambda: sql("""SELECT count(*) FROM public.results r JOIN public.samples s ON s.id=r.sample_id
  WHERE s.project_id=:'rule_project'::uuid AND r.organization_id=:'rule_lab'::uuid
@@ -361,6 +366,34 @@ COMMIT;
  AND organization_id=:'rule_lab'::uuid AND action='update' AND user_id=:'admin'::uuid AND created_at IS NOT NULL;""",rule_id=current['cod_bod_ratio']['id'],rule_lab=lab,admin=users['admin'][0])=='2','threshold and toggle retain exact audit actor')
     print('CFG-16/VAL-05: existing advisory defaults without saved settings, explicit initialization, independent analyst entry, actual dashboard, threshold and toggle, and accountable audit verified.',flush=True)
 
+    # Re-enable the existing rule and exercise the first-submission prompt with
+    # actual persisted COD/BOD warnings, using the independent analyst session.
+    with Browser() as admin:
+        sign_in(admin,'admin')
+        admin.go(ORIGIN+'/config/validations')
+        selector='[data-rule-id="cod_bod_ratio"] [role="switch"]'
+        wait_for(lambda: admin.command('POST','/execute/sync',{'args':[selector],'script':
+            "const e=document.querySelector(arguments[0]);if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});return true;"}),'rule switch ready for submission')
+        admin.click(selector)
+        wait_for(lambda: config_rows()['cod_bod_ratio']['enabled'] is True,'rule enabled for submission')
+    with Browser() as analyst:
+        sign_in(analyst,'analyst')
+        analyst.go(ORIGIN+'/results/rule-chemistry?project='+project)
+        analyst.expect_text('2 warnings')
+        wait_for(lambda: analyst._click(analyst.element("//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')), 'open warning confirmation')
+        analyst.expect_text('Explain unresolved warnings before submitting.')
+        analyst.expect_text('OD_001')
+        confirm="return [...document.querySelectorAll('[role=alertdialog] button')].find(b=>b.textContent.trim()==='Submit for Review')?.disabled;"
+        check(analyst.command('POST','/execute/sync',{'args':[],'script':confirm}) is True,'warning submission blocked before explanation')
+        analyst.fill('#submission-warning-reason','Synthetic independent bench verification of oxygen demand')
+        wait_for(lambda: analyst.command('POST','/execute/sync',{'args':[],'script':confirm}) is False,'warning explanation enables confirmation')
+        analyst.click("//div[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", 'xpath')
+        wait_for(lambda: sql("""SELECT count(*) FROM public.results r JOIN public.samples s ON s.id=r.sample_id
+ WHERE s.project_id=:'rule_project'::uuid AND r.status='pending_review'
+ AND r.submission_warning_explanation->>'reason'='Synthetic independent bench verification of oxygen demand'
+ AND jsonb_array_length(r.submission_warning_explanation->'advisories')>0;""",rule_project=project)=='4','four warned results retain explanation')
+        check(sql("""SELECT count(*) FROM public.results r JOIN public.samples s ON s.id=r.sample_id
+ WHERE s.project_id=:'rule_project'::uuid AND r.status='pending_review';""",rule_project=project)=='6','all six selected results submitted')
     verify_calculation_configuration(sql,lab,users,sign_in)
 
 

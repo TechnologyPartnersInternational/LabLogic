@@ -25,6 +25,11 @@
     curl "${H[@]}" --fail -H "Authorization: Bearer $pilot_qa_token" "$api/rest/v1/samples?select=id,status&id=eq.$entry_sample" | jq -e --arg id "$entry_sample" '.==[{id:$id,status:"in_progress"}]' >/dev/null
     request "$pilot_admin_token" rest/v1/rpc/release_project_for_actor "$(jq -nc --arg a "$pilot_admin_id" --arg l "$pilot_lab" --arg p "$entry_project" '{_expected_actor:$a,_expected_lab:$l,_project_id:$p,_release_notes:"Must not release while correction is pending"}')" 400
     payload=$(jq -nc --arg a "$analyst_id" --arg l "$pilot_lab" --arg p "$entry_project" --arg id "$entry_fe" --arg rev "$rev" '{_expected_actor:$a,_expected_lab:$l,_project_id:$p,_updates:[{id:$id,expectedUpdatedAt:$rev,patch:{entered_value:"0.5",canonical_value:0.5,entered_unit:"mg/L",canonical_unit:"mg/L",is_below_mdl:false}}]}')
+    # A saved measurement cannot be changed until a fresh reason is supplied.
+    request "$analyst_session" rest/v1/rpc/save_draft_results_for_actor "$payload" 400
+    jq -e '.code=="23514"' "$work/response.json" >/dev/null
+    test "$(entry_read "$analyst_session" "id=eq.$entry_fe" | jq -er '.[0].updated_at')" = "$rev"
+    payload=$(jq -ce --arg why "$correction_reason" '._updates[0].patch.draft_edit_reason=$why' <<<"$payload")
     request "$analyst_session" rest/v1/rpc/save_draft_results_for_actor "$payload" 200
     jq -e '.==1' "$work/response.json" >/dev/null
     row=$(entry_read "$analyst_session" "id=eq.$entry_fe")

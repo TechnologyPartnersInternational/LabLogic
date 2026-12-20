@@ -12,9 +12,9 @@ function assignedMeasuredDraft(result:DraftResult|undefined,actor:string|undefin
 /** Mirrors the server's measured-draft gate, including the right to claim an empty registration placeholder.
  *  The database remains authoritative; no transfer of another analyst's filled draft is implied.
  */
-export function canEditMeasuredDraft(result:(DraftResult&{entered_value:string|null;canonical_value:number|null})|undefined,actor:string|undefined,roles:readonly NoteRole[]):boolean{
+export function canEditMeasuredDraft(result:(DraftResult&{entered_value:string|null;canonical_value:number|null;draft_edit_number?:number;draft_handover_history?:unknown})|undefined,actor:string|undefined,roles:readonly NoteRole[]):boolean{
   return !!result&&assignedMeasuredDraft(result,actor,roles)&&
-    (result.entered_by===actor||(!result.entered_value?.trim()&&result.canonical_value==null));
+    (result.entered_by===actor||(!result.entered_value?.trim()&&result.canonical_value==null&&!result.draft_edit_number&&(result.draft_handover_history===undefined||(Array.isArray(result.draft_handover_history)&&!result.draft_handover_history.length))));
 }
 /** Comments alone cannot claim an empty placeholder from a different user. */
 export function canEditAnalystNote(result:DraftResult|undefined,actor:string|undefined,roles:readonly NoteRole[]):boolean{

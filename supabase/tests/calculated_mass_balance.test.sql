@@ -67,7 +67,7 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f3400000-0000-4000-8000-000000000002"
 SELECT throws_ok($q$SELECT public.release_project('f3400000-0000-4000-8000-000000000008')$q$,'23514',NULL,'CALC_TDS_CHECK: invalidated result blocks release');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3400000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT throws_ok($q$SELECT public.persist_hardness_result('f3400000-0000-4000-8000-000000000008','f3400000-0000-4000-8000-000000000039',(SELECT updated_at FROM public.results WHERE id='f3400000-0000-4000-8000-000000000039'))$q$,'23514',NULL,'CALC_TDS_CHECK: cannot use unapproved revision');
-SELECT isnt_empty($q$UPDATE public.results SET entered_value='130',canonical_value=130 WHERE id='f3400000-0000-4000-8000-000000000030' RETURNING id$q$,'CALC_TDS_CHECK: measured value corrected');
+SELECT isnt_empty($q$UPDATE public.results SET entered_value='130',canonical_value=130,draft_edit_reason='Synthetic input correction',draft_edit_number=draft_edit_number+1 WHERE id='f3400000-0000-4000-8000-000000000030' RETURNING id$q$,'CALC_TDS_CHECK: measured value corrected');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3400000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT isnt_empty($q$UPDATE public.results SET status='pending_review' WHERE id IN ('f3400000-0000-4000-8000-000000000030') RETURNING id$q$,'CALC_TDS_CHECK: submitted');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3400000-0000-4000-8000-000000000004","role":"authenticated"}';
@@ -155,7 +155,7 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f3410000-0000-4000-8000-000000000002"
 SELECT throws_ok($q$SELECT public.release_project('f3410000-0000-4000-8000-000000000008')$q$,'23514',NULL,'CALC_TS_CHECK: invalidated result blocks release');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3410000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT throws_ok($q$SELECT public.persist_hardness_result('f3410000-0000-4000-8000-000000000008','f3410000-0000-4000-8000-000000000039',(SELECT updated_at FROM public.results WHERE id='f3410000-0000-4000-8000-000000000039'))$q$,'23514',NULL,'CALC_TS_CHECK: cannot use unapproved revision');
-SELECT isnt_empty($q$UPDATE public.results SET entered_value='55',canonical_value=55 WHERE id='f3410000-0000-4000-8000-000000000030' RETURNING id$q$,'CALC_TS_CHECK: measured value corrected');
+SELECT isnt_empty($q$UPDATE public.results SET entered_value='55',canonical_value=55,draft_edit_reason='Synthetic input correction',draft_edit_number=draft_edit_number+1 WHERE id='f3410000-0000-4000-8000-000000000030' RETURNING id$q$,'CALC_TS_CHECK: measured value corrected');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3410000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT isnt_empty($q$UPDATE public.results SET status='pending_review' WHERE id IN ('f3410000-0000-4000-8000-000000000030') RETURNING id$q$,'CALC_TS_CHECK: submitted');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3410000-0000-4000-8000-000000000004","role":"authenticated"}';
@@ -243,7 +243,7 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f3420000-0000-4000-8000-000000000002"
 SELECT throws_ok($q$SELECT public.release_project('f3420000-0000-4000-8000-000000000008')$q$,'23514',NULL,'CALC_ORG_N: invalidated result blocks release');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3420000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT throws_ok($q$SELECT public.persist_hardness_result('f3420000-0000-4000-8000-000000000008','f3420000-0000-4000-8000-000000000039',(SELECT updated_at FROM public.results WHERE id='f3420000-0000-4000-8000-000000000039'))$q$,'23514',NULL,'CALC_ORG_N: cannot use unapproved revision');
-SELECT isnt_empty($q$UPDATE public.results SET entered_value='22',canonical_value=22 WHERE id='f3420000-0000-4000-8000-000000000030' RETURNING id$q$,'CALC_ORG_N: measured value corrected');
+SELECT isnt_empty($q$UPDATE public.results SET entered_value='22',canonical_value=22,draft_edit_reason='Synthetic input correction',draft_edit_number=draft_edit_number+1 WHERE id='f3420000-0000-4000-8000-000000000030' RETURNING id$q$,'CALC_ORG_N: measured value corrected');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3420000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT isnt_empty($q$UPDATE public.results SET status='pending_review' WHERE id IN ('f3420000-0000-4000-8000-000000000030') RETURNING id$q$,'CALC_ORG_N: submitted');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3420000-0000-4000-8000-000000000004","role":"authenticated"}';
@@ -334,7 +334,7 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f3430000-0000-4000-8000-000000000002"
 SELECT throws_ok($q$SELECT public.release_project('f3430000-0000-4000-8000-000000000008')$q$,'23514',NULL,'CALC_TN: invalidated result blocks release');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3430000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT throws_ok($q$SELECT public.persist_hardness_result('f3430000-0000-4000-8000-000000000008','f3430000-0000-4000-8000-000000000039',(SELECT updated_at FROM public.results WHERE id='f3430000-0000-4000-8000-000000000039'))$q$,'23514',NULL,'CALC_TN: cannot use unapproved revision');
-SELECT isnt_empty($q$UPDATE public.results SET entered_value='22',canonical_value=22 WHERE id='f3430000-0000-4000-8000-000000000030' RETURNING id$q$,'CALC_TN: measured value corrected');
+SELECT isnt_empty($q$UPDATE public.results SET entered_value='22',canonical_value=22,draft_edit_reason='Synthetic input correction',draft_edit_number=draft_edit_number+1 WHERE id='f3430000-0000-4000-8000-000000000030' RETURNING id$q$,'CALC_TN: measured value corrected');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3430000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT isnt_empty($q$UPDATE public.results SET status='pending_review' WHERE id IN ('f3430000-0000-4000-8000-000000000030') RETURNING id$q$,'CALC_TN: submitted');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3430000-0000-4000-8000-000000000004","role":"authenticated"}';

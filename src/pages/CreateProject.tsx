@@ -43,7 +43,7 @@ import { hasClientNameMatch } from '@/lib/clientNameMatch';
 import { Loader2, Plus, Zap, ClipboardList } from 'lucide-react';
 
 const quickProjectSchema = z.object({
-  code: z.string().min(3, 'Project code must be at least 3 characters').max(50),
+  code: z.string().trim().max(50).refine(code=>code.length===0||code.length>=3,'Enter at least 3 characters or leave blank for automatic numbering'),
   title: z.string().min(3, 'Title must be at least 3 characters').max(200),
   client_id: z.string().uuid('Please select a client'),
   location: z.string().max(200).optional(),
@@ -283,8 +283,9 @@ export default function CreateProject() {
                           <FormItem>
                             <FormLabel>Project Code</FormLabel>
                             <FormControl>
-                              <Input placeholder="e.g., TPI/2026/CLIENT/001" {...field} />
+                              <Input placeholder="Automatic on creation" {...field} />
                             </FormControl>
+                            <FormDescription>Leave blank for the next laboratory number, or enter a unique manual code.</FormDescription>
                             <FormMessage />
                           </FormItem>
                         )}
@@ -395,8 +396,9 @@ export default function CreateProject() {
                           <FormItem>
                             <FormLabel>Project Code</FormLabel>
                             <FormControl>
-                              <Input placeholder="e.g., TPI/2026/CLIENT/001" {...field} />
+                              <Input placeholder="Automatic on creation" {...field} />
                             </FormControl>
+                            <FormDescription>Leave blank for the next laboratory number, or enter a unique manual code.</FormDescription>
                             <FormMessage />
                           </FormItem>
                         )}
