@@ -72,6 +72,10 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION 'Released or inactive samples require a different workflow' USING ERRCODE='23514'; END IF;
  PERFORM 1 FROM public.samples s WHERE s.id=_sample AND s.organization_id=_lab AND s.status NOT IN ('released','cancelled');
  IF NOT FOUND THEN RAISE EXCEPTION 'Active sample required' USING ERRCODE='23514'; END IF;
+ IF EXISTS(SELECT 1 FROM public.samples s WHERE s.qc_parent_sample_id=_sample AND s.status<>'cancelled') THEN
+  RAISE EXCEPTION 'Resolve linked active QC samples before cancelling their parent' USING ERRCODE='23514'; END IF;
+ IF EXISTS(SELECT 1 FROM public.results r WHERE r.sample_id=_sample AND r.organization_id IS DISTINCT FROM _lab) THEN
+  RAISE EXCEPTION 'Inconsistent analytical scope; cancellation refused' USING ERRCODE='23514'; END IF;
 END;
 $$;
 REVOKE ALL ON FUNCTION public.lock_sample_cancellation_target(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
@@ -88,6 +92,9 @@ BEGIN
  END IF;
  IF TG_OP='UPDATE' AND OLD.status='cancelled' THEN
   RAISE EXCEPTION 'Cancelled sample records are immutable' USING ERRCODE='42501';
+ END IF;
+ IF NEW.qc_parent_sample_id IS NOT NULL AND EXISTS(SELECT 1 FROM public.samples s WHERE s.id=NEW.qc_parent_sample_id AND s.status='cancelled') THEN
+  RAISE EXCEPTION 'A cancelled sample cannot be a new QC parent' USING ERRCODE='23514';
  END IF;
  IF NEW.status='cancelled' THEN
   IF TG_OP='INSERT' OR current_user NOT IN ('postgres','supabase_admin') OR NOT EXISTS(
@@ -131,8 +138,13 @@ BEGIN
  SELECT * INTO s FROM public.samples WHERE id=_sample_id AND organization_id=lab;
  IF NOT FOUND THEN RAISE EXCEPTION 'Laboratory sample access required' USING ERRCODE='42501'; END IF;
  SELECT EXISTS(SELECT 1 FROM public.projects p WHERE p.id=s.project_id AND p.organization_id=lab AND p.status='active'
-  AND p.results_issued_date IS NULL AND p.released_at IS NULL) AND s.status NOT IN ('released','cancelled') INTO active;
+  AND p.results_issued_date IS NULL AND p.released_at IS NULL) AND s.status NOT IN ('released','cancelled')
+ AND NOT EXISTS(SELECT 1 FROM public.samples c WHERE c.qc_parent_sample_id=s.id AND c.status<>'cancelled')
+ AND NOT EXISTS(SELECT 1 FROM public.results r WHERE r.sample_id=s.id AND r.organization_id IS DISTINCT FROM lab) INTO active;
  ev:=public.sample_cancellation_evidence(lab,s.id);
+ IF NOT (public.is_admin(actor) OR public.has_role(actor,'qa_officer')) AND cardinality(public.sample_cancellation_scope(ev))>0
+  AND NOT EXISTS(SELECT 1 FROM unnest(public.sample_cancellation_scope(ev)) c WHERE public.result_department_role(c,true)) THEN
+  RAISE EXCEPTION 'Assigned department scope required' USING ERRCODE='42501'; END IF;
  SELECT * INTO q FROM public.sample_cancellation_requests WHERE organization_id=lab AND sample_id=s.id
  ORDER BY requested_at DESC,id DESC LIMIT 1;
  scope:=public.sample_cancellation_scope(coalesce(q.evidence,ev));
@@ -147,7 +159,8 @@ BEGIN
  'authorizations',coalesce((SELECT jsonb_agg(jsonb_build_object('action',a.action,'actor_id',a.actor_id,'actor_name',a.actor_name,'reason',a.reason,'recorded_at',a.recorded_at,'config_count',cardinality(a.config_ids)) ORDER BY a.recorded_at,a.id) FROM public.sample_cancellation_authorizations a WHERE a.request_id=h.id AND a.organization_id=lab),'[]'::jsonb)) ORDER BY h.requested_at DESC,h.id DESC),'[]'::jsonb)
  INTO history FROM public.sample_cancellation_requests h WHERE h.organization_id=lab AND h.sample_id=s.id;
  RETURN jsonb_build_object('sample_id',s.id,'organization_id',lab,'sample_status',s.status,
- 'started',coalesce((ev->>'started')::boolean,false),'request_id',q.id,'request_reason',q.reason,
+ 'started',coalesce((ev->>'started')::boolean,false),'evidence_token',md5(ev::text),'request_id',q.id,'request_reason',q.reason,
+ 'blocked_by_qc',EXISTS(SELECT 1 FROM public.samples c WHERE c.qc_parent_sample_id=s.id AND c.status<>'cancelled'),
  'stale',q.id IS NOT NULL AND NOT terminal AND q.evidence IS DISTINCT FROM ev,
  'history',history,'authorizations',approvals,'required_config_count',cardinality(scope),'eligible_config_count',cardinality(eligible),
  'can_request',active AND public.is_admin(actor) AND (q.id IS NULL OR terminal OR q.evidence IS DISTINCT FROM ev),
@@ -164,7 +177,7 @@ REVOKE ALL ON FUNCTION public.get_sample_cancellation_for_actor(uuid,uuid,uuid) 
 GRANT EXECUTE ON FUNCTION public.get_sample_cancellation_for_actor(uuid,uuid,uuid) TO authenticated;
 
 CREATE FUNCTION public.apply_sample_cancellation_for_actor(_expected_actor uuid,_expected_lab uuid,_sample_id uuid,
- _expected_request uuid,_action text,_reason text)
+ _expected_request uuid,_expected_token text,_action text,_reason text)
 RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $$
 DECLARE actor uuid:=auth.uid(); lab uuid:=public.get_my_org_id(); q public.sample_cancellation_requests%ROWTYPE; ev jsonb;
  snapshot jsonb; why text:=nullif(btrim(_reason),''); actor_name text; eligible uuid[]; saved uuid; affected integer;
@@ -181,6 +194,7 @@ BEGIN
  IF q.id IS DISTINCT FROM _expected_request THEN RAISE EXCEPTION 'Cancellation request changed; refresh' USING ERRCODE='PT409'; END IF;
  snapshot:=public.get_sample_cancellation_for_actor(actor,lab,_sample_id);
  ev:=public.sample_cancellation_evidence(lab,_sample_id);
+ IF _expected_token IS DISTINCT FROM md5(ev::text) THEN RAISE EXCEPTION 'Sample evidence changed; refresh' USING ERRCODE='PT409'; END IF;
  SELECT nullif(btrim(full_name),'') INTO actor_name FROM public.profiles WHERE id=actor AND organization_id=lab;
  IF _action='request' THEN
   IF (snapshot->>'can_request')::boolean IS DISTINCT FROM true THEN RAISE EXCEPTION 'Cancellation request not authorized or already pending' USING ERRCODE='42501'; END IF;
@@ -214,5 +228,5 @@ BEGIN
  RETURN saved;
 END;
 $$;
-REVOKE ALL ON FUNCTION public.apply_sample_cancellation_for_actor(uuid,uuid,uuid,uuid,text,text) FROM PUBLIC,anon,authenticated,service_role;
-GRANT EXECUTE ON FUNCTION public.apply_sample_cancellation_for_actor(uuid,uuid,uuid,uuid,text,text) TO authenticated;
+REVOKE ALL ON FUNCTION public.apply_sample_cancellation_for_actor(uuid,uuid,uuid,uuid,text,text,text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.apply_sample_cancellation_for_actor(uuid,uuid,uuid,uuid,text,text,text) TO authenticated;
