@@ -6,7 +6,7 @@ const mock=vi.hoisted(()=>({rpc:vi.fn(),signUp:vi.fn(),getUser:vi.fn()}));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({user:null,profile:null,loading:false,signOut:vi.fn()})}));
 vi.mock('@/integrations/supabase/client',()=>({supabase:{rpc:mock.rpc,auth:{signUp:mock.signUp,getUser:mock.getUser}}}));
 vi.mock('sonner',()=>({toast:{success:vi.fn(),warning:vi.fn()}}));
-function fill(){
+function fill(withFood=false){
  render(<MemoryRouter><RegisterLab/></MemoryRouter>);
  fireEvent.change(screen.getByLabelText('Full Name'),{target:{value:'Synthetic Founder'}});
  fireEvent.change(screen.getByLabelText('Work Email'),{target:{value:'founder@synthetic.test'}});
@@ -15,6 +15,7 @@ function fill(){
  fireEvent.change(screen.getByLabelText('Laboratory Name'),{target:{value:'Synthetic Lab'}});
  fireEvent.click(screen.getByRole('button',{name:'Next'}));
  fireEvent.click(screen.getByRole('button',{name:/Environmental Laboratory/}));
+ if(withFood) fireEvent.click(screen.getByRole('button',{name:/Food & Beverage Laboratory/}));
  fireEvent.click(screen.getByRole('button',{name:'Register Laboratory'}));
 }
 describe('registration workspace entry point (#11)',()=>{
@@ -43,6 +44,18 @@ describe('registration workspace entry point (#11)',()=>{
    expect(await screen.findByText(/No laboratory has been created yet/)).toBeInTheDocument();
    expect(mock.rpc).toHaveBeenCalledTimes(1);
    expect(screen.getByRole('button',{name:'Register Laboratory'})).toBeDisabled();
+ });
+ it('merges multiple packs into shared section identities without losing either pack’s analyte groups',async()=>{
+   mock.rpc.mockResolvedValueOnce({data:[],error:null}).mockResolvedValueOnce({data:'lab',error:null});
+   mock.signUp.mockResolvedValue({data:{user:{id:'actor'},session:{user:{id:'actor'}}},error:null});
+   mock.getUser.mockResolvedValue({data:{user:{id:'actor'}},error:null});
+   fill(true);
+   expect(await screen.findByRole('link',{name:'Open laboratory'})).toBeInTheDocument();
+   const [,args]=mock.rpc.mock.calls[1];
+   expect(args._packs).toEqual(['environmental','food_beverage']);
+   expect(args._departments.map((d:{slug:string})=>d.slug).sort()).toEqual(['instrumentation','microbiology','wet-chemistry']);
+   const wet=args._departments.find((d:{slug:string})=>d.slug==='wet-chemistry');
+   expect(wet.analyte_groups).toEqual(expect.arrayContaining([expect.objectContaining({key:'anions'}),expect.objectContaining({key:'proximate_composition'})]));
  });
  it('sends all selected departments and packs in one actor-bound RPC',async()=>{
    mock.rpc.mockResolvedValueOnce({data:[],error:null}).mockResolvedValueOnce({data:'lab',error:null});

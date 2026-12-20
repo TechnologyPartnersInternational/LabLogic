@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import industry from '@/data/industryStarterPacks.json';
 import { matrices, matrixCodePattern, matrixLabel } from './matrices';
-import { labTemplates } from '@/data/labTemplates';
+import { labTemplates, workspaceLabTemplates } from '@/data/labTemplates';
 
 describe('multi-industry catalogue', () => {
   it('ships four additional starter packs and unique matrices without disturbing environmental coverage', () => {
@@ -37,6 +37,14 @@ describe('multi-industry catalogue', () => {
     }
     expect(rows).toBe(639);
     expect(()=>execFileSync(process.execPath,['scripts/generate-industry-catalogues.mjs','--check'])).not.toThrow();
+  });
+  it('maps all workspace pack previews to the exact shared catalogue sections, not custom prefixed departments',()=>{
+    for(const pack of industry.packs){
+      const template=workspaceLabTemplates.find(t=>t.id===pack.id)!;
+      const expected=[...new Set(pack.profiles.map(p=>p.labSection.replace(/_/g,'-')))].sort();
+      expect(template.departments.map(d=>d.slug).sort()).toEqual(expected);
+      expect(labTemplates.find(t=>t.id===pack.id)!.departments.every(d=>d.slug.startsWith(pack.id.replace(/_/g,'-')+'-'))).toBe(true);
+    }
   });
   it('distinguishes qualitative food pathogen tests from numerical counts',()=>{
     const profiles=industry.packs.find(p=>p.id==='food_beverage')!.profiles;

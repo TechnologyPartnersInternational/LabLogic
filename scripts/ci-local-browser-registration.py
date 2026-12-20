@@ -76,6 +76,10 @@ def main():
         departments = rows("departments?select=slug,organization_id&organization_id=eq." + lab)
         check(len(departments) == 3 and {d["slug"] for d in departments} == {"wet-chemistry", "instrumentation", "microbiology"}
               and all(d["organization_id"] == lab for d in departments), "exact environmental starter departments")
+        mapping = {d["slug"]: d["id"] for d in rows("departments?select=id,slug&organization_id=eq." + lab)}
+        starter_parameters = rows("parameters?select=lab_section,department_id&organization_id=eq." + lab)
+        check(bool(starter_parameters) and all(p["department_id"] == mapping[p["lab_section"].replace("_", "-")] for p in starter_parameters),
+              "fresh starter catalogue belongs to the actual standard departments")
         check(any(p["pack_id"] == "environmental" for p in rows("lab_starter_packs?select=pack_id&organization_id=eq." + lab)), "selected starter pack persisted")
         check(bool(rows("lab_matrices?select=code&organization_id=eq." + lab)), "starter matrices installed")
         return lab, jwt
@@ -295,6 +299,62 @@ COMMIT;
         check(admin_rows("results?select=parameter_config_id,status,organization_id&sample_id=eq." + samples[0]["id"])
               == [{"parameter_config_id": config_id, "status": "draft", "organization_id": first_lab}], "only exact resolved package test assigned")
         print("Actual admin browser: reusable test package created, resolved and applied to registered sample; exact tenant, member, matrix, method, unit and result assignment verified.", flush=True)
+
+        # Exercise the existing workspace wizard after real sample registration.
+        # Its previous multi-step implementation could install a pack and then
+        # fail on the deliberately disabled destructive department replacement.
+        dept_query = "departments?select=id,name,slug,is_active,organization_id,analyte_groups&order=id.asc"
+        role_query = "user_roles?select=id,user_id,role,department_id,organization_id&order=id.asc"
+        test_query = "results?select=id,parameter_config_id,status,organization_id&sample_id=eq." + samples[0]["id"]
+        before_departments = admin_rows(dept_query)
+        before_roles = admin_rows(role_query)
+        before_tests = admin_rows(test_query)
+        browser.go(ORIGIN + "/setup")
+        browser.expect_text("Welcome to LabLogic")
+        browser.button("Next")
+        fresh_click("//button[.//h3[normalize-space(.)='Environmental Laboratory']]", "xpath")
+        browser.button("Next")
+        browser.fill("#tagline", "CI Existing Workspace")
+        browser.button("Next")
+        browser.button("Configure Workspace")
+        browser.button("Confirm & Launch")
+        wait_for(lambda: browser.path() != "/setup", "existing workspace configuration completed")
+        browser.element("#nav-projects")
+        check(admin_rows("lab_settings?select=setting_value&setting_key=eq.lab_tagline")
+              == [{"setting_value":"CI Existing Workspace"}], "workspace setup committed exact requested settings")
+        check(admin_rows(dept_query) == before_departments, "reapplying a starter preserves all departments, including inactive identities")
+        check(admin_rows(role_query) == before_roles, "existing workspace setup preserves staff role identities")
+        check(admin_rows(test_query) == before_tests, "existing workspace setup preserves registered analytical assignments")
+        check(admin_rows("samples?select=id,field_id,matrix,organization_id&project_id=eq." + project_id) == samples,
+              "existing workspace setup preserves registered samples")
+        print("Actual existing workspace wizard completed atomically; exact settings, departments, roles, samples and analytical assignments verified.", flush=True)
+
+        # The industry wizard must use the same stable identities as its
+        # installer, even when an environmental workspace already exists.
+        browser.go(ORIGIN + "/setup")
+        browser.expect_text("Welcome to LabLogic")
+        browser.button("Next")
+        fresh_click("//button[.//h3[normalize-space(.)='Food & Beverage Laboratory']]", "xpath")
+        browser.button("Next")
+        browser.button("Next")
+        browser.button("Configure Workspace")
+        browser.button("Confirm & Launch")
+        try:
+            wait_for(lambda: browser.path() != "/setup", "industry workspace configuration completed")
+        except AssertionError:
+            # Capture only whether the known safe failure UI is present.
+            print("Industry configuration conflict alert:", browser.command("POST", "/execute/sync", {
+                "args": [], "script": "return document.body.innerText.includes('Starter references have unmapped legacy departments');"
+            }), flush=True)
+            raise
+        check(admin_rows(dept_query) == before_departments, "industry setup retains existing standard and custom department identities")
+        check(admin_rows(role_query) == before_roles and admin_rows(test_query) == before_tests,
+              "industry setup retains existing role and analytical assignments")
+        micro = next(d["id"] for d in before_departments if d["slug"] == "microbiology")
+        pathogen = admin_rows("parameters?select=name,department_id,organization_id&name=eq.Salmonella%20Presence%2FAbsence&organization_id=eq." + first_lab)
+        check(pathogen == [{"name":"Salmonella Presence/Absence","department_id":micro,"organization_id":first_lab}],
+              "industry pathogen reference belongs to the exact pre-existing microbiology department")
+        print("Actual industry wizard installed food references into existing standard department identities without moving records.", flush=True)
 
         # SMP-05: a real registered matrix with no tests must show the
         # configuration route and prevent an orphan sample from being saved.

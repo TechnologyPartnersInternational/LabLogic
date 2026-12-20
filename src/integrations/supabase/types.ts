@@ -1671,6 +1671,10 @@ export type Database = {
         Args: { _expected_actor: string; _expected_lab: string; _code: string; _label: string }
         Returns: string
       }
+      configure_existing_lab_workspace: {
+        Args: { _expected_actor: string; _expected_lab: string; _pack: string; _departments: Json; _settings: Json }
+        Returns: Json
+      }
       install_lab_starter_packs: {
         Args: { _expected_actor: string; _expected_lab: string; _packs: string[] }
         Returns: Json
