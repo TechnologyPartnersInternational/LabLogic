@@ -31,7 +31,7 @@ import {
 } from "lucide-react";
 import { z } from "zod";
 import { toast } from "sonner";
-import { workspaceLabTemplates } from "@/data/workspaceLabTemplates";
+import { workspaceLabTemplates } from "@/data/labTemplates";
 import { decodeDepartmentGroups } from "@/lib/departmentIntegrity";
 import '../components/landing/people.css';
 import appLogo from "@/assets/lablogic-logo-transparent.png";
