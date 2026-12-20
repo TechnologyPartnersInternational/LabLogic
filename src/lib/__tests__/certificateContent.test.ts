@@ -263,13 +263,18 @@ describe('permanent certificate content',()=>{
    expect(JSON.stringify(manifest)).toBe(original);
  });
  it('prints every value in a large interleaved, multi-location issued project without mixing recorded methods (#39)',()=>{
-   const results=Array.from({length:156},(_,i)=>({...sample,result_id:'large-'+i,sample_id:'LARGE-'+Math.floor(i/13),
-     matrix:i%2?'surface_water':'sediment',location:'Station '+(i%3),
-     metadata:{...meta,parameter_name:'Long parameter '+(i%13)+' NO₃⁻',method_code:'METHOD-'+i},
-     analytical_value:{...value,entered_value:String(2000+i),canonical_value_text:String(2000+i)}}));
+   const results=Array.from({length:156},(_,i)=>{
+     const sampleIndex=i%12,parameterIndex=Math.floor(i/12);
+     return {...sample,result_id:'large-'+i,sample_id:'LARGE-'+sampleIndex,
+       sample_record_id:'11111111-1111-4111-8111-'+String(sampleIndex+1).padStart(12,'0'),
+       matrix:sampleIndex%2?'surface_water':'sediment',location:'Station '+(sampleIndex%3),
+       sample_condition:null,preservation_type:null,
+       metadata:{...meta,parameter_name:'Long parameter '+parameterIndex+' NO₃⁻',method_code:'METHOD-'+i},
+       analytical_value:{...value,entered_value:String(2000+i),canonical_value_text:String(2000+i)}};
+   });
    const doc=new jsPDF({unit:'mm',format:'a4',compress:false});
    const text=vi.spyOn(doc,'text'),rect=vi.spyOn(doc,'rect');
-   const raw=atob(renderCertificateWith({...source,results},doc));
+   const raw=atob(renderCertificateWith({...source,report_metadata_version:2,sample_count:12,results},doc));
    const drawn=text.mock.calls.map(call=>call[0]);
    expect(drawn.filter(line=>typeof line==='string'&&line.startsWith('Result: '))).toHaveLength(156);
    expect(doc.getNumberOfPages()).toBeGreaterThan(10);
