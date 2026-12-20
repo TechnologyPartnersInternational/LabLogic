@@ -85,10 +85,23 @@ if grep -Eq '^[[:space:]]*(not ok|Bail out!)' "$tap"; then
 fi
 if [ "$edge" = 1 ]; then
   # The helper fails closed: no dump/restore on incomplete HTTP evidence.
+  scoped_fixture=supabase/tests/scoped_project_reports.test.sql
+  scoped_marker='-- Keep the approved open-project fixture for real edge and restore verification.'
+  test "$(grep -Fxc -- "$scoped_marker" "$scoped_fixture")" = 1
+  {
+    printf '%s\n' 'SET search_path TO public, extensions;'
+    awk -v marker="$scoped_marker" '$0==marker{exit}{print}' "$scoped_fixture"
+    printf '%s\n' 'SELECT * FROM finish();' 'COMMIT;'
+  } | "${db[@]}" psql "${psql_args[@]}" -d "$source_db" > "$tap"
+  grep -Eq '^[[:space:]]*1\.\.[1-9][0-9]*' "$tap"
+  if grep -Eq '^[[:space:]]*(not ok|Bail out!)' "$tap"; then
+    echo 'Scoped report fixture failed; refusing to run restore rehearsal.' >&2
+    exit 1
+  fi
   bash scripts/ci-local-certificate-edge.sh
 fi
 read_evidence() {
-  local analytical validation pilot registry
+  local analytical validation pilot registry scoped
   analytical=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-evidence.sql) || return 1
   test -n "$analytical" || return 1
   validation=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-validation.sql) || return 1
@@ -100,6 +113,9 @@ read_evidence() {
     pilot=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-three-department.sql) || return 1
     test -n "$pilot" || return 1
     printf '%s\n' "$pilot"
+    scoped=$("${db[@]}" psql "${psql_args[@]}" -d "$1" -c "SELECT id,report_number,manifest,encode(pg_catalog.sha256(pdf_bytes),'hex') FROM public.scoped_project_reports WHERE id='f6300000-0000-4000-8000-000000000025'") || return 1
+    test -n "$scoped" || return 1
+    printf '%s\n' "$scoped"
   fi
 }
 source_evidence=$(read_evidence "$source_db")

@@ -56,6 +56,7 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f6300000-0000-4000-8000-000000000022"
 SELECT throws_ok($q$SELECT public.get_scoped_report_register_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010')$q$,'42501',NULL,'Foreign QA cannot read project scope');
 RESET ROLE;
 SET LOCAL "request.jwt.claims" TO '{}';
+-- Keep the approved open-project fixture for real edge and restore verification.
 SELECT throws_ok($q$SELECT public.scoped_report_source('f6300000-0000-4000-8000-000000000002','f6300000-0000-4000-8000-000000000010',true,'f6300000-0000-4000-8000-000000000025','interim',ARRAY['f6300000-0000-4000-8000-000000000011'::uuid],public.scoped_report_token('f6300000-0000-4000-8000-000000000001','f6300000-0000-4000-8000-000000000010'))$q$,'42501',NULL,'Service cannot authorize administrator-only actor');
 SELECT throws_ok($q$SELECT public.scoped_report_source('f6300000-0000-4000-8000-000000000005','f6300000-0000-4000-8000-000000000010',true,'f6300000-0000-4000-8000-000000000025','interim',ARRAY['f6300000-0000-4000-8000-000000000011'::uuid],'stale')$q$,'40001',NULL,'Stale confirmed project scope refused');
 SELECT throws_ok($q$SELECT public.scoped_report_source('f6300000-0000-4000-8000-000000000005','f6300000-0000-4000-8000-000000000010',true,'f6300000-0000-4000-8000-000000000025','partial',ARRAY['f6300000-0000-4000-8000-000000000016'::uuid],public.scoped_report_token('f6300000-0000-4000-8000-000000000001','f6300000-0000-4000-8000-000000000010'))$q$,'23514',NULL,'Incomplete sample cannot be included');
