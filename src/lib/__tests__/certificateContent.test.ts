@@ -35,6 +35,7 @@ describe('permanent certificate content',()=>{
    expect(text).toContain('Total hardness (TH) - calculated');
    expect(text).toContain('Total hardness (TH) - measured');
    expect(text).toContain('Recorded release date: 2026-12-12');
+   expect(text).toContain('Certificate issue date: 2026-12-12');
    expect(text).toContain('Authenticated QA issuance authorization: Synthetic QA');
  });
  it('retains the recorded release date when rendered on a later calendar day',()=>{
@@ -52,6 +53,8 @@ describe('permanent certificate content',()=>{
      for(const raw of [first,later]){
        expect(raw).toContain('Recorded release date: 2026-12-12');
        expect(raw).not.toContain('Recorded release date: 2027-01-02');
+       expect(raw).toContain('Certificate issue date: 2026-12-12');
+       expect(raw).not.toContain('Certificate issue date: 2027-01-02');
      }
    } finally { vi.useRealTimers(); }
  });
@@ -94,6 +97,7 @@ describe('permanent certificate content',()=>{
    expect(text).toContain('Approved by: Synthetic QA | 31 Dec 2026, 23:59:59.999999 WAT');
    expect(text).toContain('Approved by: Synthetic QA | 01 Jan 2027, 00:00:00.000001 WAT');
    expect(text).toContain('Recorded release date: 2027-01-01');
+   expect(text).toContain('Certificate issue date: 2027-01-01');
    const raw=atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})));
    expect(raw).toContain('31 Dec 2026, 23:59:59.999999 WAT');
    expect(raw).toContain('01 Jan 2027, 00:00:00.000001 WAT');
@@ -148,26 +152,6 @@ describe('permanent certificate content',()=>{
    expect(reportValue({...value,entered_value:'ND',qualifier:'non_detect'},meta)).toBe('ND');
    expect(()=>reportValue({...value,canonical_unit:'g/L'},meta)).toThrow();
  });
- it('distinguishes actual certificate issuance from release and preserves the original issue date on amendments (#39 #40)',()=>{
-   const first={...source,issue_date:'2026-12-13'};
-   const amended={...first,version:2,amends_version:1,original_certificate_number:source.certificate_number,
-     amendment_reason:'Correct reporting scope',amendment_date:'2026-12-14',issue_date:'2026-12-14',
-     original_issue_date:'2026-12-13',include_calculated:false,excluded_calculated_count:1,results:[source.results[1]]};
-   const firstText=atob(renderCertificateWith(first,new jsPDF({unit:'mm',format:'a4',compress:false})));
-   const amendedText=atob(renderCertificateWith(amended,new jsPDF({unit:'mm',format:'a4',compress:false})));
-   expect(firstText).toContain('Recorded release date: 2026-12-12');
-   expect(firstText).toContain('Certificate issue date: 2026-12-13');
-   expect(firstText).not.toContain('Original issue date:');
-   expect(amendedText).toContain('Recorded release date: 2026-12-12');
-   expect(amendedText).toContain('Certificate issue date: 2026-12-14');
-   expect(amendedText).toContain('Original issue date: 2026-12-13');
-   expect(certificateLines(source).join(' ')).not.toContain('Certificate issue date:');
-   for(const invalid of ['2026-02-30','2026-12-11','2026-12-13T00:00:00Z',null])
-     expect(()=>certificateLines({...first,issue_date:invalid})).toThrow();
-   for(const invalid of [{...amended,original_issue_date:undefined},{...amended,original_issue_date:'2026-12-15'},
-     {...amended,issue_date:'2026-12-15'},{...first,original_issue_date:'2026-12-13'}])
-     expect(()=>certificateLines(invalid)).toThrow();
- });
  it('labels a scope-only amended certificate and rejects malformed version evidence',()=>{
    const amended={...source,version:2,amends_version:1,original_certificate_number:source.certificate_number,
      amendment_reason:'Correct reporting scope',amendment_date:'2026-12-13',include_calculated:false,excluded_calculated_count:1,
@@ -179,6 +163,7 @@ describe('permanent certificate content',()=>{
    expect(text).toContain('Reason (reporting scope only): Correct reporting scope');
    expect(text).toContain('Amendment date: 2026-12-13');
    expect(text).toContain('Recorded release date: 2026-12-12');
+   expect(text).toContain('Certificate issue date: 2026-12-12');
    expect(text).toContain('Result: 150 mg/L as CaCO3');
    expect(text).not.toContain('174.3');
    expect(()=>certificateLines({...amended,amends_version:0})).toThrow();

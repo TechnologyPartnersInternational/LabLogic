@@ -27,12 +27,6 @@ function analysisDate(value: unknown): string {
     throw new Error("Invalid recorded analysis date");
   return date;
 }
-function recordedIssueDate(value: unknown): string {
-  const date=required(value);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || formatLabDate(date) === "Invalid recorded date")
-    throw new Error("Invalid recorded certificate issue date");
-  return date;
-}
 function optional(value: unknown): string {
   return value == null || value === "" ? "Not recorded" : required(value);
 }
@@ -120,14 +114,6 @@ export function certificateSections(source: unknown): {header:string[];records:C
   if (amended && (m.amends_version!==m.version-1 || m.original_certificate_number!==m.certificate_number ||
       typeof m.amendment_reason!=="string" || !m.amendment_reason.trim() || m.amendment_reason.length>500 ||
       typeof m.amendment_date!=="string" || !/^\d{4}-\d{2}-\d{2}$/.test(m.amendment_date))) throw new Error("Invalid amendment evidence");
-  // Legacy issued artifacts are retrieved byte-for-byte; their old manifests
-  // may omit these fields. New manifests must agree with their amendment date.
-  const issueDate=m.issue_date===undefined?null:recordedIssueDate(m.issue_date);
-  const originalIssueDate=m.original_issue_date===undefined?null:recordedIssueDate(m.original_issue_date);
-  if ((issueDate && recordedIssueDate(m.release_date)>issueDate) ||
-      (originalIssueDate && (!amended || !issueDate || originalIssueDate>issueDate)) ||
-      (issueDate && amended && (!originalIssueDate || m.amendment_date!==issueDate)))
-    throw new Error("Invalid certificate issue chronology");
   const lines = [
     required(m.lab_name), "Laboratory address: " + recordedText(m.lab_address),
     ...(Object.prototype.hasOwnProperty.call(m,'lab_phone') ? ["Laboratory phone: " + recordedText(m.lab_phone)] : []),
@@ -141,8 +127,8 @@ export function certificateSections(source: unknown): {header:string[];records:C
       "Amendment date: " + required(m.amendment_date),
       "Reason (reporting scope only): " + required(m.amendment_reason)] : []),
     "Recorded release date: " + required(m.release_date),
-    ...(issueDate ? ["Certificate issue date: " + issueDate] : []),
-    ...(originalIssueDate ? ["Original issue date: " + originalIssueDate] : []),
+    // REP-12: the certificate issue date is the recorded release date.
+    "Certificate issue date: " + required(m.release_date),
     "Client: " + required(m.client_name), "Client address: " + optional(m.client_address),
     "Project: " + required(m.project_code) + " / " + required(m.project_title),
     "Location: " + optional(m.location), "Collection: " + optional(m.collection_date) + " | Receipt: " + optional(m.receipt_date),
