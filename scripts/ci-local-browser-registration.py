@@ -1108,18 +1108,29 @@ COMMIT;
         return row
 
     def transition_pair(stage,role,next_status):
-        snapshots={t["lab"]:reviewed_row(t,t[role+"_jwt"]) for t in tenants}
+        snapshots={}
+        for t in tenants:
+            jwt=t[role+"_jwt"]
+            row=reviewed_row(t,jwt)
+            code,samples=request("/rest/v1/samples?select=id,status,matrix&project_id=eq."+t["project"],jwt=jwt)
+            check(code==200 and len(samples)==1,"own review sample snapshot")
+            code,results=request("/rest/v1/results?select=id,sample_id,updated_at,status,entered_value,entered_by,reviewed_by,parameter_config_id&id=eq."+row["id"],jwt=jwt)
+            check(code==200 and len(results)==1 and results[0]["updated_at"]==row["updated_at"],"exact own review revision")
+            code,evidence=request("/rest/v1/rpc/review_result_evidence_for_actor",{
+                "_expected_actor":t[role],"_expected_lab":t["lab"],"_project_id":t["project"],"_result_ids":[row["id"]]},jwt=jwt)
+            check(code==200 and len(evidence)==1 and evidence[0]["result_id"]==row["id"],"own reviewer evidence")
+            snapshots[t["lab"]]=(row,{"samples":samples,"results":results,"evidence":evidence})
         def transition(t):
-            row=snapshots[t["lab"]]
+            row,snapshot=snapshots[t["lab"]]
             other=tenants[1] if t is tenants[0] else tenants[0]
-            foreign=snapshots[other["lab"]]
+            foreign,foreign_snapshot=snapshots[other["lab"]]
             check(row["status"]==stage,"expected current independent stage")
             body={"_expected_actor":t[role],"_expected_lab":t["lab"],"_project_id":t["project"],
-                  "_stage":stage,"_action":"approve","_items":[{"id":row["id"],"expectedUpdatedAt":row["updated_at"]}]}
-            foreign_body={**body,"_project_id":other["project"],"_items":[{"id":foreign["id"],"expectedUpdatedAt":foreign["updated_at"]}]}
-            code,_=request("/rest/v1/rpc/transition_review_results_for_actor",foreign_body,jwt=t[role+"_jwt"])
-            check(code==403,"foreign review transition refused with exact revision")
-            code,count=request("/rest/v1/rpc/transition_review_results_for_actor",body,jwt=t[role+"_jwt"])
+                  "_stage":stage,"_items":[{"id":row["id"],"expectedUpdatedAt":row["updated_at"]}],"_snapshot":snapshot}
+            foreign_body={**body,"_project_id":other["project"],"_items":[{"id":foreign["id"],"expectedUpdatedAt":foreign["updated_at"]}],"_snapshot":foreign_snapshot}
+            code,_=request("/rest/v1/rpc/approve_confirmed_review_for_actor",foreign_body,jwt=t[role+"_jwt"])
+            check(code==403,"foreign confirmed review refused with exact revision and evidence")
+            code,count=request("/rest/v1/rpc/approve_confirmed_review_for_actor",body,jwt=t[role+"_jwt"])
             check(code==200 and count==1,"simultaneous own review transition")
         concurrently(transition)
         for t in tenants:
@@ -1128,6 +1139,31 @@ COMMIT;
                   and row["approved_by"]==(t["qa"] if next_status=="approved" else None),
                   "own stage and independent reviewer/approver identity")
 
+    # Exercise foreign direct reads/writes while both projects are still
+    # active, so released-record locking cannot mask a missing tenant guard.
+    for t in tenants:
+        other=tenants[1] if t is tenants[0] else tenants[0]
+        for role,actor,jwt in (("admin",t["admin"],t["admin_jwt"]),("analyst",t["analyst"],t["jwt"]),
+                               ("supervisor",t["supervisor"],t["supervisor_jwt"]),("qa",t["qa"],t["qa_jwt"])):
+            code,auth=request("/auth/v1/user",jwt=jwt)
+            check(code==200 and auth.get("id")==actor,"authenticated sweep actor: "+role)
+            for table in public_tenant_tables:
+                code,rows=request("/rest/v1/"+table+"?select=organization_id&organization_id=eq."+other["lab"],jwt=jwt)
+                check((code==200 and rows==[]) or code==403,"foreign table read refused: "+role+" "+table)
+            for table,rowid in (("projects",other["project"]),("samples",other["saved"]["samples"]["id"]),
+                                ("results",other["saved"]["id"])):
+                endpoint="/rest/v1/"+table+"?id=eq."+rowid
+                code,rows=request(endpoint,{"organization_id":other["lab"]},jwt=jwt,method="PATCH",representation=True)
+                check((code==200 and rows==[]) or code==403,"active foreign write refused: "+role+" "+table)
+                code,rows=request(endpoint,jwt=jwt,method="DELETE",representation=True)
+                check((code==200 and rows==[]) or code==403,"active foreign delete refused: "+role+" "+table)
+    for t in tenants:
+        row=reviewed_row(t,t["supervisor_jwt"])
+        check(row["status"]=="pending_review" and row["reviewed_by"] is None and row["approved_by"] is None,
+              "foreign direct attempts left own pending review and evidence intact")
+        code,rows=request("/rest/v1/projects?select=id,status&id=eq."+t["project"],jwt=t["admin_jwt"])
+        check(code==200 and rows==[{"id":t["project"],"status":"active"}],"active own project unchanged")
+    print("SEC-02: all eight authenticated role sessions sweep 25 foreign read routes; exact active foreign project/sample/result mutations refused before release.",flush=True)
     transition_pair("pending_review","supervisor","reviewed")
     transition_pair("reviewed","qa","approved")
 
@@ -1178,13 +1214,13 @@ COMMIT;
                 foreign = positive[(other["lab"], table)][0]
                 endpoint = "/rest/v1/" + table + "?id=eq." + foreign["id"] + "&organization_id=eq." + other["lab"]
                 code, rows = request(endpoint + "&select=id", jwt=jwt)
-                check((code == 200 and rows == []) or code in (401,403), "direct foreign read " + table)
+                check((code == 200 and rows == []) or code == 403, "direct foreign read " + table)
                 code, rows = request(endpoint, {"organization_id":other["lab"]}, jwt=jwt,
                                      method="PATCH", representation=True)
-                check((code == 200 and rows == []) or code in (401,403),
+                check((code == 200 and rows == []) or code == 403,
                       "direct foreign update " + table)
                 code, rows = request(endpoint, jwt=jwt, method="DELETE", representation=True)
-                check((code == 200 and rows == []) or code in (401,403),
+                check((code == 200 and rows == []) or code == 403,
                       "direct foreign delete " + table)
     for t in tenants:
         for table in direct_tables:
