@@ -14,7 +14,6 @@ vi.mock('@tanstack/react-query',()=>({useQuery:fixture.query,useMutation:fixture
 vi.mock('sonner',()=>({toast:{error:fixture.error,success:fixture.success}}));
 const config={surface_water:['Top']};
 const base={id:'setting-a',updatedAt:'2026-12-19T00:00:00Z',config};
-function saveCurrent(){ const hook=useMatrixDepths();return hook.updateConfig.mutateAsync({config,expectedRevision:hook.revision}); }
 beforeEach(()=>{
  vi.resetAllMocks();
  fixture.auth.isAdmin=true;
@@ -41,12 +40,15 @@ describe('matrix depth configuration fail-closed save and read (#44)',()=>{
  });
  it('refuses a write if the actor is not an administrator, the current read failed, or the session changed',async()=>{
   fixture.auth.isAdmin=false;
-  await expect(saveCurrent()).rejects.toThrow();
+  const hook1=useMatrixDepths();
+  await expect(hook1.updateConfig.mutateAsync({config,expectedRevision:hook1.revision})).rejects.toThrow();
   fixture.auth.isAdmin=true;
   fixture.query.mockReturnValueOnce({data:base,isError:true,isFetching:false});
-  await expect(saveCurrent()).rejects.toThrow();
+  const hook2=useMatrixDepths();
+  await expect(hook2.updateConfig.mutateAsync({config,expectedRevision:hook2.revision})).rejects.toThrow();
   fixture.identity.mockRejectedValueOnce(new Error('session changed'));
-  await expect(saveCurrent()).rejects.toThrow();
+  const hook3=useMatrixDepths();
+  await expect(hook3.updateConfig.mutateAsync({config,expectedRevision:hook3.revision})).rejects.toThrow();
   expect(fixture.chain.update).not.toHaveBeenCalled();
   expect(fixture.chain.insert).not.toHaveBeenCalled();
  });
@@ -60,18 +62,21 @@ describe('matrix depth configuration fail-closed save and read (#44)',()=>{
  });
  it('binds updates to the exact tenant, row and observed version and refuses unconfirmed writes',async()=>{
   fixture.chain.single.mockResolvedValueOnce({data:null,error:null});
-  await expect(saveCurrent()).rejects.toThrow('not confirmed');
+  const hook4=useMatrixDepths();
+  await expect(hook4.updateConfig.mutateAsync({config,expectedRevision:hook4.revision})).rejects.toThrow('not confirmed');
   expect(fixture.chain.eq).toHaveBeenCalledWith('organization_id','lab-a');
   expect(fixture.chain.eq).toHaveBeenCalledWith('setting_key','matrix_depths');
   expect(fixture.chain.eq).toHaveBeenCalledWith('id','setting-a');
   expect(fixture.chain.eq).toHaveBeenCalledWith('updated_at',base.updatedAt);
   expect(fixture.chain.insert).not.toHaveBeenCalled();
-  await expect(saveCurrent()).resolves.toBeUndefined();
+  const hook5=useMatrixDepths();
+  await expect(hook5.updateConfig.mutateAsync({config,expectedRevision:hook5.revision})).resolves.toBeUndefined();
  });
  it('inserts only after a verified absent row and never displays private provider errors or false success',async()=>{
   fixture.query.mockReturnValue({data:{id:null,updatedAt:null,config:{}},isError:false,isFetching:false});
   fixture.chain.single.mockResolvedValueOnce({data:null,error:{message:'private backend detail'}});
-  await expect(saveCurrent()).rejects.toThrow('not confirmed');
+  const hook6=useMatrixDepths();
+  await expect(hook6.updateConfig.mutateAsync({config,expectedRevision:hook6.revision})).rejects.toThrow('not confirmed');
   expect(fixture.chain.insert).toHaveBeenCalledWith(expect.objectContaining({organization_id:'lab-a',setting_key:'matrix_depths'}));
   fixture.mutation.mock.calls[0][0].onError(new Error('private backend detail'));
   expect(fixture.error).toHaveBeenCalledWith('Matrix depth save could not be confirmed. Refresh the configuration and compare the saved options before retrying.');
