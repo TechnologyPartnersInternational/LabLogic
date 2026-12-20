@@ -116,6 +116,7 @@ function SessionReviewQueue() {
   const [commentVersions,setCommentVersions]=useState<Map<string,string>>(new Map());
   const [showRejectDialog, setShowRejectDialog] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
+  const [rejectRoute,setRejectRoute]=useState<'analyst'|'supervisor'>('analyst');
   const [correctionTarget, setCorrectionTarget] = useState<ResultWithDetails | null>(null);
   const [correctionReason, setCorrectionReason] = useState('');
   const [confirmedCorrection,setConfirmedCorrection]=useState<{id:string;updatedAt:string;approvedAt:string;reason:string}|null>(null);
@@ -306,7 +307,7 @@ function SessionReviewQueue() {
       if(action==='approve'&&!confirmedState)throw new Error('Approval confirmation expired');
       const {data,error}=action==='approve'
         ? await supabase.rpc('approve_confirmed_review_for_actor',{...args,_snapshot:confirmedState!.serverSnapshot})
-        : await supabase.rpc('transition_review_results_for_actor',{...args,_action:'reject'});
+        : await supabase.rpc('transition_review_results_for_actor',{...args,_action:targetStatus==='reviewed'&&rejectRoute==='supervisor'?'return_supervisor':'reject'});
       if(error?.code==='PT409'&&action==='approve')throw new Error('Approval confirmation expired');
       if(error)throw error;
       if(data!==items.length)throw new Error('Incomplete acknowledgement');
@@ -460,7 +461,7 @@ function SessionReviewQueue() {
               )}
               <Button
                 variant="destructive"
-                onClick={() => setShowRejectDialog(true)}
+                onClick={() => {setRejectRoute('analyst');setShowRejectDialog(true);}}
                 disabled={actionDisabled}
               >
                 <XCircle className="w-4 h-4 mr-2" />
@@ -583,7 +584,7 @@ function SessionReviewQueue() {
                 Reject Selected Results
               </AlertDialogTitle>
               <AlertDialogDescription>
-                This will send {chosen?.length??0} selected results back to the analyst for revision.
+                This will return {chosen?.length??0} selected results {targetStatus==='reviewed'&&rejectRoute==='supervisor'?'to the assigned supervisor for renewed review, without editing values.':'to the analyst for correction and renewed review.'}
                 {commentCount > 0 && (
                   <span className="block mt-2 text-warning">
                     Your {commentCount} individual comments will be included with each affected result.
@@ -593,6 +594,11 @@ function SessionReviewQueue() {
             </AlertDialogHeader>
 
             <div className="space-y-4">
+              {targetStatus==='reviewed'&&<fieldset className="space-y-2">
+                <legend className="text-sm font-medium">Reason category and return stage</legend>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="reject-route" checked={rejectRoute==='analyst'} onChange={()=>setRejectRoute('analyst')}/> Analytical error - analyst correction</label>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="reject-route" checked={rejectRoute==='supervisor'} onChange={()=>setRejectRoute('supervisor')}/> Review deficiency - supervisor review</label>
+              </fieldset>}
               <div>
                 <label className="text-sm font-medium">General Rejection Reason:</label>
                 <Textarea
