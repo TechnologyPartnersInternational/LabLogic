@@ -56,7 +56,7 @@ export default function MatrixConfig() {
   };
 
   const handleSave = async () => {
-    if (updateConfig.isPending) return;
+    if (!isAdmin || updateConfig.isPending) return;
     // Removing an existing depth changes future sample registration. Draft-only
     // edits do not remove a saved option, and historical sample depths are retained.
     const removed = Object.entries(matrixDepths ?? {}).flatMap(([matrix, depths]) =>
@@ -66,7 +66,7 @@ export default function MatrixConfig() {
     if (removed.length > 0 && !window.confirm(
       'Remove ' + removed.length + ' saved depth option(s) from future sample registration? Existing samples retain their recorded depth. Save these changes?'
     )) return;
-    await updateConfig.mutateAsync(config);
+    try { await updateConfig.mutateAsync(config); } catch { /* Hook reports the safe error; retain the draft for inspection. */ }
   };
 
   if (registry.error) return <p role="alert" className="text-destructive">Matrix registry unavailable. <Button variant="link" onClick={()=>registry.refresh()}>Retry</Button></p>;
@@ -88,7 +88,7 @@ export default function MatrixConfig() {
             Manage laboratory matrices and optional depth values for sample registration.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">{isAdmin && <Button variant="outline" onClick={()=>setNewMatrixOpen(true)}><Plus className="w-4 h-4 mr-2"/>Add Matrix</Button>}<Button onClick={handleSave} disabled={updateConfig.isPending}>
+        <div className="flex flex-wrap gap-2">{isAdmin && <Button variant="outline" onClick={()=>setNewMatrixOpen(true)}><Plus className="w-4 h-4 mr-2"/>Add Matrix</Button>}<Button onClick={handleSave} disabled={!isAdmin || updateConfig.isPending}>
           {updateConfig.isPending ? (
             <Loader2 className="w-4 h-4 mr-2 animate-spin" />
           ) : (

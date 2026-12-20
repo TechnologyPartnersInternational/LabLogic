@@ -1,95 +1,81 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
-import { useOrganization } from './useOrganization';
+import { useCommercialScope, requireCommercialIdentity } from '@/hooks/useCommercialScope';
+import { useAuth } from '@/hooks/useAuth';
 import { toast } from 'sonner';
 
 export type MatrixDepthsConfig = Record<string, string[]>;
 
+function checkedConfig(value: unknown): MatrixDepthsConfig {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.entries(value).some(([key, depths]) =>
+        !key || ['__proto__','constructor','prototype'].includes(key) ||
+        !Array.isArray(depths) || depths.some(depth => typeof depth !== 'string'))) {
+    throw new Error('Matrix depth configuration has an invalid format');
+  }
+  return value as MatrixDepthsConfig;
+}
+
 export function useMatrixDepths() {
-  const { organization } = useOrganization();
+  const scope = useCommercialScope();
+  const { isAdmin } = useAuth();
   const queryClient = useQueryClient();
+  const key = ['matrix-depths-config', ...scope.key];
 
-  // Fetch the matrix depths from lab_settings
   const query = useQuery({
-    queryKey: ['matrix-depths-config', organization?.id],
+    queryKey: key,
     queryFn: async () => {
-      if (!organization?.id) return null;
-
-      const { data, error } = await supabase
-        .from('lab_settings')
-        .select('*')
-        .eq('organization_id', organization.id)
-        .eq('setting_key', 'matrix_depths')
-        .maybeSingle();
-
-      if (error) {
-        console.error('Error fetching matrix depths config:', error);
-        throw error;
-      }
-
-      if (data && data.setting_value) {
-        try {
-          return JSON.parse(data.setting_value) as MatrixDepthsConfig;
-        } catch (e) {
-          console.error('Error parsing matrix depths config:', e);
-          return {} as MatrixDepthsConfig;
-        }
-      }
-
-      return {} as MatrixDepthsConfig;
+      const { orgId } = await requireCommercialIdentity(scope);
+      const { data, error } = await supabase.from('lab_settings')
+        .select('id,setting_value,updated_at,organization_id')
+        .eq('organization_id', orgId).eq('setting_key', 'matrix_depths').maybeSingle();
+      if (error) throw error;
+      await requireCommercialIdentity(scope);
+      if (!data) return { id: null, updatedAt: null, config: {} as MatrixDepthsConfig };
+      if (data.organization_id !== orgId || !data.id || !data.updated_at)
+        throw new Error('Matrix depth configuration identity could not be verified');
+      // Malformed stored JSON is an error, not an empty configuration that an
+      // administrator could accidentally save over existing settings.
+      return { id: data.id, updatedAt: data.updated_at, config: checkedConfig(JSON.parse(data.setting_value)) };
     },
-    enabled: !!organization?.id,
+    enabled: scope.enabled,
   });
 
-  // Update the matrix depths in lab_settings
   const updateMutation = useMutation({
     mutationFn: async (newConfig: MatrixDepthsConfig) => {
-      if (!organization?.id) throw new Error('No organization selected');
-
-      // First check if the setting exists
-      const { data: existing } = await supabase
-        .from('lab_settings')
-        .select('id')
-        .eq('organization_id', organization.id)
-        .eq('setting_key', 'matrix_depths')
-        .maybeSingle();
-
-      const configString = JSON.stringify(newConfig);
-
-      if (existing) {
-        // Update
-        const { error } = await supabase
-          .from('lab_settings')
+      if (!isAdmin || !query.data || query.isError || query.isFetching)
+        throw new Error('Verified administrator and current depth configuration required');
+      const { orgId } = await requireCommercialIdentity(scope);
+      const baseline = query.data;
+      const configString = JSON.stringify(checkedConfig(newConfig));
+      // A changed or missing baseline must fail without overwriting another
+      // administrator's newer configuration. RLS remains in force.
+      if (baseline.id && baseline.updatedAt) {
+        const { data, error } = await supabase.from('lab_settings')
           .update({ setting_value: configString, updated_at: new Date().toISOString() })
-          .eq('id', existing.id);
-
-        if (error) throw error;
+          .eq('organization_id', orgId).eq('setting_key', 'matrix_depths')
+          .eq('id', baseline.id).eq('updated_at', baseline.updatedAt)
+          .select('id').single();
+        if (error || data?.id !== baseline.id) throw new Error('Matrix depth update not confirmed');
+      } else if (baseline.id === null && baseline.updatedAt === null) {
+        const { data, error } = await supabase.from('lab_settings')
+          .insert({ organization_id: orgId, setting_key: 'matrix_depths', setting_value: configString,
+            description: 'Configured depth options for different matrix types' })
+          .select('id').single();
+        if (error || !data?.id) throw new Error('Matrix depth creation not confirmed');
       } else {
-        // Insert
-        const { error } = await supabase
-          .from('lab_settings')
-          .insert({
-            organization_id: organization.id,
-            setting_key: 'matrix_depths',
-            setting_value: configString,
-            description: 'Configured depth options for different matrix types',
-          });
-
-        if (error) throw error;
+        throw new Error('Matrix depth configuration identity could not be verified');
       }
+      await requireCommercialIdentity(scope);
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['matrix-depths-config', organization?.id] });
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: key });
       toast.success('Matrix depths configuration saved');
     },
-    onError: (error) => {
-      console.error('Failed to save matrix depths config:', error);
-      toast.error('Failed to save configuration');
+    onError: () => {
+      toast.error('Matrix depth save could not be confirmed. Refresh the configuration and compare the saved options before retrying.');
     },
   });
 
-  return {
-    ...query,
-    updateConfig: updateMutation,
-  };
+  return { ...query, data: query.data?.config, updateConfig: updateMutation };
 }
