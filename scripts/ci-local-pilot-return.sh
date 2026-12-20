@@ -35,6 +35,11 @@
         and ([.[] | select(.source_user_id==$r and .title=="Result returned for correction" and .type=="error" and .link=="/results" and (.message|contains($why)))]|length)==1
       ' <<<"$inbox" >/dev/null
       payload=$(jq -nc --arg a "$actor" --arg l "$pilot_lab" --arg p "$entry_project" --arg id "$entry_result" --arg rev "$rev" --arg v "$new_value" --arg u "$unit" --arg note "$note" '{_expected_actor:$a,_expected_lab:$l,_project_id:$p,_updates:[{id:$id,expectedUpdatedAt:$rev,patch:{entered_value:$v,canonical_value:($v|tonumber),entered_unit:$u,canonical_unit:$u,is_below_mdl:false,analyst_notes:$note}}]}')
+      # A saved measurement cannot be changed until a fresh reason is supplied.
+      request "$token" rest/v1/rpc/save_draft_results_for_actor "$payload" 400
+      jq -e '.code=="23514"' "$work/response.json" >/dev/null
+      test "$(entry_read "$token" "id=eq.$entry_result" | jq -er '.[0].updated_at')" = "$rev"
+      payload=$(jq -ce --arg why "$note" '._updates[0].patch.draft_edit_reason=$why' <<<"$payload")
       request "$token" rest/v1/rpc/save_draft_results_for_actor "$payload" 200
       jq -e '.==1' "$work/response.json" >/dev/null
       row=$(entry_read "$token" "id=eq.$entry_result")
