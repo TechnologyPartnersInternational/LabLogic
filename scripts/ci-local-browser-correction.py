@@ -280,7 +280,14 @@ return !!d && [...d.querySelectorAll('h2')].some(h=>h.textContent.trim()==='CORR
         analyst.expect_text('Submit Results for Review')
         analyst.click("//*[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", 'xpath')
         wait_for(lambda: result()['status'] == 'pending_review', 'analyst submits corrected revision')
-    for role, stage, button in [('supervisor', 'reviewed', 'Approve Selected for QA'), ('qa', 'approved', 'Final Approve Selected')]:
+    # REV-07: exercise a real QA review-deficiency return after the first
+    # supervisor review. It must not become an analyst correction or alter any
+    # analytical evidence. Separate browser sessions perform the fresh review.
+    deficiency = 'Synthetic QA review deficiency: verify method record'
+    for role, stage, button in [('supervisor', 'reviewed', 'Approve Selected for QA'),
+                                ('qa', 'pending_review', 'Reject Selected'),
+                                ('supervisor', 'reviewed', 'Approve Selected for QA'),
+                                ('qa', 'approved', 'Final Approve Selected')]:
         with Browser() as browser:
             sign_in(browser, role)
             review(browser)
@@ -289,8 +296,52 @@ return !!d && [...d.querySelectorAll('h2')].some(h=>h.textContent.trim()==='CORR
             browser.expect_text('Analysis date: ' + metadata_date)
             browser.expect_text('Batch ID: ' + metadata_batch)
             browser.expect_text('Instrument ID: ' + metadata_instrument)
+            if role == 'supervisor' and result().get('rejection_reason') == deficiency:
+                browser.expect_text('Last recorded return reason')
+                browser.expect_text(deficiency)
             browser.click(detail_trigger)
             browser.button('Select eligible (1)')
+            if stage == 'pending_review':
+                reviewed = result()
+                check(reviewed['status'] == 'reviewed' and reviewed['reviewed_by'] == actors['supervisor'],
+                      'technical review before QA deficiency return')
+                browser.button(button)
+                browser.expect_text('Reason category and return stage')
+                browser.click("//label[contains(normalize-space(.),'Review deficiency - supervisor review')]/input", 'xpath')
+                browser.expect_text('without editing values')
+                disabled = "return [...document.querySelectorAll('[role=alertdialog] button')].find(b=>b.textContent.trim()==='Reject Selected Results')?.disabled;"
+                check(browser.command('POST', '/execute/sync', {'args': [], 'script': disabled}) is True,
+                      'blank supervisory return reason refused')
+                browser.fill('textarea[aria-label="General rejection reason"]', deficiency)
+                wait_for(lambda: browser.command('POST', '/execute/sync', {'args': [], 'script': disabled}) is False,
+                         'reason enables supervisory return')
+                check(result() == reviewed, 'opening return dialog does not change result')
+                browser.button('Cancel')
+                check(result() == reviewed, 'cancelled supervisory return does not change result')
+                browser.button(button)
+                browser.click("//label[contains(normalize-space(.),'Review deficiency - supervisor review')]/input", 'xpath')
+                browser.fill('textarea[aria-label="General rejection reason"]', deficiency)
+                browser.button('Reject Selected Results')
+                wait_for(lambda: result()['status'] == 'pending_review', 'QA returns to technical review')
+                returned = result()
+                fields = ('entered_by', 'entered_value', 'canonical_value', 'entered_unit',
+                          'canonical_unit', 'analysis_date', 'batch_id', 'instrument_id',
+                          'revision_number', 'draft_edit_number', 'draft_edit_reason')
+                check(all(returned[k] == reviewed[k] for k in fields)
+                      and returned['reviewed_by'] is None and returned['reviewed_at'] is None
+                      and returned['approved_by'] is None and returned['approved_at'] is None
+                      and returned['rejected_by'] == actors['qa'] and returned['rejection_reason'] == deficiency
+                      and returned['updated_at'] != reviewed['updated_at'] and snapshots() == history,
+                      'supervisory return preserves measurements and old approval, clears review')
+                notices = json.loads(sql("""SELECT coalesce(jsonb_agg(jsonb_build_object(
+                    'recipient',user_id,'source',source_user_id,'link',link,'message',message)),'[]'::jsonb)
+                  FROM public.notifications WHERE organization_id=:'lab'::uuid AND entity_id=:'result'::uuid
+                    AND title='Result returned for supervisory review';"""))
+                check(len(notices) == 1 and notices[0]['recipient'] == actors['supervisor']
+                      and notices[0]['source'] == actors['qa'] and notices[0]['link'] == '/review'
+                      and deficiency in notices[0]['message'], 'exact supervisor-only deficiency notification')
+                print('REV-07: actual QA supervisory return, immutable measurement evidence and assigned recipient verified.', flush=True)
+                continue
             browser.button(button)
             browser.expect_text('Authorize 1 selected results.')
             browser.button('Confirm approval')
