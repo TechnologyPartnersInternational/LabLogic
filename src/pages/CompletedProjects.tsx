@@ -10,6 +10,7 @@ import { readReportPages } from '@/lib/reportIntegrity';
 import { verifyArchiveContents } from '@/lib/archiveScope';
 
 import { PagedArchiveDialog } from '@/components/reports/PagedArchiveDialog';
+import { ScopedReportDialog } from '@/components/reports/ScopedReportDialog';
 import { IssuedCertificateDialog } from '@/components/reports/IssuedCertificateDialog';
 import { COAExportDialog } from '@/components/reports/COAExportDialog';
 import { Button } from '@/components/ui/button';
@@ -237,6 +238,7 @@ function CompletedProjectsContent() {
                           </Link>
                         </Button>
                         <IssuedCertificateDialog projectId={project.id} />
+                        {(isQaOfficer || isAdmin) && <ScopedReportDialog projectId={project.id}/>}
                         <COAExportDialog
                           projectId={project.id}
                           projectCode={project.code}

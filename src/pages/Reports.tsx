@@ -5,6 +5,7 @@ import { canReleaseFromReports } from '@/lib/accessPolicy';
 
 import { useReleasableProjects } from '@/hooks/useReportData';
 import { partitionReleaseProjects } from '@/lib/releaseRegister';
+import { ScopedReportDialog } from '@/components/reports/ScopedReportDialog';
 import { COAExportDialog } from '@/components/reports/COAExportDialog';
 import { ReleaseProjectDialog } from '@/components/reports/ReleaseProjectDialog';
 import { ReportLiveRefresh } from '@/components/reports/SampleStatusSyncManager';
@@ -125,6 +126,7 @@ export default function Reports() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center justify-end gap-2">
+                        {(isQaOfficer || isAdmin) && <ScopedReportDialog projectId={project.id}/>}
                         {canRelease && <COAExportDialog
                           projectId={project.id}
                           projectCode={project.code}

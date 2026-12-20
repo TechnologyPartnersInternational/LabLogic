@@ -306,3 +306,7 @@ Disposal is explicitly recorded only after release and expiration of all recorde
 
 *Document Version: 1.0*  
 *Last Updated: January 2026*
+
+### Interim and partial project reports
+
+QA may authorize an interim report of all currently eligible samples or a partial report of selected eligible samples from Reports & Release. Each included sample must have complete current independently approved evidence. The rest of the project remains active. The stored report lists every omitted active sample and its recorded status, labels the scope as not final, and references the eventual final project certificate. The original artifact and its authorization are retained; QA and administrators can retrieve it from the active or completed project. Final release still requires all remaining active samples to satisfy the existing readiness criteria, or an authorized cancellation with preserved evidence. The final certificate lists earlier scoped reports. The scoped report issue date is recorded in UTC; no laboratory-specific local timezone is assumed. This is not a route to edit issued analytical results.

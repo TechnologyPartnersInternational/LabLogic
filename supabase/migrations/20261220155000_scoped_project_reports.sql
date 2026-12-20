@@ -105,7 +105,7 @@ $$;
 REVOKE ALL ON FUNCTION public.project_release_evidence(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 
 CREATE FUNCTION public.scoped_report_token(_lab uuid,_project uuid) RETURNS text
-LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $$
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' SET timezone='UTC' AS $
 DECLARE evidence jsonb;
 BEGIN
  IF (SELECT count(*) FROM public.samples s WHERE s.project_id=_project)>500
@@ -161,7 +161,7 @@ DECLARE
  logo_rgb text;
 BEGIN
  SELECT pr.organization_id,nullif(btrim(pr.full_name),'') INTO lab,issuer
- FROM public.profiles pr WHERE pr.id=_actor;
+ FROM public.profiles pr WHERE pr.id=_actor AND pr.deactivated_at IS NULL;
  IF lab IS NULL OR issuer IS NULL OR NOT EXISTS (
    SELECT 1 FROM public.user_roles u WHERE u.user_id=_actor AND u.organization_id=lab AND u.role='qa_officer'
  ) THEN RAISE EXCEPTION 'Named laboratory QA officer required' USING ERRCODE='42501'; END IF;
@@ -184,6 +184,11 @@ BEGIN
    OR (SELECT e.all_approved FROM public.project_release_evidence_for_scope(p.id,lab,_sample_ids) e) IS DISTINCT FROM true THEN
    RAISE EXCEPTION 'Select a proper subset of complete independently approved samples' USING ERRCODE='23514';
  END IF;
+ IF _kind='interim' AND EXISTS (
+   SELECT 1 FROM public.samples s CROSS JOIN LATERAL public.project_release_evidence_for_scope(p.id,lab,ARRAY[s.id]) e
+   WHERE s.project_id=p.id AND s.organization_id=lab AND s.status<>'cancelled'
+     AND NOT(s.id=ANY(_sample_ids)) AND e.all_approved
+ ) THEN RAISE EXCEPTION 'Interim report must include all currently eligible samples' USING ERRCODE='23514'; END IF;
  IF EXISTS (SELECT 1 FROM public.samples s WHERE s.project_id=p.id AND s.organization_id IS DISTINCT FROM lab) THEN
    RAISE EXCEPTION 'Inconsistent project scope' USING ERRCODE='23514';
  END IF;

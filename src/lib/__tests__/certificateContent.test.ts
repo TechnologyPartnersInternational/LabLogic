@@ -316,3 +316,34 @@ describe('permanent certificate content',()=>{
    expect(()=>certificateLines({...source,client_name:'客户'})).toThrow();
  });
 });
+
+describe('scoped project reports',()=>{
+ it('labels the nonfinal scope and omitted samples and retains identity in every PDF footer',()=>{
+  const manifest={...source,report_kind:'partial',certificate_number:'PR-11111111111141118111111111111111',
+    scoped_report_id:'11111111-1111-4111-8111-111111111111',final_certificate_number:'COA-22222222222242228222222222222222',
+    report_metadata_version:2,sample_count:1,results:source.results.map(r=>({...r,
+    sample_record_id:'33333333-3333-4333-8333-333333333333',sample_condition:null,preservation_type:null})),
+    omitted_samples:[{sample_record_id:'44444444-4444-4444-8444-444444444444',sample_id:'OUTSTANDING-1',status:'in_progress'}]};
+  const text=certificateLines(manifest).join('\n');
+  expect(text).toContain('PARTIAL REPORT: PR-');
+  expect(text).toContain('NOT A FINAL CERTIFICATE');
+  expect(text).toContain('Not included: OUTSTANDING-1');
+  expect(text).not.toContain('Recorded release date:');
+  expect(text).toContain('Scoped report issue date:');
+  expect(text).toContain('Final project certificate reference (when issued): COA-');
+  const pdf=atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})));
+  expect(pdf).toContain('PARTIAL REPORT: PR-');
+  expect(pdf).toContain('NOT A FINAL CERTIFICATE');
+  expect(()=>certificateLines({...manifest,omitted_samples:[]})).toThrow('Invalid scoped report');
+  expect(()=>certificateLines({...manifest,omitted_samples:[{...manifest.omitted_samples[0],sample_record_id:manifest.results[0].sample_record_id}]})).toThrow('Duplicate or included omitted sample');
+  expect(certificateLines({...manifest,report_kind:'interim',certificate_number:'IR-11111111111141118111111111111111'}).join('\n')).toContain('INTERIM REPORT:');
+ });
+ it('links earlier reports on a final certificate without relabeling it',()=>{
+  const final={...source,prior_scoped_reports:['IR-11111111111141118111111111111111','PR-22222222222242228222222222222222']};
+  const text=certificateLines(final).join('\n');
+  expect(text).toContain('Certificate of analysis: COA-SYNTHETIC');
+  expect(text).toContain('Related earlier scoped report: IR-');
+  expect(text).toContain('Related earlier scoped report: PR-');
+  expect(text).not.toContain('NOT A FINAL CERTIFICATE');
+ });
+});
