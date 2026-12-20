@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import {AnalyticalAmendmentDistribution} from './AnalyticalAmendmentDistribution';
 import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 
@@ -123,7 +124,8 @@ export function AnalyticalAmendmentIntake({actor,lab,projectId,verifiedVersion,v
     <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> I confirm the selected issued results require investigation. The original certificate must remain immutable.</label>
     <Button disabled={!canRequest} onClick={()=>void request()}>Record correction request</Button>
    </>}
-   {register.requests.filter(x=>x.completed_version!==null).map(x=><p key={x.id} className="text-sm">Correction issued as version {x.completed_version}. {x.recipient_reconciliation_required?'Prior recipient reconciliation and notification pending.':''}</p>)}
+   {register.requests.map(x=>x.completed_version!==null&&<div key={x.id} className="space-y-2"><p className="text-sm">Correction issued as version {x.completed_version}. {x.recipient_reconciliation_required?'Prior recipient reconciliation and notification pending.':''}</p>
+    <AnalyticalAmendmentDistribution actor={actor} lab={lab} projectId={projectId} requestId={x.id} version={x.completed_version} sourceHash={x.source_pdf_sha256}/></div>)}
    {register.requests.filter(x=>x.cancelled_at!==null).length>0&&<details className="text-sm"><summary>Cancelled correction requests</summary>{register.requests.filter(x=>x.cancelled_at!==null).map(x=><p key={x.id} className="text-xs">Version {x.source_version}: {x.reason} — Cancelled: {x.cancellation_reason}</p>)}</details>}
   </fieldset>}
   {message&&<p role="status" className="text-sm">{message}</p>}
