@@ -1329,6 +1329,29 @@ def verify_project_register(sql, sign_in, actors):
         admin.button('Delete')
         wait_for(lambda:quick_code not in projects(),'confirmed empty project deleted')
         check(projects()=={full_code:full},'unrelated full project unchanged')
+
+        # Real browser leaves the reference blank; the database allocates it.
+        admin.go(ORIGIN+'/projects/new')
+        admin.expect_text('Quick Project Setup')
+        auto_title = 'CI Browser Automatic Project'
+        fill_field('title', auto_title)
+        click("//button[@role='combobox' and contains(normalize-space(.),'Select client')]",'xpath')
+        click("//*[@role='option' and normalize-space(.)='" + scale_client + "']", 'xpath')
+        admin.button('Create Project')
+
+        def automatic_project():
+            return json.loads(sql("""SELECT coalesce(jsonb_agg(to_jsonb(p)),'[]'::jsonb)
+ FROM public.projects p WHERE p.organization_id=:'lab'::uuid AND p.title=:'title';""", title=auto_title))
+        wait_for(lambda: len(automatic_project())==1,'automatic project saved')
+        automatic = automatic_project()[0]
+        wait_for(lambda: admin.path()=='/projects/'+automatic['id'],'automatically numbered project opened')
+        year = sql("SELECT extract(year FROM (statement_timestamp() AT TIME ZONE 'UTC'))::integer;")
+        prefix = 'PRJ-'+year+'-'
+        check(automatic['code'].startswith(prefix) and len(automatic['code'][len(prefix):])>=4
+              and automatic['code'][len(prefix):].isdigit() and automatic['created_by']==actors['admin'],
+              'automatic reference allocated in actual authenticated browser')
+        check(projects()=={full_code:full},'automatic creation preserves previous manual reference')
+
     print('PRJ-01/02/03/05/06/07/09: actual browser client creation and duplicate warning, full/quick projects, invalid dates and duplicate code refused, overdue flag, exact action routes and sample counts, nonempty deletion refusal and empty deletion verified.',flush=True)
 
 
