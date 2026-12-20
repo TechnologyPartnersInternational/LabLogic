@@ -138,6 +138,33 @@ SELECT is((SELECT count(*) FROM public.analytical_amendment_candidates WHERE req
 SELECT is((SELECT proposed_value->>'canonical_value' FROM public.analytical_amendment_candidates WHERE request_id='f6300000-0000-4000-8000-000000000027' AND revision=1),'1.5','Earlier candidate retained');
 SELECT is((SELECT proposed_value->>'qualifier' FROM public.analytical_amendment_candidates WHERE request_id='f6300000-0000-4000-8000-000000000027' AND revision=2),'below_loq','Method LOQ classification retained');
 SELECT throws_ok($q$UPDATE public.analytical_amendment_candidates SET reason='Tamper'$q$,'42501',NULL,'Even maintenance cannot edit prior candidate evidence');
+-- Candidate review uses the current exact evidence token and independent actors.
+SELECT is(public.analytical_amendment_review_state('f6300000-0000-4000-8000-000000000027','f6300000-0000-4000-8000-000000000015',2)->>'stage','draft','Unsubmitted correction remains a draft');
+CREATE TEMP TABLE amendment_token AS SELECT public.analytical_amendment_review_state('f6300000-0000-4000-8000-000000000027','f6300000-0000-4000-8000-000000000015',2)->>'token' AS token;
+GRANT SELECT ON amendment_token TO authenticated;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6300000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT is(public.transition_analytical_amendment_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','f6300000-0000-4000-8000-000000000027','f6300000-0000-4000-8000-000000000015',2,0,(SELECT token FROM amendment_token),'submitted','Checked original bench record'),1,'Analyst submits exact candidate evidence');
+SELECT throws_ok($q$SELECT public.transition_analytical_amendment_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','f6300000-0000-4000-8000-000000000027','f6300000-0000-4000-8000-000000000015',2,1,(SELECT token FROM amendment_token),'reviewed','Self-review')$q$,'42501',NULL,'Combined analyst-supervisor cannot review own correction');
+SELECT throws_ok($q$SELECT public.record_analytical_amendment_candidate_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','f6300000-0000-4000-8000-000000000007','f6300000-0000-4000-8000-000000000027','f6300000-0000-4000-8000-000000000015',1,encode(pg_catalog.sha256(convert_to('%PDF-1.4 final synthetic fixture','UTF8')),'hex'),2,'0.4','Edit after submission')$q$,'42501',NULL,'Submitted candidate requires controlled return');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6300000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT is(public.get_analytical_amendment_review_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010')->'rows'->0->'state'->>'stage','pending_review','Independent supervisor sees submitted correction');
+SELECT throws_ok($q$SELECT public.transition_analytical_amendment_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','f6300000-0000-4000-8000-000000000027','f6300000-0000-4000-8000-000000000015',2,1,repeat('0',64),'reviewed','Stale evidence')$q$,'40001',NULL,'Stale context refused');
+SELECT is(public.transition_analytical_amendment_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','f6300000-0000-4000-8000-000000000027','f6300000-0000-4000-8000-000000000015',2,1,(SELECT token FROM amendment_token),'reviewed','Technical evidence checked'),2,'Assigned supervisor reviews correction');
+SELECT throws_ok($q$SELECT public.transition_analytical_amendment_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','f6300000-0000-4000-8000-000000000027','f6300000-0000-4000-8000-000000000015',2,2,(SELECT token FROM amendment_token),'approved','Self-approval')$q$,'42501',NULL,'Combined supervisor-QA cannot approve own correction review');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6300000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT is(public.transition_analytical_amendment_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','f6300000-0000-4000-8000-000000000027','f6300000-0000-4000-8000-000000000015',2,2,(SELECT token FROM amendment_token),'returned_to_supervisor','Review note needs clarification'),3,'QA returns review deficiency without changing candidate');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6300000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT is(public.transition_analytical_amendment_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','f6300000-0000-4000-8000-000000000027','f6300000-0000-4000-8000-000000000015',2,3,(SELECT token FROM amendment_token),'reviewed','Clarified technical review'),4,'Fresh independent supervisory review recorded');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6300000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT is(public.transition_analytical_amendment_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','f6300000-0000-4000-8000-000000000027','f6300000-0000-4000-8000-000000000015',2,4,(SELECT token FROM amendment_token),'approved','Independent QA confirms candidate and context'),5,'Independent QA approves candidate, not original released value');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+SELECT is((SELECT count(*) FROM public.analytical_amendment_events WHERE request_id='f6300000-0000-4000-8000-000000000027'),5::bigint,'All decisions retained');
+SELECT is(public.analytical_amendment_review_state('f6300000-0000-4000-8000-000000000027','f6300000-0000-4000-8000-000000000015',2)->>'stage','approved','Latest candidate independently approved');
+SELECT throws_ok($q$UPDATE public.analytical_amendment_events SET reason='Tamper'$q$,'42501',NULL,'Immutable review history');
+SELECT throws_ok($q$INSERT INTO public.issued_certificate_amendments(project_id,organization_id,version,amends_version,issued_by,issuer_name,reason,manifest,pdf_bytes)
+ VALUES('f6300000-0000-4000-8000-000000000010','f6300000-0000-4000-8000-000000000001',2,1,'f6300000-0000-4000-8000-000000000005','Synthetic QA','Scope change','{}',convert_to('%PDF-1.4 synthetic','UTF8'))$q$,'23514',NULL,'Open analytical correction prevents unrelated scope supersession');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6300000-0000-4000-8000-000000000005","role":"authenticated"}';
 SELECT throws_ok($q$UPDATE public.analytical_amendment_requests SET reason='Tamper'$q$,'42501',NULL,'Direct request mutation refused');

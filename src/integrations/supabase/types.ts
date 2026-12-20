@@ -1918,6 +1918,8 @@ export type Database = {
       get_issued_certificate_version: { Args: { _project_id: string; _version?: number | null }; Returns: string | null }
       update_validation_rule_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _id: string; _expected_updated_at: string; _expected_enabled: boolean; _expected_thresholds: Json; _enabled: boolean; _thresholds: Json }; Returns: boolean }
       update_calculation_rule_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _id: string; _expected_updated_at: string; _expected_enabled: boolean; _expected_overrides: Json; _enabled: boolean; _overrides: Json }; Returns: boolean }
+      get_analytical_amendment_review_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string }; Returns: Json }
+      transition_analytical_amendment_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _request_id:string; _result_id:string; _revision:number; _event_no:number; _token:string; _action:string; _reason:string }; Returns: number }
       get_analytical_amendment_work_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _department_id:string }; Returns: Json }
       record_analytical_amendment_candidate_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _department_id:string; _request_id:string; _result_id:string; _source_version:number; _source_pdf_sha256:string; _expected_revision:number; _value:string; _reason:string }; Returns: number }
       get_analytical_amendment_register_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string }; Returns: Json }

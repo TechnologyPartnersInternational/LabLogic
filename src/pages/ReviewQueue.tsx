@@ -1,3 +1,4 @@
+import { AnalyticalAmendmentReview } from '@/components/review/AnalyticalAmendmentReview';
 import { WorkspaceHeading, MetricStrip, RegisterHeader } from '@/components/workspace/Workspace';
 import { Input } from '@/components/ui/input';
 import { Table, TableHeader, TableHead, TableBody, TableCell, TableRow } from '@/components/ui/table';
@@ -523,6 +524,9 @@ function SessionReviewQueue() {
           />
         )}
 
+        {project?.status==='completed'&&user?.id&&profile?.organization_id&&(isLabSupervisor||isQaOfficer)&&
+          <AnalyticalAmendmentReview key={JSON.stringify([user.id,profile.organization_id,selectedProjectId])}
+           actor={user.id} lab={profile.organization_id} projectId={selectedProjectId}/>}
         {canCorrect && <section className="lab-section-card p-4 space-y-3">
           <h3 className="font-semibold">Correct an approved result before release</h3>
           <p className="text-sm text-muted-foreground">QA may return an eligible measured or verified calculated result to its original analyst. A reopened calculation is cleared and must be calculated again; manual replacement is prohibited. The prior approval is retained; the result must be reviewed and approved again. Released projects cannot be reopened. Persisted dependent calculations will be invalidated and must be recalculated; unverified legacy dependencies may block correction.</p>
