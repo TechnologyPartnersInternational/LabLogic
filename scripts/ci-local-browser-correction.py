@@ -299,6 +299,8 @@ return !!d && [...d.querySelectorAll('h2')].some(h=>h.textContent.trim()==='CORR
             if role == 'supervisor' and result().get('rejection_reason') == deficiency:
                 browser.expect_text('Last recorded return reason')
                 browser.expect_text(deficiency)
+                browser.button('Load feedback history')
+                browser.expect_text('Returned for supervisory review')
             browser.click(detail_trigger)
             browser.button('Select eligible (1)')
             if stage == 'pending_review':
