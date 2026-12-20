@@ -1060,7 +1060,101 @@ COMMIT;
               "independent pending review retains own result, actor, and data")
     print("E2E-04: simultaneous authenticated sample registration, analyst save and submission in two labs; same visible sample ID, distinct values and actors, foreign read/write refusal and exact unmodified readback.", flush=True)
 
-    # SEC-02: foreign direct table UPDATE and DELETE must be refused for both
+    # Extend the concurrent scenario through independent supervisor review,
+    # QA approval and release in both labs. The only privileged fixture action
+    # is binding freshly created synthetic accounts to the intended roles.
+    def add_reviewer(t, role, index):
+        address = "ci-isolation-" + str(index) + "-" + role + "@lablogic.test"
+        code, auth = request("/auth/v1/signup", {"email":address, "password":password,
+            "data":{"full_name":"Synthetic isolation "+role}})
+        check(code in (200,201), "synthetic reviewer signup")
+        actor = (auth.get("user") or auth).get("id")
+        check(isinstance(actor,str) and re.fullmatch(r"[0-9a-f-]{36}",actor), "synthetic reviewer identifier")
+        dept = t["department"] if role == "lab_supervisor" else ""
+        subprocess.run(["docker","exec","-i",container,"sh","-c",
+                        'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"',"sh",
+                        "psql","-X","-w","-h","/var/run/postgresql","-U","supabase_admin",
+                        "-d","postgres","-v","ON_ERROR_STOP=1","-qAt",
+                        "-v","a="+actor,"-v","e="+address,"-v","lab="+t["lab"],
+                        "-v","role="+role,"-v","dept="+dept],
+                       input="""
+BEGIN;
+UPDATE public.profiles SET organization_id=:'lab'::uuid
+ WHERE id=:'a'::uuid AND organization_id IS NULL
+ AND EXISTS (SELECT 1 FROM auth.users WHERE id=:'a'::uuid AND email=:'e');
+INSERT INTO public.user_roles(user_id,role,organization_id,department_id)
+ SELECT p.id,:'role'::public.lab_role,p.organization_id,NULLIF(:'dept','')::uuid
+ FROM public.profiles p WHERE p.id=:'a'::uuid AND p.organization_id=:'lab'::uuid;
+COMMIT;
+""",text=True,check=True,timeout=30,stdout=subprocess.DEVNULL)
+        code, auth = request("/auth/v1/token?grant_type=password", {"email":address,"password":password})
+        check(code==200 and auth.get("access_token") and auth["user"]["id"]==actor, "reviewer authenticated")
+        jwt=auth["access_token"]
+        code, rows=request("/rest/v1/user_roles?select=role,organization_id,department_id&user_id=eq."+actor,jwt=jwt)
+        check(code==200 and rows==[{"role":role,"organization_id":t["lab"],"department_id":dept or None}], "independent exact reviewer role")
+        return actor,jwt
+
+    for index,t in enumerate(tenants):
+        t["supervisor"],t["supervisor_jwt"]=add_reviewer(t,"lab_supervisor",index)
+        t["qa"],t["qa_jwt"]=add_reviewer(t,"qa_officer",index)
+        check(len({t["admin"],t["analyst"],t["supervisor"],t["qa"]})==4,"separate actor identities")
+
+    def reviewed_row(t, jwt):
+        code, rows=request("/rest/v1/results?select=id,organization_id,status,canonical_value,entered_by,reviewed_by,approved_by,updated_at&id=eq."+t["saved"]["id"],jwt=jwt)
+        check(code==200 and len(rows)==1,"positive own result for independent reviewer")
+        row=rows[0]
+        check(row["organization_id"]==t["lab"] and row["canonical_value"]==t["value"]
+              and row["entered_by"]==t["analyst"],"own value and analyst unchanged")
+        return row
+
+    def transition_pair(stage,role,next_status):
+        snapshots={t["lab"]:reviewed_row(t,t[role+"_jwt"]) for t in tenants}
+        def transition(t):
+            row=snapshots[t["lab"]]
+            other=tenants[1] if t is tenants[0] else tenants[0]
+            foreign=snapshots[other["lab"]]
+            check(row["status"]==stage,"expected current independent stage")
+            body={"_expected_actor":t[role],"_expected_lab":t["lab"],"_project_id":t["project"],
+                  "_stage":stage,"_action":"approve","_items":[{"id":row["id"],"expectedUpdatedAt":row["updated_at"]}]}
+            foreign_body={**body,"_project_id":other["project"],"_items":[{"id":foreign["id"],"expectedUpdatedAt":foreign["updated_at"]}]}
+            code,_=request("/rest/v1/rpc/transition_review_results_for_actor",foreign_body,jwt=t[role+"_jwt"])
+            check(code==403,"foreign review transition refused with exact revision")
+            code,count=request("/rest/v1/rpc/transition_review_results_for_actor",body,jwt=t[role+"_jwt"])
+            check(code==200 and count==1,"simultaneous own review transition")
+        concurrently(transition)
+        for t in tenants:
+            row=reviewed_row(t,t[role+"_jwt"])
+            check(row["status"]==next_status and row["reviewed_by"]==t["supervisor"]
+                  and row["approved_by"]==(t["qa"] if next_status=="approved" else None),
+                  "own stage and independent reviewer/approver identity")
+
+    transition_pair("pending_review","supervisor","reviewed")
+    transition_pair("reviewed","qa","approved")
+
+    def release_own(t):
+        body={"_expected_actor":t["admin"],"_expected_lab":t["lab"],"_project_id":t["project"]}
+        other=tenants[1] if t is tenants[0] else tenants[0]
+        code,readiness=request("/rest/v1/rpc/get_project_release_readiness_for_actor",body,jwt=t["admin_jwt"])
+        check(code==200 and readiness["organization_id"]==t["lab"] and readiness["project_id"]==t["project"]
+              and readiness["total_samples"]==1 and readiness["total_results"]==1
+              and readiness["approved_results"]==1 and readiness["is_ready_for_release"] is True,
+              "exact own project independently ready")
+        code,_=request("/rest/v1/rpc/release_project_for_actor",{**body,"_project_id":other["project"],
+            "_release_notes":"Synthetic foreign attempt"},jwt=t["admin_jwt"])
+        check(code==403,"foreign release refused")
+        code,_=request("/rest/v1/rpc/release_project_for_actor",{**body,"_release_notes":"Synthetic simultaneous release"},jwt=t["admin_jwt"])
+        check(code==204,"own release")
+    concurrently(release_own)
+    for t in tenants:
+        code,rows=request("/rest/v1/projects?select=id,organization_id,status,released_by&id=eq."+t["project"],jwt=t["admin_jwt"])
+        check(code==200 and rows==[{"id":t["project"],"organization_id":t["lab"],"status":"completed","released_by":t["admin"]}],
+              "independent completed project and release actor")
+        row=reviewed_row(t,t["qa_jwt"])
+        check(row["status"]=="approved" and row["reviewed_by"]==t["supervisor"] and row["approved_by"]==t["qa"],
+              "release retained independently approved analytical evidence")
+    print("E2E-04: simultaneous independent supervisor review, QA approval and project release in both tenants; foreign transitions and release refused.",flush=True)
+
+    # SEC-02: foreign direct table UPDATE and DELETE must be refused for all four
     # independently signed-in roles in both directions, against known positive
     # own-admin row sets. Use no-op updates on exact synthetic rows, returning
     # the representation to detect even silently permitted mutations. Confirm
@@ -1079,7 +1173,7 @@ COMMIT;
     positive = {(t["lab"], table):direct_rows(t, table) for t in tenants for table in direct_tables}
     for t in tenants:
         other = tenants[1] if t is tenants[0] else tenants[0]
-        for jwt in (t["admin_jwt"], t["jwt"]):
+        for jwt in (t["admin_jwt"], t["jwt"], t["supervisor_jwt"], t["qa_jwt"]):
             for table in direct_tables:
                 foreign = positive[(other["lab"], table)][0]
                 endpoint = "/rest/v1/" + table + "?id=eq." + foreign["id"] + "&organization_id=eq." + other["lab"]
@@ -1096,7 +1190,7 @@ COMMIT;
         for table in direct_tables:
             check(direct_rows(t, table) == positive[(t["lab"], table)],
                   "foreign direct attempts did not alter original records: " + table)
-    print("SEC-02: direct foreign read/update/delete refusal on ten populated tables, both independent admin and analyst accounts in each tenant; exact positive administrator row sets unchanged.", flush=True)
+    print("SEC-02: direct foreign read/update/delete refusal on ten populated tables, independent admin, analyst, supervisor and QA accounts in each tenant; exact positive administrator row sets unchanged.", flush=True)
 
 
 
