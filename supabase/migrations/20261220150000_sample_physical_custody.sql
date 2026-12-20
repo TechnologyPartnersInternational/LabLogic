@@ -11,6 +11,7 @@ CREATE TABLE public.sample_custody_policies (
  retention_anchor text NOT NULL CHECK (retention_anchor IN ('collection','release')),
  reason text NOT NULL CHECK (length(reason) BETWEEN 1 AND 2000),
  recorded_by uuid NOT NULL,
+ recorded_by_name text,
  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  UNIQUE(organization_id,matrix,sample_type,version)
 );
@@ -31,6 +32,7 @@ CREATE TABLE public.sample_custody_events (
  disposal_method text,
  reason text NOT NULL CHECK (length(reason) BETWEEN 1 AND 2000),
  recorded_by uuid NOT NULL,
+ recorded_by_name text,
  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  UNIQUE(sample_id,sequence),
  CHECK ((remaining_quantity IS NULL)=(quantity_unit IS NULL)),
@@ -47,13 +49,15 @@ CREATE FUNCTION public.sample_custody_snapshot(_lab uuid,_sample uuid)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $$
 DECLARE s public.samples%ROWTYPE; p public.projects%ROWTYPE;
  policy public.sample_custody_policies%ROWTYPE; latest public.sample_custody_events%ROWTYPE;
- history jsonb; retention_date date; historical_date date; explicit_date date;
+ history jsonb; policies jsonb; retention_date date; historical_date date; explicit_date date;
 BEGIN
  SELECT * INTO STRICT s FROM public.samples WHERE id=_sample AND organization_id=_lab;
  SELECT * INTO STRICT p FROM public.projects WHERE id=s.project_id AND organization_id=_lab;
  SELECT * INTO policy FROM public.sample_custody_policies
    WHERE organization_id=_lab AND matrix=s.matrix AND sample_type=s.sample_type
    ORDER BY version DESC LIMIT 1;
+ SELECT coalesce(jsonb_agg(to_jsonb(v) ORDER BY v.version DESC),'[]'::jsonb) INTO policies
+ FROM public.sample_custody_policies v WHERE v.organization_id=_lab AND v.matrix=s.matrix AND v.sample_type=s.sample_type;
  SELECT * INTO latest FROM public.sample_custody_events
    WHERE organization_id=_lab AND sample_id=_sample ORDER BY sequence DESC LIMIT 1;
  SELECT coalesce(jsonb_agg(to_jsonb(e) ORDER BY e.sequence DESC),'[]'::jsonb),max(e.retain_through)
@@ -70,7 +74,7 @@ BEGIN
     +policy.retention_days);
  RETURN jsonb_build_object('sample_id',s.id,'organization_id',_lab,
   'policy',CASE WHEN policy.id IS NULL THEN NULL ELSE to_jsonb(policy) END,
-  'events',history,'retain_through',retention_date,
+  'events',history,'policies',policies,'retain_through',retention_date,
   'can_dispose',coalesce(latest.event_kind='stored' AND policy.id IS NOT NULL
     AND s.status='released' AND p.released_at IS NOT NULL AND p.results_issued_date IS NOT NULL
     AND retention_date IS NOT NULL AND current_date>retention_date,false));
@@ -97,7 +101,7 @@ CREATE FUNCTION public.set_sample_custody_policy_for_actor(_expected_actor uuid,
  _expected_policy uuid,_retention_days integer,_retention_anchor text,_reason text)
 RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $$
 DECLARE actor uuid:=auth.uid(); lab uuid:=public.get_my_org_id(); s public.samples%ROWTYPE;
- prior public.sample_custody_policies%ROWTYPE; saved uuid;
+ prior public.sample_custody_policies%ROWTYPE; saved uuid; actor_name text;
 BEGIN
  IF actor IS NULL OR lab IS NULL OR actor IS DISTINCT FROM _expected_actor OR lab IS DISTINCT FROM _expected_lab
     OR NOT coalesce(public.is_admin(actor),false) THEN
@@ -122,8 +126,9 @@ BEGIN
  IF prior.id IS NOT NULL AND prior.retention_days=_retention_days AND prior.retention_anchor=_retention_anchor THEN
   RAISE EXCEPTION 'Retention policy is unchanged' USING ERRCODE='22023';
  END IF;
- INSERT INTO public.sample_custody_policies(organization_id,matrix,sample_type,version,retention_days,retention_anchor,reason,recorded_by)
- VALUES(lab,s.matrix,s.sample_type,coalesce(prior.version,0)+1,_retention_days,_retention_anchor,btrim(_reason),actor)
+ SELECT nullif(btrim(full_name),'') INTO actor_name FROM public.profiles WHERE id=actor AND organization_id=lab;
+ INSERT INTO public.sample_custody_policies(organization_id,matrix,sample_type,version,retention_days,retention_anchor,reason,recorded_by,recorded_by_name)
+ VALUES(lab,s.matrix,s.sample_type,coalesce(prior.version,0)+1,_retention_days,_retention_anchor,btrim(_reason),actor,actor_name)
  RETURNING id INTO saved;
  RETURN saved;
 END;
@@ -136,7 +141,7 @@ CREATE FUNCTION public.record_sample_custody_for_actor(_expected_actor uuid,_exp
 RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $$
 DECLARE actor uuid:=auth.uid(); lab uuid:=public.get_my_org_id(); s public.samples%ROWTYPE;
  p public.projects%ROWTYPE; prior public.sample_custody_events%ROWTYPE; policy public.sample_custody_policies%ROWTYPE;
- kind text; why text; qty numeric; unit text; keep_until date; saved uuid;
+ kind text; why text; qty numeric; unit text; keep_until date; saved uuid; actor_name text;
 BEGIN
  IF actor IS NULL OR lab IS NULL OR actor IS DISTINCT FROM _expected_actor OR lab IS DISTINCT FROM _expected_lab
     OR NOT coalesce(public.is_admin(actor),false) THEN
@@ -147,7 +152,7 @@ BEGIN
  END IF;
  IF jsonb_typeof(_details) IS DISTINCT FROM 'object' THEN RAISE EXCEPTION 'Custody details required' USING ERRCODE='22023'; END IF;
  kind:=_details->>'kind'; why:=nullif(btrim(_details->>'reason'),'');
- IF kind IS NULL OR kind NOT IN ('stored','disposed') OR why IS NULL OR length(why)>2000 THEN
+ IF jsonb_typeof(_details->'reason') IS DISTINCT FROM 'string' OR kind IS NULL OR kind NOT IN ('stored','disposed') OR why IS NULL OR length(why)>2000 THEN
   RAISE EXCEPTION 'Custody action and reason required' USING ERRCODE='22023';
  END IF;
  -- Serialize against policy changes, project release and other custody writes.
@@ -162,9 +167,11 @@ BEGIN
  IF prior.id IS DISTINCT FROM _expected_event OR policy.id IS DISTINCT FROM _expected_policy THEN
   RAISE EXCEPTION 'Custody evidence or retention policy changed; refresh' USING ERRCODE='PT409';
  END IF;
+ SELECT nullif(btrim(full_name),'') INTO actor_name FROM public.profiles WHERE id=actor AND organization_id=lab;
  IF prior.event_kind='disposed' THEN RAISE EXCEPTION 'Disposed sample custody is immutable' USING ERRCODE='23514'; END IF;
  IF kind='disposed' THEN
   IF EXISTS(SELECT 1 FROM jsonb_object_keys(_details) k WHERE k NOT IN ('kind','reason','disposal_method'))
+   OR jsonb_typeof(_details->'disposal_method') IS DISTINCT FROM 'string'
    OR nullif(btrim(_details->>'disposal_method'),'') IS NULL OR length(btrim(_details->>'disposal_method'))>1000 THEN
    RAISE EXCEPTION 'Disposal method required; storage evidence cannot be changed' USING ERRCODE='22023';
   END IF;
@@ -172,10 +179,10 @@ BEGIN
    RAISE EXCEPTION 'Disposal requires released sample, recorded storage and expired configured retention' USING ERRCODE='23514';
   END IF;
   INSERT INTO public.sample_custody_events(organization_id,sample_id,sequence,event_kind,policy_id,storage_location,
-   container,storage_conditions,preservation,remaining_quantity,quantity_unit,retain_through,disposal_method,reason,recorded_by)
+   container,storage_conditions,preservation,remaining_quantity,quantity_unit,retain_through,disposal_method,reason,recorded_by,recorded_by_name)
   VALUES(lab,s.id,prior.sequence+1,kind,policy.id,prior.storage_location,prior.container,prior.storage_conditions,
    prior.preservation,CASE WHEN prior.remaining_quantity IS NOT NULL THEN 0 ELSE NULL END,prior.quantity_unit,
-   prior.retain_through,btrim(_details->>'disposal_method'),why,actor) RETURNING id INTO saved;
+   prior.retain_through,btrim(_details->>'disposal_method'),why,actor,actor_name) RETURNING id INTO saved;
  ELSE
   IF EXISTS(SELECT 1 FROM jsonb_object_keys(_details) k WHERE k NOT IN
      ('kind','reason','storage_location','container','storage_conditions','preservation','remaining_quantity','quantity_unit','retain_through'))
@@ -188,6 +195,8 @@ BEGIN
     RAISE EXCEPTION 'Remaining quantity must be numeric' USING ERRCODE='22023'; END IF;
    qty:=(_details->>'remaining_quantity')::numeric;
   END IF;
+  IF jsonb_typeof(_details->'quantity_unit') NOT IN ('string','null') OR jsonb_typeof(_details->'retain_through') NOT IN ('string','null') THEN
+   RAISE EXCEPTION 'Quantity unit and retention date must be text' USING ERRCODE='22023'; END IF;
   unit:=nullif(btrim(_details->>'quantity_unit'),'');
   IF (qty IS NULL)<>(unit IS NULL) OR qty<0 OR qty>='Infinity'::numeric THEN
    RAISE EXCEPTION 'Nonnegative quantity and unit must be paired' USING ERRCODE='22023'; END IF;
@@ -198,10 +207,10 @@ BEGIN
    IF keep_until<s.collection_date THEN RAISE EXCEPTION 'Retention cannot precede collection' USING ERRCODE='22023'; END IF;
   END IF;
   INSERT INTO public.sample_custody_events(organization_id,sample_id,sequence,event_kind,policy_id,storage_location,
-   container,storage_conditions,preservation,remaining_quantity,quantity_unit,retain_through,reason,recorded_by)
+   container,storage_conditions,preservation,remaining_quantity,quantity_unit,retain_through,reason,recorded_by,recorded_by_name)
   VALUES(lab,s.id,coalesce(prior.sequence,0)+1,kind,policy.id,btrim(_details->>'storage_location'),
    btrim(_details->>'container'),btrim(_details->>'storage_conditions'),btrim(_details->>'preservation'),
-   qty,unit,keep_until,why,actor) RETURNING id INTO saved;
+   qty,unit,keep_until,why,actor,actor_name) RETURNING id INTO saved;
  END IF;
  RETURN saved;
 END;

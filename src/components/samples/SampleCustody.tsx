@@ -7,9 +7,9 @@ import type { Json } from '@/integrations/supabase/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
-type Policy = { id: string; version: number; retention_days: number; retention_anchor: 'collection'|'release'; reason: string };
-type Event = { id: string; sequence: number; event_kind: 'stored'|'disposed'; storage_location: string; container: string; storage_conditions: string; preservation: string; remaining_quantity: number|null; quantity_unit: string|null; retain_through: string|null; reason: string; recorded_by: string; recorded_at: string; disposal_method: string|null };
-type Custody = { organization_id: string; sample_id: string; policy: Policy|null; events: Event[]; retain_through: string|null; can_dispose: boolean };
+type Policy = { id: string; version: number; retention_days: number; retention_anchor: 'collection'|'release'; reason: string; recorded_by: string; recorded_by_name: string|null; recorded_at: string };
+type Event = { id: string; sequence: number; event_kind: 'stored'|'disposed'; storage_location: string; container: string; storage_conditions: string; preservation: string; remaining_quantity: number|null; quantity_unit: string|null; retain_through: string|null; reason: string; recorded_by: string; recorded_by_name: string|null; recorded_at: string; policy_id: string|null; disposal_method: string|null };
+type Custody = { organization_id: string; sample_id: string; policy: Policy|null; policies: Policy[]; events: Event[]; retain_through: string|null; can_dispose: boolean };
 type Form = { kind: 'stored'|'disposed'|'policy'; policyId: string|null; eventId: string|null; actor: string; lab: string; sampleId: string; values: Record<string,string> };
 
 const labels: Record<string,string> = { storage_location:'Storage location', container:'Container', storage_conditions:'Storage conditions', preservation:'Preservation', remaining_quantity:'Remaining quantity (if applicable)', quantity_unit:'Quantity unit', retain_through:'Additional retain-through date', disposal_method:'Disposal method', reason:'Reason / custody note', retention_days:'Retention days' };
@@ -17,7 +17,7 @@ const labels: Record<string,string> = { storage_location:'Storage location', con
 function isCustody(v: unknown, lab: string, sampleId: string): v is Custody {
  if (!v || typeof v!=='object') return false;
  const c=v as Partial<Custody>;
- return c.organization_id===lab && c.sample_id===sampleId && Array.isArray(c.events) && typeof c.can_dispose==='boolean'
+ return c.organization_id===lab && c.sample_id===sampleId && Array.isArray(c.events) && Array.isArray(c.policies) && typeof c.can_dispose==='boolean'
   && (c.policy===null || (!!c.policy && typeof c.policy.id==='string'));
 }
 export function SampleCustody({sample}: {sample: Sample}) {
@@ -88,7 +88,8 @@ export function SampleCustody({sample}: {sample: Sample}) {
     {Object.entries(values).filter(([k])=>k!=='retention_anchor').map(([k,v])=><label className="block text-sm" key={k}>{labels[k]??k}<Input value={v} type={k==='retain_through'?'date':k==='retention_days'||k==='remaining_quantity'?'number':'text'} disabled={!current||pending} onChange={e=>setForm({...form,values:{...values,[k]:e.target.value}})}/></label>)}
     <div className="flex gap-2"><Button variant="outline" disabled={pending} onClick={()=>setForm(null)}>Cancel</Button><Button disabled={!current||!valid||pending} onClick={()=>void save()}>Confirm {form.kind==='policy'?'policy':form.kind==='stored'?'storage':'disposal'}</Button></div>
    </div>}
-   {data.events.length>0&&<details><summary className="text-sm cursor-pointer">Custody history ({data.events.length})</summary><ol className="space-y-2 text-xs">{data.events.map(e=><li key={e.id} className="border-b py-2">{e.sequence}. {e.event_kind} · {e.recorded_at}<div>{e.storage_location} · {e.container} · {e.storage_conditions} · {e.preservation}</div><div>{e.reason}{e.disposal_method?' · '+e.disposal_method:''}</div><div>Recorded by {e.recorded_by}</div></li>)}</ol></details>}
+   {data.policies.length>0&&<details><summary className="text-sm cursor-pointer">Retention policy history ({data.policies.length})</summary><ol className="space-y-2 text-xs">{data.policies.map(p=><li key={p.id}>v{p.version} · {p.retention_days} days from {p.retention_anchor} · {p.reason} · {p.recorded_by_name??p.recorded_by} · {p.recorded_at}</li>)}</ol></details>}
+   {data.events.length>0&&<details><summary className="text-sm cursor-pointer">Custody history ({data.events.length})</summary><ol className="space-y-2 text-xs">{data.events.map(e=><li key={e.id} className="border-b py-2">{e.sequence}. {e.event_kind} · {e.recorded_at}<div>{e.storage_location} · {e.container} · {e.storage_conditions} · {e.preservation}</div><div>{e.reason}{e.disposal_method?' · '+e.disposal_method:''}</div><div>Quantity: {e.remaining_quantity==null?'Not recorded':e.remaining_quantity+' '+e.quantity_unit} · Additional retention: {e.retain_through??'—'} · Policy: {data.policies.find(p=>p.id===e.policy_id)?.version??'Not bound'}</div><div>Recorded by {e.recorded_by_name??e.recorded_by}</div></li>)}</ol></details>}
   </>}
  </section>;
 }

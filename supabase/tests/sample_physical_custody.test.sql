@@ -22,7 +22,9 @@ SELECT throws_ok($q$SELECT public.record_sample_custody_for_actor(auth.uid(),pub
 SELECT throws_ok($q$UPDATE public.sample_custody_events SET reason='Tamper'$q$,'42501',NULL,'Direct custody mutation refused');
 SELECT lives_ok($q$SELECT public.set_sample_custody_policy_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000008',(public.get_sample_custody_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000008')->'policy'->>'id')::uuid,2,'collection','New synthetic policy')$q$,'Policy change versioned');
 SELECT is((public.get_sample_custody_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000008')->>'retain_through')::date,current_date-10,'New shorter policy cannot erase prior bound minimum');
+SELECT is(jsonb_array_length(public.get_sample_custody_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000008')->'policies'),2,'Both policy versions retrievable');
 RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
 -- Synthetic release fixture solely to exercise the physical custody route.
 UPDATE public.samples SET status='released' WHERE id='f6100000-0000-4000-8000-000000000008';
 UPDATE public.projects SET status='completed',released_at=clock_timestamp()-interval '1 day',results_issued_date=current_date-1,released_by='f6100000-0000-4000-8000-000000000003',released_by_name='Synthetic admin' WHERE id='f6100000-0000-4000-8000-000000000007';
