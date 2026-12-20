@@ -16,13 +16,15 @@ const state=vi.hoisted(()=>({
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>state.auth}));
 vi.mock('@/integrations/supabase/client',()=>({supabase:{from:(table:string)=>{
   const filters: Array<[string,unknown[]]>= [];
+  const excluded: Array<[string,unknown]>= [];
   const rows=()=>{
     const source=table==='samples'?state.samples:table==='results'?state.results:[{id:'wet',organization_id:'lab',slug:'wet',name:'Wet Chemistry'}];
-    return source.filter(row=>filters.every(([field,values])=>values.includes(row[field as keyof typeof row])));
+    return source.filter(row=>filters.every(([field,values])=>values.includes(row[field as keyof typeof row])) && excluded.every(([field,value])=>row[field as keyof typeof row]!==value));
   };
   const builder={
     select:()=>builder,
     eq:(field:string,value:unknown)=>{filters.push([field,[value]]);return builder;},
+    neq:(field:string,value:unknown)=>{excluded.push([field,value]);return builder;},
     in:(field:string,values:unknown[])=>{filters.push([field,values]);return builder;},
     order:()=>builder,
     range:async(from:number,to:number)=>{state.reads(table,filters);const data=rows();return table==='samples'&&state.failSamples?{data:null,count:null,error:new Error('read failed')}:{data:data.slice(from,to+1),count:data.length,error:null};},
@@ -35,7 +37,8 @@ const wrapper=({children}:{children:ReactNode})=><QueryClientProvider client={cl
 beforeEach(()=>{
   client=new QueryClient({defaultOptions:{queries:{retry:false}}});
   state.samples=[{id:'s1',sample_id:'SYN-1',organization_id:'lab',project_id:'project',status:'in_progress'},
-    {id:'s2',sample_id:'SYN-2',organization_id:'lab',project_id:'project',status:'released'}];
+    {id:'s2',sample_id:'SYN-2',organization_id:'lab',project_id:'project',status:'released'},
+    {id:'s3',sample_id:'SYN-3',organization_id:'lab',project_id:'project',status:'cancelled'}];
   state.results=[{id:'r1',sample_id:'s1',organization_id:'lab',status:'approved',entered_value:'1',parameter_config:{parameter:{department_id:'wet'}}}];
   state.failSamples=false;state.reads.mockClear();
 });
