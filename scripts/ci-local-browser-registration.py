@@ -631,6 +631,92 @@ COMMIT;
     print("Duplicate web name refused before signup; corrected wizard recovered and created exactly one independent laboratory.", flush=True)
 
 
+    # TEN-09: a shared search prefix exists in both independent laboratories.
+    # An authenticated administrator creates a positive B fixture; the A
+    # fixture already exists from the sample-registration rehearsal above.
+    code, second_auth = request("/auth/v1/token?grant_type=password", {"email": second, "password": password})
+    check(code == 200 and second_auth.get("access_token"), "fresh second administrator")
+    second_actor, second_jwt = second_auth["user"]["id"], second_auth["access_token"]
+    second_client = "f1802000-0000-4000-8000-000000000001"
+    second_project = "f1802000-0000-4000-8000-000000000002"
+    code, _ = request("/rest/v1/clients", {"id": second_client, "name": "Synthetic Second Tenant Client",
+        "organization_id": second_lab, "created_by": second_actor}, jwt=second_jwt)
+    check(code == 201, "second tenant client")
+    code, _ = request("/rest/v1/projects", {"id": second_project, "code": "CI-PKG-B",
+        "title": "Second Tenant Search Fixture", "client_id": second_client,
+        "organization_id": second_lab, "created_by": second_actor, "status": "active"}, jwt=second_jwt)
+    check(code == 201, "second tenant active project")
+    code, a_projects = request("/rest/v1/projects?select=code&code=eq.CI-PKG", jwt=first_jwt)
+    check(code == 200 and a_projects == [{"code": "CI-PKG"}], "first tenant positive search fixture")
+    code, b_projects = request("/rest/v1/projects?select=code&status=eq.active", jwt=second_jwt)
+    check(code == 200 and b_projects == [{"code": "CI-PKG-B"}], "second tenant exact active-project count")
+    with Browser() as browser:
+        browser.go(ORIGIN + "/auth")
+        browser.fill("#login-email", second)
+        browser.fill("#login-password", password)
+        browser.button("Sign In")
+        wait_for(lambda: browser.path() != "/auth", "second administrator signed in")
+        browser.go(ORIGIN + "/")
+        def second_tour_status():
+            code, rows = request("/rest/v1/profiles?select=has_completed_tour&id=eq." + second_actor, jwt=second_jwt)
+            check(code == 200 and len(rows) == 1, "second administrator tour state")
+            return rows[0]["has_completed_tour"] is True
+        if not second_tour_status():
+            browser.button("Skip Tour")
+            wait_for(second_tour_status, "second administrator tour dismissal persisted")
+        wait_for(lambda: browser.command("POST", "/execute/sync", {"args": [], "script":
+            "return !document.querySelector('.react-joyride__overlay');"}), "second tenant overlay removed")
+        def metric(label, value):
+            return browser.command("POST", "/execute/sync", {"args": [label, value], "script":
+                "const t=[...document.querySelectorAll('[aria-label=\\\"Current workflow totals\\\"] dt')].find(d=>d.textContent.trim()===arguments[0]);"
+                "return !!t&&t.nextElementSibling?.textContent.trim()===arguments[1];"})
+        wait_for(lambda: metric("Active projects", "1") and metric("Pending samples", "0") and metric("Completed samples", "0"),
+                 "second tenant exact dashboard metrics")
+        browser.fill('input[aria-label="Search samples and projects"]', "CI-PKG")
+        browser.expect_text("Second Tenant Search Fixture")
+        wait_for(lambda: browser.command("POST", "/execute/sync", {"args": [], "script":
+            "const items=[...document.querySelectorAll('[cmdk-item]')];return items.length===1&&items[0].innerText.includes('CI-PKG-B')&&!items[0].innerText.includes('CI Package Project');"}),
+            "second tenant exact shared-prefix search result")
+        browser.go(ORIGIN + "/projects")
+        browser.expect_text("Second Tenant Search Fixture")
+        check("CI Package Project" not in browser.text(), "first tenant project not in second project register")
+    print("TEN-09: actual second-laboratory dashboard and shared-prefix search match its own persisted fixture only.", flush=True)
+
+    # AUTH-03/06: one real unconfigured account and one absent account.
+    outsider = "ci-browser-unconfigured@lablogic.test"
+    code, registered = request("/auth/v1/signup", {"email": outsider, "password": password})
+    check(code == 200 and registered.get("user", {}).get("id"), "fresh unconfigured test account")
+    code, session = request("/auth/v1/token?grant_type=password", {"email": outsider, "password": password})
+    check(code == 200 and session.get("access_token"), "unconfigured credential works")
+    outsider_id, outsider_jwt = session["user"]["id"], session["access_token"]
+    code, profile = request("/rest/v1/profiles?select=id,organization_id&id=eq." + outsider_id, jwt=outsider_jwt)
+    check(code == 200 and profile == [{"id": outsider_id, "organization_id": None}], "no workspace assigned")
+    for table in ("projects", "samples", "results", "clients", "departments", "lab_settings", "lab_matrices", "user_roles"):
+        code, records = request("/rest/v1/" + table + "?select=organization_id", jwt=outsider_jwt)
+        check(code == 200 and records == [], "unconfigured API cannot read " + table)
+    with Browser() as browser:
+        for address in (outsider, "ci-browser-absent@lablogic.test"):
+            browser.go(ORIGIN + "/auth")
+            browser.fill("#login-email", address)
+            browser.fill("#login-password", "ci-wrong-only-Password-99")
+            browser.button("Sign In")
+            browser.expect_text("Invalid email or password. Please try again.")
+            check(browser.path() == "/auth", "invalid credential remains at sign-in")
+        browser.go(ORIGIN + "/auth")
+        browser.fill("#login-email", outsider)
+        browser.fill("#login-password", password)
+        browser.button("Sign In")
+        browser.expect_text("Workspace Not Configured")
+        for route in ("/", "/projects", "/samples", "/results"):
+            browser.go(ORIGIN + route)
+            browser.expect_text("Workspace Not Configured")
+            check(browser.command("POST", "/execute/sync", {"args": [], "script":
+                "return !document.querySelector('#nav-projects')&&!document.querySelector('#global-search-bar');"}),
+                "unconfigured user cannot see workspace navigation")
+        browser.button("Sign Out")
+        wait_for(lambda: browser.path() == "/auth", "unconfigured sign-out")
+    print("AUTH-03/06: credential refusal parity and actual unconfigured workspace/API isolation verified.", flush=True)
+
     # AUTH-13/15, TEN-11, ROLE-05/AUTH-20: real invitation UI -> exact role
     # -> direct URL refusals. Reserve the invitation as its actual lab admin;
     # this disposable test intentionally does not contact a mail provider.
