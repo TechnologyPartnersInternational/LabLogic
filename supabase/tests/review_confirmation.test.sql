@@ -28,6 +28,39 @@ UPDATE public.profiles SET organization_id='f6000000-0000-4000-8000-000000000021
 INSERT INTO public.user_roles(user_id,role,organization_id) VALUES ('f6000000-0000-4000-8000-000000000022','admin','f6000000-0000-4000-8000-000000000021');
 INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES ('f6000000-0000-4000-8000-000000000006','lab_supervisor','f6000000-0000-4000-8000-000000000008','f6000000-0000-4000-8000-000000000001');
 
+-- #35: these hot authorization predicates may reuse query plans, never a
+-- previous actor's identity or role decision. Exercise the same backend
+-- across actor changes, foreign and unassigned accounts, and suspended staff.
+INSERT INTO auth.users(id,email) VALUES
+ ('f6000000-0000-4000-8000-000000000030','unconfigured-plan@workflow.test'),
+ ('f6000000-0000-4000-8000-000000000031','suspended-plan@workflow.test');
+UPDATE public.profiles SET organization_id='f6000000-0000-4000-8000-000000000001'
+ WHERE id='f6000000-0000-4000-8000-000000000031';
+INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES
+ ('f6000000-0000-4000-8000-000000000031','lab_supervisor','f6000000-0000-4000-8000-000000000007','f6000000-0000-4000-8000-000000000001');
+UPDATE public.profiles SET deactivated_at=now(),deactivated_by='f6000000-0000-4000-8000-000000000002'
+ WHERE id='f6000000-0000-4000-8000-000000000031';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT is(public.get_my_org_id(),'f6000000-0000-4000-8000-000000000001'::uuid,'Active supervisor resolves own laboratory');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),true,'Assigned supervisor is authorized');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',false),false,'Supervisor does not inherit analyst authority');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000006","role":"authenticated"}';
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),false,'Other department cannot inherit previous actor authority');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000022","role":"authenticated"}';
+SELECT is(public.get_my_org_id(),'f6000000-0000-4000-8000-000000000021'::uuid,'Foreign actor resolves own, not previous laboratory');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),false,'Foreign actor cannot inherit department authority');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000030","role":"authenticated"}';
+SELECT is(public.get_my_org_id(),NULL::uuid,'Unconfigured actor has no laboratory');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),false,'Unconfigured actor has no department authority');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000031","role":"authenticated"}';
+SELECT is(public.get_my_org_id(),NULL::uuid,'Suspended actor loses laboratory access');
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',true),false,'Suspended supervisor with a retained role is denied');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT is(public.result_department_role('f6000000-0000-4000-8000-000000000014',false),true,'Assigned analyst still authorized after identity switches');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+
 -- Independent new fixture: two samples, one waiting result and one editable
 -- result. Check the exact snapshot under separated roles.
 INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id)
