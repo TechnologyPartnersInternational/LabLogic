@@ -96,6 +96,49 @@ COMMIT;
         browser.expect_text(TITLE)
         browser.click("//tr[.//span[normalize-space(.)='" + TITLE + "']]//button[normalize-space(.)='Open review']", 'xpath')
 
+    # DASH-05: independent single-role sessions, not a combined-role account.
+    # Compare the visible dashboard with exact actor-scoped DB counts; the
+    # role/menu expectations below describe implemented access, not SOP signoff.
+    for role, actor in actors.items():
+        expected = json.loads(sql("""
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'actor','role','authenticated')::text,true);
+SELECT jsonb_build_object(
+ 'Active projects',(SELECT count(*) FROM public.projects WHERE organization_id=:'lab'::uuid AND status='active'),
+ 'Pending samples',(SELECT count(*) FROM public.samples WHERE organization_id=:'lab'::uuid AND status IN ('received','in_progress')),
+ 'Completed samples',(SELECT count(*) FROM public.samples WHERE organization_id=:'lab'::uuid AND status='completed'),
+ 'pipeline',(SELECT count(*) FROM public.results WHERE organization_id=:'lab'::uuid AND status IN ('draft','pending_review','reviewed'))
+);
+ROLLBACK;
+""", actor=actor).splitlines()[-1])
+        with Browser() as browser:
+            sign_in(browser, role)
+            browser.go(ORIGIN + '/')
+            browser.element('section[aria-label="Current workflow totals"]')
+            wait_for(lambda: browser.command('POST','/execute/sync',{'args':[expected, role], 'script':r"""
+const [expected,role]=arguments;
+const root=document.querySelector('section[aria-label="Current workflow totals"]');
+if(!root)return false;
+const numeric=(el)=>{const s=el?.textContent?.trim().replaceAll(',','');return s && /^\d+$/.test(s)?Number(s):null;};
+const counts=[...root.querySelectorAll('dt')];
+if(!['Active projects','Pending samples','Completed samples'].every(label=>
+ numeric(counts.find(e=>e.textContent.trim()===label)?.nextElementSibling)===expected[label]))return false;
+if(numeric(root.querySelector('.wfc-hero-value'))!==expected.pipeline)return false;
+const review=role!=='analyst', validation=['admin','qa'].includes(role), admin=role==='admin';
+const href=(id,path)=>document.querySelector('#'+id)?.getAttribute('href')===path;
+const absent=(id)=>!document.querySelector('#'+id);
+return href('nav-dashboard','/') && href('nav-projects','/projects') && href('nav-samples','/samples')
+ && (review?href('nav-review-approval','/review') && href('nav-reports','/reports'):absent('nav-review-approval') && absent('nav-reports'))
+ && (validation?href('nav-validation-dashboard','/validations') && href('nav-audit-history','/audit'):absent('nav-validation-dashboard') && absent('nav-audit-history'))
+ && (admin?href('nav-configuration','/config/departments') && href('nav-user-management','/admin/users'):absent('nav-configuration') && absent('nav-user-management'))
+ && (role!=='analyst' || href('nav-results-entry','/results/scale-chemistry'))
+ && counts.some(e=>e.textContent.trim()==='Projects ready for release')===review
+ && !!root.querySelector('a[href="/review"]')===review
+ && !!root.querySelector('a[href="/validations"]')===validation;
+"""}), 'DASH-05 exact actor counts and navigation: '+role, seconds=60)
+        print('DASH-05: independently authenticated dashboard counts and implemented routes verified: '+role, flush=True)
+
     old, history = result(), snapshots()
     check(old['status'] == 'approved' and old['canonical_value'] == 1.2 and old['approved_by'] == actors['qa'] and len(history) == 1 and sample_status() == 'completed', 'old approved result and immutable evidence')
     for role in ('admin', 'supervisor'):
