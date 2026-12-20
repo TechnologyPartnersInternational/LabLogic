@@ -534,7 +534,8 @@ e.value=arguments[1];e.dispatchEvent(new Event('change',{bubbles:true}));return 
         ap_sign(browser,'qa')
         ap_certificate(browser)
         root='section[aria-label="Analytical correction request"]'
-        browser.click(root+' fieldset > div input[type="checkbox"]')
+        browser.expect_text('CI Compact Analyte: 1.24')
+        browser.click("//section[@aria-label='Analytical correction request']//label[span[contains(.,'CI Compact Analyte') and contains(.,'1.24')]]/input",'xpath')
         browser.fill(root+' textarea','CI second measured correction investigation')
         browser.click(root+' fieldset > label input[type="checkbox"]')
         browser.button('Record correction request')
@@ -585,8 +586,8 @@ WHERE a.project_id=:'ap'::uuid AND a.organization_id=:'al'::uuid AND a.cancelled
         ap_certificate(browser)
         root='section[aria-label="Analytical correction request"]'
         browser.expect_text('Independently approved; ready for issuance.')
-        browser.fill(root+' textarea','CI second analytical correction')
-        browser.click(root+' input[type="checkbox"]')
+        browser.fill(root+' textarea[maxlength="500"]','CI second analytical correction')
+        browser.click("//section[@aria-label='Analytical correction request']//label[contains(.,'Authorize a new linked certificate')]/input",'xpath')
         browser.button('Issue analytical amendment')
         browser.expect_text('Linked amended version 3 issued. Retrieve the latest PDF. Recipient notification remains pending.')
         browser.button('Retrieve latest issued version')
@@ -596,9 +597,62 @@ WHERE a.project_id=:'ap'::uuid AND a.organization_id=:'al'::uuid AND a.cancelled
         after=ap_versions()
         check(set(after)=={'1','2','3'} and all(after[k]==v for k,v in before_versions.items())
               and hashlib.sha256(target.read_bytes()).hexdigest()==after['3'],'both historical artifacts and exact new download')
+        prior=Path(downloads)/('COA-'+ap.replace('-','').upper()+'_v2.pdf')
+        wait_for(prior.is_file,'actual browser version 2 download',seconds=60)
+        check(hashlib.sha256(prior.read_bytes()).hexdigest()==before_versions['2'],'exact downloaded source artifact')
+        text_v2=subprocess.check_output(['pdftotext',str(prior),'-'],text=True,timeout=20)
+        text_v3=subprocess.check_output(['pdftotext',str(target),'-'],text=True,timeout=20)
+        check('Result: 1.24 mg/L' in text_v2 and 'Result: 1.25 mg/L' in text_v3
+              and 'Result: 1.24 mg/L' not in text_v3
+              and 'AMENDED CERTIFICATE - supersedes version 2' in text_v3,
+              'actual browser download contains revised result and linked version')
         browser.button('Load correction register')
         browser.button('Load version 3 distribution evidence')
         browser.expect_text('Prior-recipient notification evidence pending.')
+        dist='div[aria-label="Amended version 3 distribution"]'
+        browser.fill(dist+' input[maxlength="1000"]','CI synthetic version 2 dispatch register')
+        browser.fill(dist+' textarea','email | first@example.invalid | CI synthetic email receipt\nsecure_portal | CI synthetic portal user | CI synthetic portal receipt')
+        browser.click("//div[@aria-label='Amended version 3 distribution']//label[contains(.,'I have reconciled')]/input",'xpath')
+        browser.button('Record prior recipient set')
+        browser.expect_text('Prior recipient set recorded from the confirmed distribution records.')
+        browser.expect_text('Prior-recipient notification evidence pending.')
+        # Only a disposable, simulated dispatch receipt. No external message is sent.
+        wait_for(lambda:sql("SELECT (clock_timestamp()>recorded_at+interval '2 seconds')::text FROM public.analytical_amendment_distribution WHERE request_id=:'q'::uuid AND organization_id=:'al'::uuid;",{'q':req['id'],'al':al})=='true','post-issuance synthetic dispatch clock')
+        def record_synthetic_notice(recipient,receipt):
+            browser.button('Record notice for '+recipient)
+            browser.fill(dist+' input[maxlength="1000"]',receipt)
+            dispatch_iso=sql("SELECT to_char(date_trunc('second',clock_timestamp()) AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"');")
+            check(browser.command('POST','/execute/sync',{'args':[dist+' input[type="datetime-local"]',dispatch_iso],'script':"""
+const e=document.querySelector(arguments[0]); if(!e)return false;
+const d=new Date(arguments[1]); const p=n=>String(n).padStart(2,'0');
+const v=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
+Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);
+e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return e.value!=='';
+"""}),'set actual local synthetic dispatch time')
+            browser.click("//div[@aria-label='Amended version 3 distribution']//label[contains(.,'I confirm this prior recipient')]/input",'xpath')
+            browser.button('Record actual dispatch evidence')
+            browser.expect_text('External dispatch evidence recorded. This is a QA attestation, not automated provider delivery confirmation.')
+            browser.expect_text(receipt)
+        record_synthetic_notice('first@example.invalid','CI synthetic amended email receipt')
+        browser.expect_text('Prior-recipient notification evidence pending.')
+        record_synthetic_notice('CI synthetic portal user','CI synthetic amended portal receipt')
+        browser.expect_text('All reconciled recipient dispatch evidence recorded.')
+    dispatch=json.loads(sql("""
+SELECT jsonb_build_object('source',d.source_pdf_sha256,'amended',d.amended_pdf_sha256,
+ 'count',s.recipient_count,'reconciled_by',s.recorded_by,'evidence',
+ (SELECT jsonb_agg(jsonb_build_array(r.recipient,r.channel,r.original_dispatch_reference,n.dispatch_reference,n.recorded_by) ORDER BY r.recipient_no)
+ FROM public.analytical_amendment_recipients r JOIN public.analytical_amendment_notice_evidence n
+ ON n.request_id=r.request_id AND n.recipient_no=r.recipient_no AND n.organization_id=r.organization_id
+ WHERE r.request_id=d.request_id AND r.organization_id=d.organization_id AND n.dispatched_at>=d.recorded_at))
+FROM public.analytical_amendment_distribution d JOIN public.analytical_amendment_recipient_sets s
+ ON s.request_id=d.request_id AND s.organization_id=d.organization_id
+WHERE d.request_id=:'q'::uuid AND d.organization_id=:'al'::uuid AND d.version=3;
+""",{'q':req['id'],'al':al}))
+    check(dispatch=={'source':before_versions['2'],'amended':after['3'],'count':2,'reconciled_by':ap_actors['qa'],
+        'evidence':[['first@example.invalid','email','CI synthetic email receipt','CI synthetic amended email receipt',ap_actors['qa']],
+         ['CI synthetic portal user','secure_portal','CI synthetic portal receipt','CI synthetic amended portal receipt',ap_actors['qa']]]},
+        'exact artifact, prior recipients and independent QA simulated dispatch receipts recorded')
+    check(ap_versions()==after,'distribution attestation does not change any certificate version')
     persisted=json.loads(sql("""
 SELECT to_jsonb(r) FROM public.results r WHERE r.id=:'ar'::uuid AND r.organization_id=:'al'::uuid;
 """, {'ar':ar['id'],'al':al}))
@@ -608,7 +662,7 @@ SELECT jsonb_agg(jsonb_build_array(action,actor_id) ORDER BY event_no)
 FROM public.analytical_amendment_events WHERE request_id=:'req'::uuid AND result_id=:'ar'::uuid;
 """, {'req':req['id'],'ar':ar['id']}))
     check(actors_and_stages==[['submitted',ap_actors['analyst']],['reviewed',ap_actors['supervisor']],['approved',ap_actors['qa']]],'three actual independent UI decisions')
-    print('REP-06 browser: independently authenticated analyst, supervisor and QA screens produced linked v3; v1/v2 and original released analytical evidence unchanged; real recipient delivery not claimed.',flush=True)
+    print('REP-06 browser: independently authenticated analyst, supervisor and QA screens produced linked v3; v1/v2 and original released analytical evidence unchanged; prior-recipient evidence exercised using simulated local dispatch only.',flush=True)
 
     # Exercise actual tenant isolation with the independently registered
     # synthetic administrator, not a combined role or changed session.
