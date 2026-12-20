@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MatrixConfig from './MatrixConfig';
+import { toast } from 'sonner';
 import ProfileSettings from './ProfileSettings';
 import { ComplianceDocumentsCard } from '@/components/admin/ComplianceDocumentsCard';
 import { LabCertificateLogo } from '@/components/admin/LabCertificateLogo';
@@ -9,6 +10,7 @@ const fixture = vi.hoisted(() => ({
   config: { seawater: ['Surface', 'Bottom'] },
   matrices: [{ value: 'seawater', label: 'Seawater' }],
   save: vi.fn(),
+  create: vi.fn(),
   removeAvatar: vi.fn(),
   removeDocument: vi.fn(),
   logoSave: vi.fn(),
@@ -23,9 +25,10 @@ vi.mock('@/hooks/useMatrixDepths', () => ({
 vi.mock('@/hooks/useMatrixRegistry', () => ({
   useMatrixRegistry: () => ({
     matrices: fixture.matrices, defaultMatrix: 'seawater', ready: true,
-    error: null, label: (code: string) => code === 'seawater' ? 'Seawater' : code,
+    error: null, create: fixture.create, label: (code: string) => code === 'seawater' ? 'Seawater' : code,
   }),
 }));
+vi.mock('sonner', () => ({toast:{error:vi.fn(),success:vi.fn()}}));
 vi.mock('@/components/config/MatrixTestCoverage', () => ({ MatrixTestCoverage: () => null }));
 vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ isAdmin: true, user: { id: 'synthetic-user', email: 'user@synthetic.test' } }),
@@ -48,9 +51,22 @@ vi.mock('@/hooks/useProfile', () => ({
 }));
 
 describe('UX-03 destructive settings confirmations', () => {
-  beforeEach(() => { fixture.save.mockReset(); fixture.removeAvatar.mockReset(); fixture.removeDocument.mockReset(); fixture.logoSave.mockReset().mockResolvedValue(undefined); });
+  beforeEach(() => { vi.clearAllMocks(); fixture.create.mockReset(); fixture.save.mockReset(); fixture.removeAvatar.mockReset(); fixture.removeDocument.mockReset(); fixture.logoSave.mockReset().mockResolvedValue(undefined); });
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+  it('retains matrix input and shows safe guidance after an unknown provider error (#44)', async () => {
+    fixture.create.mockRejectedValueOnce(new Error('synthetic private matrix transport detail'));
+    render(<MatrixConfig />);
+    fireEvent.click(screen.getByRole('button', {name:'Add Matrix'}));
+    fireEvent.change(screen.getByLabelText('Matrix name'), {target:{value:'Synthetic hydraulic fluid'}});
+    fireEvent.click(screen.getByRole('button', {name:'Create matrix'}));
+    await waitFor(()=>expect(toast.error).toHaveBeenCalledWith('Matrix creation could not be confirmed. Refresh the registry and check the unique code before retrying.'));
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByLabelText('Matrix name')).toHaveValue('Synthetic hydraulic fluid');
+    expect(fixture.create).toHaveBeenCalledWith('synthetic_hydraulic_fluid','Synthetic hydraulic fluid');
+  });
   it('requires confirmation before persisting removal of a previously saved depth', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(<MatrixConfig />);

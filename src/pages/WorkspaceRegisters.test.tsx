@@ -137,6 +137,17 @@ describe('Unified workspace registers',()=>{
     expect(screen.getByRole('alertdialog')).toBeInTheDocument();
     expect(fixture.mutateAsync).toHaveBeenCalledWith('p3');
   });
+  it('does not expose an unknown project deletion transport failure (#44)',async()=>{
+    fixture.projects.push({...fixture.projects[0],id:'p3',code:'LL-003',title:'Empty project'});
+    fixture.mutateAsync.mockRejectedValueOnce(new Error('synthetic private backend deletion payload'));
+    renderPage(<Projects/>);
+    fireEvent.click(screen.getByRole('button',{name:'Delete project LL-003'}));
+    fireEvent.click(screen.getByRole('button',{name:'Delete'}));
+    await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('Project deletion could not be confirmed. Refresh the project register before retrying.'));
+    expect(screen.getByRole('alert')).not.toHaveTextContent('synthetic private backend deletion payload');
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+    expect(fixture.mutateAsync).toHaveBeenCalledTimes(1);
+  });
   it('cancels deletion of an eligible empty project without writing',async()=>{
     fixture.projects.push({...fixture.projects[0],id:'p3',code:'LL-003',title:'Empty project'});
     renderPage(<Projects/>);

@@ -246,6 +246,15 @@ describe('permanent certificate content',()=>{
    expect(raw).toContain('Result record 1 of 1 \\(continued\\)');
    expect(raw).toContain('Result: 174.3 mg/L as CaCO3');
  });
+ it('renders literal formula-like and markup-like recorded fields in the issued PDF without active actions (#39 #44)',()=>{
+   const probe='<script>synthetic</script>';
+   const manifest={...source,lab_name:'=1+1 '+probe,project_title:'=2+2 '+probe,
+     results:[{...sample,location:'=3+3 '+probe,metadata:{...meta,parameter_name:'=4+4 '+probe}}]};
+   const doc=new jsPDF({unit:'mm',format:'a4',compress:false});
+   const raw=atob(renderCertificateWith(manifest,doc));
+   for(const text of ['=1+1 '+probe,'=2+2 '+probe,'=3+3 '+probe,'=4+4 '+probe])expect(raw).toContain(text);
+   expect(raw).not.toMatch(/\/JavaScript\b|\/Launch\b|\/OpenAction\s*<<[^>]*\/JS\b/);
+ });
  it('rejects duplicate or unsupported evidence rather than silently corrupting it',()=>{
    expect(()=>certificateLines({...source,results:[sample,sample]})).toThrow();
    expect(()=>certificateLines({...source,issuer_name:''})).toThrow();
