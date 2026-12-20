@@ -470,6 +470,146 @@ SELECT to_jsonb(a) FROM public.analytical_amendment_requests a WHERE id=:'reques
           'intake and cancellation preserve all released analytical values and all original PDF versions')
     print('REP-06 intake: real independent QA, exact PDF-bound request, reasoned cancellation, unchanged released records and versions. Correction and reissue not asserted.', flush=True)
 
+    # REP-06: a second measured-only APHA amendment through the actual
+    # analyst, supervisor and QA screens. Earlier edge issuance proved v2;
+    # this independently checks the UI role routing and linked v3.
+    ap = 'f1801000-0000-4000-8000-000000000006'
+    al = sql("SELECT organization_id FROM public.projects WHERE id=:'ap' AND code='CI-APHA' AND status='completed';", {'ap': ap})
+    check(bool(re.fullmatch(r'[0-9a-f-]{36}', al)), 'isolated APHA project')
+    ar = json.loads(sql("""
+SELECT to_jsonb(r) FROM public.results r JOIN public.samples s ON s.id=r.sample_id
+WHERE s.project_id=:'ap'::uuid AND r.organization_id=:'al'::uuid AND r.status='approved' AND r.canonical_value=1.23;
+""", {'ap':ap,'al':al}))
+    def ap_versions():
+        return json.loads(sql("""
+SELECT jsonb_object_agg(v,h) FROM (
+ SELECT version v,encode(sha256(pdf_bytes),'hex') h FROM public.issued_certificates WHERE project_id=:'ap' AND organization_id=:'al'
+ UNION ALL SELECT version,encode(sha256(pdf_bytes),'hex') FROM public.issued_certificate_amendments WHERE project_id=:'ap' AND organization_id=:'al'
+) x;
+""", {'ap':ap,'al':al}))
+    before_versions = ap_versions()
+    check(set(before_versions) == {'1','2'}, 'verified APHA version 2 required')
+    email_roles = {'analyst':'ci-browser-invited-analyst@lablogic.test','supervisor':'ci-apha-reviewer@lablogic.test','qa':'ci-apha-qa@lablogic.test'}
+    role_names = {'analyst':'wet_chemistry_analyst','supervisor':'lab_supervisor','qa':'qa_officer'}
+    ap_actors = {}
+    for role, address in email_roles.items():
+        actor = sql("""
+SELECT p.id FROM public.profiles p JOIN auth.users a ON a.id=p.id
+JOIN public.user_roles u ON u.user_id=p.id AND u.organization_id=p.organization_id
+WHERE p.organization_id=:'al'::uuid AND a.email=:'address' AND u.role=:'grant'::public.lab_role
+ AND (SELECT count(*) FROM public.user_roles z WHERE z.user_id=p.id)=1;
+""", {'al':al,'address':address,'grant':role_names[role]})
+        check(bool(re.fullmatch(r'[0-9a-f-]{36}', actor)), 'distinct APHA role '+role)
+        ap_actors[role] = actor
+        sql("UPDATE public.profiles SET has_completed_tour=true WHERE id=:'actor'::uuid AND organization_id=:'al'::uuid;", {'actor':actor,'al':al})
+    check(len(set(ap_actors.values()))==3 and ar['entered_by']==ap_actors['analyst'], 'exact independent APHA actors')
+
+    def ap_sign(browser,role):
+        browser.go(ORIGIN+'/auth')
+        browser.fill('#login-email',email_roles[role])
+        browser.fill('#login-password','ci-browser-registration-Only-9z!' if role=='analyst' else PASSWORD)
+        browser.button('Sign In')
+        wait_for(lambda:browser.path()!='/auth','APHA authenticated '+role,seconds=60)
+    def ap_certificate(browser):
+        browser.go(ORIGIN+'/completed')
+        browser.expect_text('CI APHA propagation')
+        browser.click("//tr[.//a[normalize-space(.)='CI-APHA']]//button[normalize-space(.)='Issued certificate']", 'xpath')
+        browser.button('Retrieve latest issued version')
+        browser.expect_text(' / version 2')
+        browser.button('Load correction register')
+    def ap_choose(browser,selector,key):
+        wait_for(lambda:browser.command('POST','/execute/sync',{'args':[selector,key],'script':"""
+const e=document.querySelector(arguments[0]);
+if(!e || !Array.from(e.options).some(o=>o.value===arguments[1]))return false;
+e.value=arguments[1];e.dispatchEvent(new Event('change',{bubbles:true}));return true;
+"""}),'exact amendment candidate available')
+    def ap_open_review(browser):
+        browser.go(ORIGIN+'/review')
+        browser.expect_text('CI APHA propagation')
+        browser.click("//tr[.//span[normalize-space(.)='CI APHA propagation']]//button[normalize-space(.)='Open review']", 'xpath')
+        browser.button('Load correction reviews')
+
+    with tempfile.TemporaryDirectory(prefix='lablogic-apha-correction-') as downloads, Browser() as browser:
+        browser.command('POST','/goog/cdp/execute',{'cmd':'Browser.setDownloadBehavior','params':{'behavior':'allow','downloadPath':downloads}})
+        ap_sign(browser,'qa')
+        ap_certificate(browser)
+        root='section[aria-label="Analytical correction request"]'
+        browser.click(root+' fieldset > div input[type="checkbox"]')
+        browser.fill(root+' textarea','CI second measured correction investigation')
+        browser.click(root+' fieldset > label input[type="checkbox"]')
+        browser.button('Record correction request')
+        browser.expect_text('Correction request recorded. No analytical value or certificate has changed.')
+    req = json.loads(sql("""
+SELECT to_jsonb(a) FROM public.analytical_amendment_requests a
+WHERE a.project_id=:'ap'::uuid AND a.organization_id=:'al'::uuid AND a.cancelled_at IS NULL AND a.completed_at IS NULL;
+""", {'ap':ap,'al':al}))
+    check(req['source_version']==2 and req['source_pdf_sha256']==before_versions['2'] and req['requested_by']==ap_actors['qa'], 'exact version 2 UI intake')
+    candidate_key=req['id']+':'+ar['id']
+    with Browser() as browser:
+        ap_sign(browser,'analyst')
+        browser.go(ORIGIN+'/results/wet-chemistry?project='+ap)
+        browser.button('Load assigned correction work')
+        root='section[aria-label="Issued-result correction work"]'
+        ap_choose(browser,root+' select',candidate_key)
+        browser.fill(root+' input:not([type="checkbox"])','1.25')
+        browser.fill(root+' textarea','CI checked original bench record')
+        browser.click(root+' input[type="checkbox"]')
+        browser.button('Record revised value candidate')
+        browser.expect_text('Correction candidate recorded. The released result and certificate have not changed.')
+        ap_choose(browser,root+' select',candidate_key)
+        browser.fill(root+' textarea','CI submit exact saved candidate')
+        browser.click(root+' input[type="checkbox"]')
+        browser.button('Submit saved candidate for review')
+        browser.expect_text('Correction submitted for independent review. The original remains unchanged.')
+    check(ap_versions()==before_versions,'analyst cannot change issued versions')
+    with Browser() as browser:
+        ap_sign(browser,'supervisor')
+        ap_open_review(browser)
+        root='section[aria-label="Post-issuance correction review"]'
+        ap_choose(browser,root+' select',candidate_key)
+        browser.fill(root+' textarea','CI independent supervisory review')
+        browser.click(root+' input[type="checkbox"]')
+        browser.button('Record supervisory review')
+        browser.expect_text('Correction decision recorded. No original result or issued certificate was changed.')
+    with tempfile.TemporaryDirectory(prefix='lablogic-apha-v3-') as downloads, Browser() as browser:
+        browser.command('POST','/goog/cdp/execute',{'cmd':'Browser.setDownloadBehavior','params':{'behavior':'allow','downloadPath':downloads}})
+        ap_sign(browser,'qa')
+        ap_open_review(browser)
+        root='section[aria-label="Post-issuance correction review"]'
+        ap_choose(browser,root+' select',candidate_key)
+        browser.fill(root+' textarea','CI independent QA approval')
+        browser.click(root+' input[type="checkbox"]')
+        browser.button('Record independent QA approval')
+        browser.expect_text('Correction decision recorded. No original result or issued certificate was changed.')
+        check(ap_versions()==before_versions,'QA approval alone leaves issued artifacts unchanged')
+        ap_certificate(browser)
+        root='section[aria-label="Analytical correction request"]'
+        browser.expect_text('Independently approved; ready for issuance.')
+        browser.fill(root+' textarea','CI second analytical correction')
+        browser.click(root+' input[type="checkbox"]')
+        browser.button('Issue analytical amendment')
+        browser.expect_text('Linked amended version 3 issued. Retrieve the latest PDF. Recipient notification remains pending.')
+        browser.button('Retrieve latest issued version')
+        browser.expect_text(' / version 3')
+        target=Path(downloads)/('COA-'+ap.replace('-','').upper()+'_v3.pdf')
+        wait_for(target.is_file,'actual browser version 3 download',seconds=60)
+        after=ap_versions()
+        check(set(after)=={'1','2','3'} and all(after[k]==v for k,v in before_versions.items())
+              and hashlib.sha256(target.read_bytes()).hexdigest()==after['3'],'both historical artifacts and exact new download')
+        browser.button('Load correction register')
+        browser.button('Load version 3 distribution evidence')
+        browser.expect_text('Prior-recipient notification evidence pending.')
+    persisted=json.loads(sql("""
+SELECT to_jsonb(r) FROM public.results r WHERE r.id=:'ar'::uuid AND r.organization_id=:'al'::uuid;
+""", {'ar':ar['id'],'al':al}))
+    check(persisted==ar,'released original analytical record remains immutable')
+    actors_and_stages=json.loads(sql("""
+SELECT jsonb_agg(jsonb_build_array(action,actor_id) ORDER BY event_no)
+FROM public.analytical_amendment_events WHERE request_id=:'req'::uuid AND result_id=:'ar'::uuid;
+""", {'req':req['id'],'ar':ar['id']}))
+    check(actors_and_stages==[['submitted',ap_actors['analyst']],['reviewed',ap_actors['supervisor']],['approved',ap_actors['qa']]],'three actual independent UI decisions')
+    print('REP-06 browser: independently authenticated analyst, supervisor and QA screens produced linked v3; v1/v2 and original released analytical evidence unchanged; real recipient delivery not claimed.',flush=True)
+
     # Exercise actual tenant isolation with the independently registered
     # synthetic administrator, not a combined role or changed session.
     foreign_email = os.environ.get('TEST_EMAIL')
