@@ -46,11 +46,13 @@ def main():
              "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-qAt", "-c", sql],
             stderr=subprocess.DEVNULL, text=True).strip()
 
-    def request(path, body=None, jwt=None):
+    def request(path, body=None, jwt=None, method=None, representation=False):
         headers = {"apikey": key, "Content-Type": "application/json"}
         if jwt:
             headers["Authorization"] = "Bearer " + jwt
-        req = Request(api + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
+        if representation:
+            headers["Prefer"] = "return=representation"
+        req = Request(api + path, data=None if body is None else json.dumps(body).encode(), headers=headers, method=method)
         try:
             response = opener.open(req, timeout=20)
         except HTTPError as exc:
@@ -921,6 +923,311 @@ COMMIT;
     code, consumed = request("/rest/v1/rpc/get_invitation_context", context)
     check(code == 200 and consumed == [], "accepted token cannot be replayed")
     print("AUTH-13/15, TEN-11, ROLE-05/AUTH-20: actual invite registration, weak refusal, exact single analyst role, token replay refusal and direct route guards verified.", flush=True)
+
+
+    # E2E-04: independent authenticated analyst workflows in two real tenants.
+    # The CI-local fixture uses the exact same visible sample ID and units in
+    # both labs, but unique database IDs, different values and actor identities.
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    code, b_departments = request("/rest/v1/departments?select=id&organization_id=eq." + second_lab + "&slug=eq.wet-chemistry", jwt=second_jwt)
+    check(code == 200 and len(b_departments) == 1, "second lab independent department")
+    b_department = b_departments[0]["id"]
+    b_email = "ci-browser-second-analyst@lablogic.test"
+    b_token = "ci-browser-concurrent-second-invitation"
+    code, _ = request("/rest/v1/pending_invitations", {
+        "email": b_email, "token": b_token, "organization_id": second_lab,
+        "invited_by": second_actor, "roles": [{"role": "wet_chemistry_analyst",
+            "department_id": b_department, "lab_section": "wet_chemistry"}]}, jwt=second_jwt)
+    check(code == 201, "second tenant administrator reserved own analyst invitation")
+    with Browser() as browser:
+        browser.go(ORIGIN + "/join/" + second_slug + "?token=" + b_token)
+        browser.expect_text(b_email)
+        browser.fill("#join-name", "Synthetic Second Tenant Analyst")
+        browser.fill("#join-password", password)
+        browser.button("Create account and join")
+        browser.expect_text("Invitation accepted. Your laboratory workspace is ready.")
+    code, b_auth = request("/auth/v1/token?grant_type=password", {"email": b_email, "password": password})
+    check(code == 200 and b_auth.get("access_token"), "second analyst authenticated")
+    b_analyst, b_jwt = b_auth["user"]["id"], b_auth["access_token"]
+    code, b_roles = request("/rest/v1/user_roles?select=role,organization_id,department_id&user_id=eq." + b_analyst, jwt=b_jwt)
+    check(code == 200 and b_roles == [{"role":"wet_chemistry_analyst", "organization_id":second_lab,
+          "department_id":b_department}], "second analyst has no combined privileges")
+
+    # Seed only the missing catalogue fixture in the isolated local DB; all
+    # subsequent sample registration, result updates and submissions use JWTs.
+    b_config = "f1802000-0000-4000-8000-000000000006"
+    check(all(re.fullmatch(r"[0-9a-f-]{36}", v) for v in (second_lab, b_department, b_config)), "second fixture identifiers")
+    subprocess.run(["docker", "exec", "-i", container, "sh", "-c",
+                    'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"', "sh",
+                    "psql", "-X", "-w", "-h", "/var/run/postgresql", "-U", "supabase_admin",
+                    "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-qAt",
+                    "-v", "lab=" + second_lab, "-v", "dept=" + b_department, "-v", "config=" + b_config],
+                   input="""
+BEGIN;
+INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES
+ ('f1802000-0000-4000-8000-000000000004','CI-ISOLATION-M','Synthetic concurrent method','Laboratory',:'lab');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type) VALUES
+ ('f1802000-0000-4000-8000-000000000005','Synthetic concurrent analyte','CI-ISO','wet_chemistry','Synthetic',:'dept',:'lab','numeric');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id) VALUES
+ (:'config','f1802000-0000-4000-8000-000000000005','surface_water','f1802000-0000-4000-8000-000000000004','mg/L',0.1,0.5,2,:'lab');
+COMMIT;
+""", text=True, check=True, timeout=30, stdout=subprocess.DEVNULL)
+    a_project = "f1801000-0000-4000-8000-000000000007"
+    code, _ = request("/rest/v1/projects", {"id":a_project, "code":"CI-ISOLATION-A",
+        "title":"CI isolation project A", "client_id":"f1801000-0000-4000-8000-000000000001",
+        "organization_id":first_lab, "created_by":admin_id, "status":"active"}, jwt=admin_jwt)
+    check(code == 201, "own project A created")
+    tenants = [
+        {"lab":first_lab, "project":a_project, "admin":admin_id, "admin_jwt":admin_jwt,
+         "analyst":analyst_id, "jwt":analyst_jwt, "department":department_id, "config":apha_config, "value":11.25},
+        {"lab":second_lab, "project":second_project, "admin":second_actor, "admin_jwt":second_jwt,
+         "analyst":b_analyst, "jwt":b_jwt, "department":b_department, "config":b_config, "value":22.75},
+    ]
+
+    def concurrently(fn):
+        start_gate = Barrier(2, timeout=20)
+        def worker(tenant):
+            start_gate.wait()
+            return fn(tenant)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            return list(pool.map(worker, tenants))
+
+    def register_own(t):
+        code, count = request("/rest/v1/rpc/register_samples_with_tests", {
+            "_expected_actor":t["admin"], "_expected_lab":t["lab"], "_project_id":t["project"],
+            "_samples":[{"project_id":t["project"],"sample_id":"CI-ISOLATION-S1","field_id":"CI-ISOLATION-F1",
+                         "matrix":"surface_water","collection_date":date.today().isoformat(),"sample_type":"grab","container_count":1}],
+            "_config_ids":[t["config"]]}, jwt=t["admin_jwt"])
+        check(code == 200 and count == 1, "concurrent tenant-owned sample registration")
+    concurrently(register_own)
+
+    def read_result(t):
+        code, rows = request("/rest/v1/results?select=id,organization_id,parameter_config_id,entered_by,status,canonical_value,updated_at,samples!inner(id,project_id,sample_id)&samples.project_id=eq." + t["project"], jwt=t["jwt"])
+        check(code == 200 and len(rows) == 1, "exact assigned result in own project")
+        row = rows[0]
+        check(row["organization_id"] == t["lab"] and row["parameter_config_id"] == t["config"]
+              and row["samples"]["project_id"] == t["project"] and row["samples"]["sample_id"] == "CI-ISOLATION-S1",
+              "same visible sample ID retains own tenant/configuration")
+        return row
+
+    def save_payload(t, row):
+        return {"_expected_actor":t["analyst"], "_expected_lab":t["lab"], "_project_id":t["project"],
+                "_updates":[{"id":row["id"], "expectedUpdatedAt":row["updated_at"],
+                    "patch":{"entered_value":str(t["value"]), "canonical_value":t["value"],
+                             "entered_unit":"mg/L","canonical_unit":"mg/L","qualifier":None,"is_below_mdl":False}}]}
+
+    for t in tenants:
+        t["before"] = read_result(t)
+        check(t["before"]["status"] == "draft" and t["before"]["canonical_value"] is None, "own initial empty draft")
+
+    def save_own(t):
+        code, count = request("/rest/v1/rpc/save_draft_results_for_actor", save_payload(t, t["before"]), jwt=t["jwt"])
+        check(code == 200 and count == 1, "concurrent tenant-owned result save")
+    concurrently(save_own)
+    for t in tenants:
+        t["saved"] = read_result(t)
+        check(t["saved"]["status"] == "draft" and t["saved"]["canonical_value"] == t["value"]
+              and t["saved"]["entered_by"] == t["analyst"], "own saved value and actor")
+
+    # Both analysts attack the other's row using the caller's real actor/lab
+    # but the foreign project and fresh result version. No fake stale-version
+    # refusal counts as proof of the tenant boundary.
+    def reject_foreign(t):
+        other = tenants[1] if t is tenants[0] else tenants[0]
+        code, rows = request("/rest/v1/results?select=id&id=eq." + other["saved"]["id"], jwt=t["jwt"])
+        check(code == 200 and rows == [], "foreign analytical row unreadable")
+        payload = save_payload(t, other["saved"])
+        payload["_project_id"] = other["project"]
+        code, _ = request("/rest/v1/rpc/save_draft_results_for_actor", payload, jwt=t["jwt"])
+        check(code in (400, 403, 404, 409), "cross-tenant save refused")
+    concurrently(reject_foreign)
+    for t in tenants:
+        check(read_result(t) == t["saved"], "foreign attempts left values and versions intact")
+
+    def submit_own(t):
+        code, count = request("/rest/v1/rpc/submit_draft_results_for_actor", {
+            "_expected_actor":t["analyst"], "_expected_lab":t["lab"], "_project_id":t["project"],
+            "_department_id":t["department"], "_items":[{"id":t["saved"]["id"],
+                "expectedUpdatedAt":t["saved"]["updated_at"]}]}, jwt=t["jwt"])
+        check(code == 200 and count == 1, "concurrent tenant-owned submission")
+    concurrently(submit_own)
+    for t in tenants:
+        final = read_result(t)
+        check(final["status"] == "pending_review" and final["canonical_value"] == t["value"]
+              and final["entered_by"] == t["analyst"] and final["id"] == t["saved"]["id"],
+              "independent pending review retains own result, actor, and data")
+    print("E2E-04: simultaneous authenticated sample registration, analyst save and submission in two labs; same visible sample ID, distinct values and actors, foreign read/write refusal and exact unmodified readback.", flush=True)
+
+    # Extend the concurrent scenario through independent supervisor review,
+    # QA approval and release in both labs. The only privileged fixture action
+    # is binding freshly created synthetic accounts to the intended roles.
+    def add_reviewer(t, role, index):
+        address = "ci-isolation-" + str(index) + "-" + role + "@lablogic.test"
+        code, auth = request("/auth/v1/signup", {"email":address, "password":password,
+            "data":{"full_name":"Synthetic isolation "+role}})
+        check(code in (200,201), "synthetic reviewer signup")
+        actor = (auth.get("user") or auth).get("id")
+        check(isinstance(actor,str) and re.fullmatch(r"[0-9a-f-]{36}",actor), "synthetic reviewer identifier")
+        dept = t["department"] if role == "lab_supervisor" else ""
+        subprocess.run(["docker","exec","-i",container,"sh","-c",
+                        'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"',"sh",
+                        "psql","-X","-w","-h","/var/run/postgresql","-U","supabase_admin",
+                        "-d","postgres","-v","ON_ERROR_STOP=1","-qAt",
+                        "-v","a="+actor,"-v","e="+address,"-v","lab="+t["lab"],
+                        "-v","role="+role,"-v","dept="+dept],
+                       input="""
+BEGIN;
+UPDATE public.profiles SET organization_id=:'lab'::uuid
+ WHERE id=:'a'::uuid AND organization_id IS NULL
+ AND EXISTS (SELECT 1 FROM auth.users WHERE id=:'a'::uuid AND email=:'e');
+INSERT INTO public.user_roles(user_id,role,organization_id,department_id)
+ SELECT p.id,:'role'::public.lab_role,p.organization_id,NULLIF(:'dept','')::uuid
+ FROM public.profiles p WHERE p.id=:'a'::uuid AND p.organization_id=:'lab'::uuid;
+COMMIT;
+""",text=True,check=True,timeout=30,stdout=subprocess.DEVNULL)
+        code, auth = request("/auth/v1/token?grant_type=password", {"email":address,"password":password})
+        check(code==200 and auth.get("access_token") and auth["user"]["id"]==actor, "reviewer authenticated")
+        jwt=auth["access_token"]
+        code, rows=request("/rest/v1/user_roles?select=role,organization_id,department_id&user_id=eq."+actor,jwt=jwt)
+        check(code==200 and rows==[{"role":role,"organization_id":t["lab"],"department_id":dept or None}], "independent exact reviewer role")
+        return actor,jwt
+
+    for index,t in enumerate(tenants):
+        t["supervisor"],t["supervisor_jwt"]=add_reviewer(t,"lab_supervisor",index)
+        t["qa"],t["qa_jwt"]=add_reviewer(t,"qa_officer",index)
+        check(len({t["admin"],t["analyst"],t["supervisor"],t["qa"]})==4,"separate actor identities")
+
+    def reviewed_row(t, jwt):
+        code, rows=request("/rest/v1/results?select=id,organization_id,status,canonical_value,entered_by,reviewed_by,approved_by,updated_at&id=eq."+t["saved"]["id"],jwt=jwt)
+        check(code==200 and len(rows)==1,"positive own result for independent reviewer")
+        row=rows[0]
+        check(row["organization_id"]==t["lab"] and row["canonical_value"]==t["value"]
+              and row["entered_by"]==t["analyst"],"own value and analyst unchanged")
+        return row
+
+    def transition_pair(stage,role,next_status):
+        snapshots={}
+        for t in tenants:
+            jwt=t[role+"_jwt"]
+            row=reviewed_row(t,jwt)
+            code,samples=request("/rest/v1/samples?select=id,status,matrix&project_id=eq."+t["project"],jwt=jwt)
+            check(code==200 and len(samples)==1,"own review sample snapshot")
+            code,results=request("/rest/v1/results?select=id,sample_id,updated_at,status,entered_value,entered_by,reviewed_by,parameter_config_id&id=eq."+row["id"],jwt=jwt)
+            check(code==200 and len(results)==1 and results[0]["updated_at"]==row["updated_at"],"exact own review revision")
+            code,evidence=request("/rest/v1/rpc/review_result_evidence_for_actor",{
+                "_expected_actor":t[role],"_expected_lab":t["lab"],"_project_id":t["project"],"_result_ids":[row["id"]]},jwt=jwt)
+            check(code==200 and len(evidence)==1 and evidence[0]["result_id"]==row["id"],"own reviewer evidence")
+            snapshots[t["lab"]]=(row,{"samples":samples,"results":results,"evidence":evidence})
+        def transition(t):
+            row,snapshot=snapshots[t["lab"]]
+            other=tenants[1] if t is tenants[0] else tenants[0]
+            foreign,foreign_snapshot=snapshots[other["lab"]]
+            check(row["status"]==stage,"expected current independent stage")
+            body={"_expected_actor":t[role],"_expected_lab":t["lab"],"_project_id":t["project"],
+                  "_stage":stage,"_items":[{"id":row["id"],"expectedUpdatedAt":row["updated_at"]}],"_snapshot":snapshot}
+            foreign_body={**body,"_project_id":other["project"],"_items":[{"id":foreign["id"],"expectedUpdatedAt":foreign["updated_at"]}],"_snapshot":foreign_snapshot}
+            code,_=request("/rest/v1/rpc/approve_confirmed_review_for_actor",foreign_body,jwt=t[role+"_jwt"])
+            check(code==403,"foreign confirmed review refused with exact revision and evidence")
+            code,count=request("/rest/v1/rpc/approve_confirmed_review_for_actor",body,jwt=t[role+"_jwt"])
+            check(code==200 and count==1,"simultaneous own review transition")
+        concurrently(transition)
+        for t in tenants:
+            row=reviewed_row(t,t[role+"_jwt"])
+            check(row["status"]==next_status and row["reviewed_by"]==t["supervisor"]
+                  and row["approved_by"]==(t["qa"] if next_status=="approved" else None),
+                  "own stage and independent reviewer/approver identity")
+
+    # Exercise foreign direct reads/writes while both projects are still
+    # active, so released-record locking cannot mask a missing tenant guard.
+    for t in tenants:
+        other=tenants[1] if t is tenants[0] else tenants[0]
+        for role,actor,jwt in (("admin",t["admin"],t["admin_jwt"]),("analyst",t["analyst"],t["jwt"]),
+                               ("supervisor",t["supervisor"],t["supervisor_jwt"]),("qa",t["qa"],t["qa_jwt"])):
+            code,auth=request("/auth/v1/user",jwt=jwt)
+            check(code==200 and auth.get("id")==actor,"authenticated sweep actor: "+role)
+            for table in public_tenant_tables:
+                code,rows=request("/rest/v1/"+table+"?select=organization_id&organization_id=eq."+other["lab"],jwt=jwt)
+                check((code==200 and rows==[]) or code==403,"foreign table read refused: "+role+" "+table)
+            for table,rowid in (("projects",other["project"]),("samples",other["saved"]["samples"]["id"]),
+                                ("results",other["saved"]["id"])):
+                endpoint="/rest/v1/"+table+"?id=eq."+rowid
+                code,rows=request(endpoint,{"organization_id":other["lab"]},jwt=jwt,method="PATCH",representation=True)
+                check((code==200 and rows==[]) or code==403,"active foreign write refused: "+role+" "+table)
+                code,rows=request(endpoint,jwt=jwt,method="DELETE",representation=True)
+                check((code==200 and rows==[]) or code==403,"active foreign delete refused: "+role+" "+table)
+    for t in tenants:
+        row=reviewed_row(t,t["supervisor_jwt"])
+        check(row["status"]=="pending_review" and row["reviewed_by"] is None and row["approved_by"] is None,
+              "foreign direct attempts left own pending review and evidence intact")
+        code,rows=request("/rest/v1/projects?select=id,status&id=eq."+t["project"],jwt=t["admin_jwt"])
+        check(code==200 and rows==[{"id":t["project"],"status":"active"}],"active own project unchanged")
+    print("SEC-02: all eight authenticated role sessions sweep 25 foreign read routes; exact active foreign project/sample/result mutations refused before release.",flush=True)
+    transition_pair("pending_review","supervisor","reviewed")
+    transition_pair("reviewed","qa","approved")
+
+    def release_own(t):
+        body={"_expected_actor":t["admin"],"_expected_lab":t["lab"],"_project_id":t["project"]}
+        other=tenants[1] if t is tenants[0] else tenants[0]
+        code,readiness=request("/rest/v1/rpc/get_project_release_readiness_for_actor",body,jwt=t["admin_jwt"])
+        check(code==200 and readiness["organization_id"]==t["lab"] and readiness["project_id"]==t["project"]
+              and readiness["total_samples"]==1 and readiness["total_results"]==1
+              and readiness["approved_results"]==1 and readiness["is_ready_for_release"] is True,
+              "exact own project independently ready")
+        code,_=request("/rest/v1/rpc/release_project_for_actor",{**body,"_project_id":other["project"],
+            "_release_notes":"Synthetic foreign attempt"},jwt=t["admin_jwt"])
+        check(code==403,"foreign release refused")
+        code,_=request("/rest/v1/rpc/release_project_for_actor",{**body,"_release_notes":"Synthetic simultaneous release"},jwt=t["admin_jwt"])
+        check(code==204,"own release")
+    concurrently(release_own)
+    for t in tenants:
+        code,rows=request("/rest/v1/projects?select=id,organization_id,status,released_by&id=eq."+t["project"],jwt=t["admin_jwt"])
+        check(code==200 and rows==[{"id":t["project"],"organization_id":t["lab"],"status":"completed","released_by":t["admin"]}],
+              "independent completed project and release actor")
+        row=reviewed_row(t,t["qa_jwt"])
+        check(row["status"]=="approved" and row["reviewed_by"]==t["supervisor"] and row["approved_by"]==t["qa"],
+              "release retained independently approved analytical evidence")
+    print("E2E-04: simultaneous independent supervisor review, QA approval and project release in both tenants; foreign transitions and release refused.",flush=True)
+
+    # SEC-02: foreign direct table UPDATE and DELETE must be refused for all four
+    # independently signed-in roles in both directions, against known positive
+    # own-admin row sets. Use no-op updates on exact synthetic rows, returning
+    # the representation to detect even silently permitted mutations. Confirm
+    # the complete original foreign row sets after the attempts.
+    def direct_rows(t, table):
+        code, rows = request("/rest/v1/" + table + "?select=*&organization_id=eq." + t["lab"] + "&order=id.asc",
+                             jwt=t["admin_jwt"])
+        check(code == 200 and isinstance(rows, list) and len(rows) > 0, "positive own admin " + table)
+        check(all(row["organization_id"] == t["lab"] for row in rows), "own positive row tenant " + table)
+        return rows
+
+    # Every selected table is populated by the earlier authenticated
+    # registration/analysis scenario or its explicitly named local fixtures.
+    direct_tables = ("clients", "projects", "samples", "results", "methods", "parameters",
+                     "parameter_configs", "departments", "profiles", "user_roles")
+    positive = {(t["lab"], table):direct_rows(t, table) for t in tenants for table in direct_tables}
+    for t in tenants:
+        other = tenants[1] if t is tenants[0] else tenants[0]
+        for jwt in (t["admin_jwt"], t["jwt"], t["supervisor_jwt"], t["qa_jwt"]):
+            for table in direct_tables:
+                foreign = positive[(other["lab"], table)][0]
+                endpoint = "/rest/v1/" + table + "?id=eq." + foreign["id"] + "&organization_id=eq." + other["lab"]
+                code, rows = request(endpoint + "&select=id", jwt=jwt)
+                check((code == 200 and rows == []) or code == 403, "direct foreign read " + table)
+                code, rows = request(endpoint, {"organization_id":other["lab"]}, jwt=jwt,
+                                     method="PATCH", representation=True)
+                check((code == 200 and rows == []) or code == 403,
+                      "direct foreign update " + table)
+                code, rows = request(endpoint, jwt=jwt, method="DELETE", representation=True)
+                check((code == 200 and rows == []) or code == 403,
+                      "direct foreign delete " + table)
+    for t in tenants:
+        for table in direct_tables:
+            check(direct_rows(t, table) == positive[(t["lab"], table)],
+                  "foreign direct attempts did not alter original records: " + table)
+    print("SEC-02: direct foreign read/update/delete refusal on ten populated tables, independent admin, analyst, supervisor and QA accounts in each tenant; exact positive administrator row sets unchanged.", flush=True)
+
 
 
 if __name__ == "__main__":
