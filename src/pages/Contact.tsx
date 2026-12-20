@@ -1,11 +1,11 @@
-import { buildContactDraft } from '@/lib/contactDraft';
+import { buildContactDraft, buildContactMessage } from '@/lib/contactDraft';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent } from '@/components/ui/card';
 import { Mail, Clock, ArrowRight } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 function useReveal() {
@@ -33,15 +33,17 @@ function Reveal({ children, className, delay = 0 }: { children: React.ReactNode;
 }
 
 export default function Contact() {
+  const [draft, setDraft] = useState<{ url: string; body: string } | null>(null);
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
-    window.location.assign(buildContactDraft({
+    const fields = {
       name: String(form.get('name') ?? ''),
       email: String(form.get('email') ?? ''),
       lab: String(form.get('lab') ?? ''),
       message: String(form.get('message') ?? ''),
-    }));
+    };
+    setDraft({ url: buildContactDraft(fields), body: buildContactMessage(fields) });
   };
 
   return (
@@ -89,7 +91,7 @@ export default function Contact() {
           <Reveal delay={100}>
             <Card className="shadow-md">
               <CardContent className="p-8">
-                <form onSubmit={handleSubmit} className="space-y-5">
+                <form onSubmit={handleSubmit} onChange={() => setDraft(null)} className="space-y-5">
                   <div className="grid sm:grid-cols-2 gap-4">
                     <div className="space-y-2">
                       <Label htmlFor="name">Full Name</Label>
@@ -109,9 +111,16 @@ export default function Contact() {
                     <Textarea id="message" name="message" rows={5} placeholder="Tell us about your lab and what you're looking for…" required />
                   </div>
                   <Button type="submit" className="w-full h-11">
-                    Open email draft <ArrowRight className="ml-1 h-4 w-4" />
+                    Prepare email draft <ArrowRight className="ml-1 h-4 w-4" />
                   </Button>
-                  <p className="text-xs text-muted-foreground">Nothing is sent by this form. If no email application opens, copy your enquiry and email <a className="underline" href="mailto:hello@lablogic.app">hello@lablogic.app</a> directly.</p>
+                  <p className="text-xs text-muted-foreground">Nothing is sent by this form. Prepare your message, then open your email application or copy the prepared text into an email to <a className="underline" href="mailto:hello@lablogic.app">hello@lablogic.app</a>.</p>
+                  {draft && <div className="border rounded-lg p-3 space-y-2">
+                    <p role="status" className="text-sm">Draft prepared. Your enquiry has not been sent.</p>
+                    <Button asChild variant="outline"><a href={draft.url}>Open email draft</a></Button>
+                    <Label htmlFor="prepared-enquiry">Prepared enquiry</Label>
+                    <Textarea id="prepared-enquiry" readOnly value={draft.body} rows={6} onFocus={event => event.currentTarget.select()} />
+                    <p className="text-xs text-muted-foreground">Select and copy this text if your email application does not open. Send it yourself to the address above.</p>
+                  </div>}
                 </form>
               </CardContent>
             </Card>
