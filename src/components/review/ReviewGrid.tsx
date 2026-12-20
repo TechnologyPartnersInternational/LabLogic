@@ -1,3 +1,4 @@
+import {readSubmissionWarningEvidence} from '@/lib/submissionWarnings';
 import { formatLabTimestamp } from '@/lib/labDates';
 import { flagResolutionLabel } from '@/lib/recordedValidationFlags';
 import { useState, useMemo, useRef } from 'react';
@@ -41,6 +42,7 @@ interface ResultWithDetails {
   is_below_mdl: boolean | null;
   status: ResultStatus;
   analyst_notes: string | null;
+  submission_warning_explanation?: unknown;
   analysis_date?: string | null;
   batch_id?: string | null;
   instrument_id?: string | null;
@@ -363,7 +365,7 @@ export function ReviewGrid({
                               >
                                 <span className="block">{result.entered_value || '-'} {actualUnit}</span>
                                 <span className="block text-[10px] font-medium">{result.is_calculated?'Calculated':'Measured'}{e?.flag_count?` · ${e.flag_count} recorded flag(s)`:''}</span>
-                                {(result.analyst_notes || result.rejection_reason || hasComment) && (
+                                {(result.analyst_notes || result.rejection_reason || result.submission_warning_explanation || hasComment) && (
                                   <MessageSquare aria-label="Has comment" 
                                     className={cn(
                                       'w-3 h-3 absolute right-1 top-1/2 -translate-y-1/2',
@@ -442,6 +444,7 @@ export function ReviewGrid({
                                   <p>Batch ID: {result.batch_id||'Not recorded'}</p>
                                   <p>Instrument ID: {result.instrument_id||'Not recorded'}</p>
                                 </div>
+                                {result.submission_warning_explanation!=null&&<WarningExplanationEvidence value={result.submission_warning_explanation}/>}
                                 {result.analyst_notes && (
                                   <div className="p-2 rounded bg-muted text-sm">
                                     <p className="text-xs text-muted-foreground mb-1">Analyst Notes:</p>
@@ -505,4 +508,15 @@ export function ReviewGrid({
       </div>
     </div>
   );
+}
+
+function WarningExplanationEvidence({value}:{value:unknown}){
+ const e=readSubmissionWarningEvidence(value);
+ if(!e)return <p role="alert" className="text-destructive text-xs">Recorded warning explanation unavailable.</p>;
+ return <section className="rounded border p-2 space-y-1 text-xs" aria-label="Analyst warning explanation">
+   <p className="font-medium">Analyst warning explanation</p><p className="whitespace-pre-wrap break-words">{e.reason}</p>
+   {e.flags.map(f=><p key={f.id}>Recorded warning: {f.code}: {f.message}</p>)}
+   {e.advisories.map(v=><p key={v}>Client scientific warning: {v}</p>)}
+   <p>Recorded actor: {e.actorId}</p><p>Submitted draft revision: {e.sourceRevision}</p><p>Recorded at: {e.recordedAt}</p>
+ </section>;
 }

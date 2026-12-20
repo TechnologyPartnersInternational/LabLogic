@@ -142,9 +142,9 @@ BEGIN
  END IF;
  -- On a transition, permit only the current UI's status/actor/time/reason
  -- fields. All analytical inputs, keys, ownership and prior provenance freeze.
- IF (to_jsonb(NEW)-ARRAY['status','updated_at','reviewed_by','reviewed_at','approved_by','approved_at','rejected_by','rejected_at','rejection_reason'])
+ IF (to_jsonb(NEW)-ARRAY['status','updated_at','reviewed_by','reviewed_at','approved_by','approved_at','rejected_by','rejected_at','rejection_reason','submission_warning_explanation'])
     IS DISTINCT FROM
-    (to_jsonb(OLD)-ARRAY['status','updated_at','reviewed_by','reviewed_at','approved_by','approved_at','rejected_by','rejected_at','rejection_reason']) THEN
+    (to_jsonb(OLD)-ARRAY['status','updated_at','reviewed_by','reviewed_at','approved_by','approved_at','rejected_by','rejected_at','rejection_reason','submission_warning_explanation']) THEN
    RAISE EXCEPTION 'Cannot change analytical data during a workflow transition' USING ERRCODE='42501';
  END IF;
  IF NEW.status IN ('pending_review','reviewed','approved') AND OLD.is_calculated IS NOT TRUE AND reserved_method THEN RAISE EXCEPTION 'Reserved calculation method requires authoritative calculated evidence' USING ERRCODE='23514'; END IF;
