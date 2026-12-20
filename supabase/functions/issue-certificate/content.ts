@@ -87,7 +87,18 @@ export function reportValue(value: unknown, metadata: unknown): string {
   if (q || !finite(entered) || !numeric.test(canonical) || !Number.isFinite(Number(canonical))) throw new Error("Invalid converted value");
   return canonical;
 }
-export function certificateLines(source: unknown): string[] {
+export interface CertificateRecord {
+  groupKey: string;
+  groupLabel: string;
+  sampleLines: string[];
+  resultLines: string[];
+  unit: string;
+  metadataLines: string[];
+}
+
+/** Structure validated manifest data before layout. Group keys use the exact
+ * recorded values, not display text, and result evidence is never merged. */
+export function certificateSections(source: unknown): {header:string[];records:CertificateRecord[]} {
   const m = obj(source);
   if (m.schema_version !== 1 || typeof m.version !== "number" || !Number.isInteger(m.version) || m.version<1 || m.version>1000 || typeof m.include_calculated !== "boolean" ||
       !Array.isArray(m.results) || !m.results.length) throw new Error("Invalid certificate manifest");
@@ -116,6 +127,8 @@ export function certificateLines(source: unknown): string[] {
       "Amendment date: " + required(m.amendment_date),
       "Reason (reporting scope only): " + required(m.amendment_reason)] : []),
     "Recorded release date: " + required(m.release_date),
+    // REP-12: the certificate issue date is the recorded release date.
+    "Certificate issue date: " + required(m.release_date),
     "Client: " + required(m.client_name), "Client address: " + optional(m.client_address),
     "Project: " + required(m.project_code) + " / " + required(m.project_title),
     "Location: " + optional(m.location), "Collection: " + optional(m.collection_date) + " | Receipt: " + optional(m.receipt_date),
@@ -131,6 +144,7 @@ export function certificateLines(source: unknown): string[] {
       "Approved calculated results excluded by issuer (" + numberText(m.excluded_calculated_count) + ").",
     "Results relate to the identified samples only.", ""
   ];
+  const records: CertificateRecord[] = [];
   const ids = new Set<string>();
   for (const item of m.results) {
     const r = obj(item), md = obj(r.metadata), v = obj(r.analytical_value);
@@ -143,7 +157,7 @@ export function certificateLines(source: unknown): string[] {
     const mdl = required(md.mdl_text), loq = required(md.loq_text);
     if (!numeric.test(mdl) || !numeric.test(loq) || !finite(mdl) || !finite(loq)) throw new Error("Invalid analytical limits");
     if (Number(mdl)<0 || Number(loq)<Number(mdl)) throw new Error("Invalid analytical limits");
-    lines.push(
+    const sampleLines = [
       "Sample: " + required(r.sample_id) + " | Field ID: " + optional(r.field_id),
       "Matrix: " + required(r.matrix) + " | Depth: " + optional(r.depth),
       "Collection: " + optional(r.collection_date) + " | Location: " + optional(r.location),
@@ -152,15 +166,35 @@ export function certificateLines(source: unknown): string[] {
         "Containers: " + recordedContainers(r.container_types) + " | Count: " + (r.container_count == null ? "Not recorded" : countText(r.container_count,true))
       ] : []),
       ...(conditions ? ["Sample condition: " + recordedConditions(r.sample_condition),
-        "Preservation: " + recordedText(r.preservation_type)] : []),
+        "Preservation: " + recordedText(r.preservation_type)] : [])
+    ];
+    const resultLines = [
       required(md.parameter_name) + " (" + required(md.parameter_abbr) + ") - " + (v.is_calculated ? "calculated" : "measured"),
-      "Result: " + reportValue(v,md) + " " + required(v.canonical_unit),
+      "Result: " + reportValue(v,md) + " " + required(v.canonical_unit)
+    ];
+    const metadataLines = [
       ...(Object.prototype.hasOwnProperty.call(v,"analysis_date") ? [
         "Recorded analysis date: " + analysisDate(v.analysis_date)
       ] : []),
       "MDL: " + mdl + " | LOQ: " + loq + " | Method: " + required(md.method_code),
-      "Approved by: " + required(r.approver_name) + " | " + approvedTimestamp(r.approved_at), ""
-    );
+      "Approved by: " + required(r.approver_name) + " | " + approvedTimestamp(r.approved_at)
+    ];
+    records.push({
+      groupKey: JSON.stringify([r.matrix,r.location ?? null]),
+      groupLabel: formatScientificPdfText("Matrix: " + required(r.matrix) + " | Location: " + optional(r.location)),
+      sampleLines: sampleLines.map(formatScientificPdfText),
+      resultLines: resultLines.map(formatScientificPdfText),
+      unit: formatScientificPdfText(required(v.canonical_unit)),
+      metadataLines: metadataLines.map(formatScientificPdfText),
+    });
   }
-  return lines.map(formatScientificPdfText);
+  return {header:lines.map(formatScientificPdfText),records};
+}
+
+/** Stable linear evidence representation, independent of presentation order. */
+export function certificateLines(source: unknown): string[] {
+  const {header,records}=certificateSections(source);
+  return [...header,...records.flatMap(record=>[
+    ...record.sampleLines,...record.resultLines,...record.metadataLines,""
+  ])];
 }

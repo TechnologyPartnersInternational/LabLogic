@@ -35,6 +35,7 @@ describe('permanent certificate content',()=>{
    expect(text).toContain('Total hardness (TH) - calculated');
    expect(text).toContain('Total hardness (TH) - measured');
    expect(text).toContain('Recorded release date: 2026-12-12');
+   expect(text).toContain('Certificate issue date: 2026-12-12');
    expect(text).toContain('Authenticated QA issuance authorization: Synthetic QA');
  });
  it('retains the recorded release date when rendered on a later calendar day',()=>{
@@ -52,6 +53,8 @@ describe('permanent certificate content',()=>{
      for(const raw of [first,later]){
        expect(raw).toContain('Recorded release date: 2026-12-12');
        expect(raw).not.toContain('Recorded release date: 2027-01-02');
+       expect(raw).toContain('Certificate issue date: 2026-12-12');
+       expect(raw).not.toContain('Certificate issue date: 2027-01-02');
      }
    } finally { vi.useRealTimers(); }
  });
@@ -94,6 +97,7 @@ describe('permanent certificate content',()=>{
    expect(text).toContain('Approved by: Synthetic QA | 31 Dec 2026, 23:59:59.999999 WAT');
    expect(text).toContain('Approved by: Synthetic QA | 01 Jan 2027, 00:00:00.000001 WAT');
    expect(text).toContain('Recorded release date: 2027-01-01');
+   expect(text).toContain('Certificate issue date: 2027-01-01');
    const raw=atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})));
    expect(raw).toContain('31 Dec 2026, 23:59:59.999999 WAT');
    expect(raw).toContain('01 Jan 2027, 00:00:00.000001 WAT');
@@ -159,6 +163,7 @@ describe('permanent certificate content',()=>{
    expect(text).toContain('Reason (reporting scope only): Correct reporting scope');
    expect(text).toContain('Amendment date: 2026-12-13');
    expect(text).toContain('Recorded release date: 2026-12-12');
+   expect(text).toContain('Certificate issue date: 2026-12-12');
    expect(text).toContain('Result: 150 mg/L as CaCO3');
    expect(text).not.toContain('174.3');
    expect(()=>certificateLines({...amended,amends_version:0})).toThrow();
@@ -237,6 +242,56 @@ describe('permanent certificate content',()=>{
      expect(stream).toBeDefined();
      expect(stream).toContain('Result: '+(1000+i)+' mg/L as CaCO3');
      expect(stream).toContain('Result record '+(i+1)+' of '+results.length);
+   }
+ });
+ it('groups issued analytical records by exact matrix/location and prints reporting metadata below their table (#39)',()=>{
+   const results=[
+     {...sample,result_id:'g0',sample_id:'GROUP-A1',matrix:'surface_water',location:'Station East',analytical_value:{...value,entered_value:'1000',canonical_value_text:'1000'}},
+     {...sample,result_id:'g1',sample_id:'GROUP-B1',matrix:'sediment',location:'Station East',analytical_value:{...value,entered_value:'1001',canonical_value_text:'1001'}},
+     {...sample,result_id:'g2',sample_id:'GROUP-A2',matrix:'surface_water',location:'Station East',analytical_value:{...value,entered_value:'1002',canonical_value_text:'1002'}},
+     {...sample,result_id:'g3',sample_id:'GROUP-C1',matrix:'surface_water',location:'Station West',analytical_value:{...value,entered_value:'1003',canonical_value_text:'1003'}}
+   ];
+   const manifest={...source,results},original=JSON.stringify(manifest);
+   const doc=new jsPDF({unit:'mm',format:'a4',compress:false});
+   const text=vi.spyOn(doc,'text'),rect=vi.spyOn(doc,'rect');
+   const raw=atob(renderCertificateWith(manifest,doc));
+   const drawn=text.mock.calls.map(call=>call[0]);
+   expect(drawn.indexOf('Sample: GROUP-A2 | Field ID: Not recorded')).toBeLessThan(drawn.indexOf('Sample: GROUP-B1 | Field ID: Not recorded'));
+   for(const group of ['Matrix: surface_water | Location: Station East','Matrix: sediment | Location: Station East','Matrix: surface_water | Location: Station West']) expect(drawn).toContain(group);
+   for(let i=0;i<4;i++){
+     const pos=drawn.indexOf('Result: '+(1000+i)+' mg/L as CaCO3');
+     expect(pos).toBeGreaterThan(-1);
+     expect(drawn.slice(pos+1,pos+5)).toEqual(['Reporting metadata','Unit: mg/L as CaCO3','MDL: 0.1 | LOQ: 0.5 | Method: CALC_TH','Approved by: Synthetic QA | 12 Dec 2026, 14:00:00 WAT']);
+     expect(raw).toContain('Result: '+(1000+i)+' mg/L as CaCO3');
+   }
+   expect(rect.mock.calls.length).toBeGreaterThanOrEqual(8);
+   expect(JSON.stringify(manifest)).toBe(original);
+ });
+ it('prints every value in a large interleaved, multi-location issued project without mixing recorded methods (#39)',()=>{
+   const results=Array.from({length:156},(_,i)=>{
+     const sampleIndex=i%12,parameterIndex=Math.floor(i/12);
+     return {...sample,result_id:'large-'+i,sample_id:'LARGE-'+sampleIndex,
+       sample_record_id:'11111111-1111-4111-8111-'+String(sampleIndex+1).padStart(12,'0'),
+       matrix:sampleIndex%2?'surface_water':'sediment',location:'Station '+(sampleIndex%3),
+       sample_condition:null,preservation_type:null,
+       metadata:{...meta,parameter_name:'Long parameter '+parameterIndex+' NO₃⁻',method_code:'METHOD-'+i},
+       analytical_value:{...value,entered_value:String(2000+i),canonical_value_text:String(2000+i)}};
+   });
+   const doc=new jsPDF({unit:'mm',format:'a4',compress:false});
+   const text=vi.spyOn(doc,'text'),rect=vi.spyOn(doc,'rect');
+   const raw=atob(renderCertificateWith({...source,report_metadata_version:2,sample_count:12,results},doc));
+   const drawn=text.mock.calls.map(call=>call[0]);
+   expect(drawn.filter(line=>typeof line==='string'&&line.startsWith('Result: '))).toHaveLength(156);
+   expect(doc.getNumberOfPages()).toBeGreaterThan(10);
+   for(let i=0;i<results.length;i++){
+     const pos=drawn.indexOf('Result: '+(2000+i)+' mg/L as CaCO3');
+     expect(pos).toBeGreaterThan(-1);
+     expect(drawn.slice(pos+1,pos+5)).toContain('MDL: 0.1 | LOQ: 0.5 | Method: METHOD-'+i);
+     expect(raw).toContain('Result: '+(2000+i)+' mg/L as CaCO3');
+   }
+   for(const call of rect.mock.calls){
+     expect(call[1]).toBeGreaterThanOrEqual(7);
+     expect(call[1]+call[3]).toBeLessThanOrEqual(281);
    }
  });
  it('labels continuation pages for unusually long recorded evidence',()=>{

@@ -70,11 +70,11 @@ const plans = [
     desc: 'For multi-site operations and regulatory bodies.',
     features: [
       'Unlimited users & sites',
-      'SSO & LDAP integration',
+      'Discuss single sign-on and directory requirements',
       'Custom API access',
       'Dedicated account manager',
-      'SLA & uptime guarantee',
-      'On-premise deployment option',
+      'Agree service and uptime requirements',
+      'Discuss deployment requirements',
     ],
     cta: 'Contact Sales',
     to: '/contact',
@@ -85,7 +85,7 @@ const plans = [
 const faqs = [
   { q: 'Can I try LabLogic before committing?', a: 'Yes. The Starter plan is free forever, and the Professional plan comes with a 14-day free trial. No credit card required.' },
   { q: 'How does pricing scale with team size?', a: 'The Starter plan supports up to 3 users. Professional supports up to 15. For larger teams, contact us for Enterprise pricing tailored to your needs.' },
-  { q: 'Is my data secure?', a: 'Absolutely. All data is encrypted at rest and in transit. We use row-level security, role-based access, and full audit logging.' },
+  { q: 'Is my data secure?', a: 'LabLogic uses laboratory-scoped access controls, role-based permissions and recorded workflow audit evidence. Ask us about the hosting configuration, retention and backup arrangements for your deployment.' },
   { q: 'Can I migrate from another LIMS?', a: 'Yes. We provide data migration support for Professional and Enterprise customers. Contact us to discuss your migration plan.' },
   { q: 'Do you offer training?', a: 'Professional includes onboarding documentation. Enterprise includes live training sessions and a dedicated success manager.' },
 ];

@@ -161,6 +161,8 @@ verify_release_date() {
   local text=$1
   grep -Fq "Recorded release date: $release_date" "$text"
   test "$(grep -Fc 'Recorded release date:' "$text")" = 1
+  grep -Fq "Certificate issue date: $release_date" "$text"
+  test "$(grep -Fc 'Certificate issue date:' "$text")" = 1
 }
 registered_name=$("${db[@]}" psql "${psql_args[@]}" -c "SELECT name FROM public.organizations WHERE id='$lab'")
 test -n "$registered_name"
