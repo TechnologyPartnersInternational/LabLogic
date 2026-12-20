@@ -76,6 +76,10 @@ def main():
         departments = rows("departments?select=slug,organization_id&organization_id=eq." + lab)
         check(len(departments) == 3 and {d["slug"] for d in departments} == {"wet-chemistry", "instrumentation", "microbiology"}
               and all(d["organization_id"] == lab for d in departments), "exact environmental starter departments")
+        mapping = {d["slug"]: d["id"] for d in rows("departments?select=id,slug&organization_id=eq." + lab)}
+        starter_parameters = rows("parameters?select=lab_section,department_id&organization_id=eq." + lab)
+        check(bool(starter_parameters) and all(p["department_id"] == mapping[p["lab_section"].replace("_", "-")] for p in starter_parameters),
+              "fresh starter catalogue belongs to the actual standard departments")
         check(any(p["pack_id"] == "environmental" for p in rows("lab_starter_packs?select=pack_id&organization_id=eq." + lab)), "selected starter pack persisted")
         check(bool(rows("lab_matrices?select=code&organization_id=eq." + lab)), "starter matrices installed")
         return lab, jwt
@@ -335,7 +339,14 @@ COMMIT;
         browser.button("Next")
         browser.button("Configure Workspace")
         browser.button("Confirm & Launch")
-        wait_for(lambda: browser.path() != "/setup", "industry workspace configuration completed")
+        try:
+            wait_for(lambda: browser.path() != "/setup", "industry workspace configuration completed")
+        except AssertionError:
+            # Capture only whether the known safe failure UI is present.
+            print("Industry configuration conflict alert:", browser.command("POST", "/execute/sync", {
+                "args": [], "script": "return document.body.innerText.includes('Starter references have unmapped legacy departments');"
+            }), flush=True)
+            raise
         check(admin_rows(dept_query) == before_departments, "industry setup retains existing standard and custom department identities")
         check(admin_rows(role_query) == before_roles and admin_rows(test_query) == before_tests,
               "industry setup retains existing role and analytical assignments")

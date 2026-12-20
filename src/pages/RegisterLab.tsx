@@ -31,7 +31,7 @@ import {
 } from "lucide-react";
 import { z } from "zod";
 import { toast } from "sonner";
-import { labTemplates } from "@/data/labTemplates";
+import { workspaceLabTemplates } from "@/data/workspaceLabTemplates";
 import { decodeDepartmentGroups } from "@/lib/departmentIntegrity";
 import '../components/landing/people.css';
 import appLogo from "@/assets/lablogic-logo-transparent.png";
@@ -169,9 +169,15 @@ export default function RegisterLab() {
     setError(null);
     setIsSubmitting(true);
     try {
-      const templates = labTemplates.filter(t => selectedSuites.includes(t.id));
+      const templates = workspaceLabTemplates.filter(t => selectedSuites.includes(t.id));
       if (templates.length !== selectedSuites.length) throw new RegistrationError("Select available starter packs.");
-      const departments = [...new Map(templates.flatMap(t => t.departments).map(d => [d.slug,d])).values()]
+      const grouped = new Map<string, (typeof templates)[number]['departments'][number]>();
+      for (const template of templates) for (const department of template.departments) {
+        const previous=grouped.get(department.slug);
+        const groups=[...(previous?.analyteGroups ?? []),...department.analyteGroups];
+        grouped.set(department.slug,{...department,analyteGroups:[...new Map(groups.map(group=>[group.key,group])).values()]});
+      }
+      const departments = [...grouped.values()]
         .map(d => ({name:d.name,slug:d.slug,icon:d.icon,analyte_groups:decodeDepartmentGroups(d.analyteGroups)}));
       const outcome = await completeRegistration({
         actor:user?.id,email,password,fullName,labName,slug,
@@ -443,7 +449,7 @@ export default function RegisterLab() {
             {step === 3 && (
               <div className="space-y-4">
                 <div className="grid gap-3 max-h-[55vh] overflow-y-auto pr-1">
-                  {labTemplates.map((t) => (
+                  {workspaceLabTemplates.map((t) => (
                     <button
                       key={t.id}
                       type="button"

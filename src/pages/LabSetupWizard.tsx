@@ -98,6 +98,7 @@ function WorkspaceSetup({scope}:{scope:ReturnType<typeof useCommercialScope>}) {
   const [showConfirm, setShowConfirm] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
   const [failure, setFailure] = useState(false);
+  const [legacyConflict, setLegacyConflict] = useState(false);
 
   // Step 3 - Details
   const [labTagline, setLabTagline] = useState('');
@@ -141,9 +142,11 @@ function WorkspaceSetup({scope}:{scope:ReturnType<typeof useCommercialScope>}) {
         toast.success(`Workspace configured as ${selectedTemplate.name}`);
         navigate('/', { replace: true });
       }
-    } catch {
+    } catch (error) {
       if(active.current){
         setFailure(true);
+        if(typeof error==='object' && error!==null && 'code' in error && error.code==='23514'
+           && 'message' in error && error.message==='Starter references have unmapped legacy departments; review the catalogue before retrying') setLegacyConflict(true);
         toast.error('Workspace configuration could not be confirmed. Review your current departments, starter catalogue and settings before retrying.');
       }
     } finally {
@@ -154,7 +157,7 @@ function WorkspaceSetup({scope}:{scope:ReturnType<typeof useCommercialScope>}) {
 
   return (
     <div className="min-h-screen bg-background flex flex-col">
-      {failure && <div role="alert" className="m-4 border rounded-lg p-4 space-y-2"><p>Workspace update could not be confirmed. Some changes may already have committed. Review your existing workspace before another attempt.</p><Button variant="outline" onClick={()=>navigate('/',{replace:true})}>Review current workspace</Button></div>}
+      {failure && <div role="alert" className="m-4 border rounded-lg p-4 space-y-2"><p>{legacyConflict ? 'Starter references have unmapped legacy departments. No changes from this request were committed. Review the parameter catalogue before another attempt; existing analytical identities have not been moved.' : 'Workspace update could not be confirmed. Some changes may already have committed. Review your existing workspace before another attempt.'}</p><Button variant="outline" onClick={()=>navigate(legacyConflict?'/config/parameters':'/',{replace:true})}>{legacyConflict?'Review parameter catalogue':'Review current workspace'}</Button></div>}
       {/* Top bar */}
       <div className="border-b border-border bg-card px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
