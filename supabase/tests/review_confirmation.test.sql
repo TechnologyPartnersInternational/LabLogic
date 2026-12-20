@@ -89,7 +89,7 @@ UPDATE public.results SET status='pending_review' WHERE id='f6000000-0000-4000-8
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT set_config('lablogic.test_review_snapshot',pg_temp.review_snapshot()::text,true);
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000003","role":"authenticated"}';
-UPDATE public.results SET entered_value='2.4',canonical_value=2.4 WHERE id='f6000000-0000-4000-8000-000000000025';
+UPDATE public.results SET entered_value='2.4',canonical_value=2.4,draft_edit_reason='Synthetic concurrent correction',draft_edit_number=draft_edit_number+1 WHERE id='f6000000-0000-4000-8000-000000000025';
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT throws_ok($$SELECT public.approve_confirmed_review_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','pending_review',pg_temp.selected_review_item(),current_setting('lablogic.test_review_snapshot')::jsonb)$$,'PT409',NULL,'Unselected result changed after confirmation; no approval');
 SELECT is((SELECT status::text FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'pending_review','Selected result remains unchanged');

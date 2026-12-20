@@ -249,8 +249,8 @@ SELECT ok((SELECT approved_by IS NULL AND approved_at IS NULL AND reviewed_by IS
 SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE result_id='f6000000-0000-4000-8000-000000000015'),1::bigint,'Prior approval snapshot retained');
 SELECT throws_ok($$SELECT public.reopen_approved_result('f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000015',now(),now(),'Repeat')$$,'PT409',NULL,'Draft cannot be reopened twice');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000003","role":"authenticated"}';
-SELECT isnt_empty($$UPDATE public.results SET entered_value='1.5',canonical_value=1.5 WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Original analyst corrects measurement');
-SELECT isnt_empty($$UPDATE public.results SET status='pending_review' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Analyst resubmits correction');
+SELECT isnt_empty($$UPDATE public.results SET entered_value='1.5',canonical_value=1.5,draft_edit_reason='Synthetic corrected transcription',draft_edit_number=draft_edit_number+1 WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Original analyst corrects measurement');
+SELECT isnt_empty($$UPDATE public.results SET status='pending_review',submission_warning_explanation=jsonb_build_object('reason','Synthetic flag checked before resubmission','sourceRevision',updated_at,'flagIds',jsonb_build_array('f6000000-0000-4000-8000-000000000023'),'advisories','[]'::jsonb) WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$,'Analyst resubmits correction');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT isnt_empty($$UPDATE public.results SET status='reviewed' WHERE id='f6000000-0000-4000-8000-000000000015' RETURNING id$$,'Independent supervisor reviews revision');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
