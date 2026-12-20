@@ -236,18 +236,11 @@ This document outlines the complete workflow for the TPI Laboratory Information 
 
 ## Sample Status Lifecycle
 
-```
-┌─────────────┐     ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
-│  RECEIVED   │────▶│ IN PROGRESS │────▶│  COMPLETED  │────▶│  DISPOSED   │
-│             │     │             │     │             │     │             │
-│ Sample      │     │ Analysis    │     │ All results │     │ Sample      │
-│ logged      │     │ underway    │     │ approved    │     │ discarded   │
-└─────────────┘     └─────────────┘     └─────────────┘     └─────────────┘
-      │                   │                   │
-      │    Start Analysis │   Auto-transition │
-      │    (manual)       │   when 100%       │
-      │                   │   approved        │
-```
+Analytical status: Received → In Progress → Completed → Released. The database derives completion from independently approved analytical evidence. Physical custody is a separate register; recording storage or disposal does not alter analytical status, results, release records or certificates.
+
+In Samples, open the sample details and use Physical sample custody. An administrator records actual storage location, container, storage conditions, preservation, remaining quantity and unit when applicable, and a custody reason. A laboratory administrator explicitly configures the retention period in days and its collection-date or project-release-date anchor for that matrix and sample type. No period is assumed. Each policy change is versioned. Additional sample-specific retention dates and longer previously bound policies cannot be shortened by recording a new event. QA may inspect but not change custody unless separately assigned the administrator role.
+
+Disposal is explicitly recorded only after release and expiration of all recorded retention requirements. The system records the disposal method, actual authenticated actor and time and preserves the previous inventory and all analytical records. The system does not automatically dispose of samples or delete records. Retention and storage details are laboratory-defined; the software does not establish a universal scientific holding time.
 
 ---
 
@@ -313,3 +306,7 @@ This document outlines the complete workflow for the TPI Laboratory Information 
 
 *Document Version: 1.0*  
 *Last Updated: January 2026*
+
+### Interim and partial project reports
+
+QA may authorize an interim report of all currently eligible samples or a partial report of selected eligible samples from Reports & Release. Each included sample must have complete current independently approved evidence. The rest of the project remains active. The stored report lists every omitted active sample and its recorded status, labels the scope as not final, and references the eventual final project certificate. The original artifact and its authorization are retained; QA and administrators can retrieve it from the active or completed project. Final release still requires all remaining active samples to satisfy the existing readiness criteria, or an authorized cancellation with preserved evidence. The final certificate lists earlier scoped reports. The scoped report issue date is recorded in UTC; no laboratory-specific local timezone is assumed. This is not a route to edit issued analytical results.

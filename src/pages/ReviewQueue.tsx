@@ -144,7 +144,7 @@ function SessionReviewQueue() {
     queryFn: async () => {
       if (!scope.orgId) throw new Error('Laboratory access required');
       const projectSamples = await readReportPages((from,to) => supabase.from('samples').select('id',{count:'exact'})
-        .eq('organization_id',scope.orgId!).eq('project_id',selectedProjectId).order('id').range(from,to));
+        .eq('organization_id',scope.orgId!).eq('project_id',selectedProjectId).neq('status','cancelled').order('id').range(from,to));
       const ids=projectSamples.map(s=>s.id);
       const rows:ResultWithDetails[]=[];
       for(let i=0;i<ids.length;i+=50) {

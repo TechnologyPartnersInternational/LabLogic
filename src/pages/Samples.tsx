@@ -36,6 +36,8 @@ import { isQcSampleType, isBlankQcSampleType } from '@/lib/qcSampleTypes';
 import { BlankQcDialog } from '@/components/samples/BlankQcDialog';
 import type { Sample } from '@/hooks/useSamples';
 import { CorrectSampleLabels } from '@/components/samples/CorrectSampleLabels';
+import { SampleCustody } from '@/components/samples/SampleCustody';
+import { SampleCancellation } from '@/components/samples/SampleCancellation';
 
 export default function Samples() {
   const {labels:matrixLabels}=useMatrixRegistry();
@@ -63,6 +65,7 @@ export default function Samples() {
     in_progress: 'status-pending',
     completed: 'status-approved',
     released: 'status-approved',
+    cancelled: 'status-draft',
   };
 
   const statusIcons: Record<string, React.ElementType> = {
@@ -70,6 +73,7 @@ export default function Samples() {
     in_progress: Clock,
     completed: CheckCircle,
     released: CheckCircle,
+    cancelled: FileEdit,
   };
 
   
@@ -93,7 +97,7 @@ export default function Samples() {
 
   const projectSamples = (samples ?? []).filter(s => projectFilter === 'all' || s.project_id === projectFilter);
   const matrixOptions = [...new Set((samples ?? []).map(s => s.matrix))].sort();
-  const statusOptions = [['all', 'All samples'], ['received', 'Received'], ['in_progress', 'In progress'], ['completed', 'Completed'], ['released', 'Released']];
+  const statusOptions = [['all', 'All samples'], ['received', 'Received'], ['in_progress', 'In progress'], ['completed', 'Completed'], ['released', 'Released'], ['cancelled', 'Cancelled']];
   if (error) {
     return (
       <div className="p-8 text-center text-destructive">
@@ -222,8 +226,8 @@ function SampleTableRow({ sample, allSamples, statusStyles, statusIcons, matrixL
       <TableCell>
         <button type="button" className="workspace-identity text-left" onClick={() => setDetailsOpen(true)}>{sample.sample_id}</button>
         {isQcSampleType(sample.sample_type) && <Badge variant="outline" className="mt-1">QC: {sample.sample_type}</Badge>}
-        {(sample.sample_type === 'DUP' || sample.sample_type === 'MS') && <QcPairDialog sample={sample} allSamples={allSamples} />}
-        {isBlankQcSampleType(sample.sample_type) && <BlankQcDialog sample={sample} />}
+        {sample.status !== 'cancelled' && (sample.sample_type === 'DUP' || sample.sample_type === 'MS') && <QcPairDialog sample={sample} allSamples={allSamples.filter(s=>s.status!=='cancelled')} />}
+        {sample.status !== 'cancelled' && isBlankQcSampleType(sample.sample_type) && <BlankQcDialog sample={sample} />}
         {sample.field_id && (
           <span className="text-xs text-muted-foreground block">
             Field: {sample.field_id}
@@ -243,8 +247,8 @@ function SampleTableRow({ sample, allSamples, statusStyles, statusIcons, matrixL
         <span className="workspace-secondary">{sample.location || '—'}{sample.depth ? ` · ${sample.depth}` : ''}</span>
       </TableCell>
       <TableCell className="whitespace-nowrap">{formatLabDate(sample.collection_date)}{sample.collection_time && <span className="workspace-secondary">{sample.collection_time}</span>}</TableCell>
-      <TableCell>{resultProgress('entered')}</TableCell>
-      <TableCell>{resultProgress('approved')}</TableCell>
+      <TableCell>{sample.status==='cancelled'?'Excluded':resultProgress('entered')}</TableCell>
+      <TableCell>{sample.status==='cancelled'?'Excluded':resultProgress('approved')}</TableCell>
       <TableCell>
         <Badge 
           variant="outline" 
@@ -255,14 +259,16 @@ function SampleTableRow({ sample, allSamples, statusStyles, statusIcons, matrixL
         </Badge>
       </TableCell>
       <TableCell><Button variant="ghost" size="icon" aria-label={`Details for ${sample.sample_id}`} onClick={() => setDetailsOpen(true)}><ChevronRight className="w-4 h-4"/></Button>
-        <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}><DialogContent>
+        <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}><DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>{sample.sample_id}</DialogTitle><DialogDescription>{sample.field_id || 'No field ID'} · {sample.status.replace('_', ' ')}</DialogDescription></DialogHeader>
           <dl className="grid grid-cols-2 gap-3 text-sm">
             {Object.entries({Project: sample.project?.code ?? '—', Matrix: matrixLabels[sample.matrix] || matrixLabel(sample.matrix), Station: sample.location || '—', Depth: sample.depth || '—', Collected: formatLabDate(sample.collection_date), 'Sample type': sample.sample_type}).map(([label,value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd>{value}</dd></div>)}
             <div><dt className="text-muted-foreground">Visible results entered</dt><dd>{resultProgress('entered')}</dd></div><div><dt className="text-muted-foreground">Visible results approved</dt><dd>{resultProgress('approved')}</dd></div>
           </dl>
-          <CorrectSampleLabels sample={sample}/>
-          <div className="flex justify-end gap-2"><Button variant="outline" asChild><Link to={`/projects/${sample.project_id}`}>View project</Link></Button><Button asChild><Link to={`/results?sample=${sample.id}`}>Open results</Link></Button></div>
+          {sample.status!=='cancelled'&&<CorrectSampleLabels sample={sample}/>}
+          <SampleCancellation sample={sample}/>
+          <SampleCustody sample={sample}/>
+          <div className="flex justify-end gap-2"><Button variant="outline" asChild><Link to={`/projects/${sample.project_id}`}>View project</Link></Button>{sample.status!=='cancelled'&&<Button asChild><Link to={`/results?sample=${sample.id}`}>Open results</Link></Button>}</div>
         </DialogContent></Dialog>
       </TableCell>
     </TableRow>

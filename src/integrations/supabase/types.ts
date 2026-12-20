@@ -1728,6 +1728,26 @@ export type Database = {
         Args: { _expected_actor: string; _expected_lab: string; _parameter: Json; _configs: Json }
         Returns: string
       }
+      get_sample_cancellation_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string }
+        Returns: Json
+      }
+      apply_sample_cancellation_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_request: string | null; _expected_token: string; _action: string; _reason: string }
+        Returns: string
+      }
+      get_sample_custody_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string }
+        Returns: Json
+      }
+      set_sample_custody_policy_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_policy: string | null; _retention_days: number; _retention_anchor: string; _reason: string }
+        Returns: string
+      }
+      record_sample_custody_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_event: string | null; _expected_policy: string | null; _details: Json }
+        Returns: string
+      }
       correct_sample_registration_labels: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _sample_id: string; _expected_updated_at: string; _field_id: string; _location: string; _depth: string }
         Returns: string
@@ -1898,6 +1918,8 @@ export type Database = {
       get_issued_certificate_version: { Args: { _project_id: string; _version?: number | null }; Returns: string | null }
       update_validation_rule_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _id: string; _expected_updated_at: string; _expected_enabled: boolean; _expected_thresholds: Json; _enabled: boolean; _thresholds: Json }; Returns: boolean }
       update_calculation_rule_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _id: string; _expected_updated_at: string; _expected_enabled: boolean; _expected_overrides: Json; _enabled: boolean; _overrides: Json }; Returns: boolean }
+      get_scoped_report_register_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _project_id: string }; Returns: Json }
+      get_scoped_report_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _report_id: string }; Returns: string | null }
       get_issued_certificate_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _version?: number | null }; Returns: string | null }
       export_released_project_records: { Args: { _project_id: string }; Returns: string }
       export_laboratory_records: { Args: Record<PropertyKey, never>; Returns: string }
@@ -1965,7 +1987,7 @@ export type Database = {
         | "rejected"
         | "revision_required"
       result_type: "numeric" | "presence_absence" | "mpn" | "cfu" | "text"
-      sample_status: "received" | "in_progress" | "completed" | "released"
+      sample_status: "received" | "in_progress" | "completed" | "released" | "cancelled"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -2126,7 +2148,7 @@ export const Constants = {
         "revision_required",
       ],
       result_type: ["numeric", "presence_absence", "mpn", "cfu", "text"],
-      sample_status: ["received", "in_progress", "completed", "released"],
+      sample_status: ["received", "in_progress", "completed", "released", "cancelled"],
     },
   },
 } as const

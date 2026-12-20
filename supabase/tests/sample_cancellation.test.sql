@@ -1,0 +1,45 @@
+BEGIN;
+CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
+SELECT no_plan();
+INSERT INTO public.organizations(id,name,slug) VALUES ('f6200000-0000-4000-8000-000000000001','Cancellation test','cancellation-test'),('f6200000-0000-4000-8000-000000000002','Cancellation other','cancellation-other');
+INSERT INTO auth.users(id,email) VALUES ('f6200000-0000-4000-8000-000000000003','cancellation-admin@synthetic.test'),('f6200000-0000-4000-8000-000000000004','cancellation-qa@synthetic.test'),('f6200000-0000-4000-8000-000000000005','cancellation-other@synthetic.test');
+UPDATE public.profiles SET organization_id='f6200000-0000-4000-8000-000000000001' WHERE id IN ('f6200000-0000-4000-8000-000000000003','f6200000-0000-4000-8000-000000000004');
+UPDATE public.profiles SET organization_id='f6200000-0000-4000-8000-000000000002' WHERE id='f6200000-0000-4000-8000-000000000005';
+INSERT INTO public.user_roles(user_id,role,organization_id) VALUES ('f6200000-0000-4000-8000-000000000003','admin','f6200000-0000-4000-8000-000000000001'),('f6200000-0000-4000-8000-000000000004','qa_officer','f6200000-0000-4000-8000-000000000001'),('f6200000-0000-4000-8000-000000000005','admin','f6200000-0000-4000-8000-000000000002');
+INSERT INTO public.clients(id,name,organization_id) VALUES ('f6200000-0000-4000-8000-000000000006','Synthetic client','f6200000-0000-4000-8000-000000000001');
+INSERT INTO public.projects(id,code,title,client_id,organization_id) VALUES ('f6200000-0000-4000-8000-000000000007','CANC-1','Cancellation project','f6200000-0000-4000-8000-000000000006','f6200000-0000-4000-8000-000000000001');
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id) VALUES ('f6200000-0000-4000-8000-000000000008','f6200000-0000-4000-8000-000000000007','CANC-S1','water',current_date-40,'f6200000-0000-4000-8000-000000000001');
+
+-- Additional unstarted and started samples: no analytical values are fabricated.
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id,status)
+VALUES ('f6200000-0000-4000-8000-000000000009','f6200000-0000-4000-8000-000000000007','CANC-S2','water',current_date-1,'f6200000-0000-4000-8000-000000000001','in_progress');
+INSERT INTO auth.users(id,email) VALUES ('f6200000-0000-4000-8000-000000000010','cancellation-supervisor@synthetic.test');
+UPDATE public.profiles SET organization_id='f6200000-0000-4000-8000-000000000001' WHERE id='f6200000-0000-4000-8000-000000000010';
+INSERT INTO public.user_roles(user_id,role,organization_id) VALUES ('f6200000-0000-4000-8000-000000000010','lab_supervisor','f6200000-0000-4000-8000-000000000001');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6200000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT ok((public.get_sample_cancellation_for_actor(auth.uid(),public.get_my_org_id(),'f6200000-0000-4000-8000-000000000008')->>'can_request')::boolean,'Admin can request cancellation of unstarted sample');
+SELECT throws_ok($q$SELECT public.apply_sample_cancellation_for_actor(auth.uid(),public.get_my_org_id(),'f6200000-0000-4000-8000-000000000008',NULL,'stale','request','Wrong sample')$q$,'PT409',NULL,'Stale evidence refused');
+SELECT throws_ok($q$UPDATE public.samples SET status='cancelled' WHERE id='f6200000-0000-4000-8000-000000000008'$q$,'42501',NULL,'Direct cancellation bypass refused');
+SELECT lives_ok($q$SELECT public.apply_sample_cancellation_for_actor(auth.uid(),public.get_my_org_id(),'f6200000-0000-4000-8000-000000000008',NULL,public.get_sample_cancellation_for_actor(auth.uid(),public.get_my_org_id(),'f6200000-0000-4000-8000-000000000008')->>'evidence_token','request','Registered in error')$q$,'Unstarted sample cancelled with reason');
+SELECT is((SELECT status::text FROM public.samples WHERE id='f6200000-0000-4000-8000-000000000008'),'cancelled','Retained sample has cancellation status');
+SELECT is(public.get_sample_cancellation_for_actor(auth.uid(),public.get_my_org_id(),'f6200000-0000-4000-8000-000000000008')->'history'->0->'authorizations'->0->>'actor_id',auth.uid()::text,'Cancellation history binds actual actor');
+SELECT throws_ok($q$DELETE FROM public.samples WHERE id='f6200000-0000-4000-8000-000000000008'$q$,'42501',NULL,'Cancelled sample cannot be deleted');
+SELECT lives_ok($q$SELECT public.apply_sample_cancellation_for_actor(auth.uid(),public.get_my_org_id(),'f6200000-0000-4000-8000-000000000009',NULL,public.get_sample_cancellation_for_actor(auth.uid(),public.get_my_org_id(),'f6200000-0000-4000-8000-000000000009')->>'evidence_token','request','Client withdrew work')$q$,'Started sample enters authorization workflow');
+SELECT is((SELECT status::text FROM public.samples WHERE id='f6200000-0000-4000-8000-000000000009'),'in_progress','Request does not cancel active work');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6200000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT ok(NOT (public.get_sample_cancellation_for_actor(auth.uid(),public.get_my_org_id(),'f6200000-0000-4000-8000-000000000009')->>'can_finalize')::boolean,'QA cannot finalize before supervisor authorization');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6200000-0000-4000-8000-000000000010","role":"authenticated"}';
+SELECT lives_ok($q$SELECT public.apply_sample_cancellation_for_actor(auth.uid(),public.get_my_org_id(),'f6200000-0000-4000-8000-000000000009',(public.get_sample_cancellation_for_actor(auth.uid(),public.get_my_org_id(),'f6200000-0000-4000-8000-000000000009')->>'request_id')::uuid,public.get_sample_cancellation_for_actor(auth.uid(),public.get_my_org_id(),'f6200000-0000-4000-8000-000000000009')->>'evidence_token','supervisor','Confirm no outstanding work for this scope')$q$,'Independent supervisor authorizes started sample');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6200000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT lives_ok($q$SELECT public.apply_sample_cancellation_for_actor(auth.uid(),public.get_my_org_id(),'f6200000-0000-4000-8000-000000000009',(public.get_sample_cancellation_for_actor(auth.uid(),public.get_my_org_id(),'f6200000-0000-4000-8000-000000000009')->>'request_id')::uuid,public.get_sample_cancellation_for_actor(auth.uid(),public.get_my_org_id(),'f6200000-0000-4000-8000-000000000009')->>'evidence_token','finalize','Approve cancellation')$q$,'Independent QA finalizes');
+SELECT is((SELECT status::text FROM public.samples WHERE id='f6200000-0000-4000-8000-000000000009'),'cancelled','Started sample cancelled only after both approvals');
+SELECT is(jsonb_array_length(public.get_sample_cancellation_for_actor(auth.uid(),public.get_my_org_id(),'f6200000-0000-4000-8000-000000000009')->'history'->0->'authorizations'),2,'Both authorizations retained');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6200000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT throws_ok($q$SELECT public.get_sample_cancellation_for_actor(auth.uid(),public.get_my_org_id(),'f6200000-0000-4000-8000-000000000008')$q$,'42501',NULL,'Foreign tenant denied cancellation history');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+SELECT is((SELECT total_samples FROM public.project_release_evidence('f6200000-0000-4000-8000-000000000007','f6200000-0000-4000-8000-000000000001')),0::bigint,'Cancelled samples excluded from active readiness');
+SELECT ok(NOT (SELECT all_approved FROM public.project_release_evidence('f6200000-0000-4000-8000-000000000007','f6200000-0000-4000-8000-000000000001')),'All-cancelled cannot masquerade as analytical completion');
+SELECT * FROM finish();
+ROLLBACK;

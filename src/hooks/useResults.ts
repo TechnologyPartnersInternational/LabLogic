@@ -91,7 +91,7 @@ export function useResultsByProject(projectId: string) {
       if (!scope.orgId || !projectId) throw new Error('Laboratory and project are required.');
       const samples = await readReportPages((from, to) => supabase
         .from('samples').select('id', { count: 'exact' })
-        .eq('organization_id', scope.orgId!).eq('project_id', projectId)
+        .eq('organization_id', scope.orgId!).eq('project_id', projectId).neq('status','cancelled')
         .order('id').range(from, to));
       const ids = samples.map(s => s.id);
       const results: Result[] = [];

@@ -14,7 +14,7 @@ export function useDashboardCounts() {
       const org = scope.orgId;
       if (!org) throw new Error('Laboratory unavailable');
       const resultCount = (status: ResultStatus) => supabase.from('results')
-        .select('id', { count: 'exact', head: true }).eq('organization_id', org).eq('status', status);
+        .select('id, samples!inner(status)', { count: 'exact', head: true }).eq('organization_id', org).eq('status', status).neq('samples.status','cancelled');
       const [active, pending, completed, draft, review, reviewed, approved, rejected, revisions] = await Promise.all([
         supabase.from('projects').select('id', { count: 'exact', head: true }).eq('organization_id', org).eq('status', 'active'),
         supabase.from('samples').select('id', { count: 'exact', head: true }).eq('organization_id', org).in('status', ['received', 'in_progress']),

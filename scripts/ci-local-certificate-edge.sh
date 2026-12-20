@@ -539,3 +539,48 @@ APHA_SQL
   echo 'CFG-06: exact UI-created and edited APHA configuration propagated through independent authenticated approval and actual edge-issued PDF.'
 }
 verify_browser_apha_certificate
+
+# Actual authenticated issuance of an interim report from a still-open project.
+verify_scoped_report() {
+  local l=f6300000-0000-4000-8000-000000000001 p=f6300000-0000-4000-8000-000000000010
+  local sample=f6300000-0000-4000-8000-000000000011 rid=f6300000-0000-4000-8000-000000000025
+  local addr=ci-scoped-qa@lablogic.test signup actor token body scope retrieval number
+  test "$( "${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.projects p JOIN public.organizations o ON o.id=p.organization_id WHERE p.id='$p' AND o.id='$l' AND o.slug='scoped-report-test-lab' AND p.status='active'")" = 1
+  signup=$(curl "${H[@]}" --fail "$api/auth/v1/signup" --data "$(jq -nc --arg e "$addr" --arg p "$password" '{email:$e,password:$p,data:{full_name:"CI Scoped QA"}}')")
+  actor=$(jq -er '.user.id // .id' <<<"$signup")
+  [[ "$actor" =~ ^[a-f0-9-]{36}$ ]]
+  "${db[@]}" psql "${psql_args[@]}" -v actor="$actor" -v lab="$l" <<'SQL' >/dev/null
+BEGIN;
+UPDATE public.profiles SET organization_id=:'lab'::uuid,full_name='CI Scoped QA'
+ WHERE id=:'actor'::uuid AND organization_id IS NULL
+ AND EXISTS (SELECT 1 FROM auth.users WHERE id=:'actor'::uuid AND email='ci-scoped-qa@lablogic.test');
+INSERT INTO public.user_roles(user_id,role,organization_id)
+ SELECT p.id,'qa_officer',p.organization_id FROM public.profiles p JOIN auth.users a ON a.id=p.id
+ WHERE p.id=:'actor'::uuid AND p.organization_id=:'lab'::uuid AND a.email='ci-scoped-qa@lablogic.test';
+COMMIT;
+SQL
+  test "$( "${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.user_roles WHERE user_id='$actor' AND organization_id='$l' AND role='qa_officer'")" = 1
+  token=$(login "$addr" "$password")
+  body=$(jq -nc --arg p "$p" --arg a "$actor" --arg l "$l" '{_project_id:$p,_expected_actor:$a,_expected_lab:$l}')
+  request "$token" rest/v1/rpc/get_scoped_report_register_for_actor "$body" 200
+  scope=$(jq -er --arg s "$sample" 'select(.can_issue==true and ([.samples[]|select(.eligible==true)|.id]==[$s]))|.scope_token' "$work/response.json")
+  body=$(jq -nc --arg p "$p" --arg a "$actor" --arg l "$l" --arg r "$rid" --arg s "$sample" --arg t "$scope" '{projectId:$p,includeCalculated:true,confirmAuthorization:true,expectedActor:$a,expectedLab:$l,scopedReport:{id:$r,kind:"interim",sampleIds:[$s],scopeToken:$t}}')
+  request "$token" functions/v1/issue-certificate "$body" 200
+  number="IR-${rid//-/}"
+  number="${number^^}"
+  jq -e --arg n "$number" '.number==$n' "$work/response.json" >/dev/null
+  request "$token" functions/v1/issue-certificate "$body" 409
+  retrieval=$(jq -nc --arg p "$p" --arg a "$actor" --arg l "$l" --arg r "$rid" '{_project_id:$p,_expected_actor:$a,_expected_lab:$l,_report_id:$r}')
+  request "$token" rest/v1/rpc/get_scoped_report_for_actor "$retrieval" 200
+  jq -er --arg n "$number" 'fromjson|select(.kind=="interim" and .number==$n)|.pdf_base64' "$work/response.json" | base64 --decode > "$work/scoped.pdf"
+  test "$(sha256sum "$work/scoped.pdf"|cut -d' ' -f1)" = "$(jq -er 'fromjson|.pdf_sha256' "$work/response.json")"
+  pdftotext "$work/scoped.pdf" "$work/scoped.txt"
+  grep -Fq 'INTERIM REPORT' "$work/scoped.txt"
+  grep -Fq 'NOT A FINAL CERTIFICATE' "$work/scoped.txt"
+  grep -Fq 'Not included: NO-TESTS' "$work/scoped.txt"
+  grep -Fq 'Result: 1.2 mg/L' "$work/scoped.txt"
+  if grep -Fq 'Certificate issue date:' "$work/scoped.txt"; then exit 1; fi
+  test "$( "${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.projects WHERE id='$p' AND status='active' AND released_at IS NULL")" = 1
+  echo 'Actual scoped interim PDF, exact stored fingerprint, duplicate refusal and unreleased project verified.'
+}
+verify_scoped_report

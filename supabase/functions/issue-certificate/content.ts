@@ -110,6 +110,41 @@ export function certificateSections(source: unknown): {header:string[];records:C
     const sampleCount = conditions ? countCertificateSampleRecords(m.results) : new Set(m.results.map(item => required(obj(item).sample_id))).size;
     if (sampleCount !== m.sample_count) throw new Error("Certificate sample count mismatch");
   }
+  const cancelled: string[] = [];
+  if (m.cancelled_samples!==undefined) {
+    if(!Array.isArray(m.cancelled_samples)||!conditions) throw new Error("Invalid cancelled sample evidence");
+    const active=new Set(m.results.map(item=>required(obj(item).sample_record_id)));
+    const seen=new Set<string>();
+    for(const value of m.cancelled_samples) {
+      const item=obj(value), id=required(item.sample_record_id);
+      if(active.has(id)||seen.has(id)) throw new Error("Duplicate or active cancelled sample");
+      seen.add(id);
+      cancelled.push("Cancelled sample: "+required(item.sample_id)+" (excluded from analytical results).");
+    }
+  }
+  const scoped=m.report_kind!==undefined;
+  if (scoped && (m.version!==1 || !conditions || (m.report_kind!=="interim" && m.report_kind!=="partial") ||
+      !Array.isArray(m.omitted_samples) || !m.omitted_samples.length)) throw new Error("Invalid scoped report");
+  const reportTitle=scoped ? (m.report_kind==="interim" ? "INTERIM REPORT" : "PARTIAL REPORT") : "Certificate of analysis";
+  const omitted:string[]=[];
+  if (scoped) {
+    const active=new Set(m.results.map(item=>required(obj(item).sample_record_id)));
+    for (const row of m.omitted_samples as unknown[]) {
+      const s=obj(row), id=required(s.sample_record_id);
+      if(active.has(id)) throw new Error("Duplicate or included omitted sample");
+      active.add(id);
+      omitted.push("Not included: "+required(s.sample_id)+" | Recorded status: "+required(s.status));
+    }
+  }
+  const prior:string[]=[];
+  if(m.prior_scoped_reports!==undefined) {
+    if(scoped||!Array.isArray(m.prior_scoped_reports)) throw new Error("Invalid prior report evidence");
+    for(const n of m.prior_scoped_reports) {
+      const number=required(n);
+      if(!/^(IR|PR)-[A-F0-9]{32}$/.test(number)) throw new Error("Invalid prior report reference");
+      prior.push("Related earlier scoped report: "+number);
+    }
+  }
   const amended=m.version>1;
   if (amended && (m.amends_version!==m.version-1 || m.original_certificate_number!==m.certificate_number ||
       typeof m.amendment_reason!=="string" || !m.amendment_reason.trim() || m.amendment_reason.length>500 ||
@@ -121,14 +156,16 @@ export function certificateSections(source: unknown): {header:string[];records:C
     ...(Object.prototype.hasOwnProperty.call(m,'lab_accreditation') ? ["Recorded accreditation: " + recordedText(m.lab_accreditation)] : []),
     ...(Object.prototype.hasOwnProperty.call(m,'lab_manager_name') ? ["Recorded laboratory manager (contact): " + recordedText(m.lab_manager_name)] : []),
     ...(Object.prototype.hasOwnProperty.call(m,'lab_qa_contact_name') ? ["Recorded QA contact: " + recordedText(m.lab_qa_contact_name)] : []),
-    "Certificate of analysis: " + required(m.certificate_number) + " | Version " + m.version,
+    reportTitle + ": " + required(m.certificate_number) + " | Version " + m.version,
+    ...(scoped?["NOT A FINAL CERTIFICATE - project remains incomplete or only a selected scope is reported.",
+      "Final project certificate reference (when issued): "+required(m.final_certificate_number),
+      "Only the independently approved samples listed below are reported.",...omitted]:prior),
     ...(amended ? ["AMENDED CERTIFICATE - supersedes version " + m.amends_version,
       "Original certificate: " + required(m.original_certificate_number) + " | Version 1",
       "Amendment date: " + required(m.amendment_date),
       "Reason (reporting scope only): " + required(m.amendment_reason)] : []),
-    "Recorded release date: " + required(m.release_date),
-    // REP-12: the certificate issue date is the recorded release date.
-    "Certificate issue date: " + required(m.release_date),
+    ...(scoped ? ["Scoped report issue date: "+required(m.release_date)] :
+      ["Recorded release date: "+required(m.release_date),"Certificate issue date: "+required(m.release_date)]),
     "Client: " + required(m.client_name), "Client address: " + optional(m.client_address),
     "Project: " + required(m.project_code) + " / " + required(m.project_title),
     "Location: " + optional(m.location), "Collection: " + optional(m.collection_date) + " | Receipt: " + optional(m.receipt_date),
@@ -137,11 +174,12 @@ export function certificateSections(source: unknown): {header:string[];records:C
       "Number of samples: " + countText(m.sample_count,false),
       "Sampled by: " + recordedText(m.sampler_name) + " | Company: " + recordedText(m.sampler_company)
     ] : []),
-    "Recorded release by: " + required(m.released_by),
+    ...(scoped?[]:["Recorded release by: "+required(m.released_by)]),
     "Authenticated QA issuance authorization: " + required(m.issuer_name),
     "Authorization is an authenticated application record, not a cryptographic signature.",
     m.include_calculated ? "Approved calculated results included and labelled." :
       "Approved calculated results excluded by issuer (" + numberText(m.excluded_calculated_count) + ").",
+    ...cancelled,
     "Results relate to the identified samples only.", ""
   ];
   const records: CertificateRecord[] = [];
