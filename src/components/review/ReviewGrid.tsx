@@ -1,3 +1,4 @@
+import {DraftHandoverHistory} from '@/components/results/DraftHandoverHistory';
 import {readSubmissionWarningEvidence} from '@/lib/submissionWarnings';
 import { formatLabTimestamp } from '@/lib/labDates';
 import { flagResolutionLabel } from '@/lib/recordedValidationFlags';
@@ -43,6 +44,7 @@ interface ResultWithDetails {
   status: ResultStatus;
   analyst_notes: string | null;
   submission_warning_explanation?: unknown;
+  draft_handover_history?: unknown;
   analysis_date?: string | null;
   batch_id?: string | null;
   instrument_id?: string | null;
@@ -444,7 +446,8 @@ export function ReviewGrid({
                                   <p>Batch ID: {result.batch_id||'Not recorded'}</p>
                                   <p>Instrument ID: {result.instrument_id||'Not recorded'}</p>
                                 </div>
-                                {result.submission_warning_explanation!=null&&<WarningExplanationEvidence value={result.submission_warning_explanation}/>}
+                                <DraftHandoverHistory value={result.draft_handover_history}/>
+                                 {result.submission_warning_explanation!=null&&<WarningExplanationEvidence value={result.submission_warning_explanation}/>}
                                 {result.analyst_notes && (
                                   <div className="p-2 rounded bg-muted text-sm">
                                     <p className="text-xs text-muted-foreground mb-1">Analyst Notes:</p>

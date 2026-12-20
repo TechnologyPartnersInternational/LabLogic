@@ -27,6 +27,7 @@ export interface Result {
   entered_at: string | null;
   draft_edit_reason?: string | null;
   draft_edit_number?: number;
+  draft_handover_history?: unknown;
   analysis_date?: string | null;
   batch_id?: string | null;
   instrument_id?: string | null;

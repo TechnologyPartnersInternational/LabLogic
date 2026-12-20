@@ -1,3 +1,4 @@
+import {DraftHandoverHistory} from './DraftHandoverHistory';
 import { MetricStrip } from '@/components/workspace/Workspace';
 import { matchesDepartment } from '@/lib/accessPolicy';
 import { analyticalGridIssue, analyticalReadScope } from '@/lib/analyticalReadScope';
@@ -700,6 +701,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                                 ) : (
                                   cellInput
                                 )}
+                                <DraftHandoverHistory value={result.draft_handover_history}/>
                                 {!returnReason&&(noteEditable(result)||!!result.analyst_notes)&&<Popover>
                                   <PopoverTrigger asChild><Button variant="ghost" size="sm" className="h-6"
                                     aria-label={`Comment for ${sample.sample_id} / ${config.parameter?.abbreviation||'Parameter'}`}>

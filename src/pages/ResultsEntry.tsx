@@ -1,3 +1,4 @@
+import {DraftHandoverButton} from '@/components/results/DraftHandoverButton';
 import { WorkspaceHeading } from '@/components/workspace/Workspace';
 import React, { useState, useMemo, useEffect, useLayoutEffect } from 'react';
 import { useLocation, useNavigate, useSearchParams, useParams } from 'react-router-dom';
@@ -218,6 +219,7 @@ function ResultsEntrySession() {
             departmentId={activeDepartment.id}
             labLabel={activeDepartment.name}
           />}
+          {(isAdmin || isLabSupervisor) && <DraftHandoverButton projectId={selectedProjectId} departmentId={activeDepartment.id} labSection={labSection}/>}
           <SubmitForReviewButton
             projectId={selectedProjectId}
             labSection={labSection}
