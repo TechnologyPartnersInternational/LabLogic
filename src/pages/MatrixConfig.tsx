@@ -56,6 +56,16 @@ export default function MatrixConfig() {
   };
 
   const handleSave = async () => {
+    if (updateConfig.isPending) return;
+    // Removing an existing depth changes future sample registration. Draft-only
+    // edits do not remove a saved option, and historical sample depths are retained.
+    const removed = Object.entries(matrixDepths ?? {}).flatMap(([matrix, depths]) =>
+      depths.filter(depth => !config[matrix]?.includes(depth))
+        .map(depth => registry.label(matrix) + ': ' + depth)
+    );
+    if (removed.length > 0 && !window.confirm(
+      'Remove ' + removed.length + ' saved depth option(s) from future sample registration? Existing samples retain their recorded depth. Save these changes?'
+    )) return;
     await updateConfig.mutateAsync(config);
   };
 
@@ -147,6 +157,7 @@ export default function MatrixConfig() {
                               variant="ghost"
                               size="icon"
                               className="h-6 w-6 opacity-50 group-hover:opacity-100 text-destructive hover:text-destructive hover:bg-destructive/10"
+                              aria-label={'Remove depth ' + depth}
                               onClick={() => handleRemoveDepth(m.value, depth)}
                             >
                               <X className="w-3 h-3" />
