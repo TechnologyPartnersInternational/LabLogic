@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { Database } from '@/integrations/supabase/types';
 import { useAuth } from '@/hooks/useAuth';
+import { useCommercialScope, requireCommercialIdentity } from '@/hooks/useCommercialScope';
 import { readReportPages } from '@/lib/reportIntegrity';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
 import { DraftSaveError, draftSaveErrorMessage, UNCONFIRMED_DRAFT_SAVE } from '@/lib/draftSaveError';
@@ -132,34 +133,36 @@ export function useCreateResult() {
 
 export function useCreateResultsBatch() {
   const queryClient = useQueryClient();
-  const { profile, user } = useAuth();
+  const scope = useCommercialScope();
 
   return useMutation({
+    retry: false,
     mutationFn: async (results: ResultInsert[]) => {
-      if (!user) throw new Error('User not authenticated');
-
-      // Set entered_by and organization_id for each result
-      const resultsWithUserAndOrg = results.map(result => ({
-        ...result,
-        entered_by: user.id,
-        organization_id: profile?.organization_id
-      }));
-
-      const { data, error } = await supabase
-        .from('results')
-        .insert(resultsWithUserAndOrg)
-        .select();
-
+      const { userId, orgId } = await requireCommercialIdentity(scope);
+      const pair = (r: {sample_id: string; parameter_config_id: string}) =>
+        JSON.stringify([r.sample_id, r.parameter_config_id]);
+      const requested = new Set(results.map(pair));
+      if (!results.length || requested.size !== results.length) {
+        throw new Error('Choose distinct sample and parameter assignments.');
+      }
+      const { data, error } = await supabase.from('results')
+        .insert(results.map(result => ({
+          ...result, entered_by: userId, organization_id: orgId,
+        }))).select();
       if (error) throw error;
+      const received = new Set((data ?? []).map(pair));
+      if (!data || data.length !== requested.size || received.size !== requested.size ||
+          data.some(row => !row.id || row.organization_id !== orgId || row.entered_by !== userId) ||
+          [...requested].some(key => !received.has(key))) {
+        throw new Error('Assignment outcome could not be confirmed. Refresh before retrying.');
+      }
+      await requireCommercialIdentity(scope);
       return data;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['results'] });
-      queryClient.invalidateQueries({ queryKey: ['samples'] });
-      queryClient.invalidateQueries({ queryKey: ['sample'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard-exact-counts'] });
-      queryClient.invalidateQueries({ queryKey: ['all-validations'] });
-      queryClient.invalidateQueries({ queryKey: ['duplicate-qc'] });
+    onSettled: () => {
+      for (const key of ['results','samples','sample','dashboard-exact-counts','all-validations','duplicate-qc']) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
     },
   });
 }
