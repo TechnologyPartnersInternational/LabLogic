@@ -170,6 +170,15 @@ return r.width>0 && r.left>=-1 && r.right<=innerWidth+1 &&
             browser.click('a[href="/projects/'+PROJECT+'"]')
             wait_for(lambda: browser.path()=='/projects/'+PROJECT,'compact project lookup opens exact project')
             browser.expect_text(TITLE)
+            browser.expect_text('CI-BROWSER-CORR')
+            wait_for(lambda: browser.command('POST','/execute/sync',{'args':[TITLE], 'script':r"""
+const root=document.querySelector('section[aria-label="Selected project"]');
+const h=root?.querySelector('h2');
+if(!h||h.textContent!==arguments[0]||!root.textContent.includes('CI-BROWSER-CORR'))return false;
+const r=h.getBoundingClientRect();
+return r.width>0&&r.left>=-1&&r.right<=innerWidth+1&&h.scrollWidth<=h.clientWidth+1;
+"""}),'exact visible project identity fits compact viewport: '+role)
+            print('UX-02: exact compact project identity verified: '+role,flush=True)
             compact_route('nav-samples','/samples','input[aria-label="Search samples"]')
             browser.fill('input[aria-label="Search samples"]','CORR-S1')
             browser.button('CORR-S1')
@@ -180,6 +189,7 @@ return !!d && [...d.querySelectorAll('h2')].some(h=>h.textContent.trim()==='CORR
   && d.textContent.includes('CI-BROWSER-CORR')
   && d.getBoundingClientRect().left>=-1 && d.getBoundingClientRect().right<=innerWidth+1;
 """}),'compact exact sample detail visible without horizontal clipping')
+            print('UX-02: exact compact sample dialog verified: '+role,flush=True)
             browser.click('[role=dialog] a[href="/projects/'+PROJECT+'"]')
             wait_for(lambda: browser.path()=='/projects/'+PROJECT,'compact sample detail links to exact project')
             wait_for(lambda: browser.command('POST','/execute/sync',{'args':[], 'script':
