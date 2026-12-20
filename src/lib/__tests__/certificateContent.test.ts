@@ -148,6 +148,26 @@ describe('permanent certificate content',()=>{
    expect(reportValue({...value,entered_value:'ND',qualifier:'non_detect'},meta)).toBe('ND');
    expect(()=>reportValue({...value,canonical_unit:'g/L'},meta)).toThrow();
  });
+ it('distinguishes actual certificate issuance from release and preserves the original issue date on amendments (#39 #40)',()=>{
+   const first={...source,issue_date:'2026-12-13'};
+   const amended={...first,version:2,amends_version:1,original_certificate_number:source.certificate_number,
+     amendment_reason:'Correct reporting scope',amendment_date:'2026-12-14',issue_date:'2026-12-14',
+     original_issue_date:'2026-12-13',include_calculated:false,excluded_calculated_count:1,results:[source.results[1]]};
+   const firstText=atob(renderCertificateWith(first,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   const amendedText=atob(renderCertificateWith(amended,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   expect(firstText).toContain('Recorded release date: 2026-12-12');
+   expect(firstText).toContain('Certificate issue date: 2026-12-13');
+   expect(firstText).not.toContain('Original issue date:');
+   expect(amendedText).toContain('Recorded release date: 2026-12-12');
+   expect(amendedText).toContain('Certificate issue date: 2026-12-14');
+   expect(amendedText).toContain('Original issue date: 2026-12-13');
+   expect(certificateLines(source).join(' ')).not.toContain('Certificate issue date:');
+   for(const invalid of ['2026-02-30','2026-12-11','2026-12-13T00:00:00Z',null])
+     expect(()=>certificateLines({...first,issue_date:invalid})).toThrow();
+   for(const invalid of [{...amended,original_issue_date:undefined},{...amended,original_issue_date:'2026-12-15'},
+     {...amended,issue_date:'2026-12-15'},{...first,original_issue_date:'2026-12-13'}])
+     expect(()=>certificateLines(invalid)).toThrow();
+ });
  it('labels a scope-only amended certificate and rejects malformed version evidence',()=>{
    const amended={...source,version:2,amends_version:1,original_certificate_number:source.certificate_number,
      amendment_reason:'Correct reporting scope',amendment_date:'2026-12-13',include_calculated:false,excluded_calculated_count:1,

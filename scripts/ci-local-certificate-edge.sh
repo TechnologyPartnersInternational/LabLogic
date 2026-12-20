@@ -162,6 +162,38 @@ verify_release_date() {
   grep -Fq "Recorded release date: $release_date" "$text"
   test "$(grep -Fc 'Recorded release date:' "$text")" = 1
 }
+# A caller cannot substitute an earlier issue date in the stored manifest.
+"${db[@]}" psql "${psql_args[@]}" -v qa_id="$qa_id" -v project="$project" <<'SQL' >/dev/null
+BEGIN;
+SELECT set_config('test.qa_id', :'qa_id', true),set_config('test.project_id', :'project', true);
+DO $test$
+DECLARE source jsonb; actor uuid:=current_setting('test.qa_id')::uuid; project uuid:=current_setting('test.project_id')::uuid;
+BEGIN
+ source:=public.certificate_source(actor,project,true)::jsonb;
+ IF (source->>'issue_date')::date IS DISTINCT FROM (statement_timestamp() AT TIME ZONE 'Africa/Lagos')::date THEN
+   RAISE EXCEPTION 'Missing actual issue date in source';
+ END IF;
+ BEGIN
+   PERFORM public.store_first_certificate(actor,project,true,
+     jsonb_set(source,'{issue_date}',to_jsonb('2000-01-01'::text))::text,
+     encode(convert_to('%PDF-1.0','UTF8'),'base64'));
+   RAISE EXCEPTION 'Tampered issue date unexpectedly stored';
+ EXCEPTION WHEN SQLSTATE 'PT409' THEN NULL;
+ END;
+ IF EXISTS (SELECT 1 FROM public.issued_certificates c WHERE c.project_id=project) THEN
+   RAISE EXCEPTION 'Tampered original exists';
+ END IF;
+END;
+$test$;
+ROLLBACK;
+SQL
+verify_issue_date() {
+  local text=$1 issued_at expected
+  issued_at=$(jq -er 'fromjson | .issued_at' "$work/response.json")
+  expected=$(TZ=Africa/Lagos date -d "$issued_at" +%F)
+  grep -Fq "Certificate issue date: $expected" "$text"
+  test "$(grep -Fc 'Certificate issue date:' "$text")" = 1
+}
 registered_name=$("${db[@]}" psql "${psql_args[@]}" -c "SELECT name FROM public.organizations WHERE id='$lab'")
 test -n "$registered_name"
 request "$qa_token" functions/v1/issue-certificate "$issue_body" 200
@@ -188,6 +220,8 @@ PY
 verify_certificate_logo "$work/first.pdf" original
 pdftotext "$work/first.pdf" "$work/text.txt"
 verify_release_date "$work/text.txt"
+verify_issue_date "$work/text.txt"
+original_issue_date=$(TZ=Africa/Lagos date -d "$(jq -er 'fromjson | .issued_at' "$work/response.json")" +%F)
 grep -Fq "$registered_name" "$work/text.txt"
 # Poppler extracts every page of the actual issued artifact. Every page must
 # identify the registered lab and certificate, not an optional contact field.
@@ -273,6 +307,8 @@ jq -er 'fromjson | select(.version==2 and .include_calculated==false) | .pdf_bas
 verify_certificate_logo "$work/amended.pdf" amended
 pdftotext "$work/amended.pdf" "$work/amended.txt"
 verify_release_date "$work/amended.txt"
+verify_issue_date "$work/amended.txt"
+grep -Fq "Original issue date: $original_issue_date" "$work/amended.txt"
 grep -Fq "$registered_name" "$work/amended.txt"
 grep -Fq 'Laboratory email: certificate@synthetic.test' "$work/amended.txt"
 grep -Fq 'Recorded laboratory manager (contact): Synthetic manager contact' "$work/amended.txt"
@@ -308,6 +344,8 @@ jq -er 'fromjson | select(.version==3 and .include_calculated==true) | .pdf_base
 verify_certificate_logo "$work/third.pdf" third
 pdftotext "$work/third.pdf" "$work/third.txt"
 verify_release_date "$work/third.txt"
+verify_issue_date "$work/third.txt"
+grep -Fq "Original issue date: $original_issue_date" "$work/third.txt"
 grep -Fq 'Sample condition: glass: seal_broken; plastic: intact' "$work/third.txt"
 grep -Fq 'Preservation: Ice (4 C)' "$work/third.txt"
 grep -Fq 'AMENDED CERTIFICATE - supersedes version 2' "$work/third.txt"
