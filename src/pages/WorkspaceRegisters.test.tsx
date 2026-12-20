@@ -47,7 +47,7 @@ const renderPage = (page: React.ReactNode, initialEntry='/')=> {
   const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[initialEntry]}>{page}</MemoryRouter></QueryClientProvider>);
 };
-afterEach(cleanup);
+afterEach(()=>{cleanup();vi.restoreAllMocks();});
 beforeEach(()=>{fixture.samplesError=false;fixture.isAdmin=true;fixture.actor='admin1';fixture.projects.splice(2);fixture.projects[0].tat=null;fixture.projects[1].tat=null;fixture.projects[0].sample_receipt_date='2026-12-11';fixture.mutateAsync.mockReset();});
 describe('Unified workspace registers',()=>{
   it('filters actual projects and distinguishes sample completion from project status',()=>{
@@ -118,6 +118,16 @@ describe('Unified workspace registers',()=>{
     expect(screen.getByRole('alertdialog')).toBeInTheDocument();
     expect(fixture.mutateAsync).toHaveBeenCalledWith('p3');
   });
+  it('cancels deletion of an eligible empty project without writing',async()=>{
+    fixture.projects.push({...fixture.projects[0],id:'p3',code:'LL-003',title:'Empty project'});
+    renderPage(<Projects/>);
+    fireEvent.click(screen.getByRole('button',{name:'Delete project LL-003'}));
+    expect(screen.getByRole('button',{name:'Delete'})).toBeEnabled();
+    fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+    await waitFor(()=>expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(fixture.mutateAsync).not.toHaveBeenCalled();
+    expect(screen.getByRole('row',{name:/LL-003/})).toBeInTheDocument();
+  });
   it('closes confirmation after a successful empty project deletion',async()=>{
     fixture.projects.push({...fixture.projects[0],id:'p3',code:'LL-003',title:'Empty project'});
     fixture.mutateAsync.mockResolvedValueOnce(undefined);
@@ -179,6 +189,18 @@ describe('Unified workspace registers',()=>{
     expect(within(table).queryByText('Offshore seawater monitoring')).not.toBeInTheDocument();
     expect(within(table).getByText('Sediment baseline')).toBeInTheDocument();
     expect(within(table).getByRole('button',{name:'Release project'})).toBeInTheDocument();
+  });
+  it('requires confirmation before deactivating an existing department',()=>{
+    const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);
+    renderPage(<DepartmentManagement/>);
+    const deactivate=within(screen.getByRole('row',{name:/Wet Chemistry/})).getByRole('button',{name:'Deactivate'});
+    fireEvent.click(deactivate);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Deactivate "Wet Chemistry"'));
+    expect(fixture.mutateAsync).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    fireEvent.click(deactivate);
+    expect(fixture.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(fixture.mutateAsync).toHaveBeenCalledWith({id:'d1',is_active:false});
   });
   it('filters department state without invoking a mutation',()=>{
     renderPage(<DepartmentManagement/>);

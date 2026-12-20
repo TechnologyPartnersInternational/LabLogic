@@ -184,7 +184,9 @@ export default function ProfileSettings() {
                   <Button 
                     variant="outline" 
                     size="sm" 
-                    onClick={removeAvatar}
+                    onClick={() => {
+                      if (window.confirm('Remove your profile photo?')) void removeAvatar();
+                    }}
                     disabled={uploading}
                   >
                     <Trash2 className="h-4 w-4 mr-2" />

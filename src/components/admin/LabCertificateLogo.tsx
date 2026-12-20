@@ -54,7 +54,9 @@ export function LabCertificateLogo({value, disabled, save}: {
       {draft !== null && <Button size="sm" type="button" variant="ghost" disabled={disabled || busy}
         onClick={() => { setDraft(null); setError(''); }}>Cancel logo change</Button>}
     </div>
-    {draft !== null && <p className="text-xs text-muted-foreground" role="status">Logo change not saved.</p>}
+    {draft !== null && <p className="text-xs text-muted-foreground" role="status">{draft === '' && value
+      ? 'Logo change not saved. Save certificate logo to confirm removal from future certificates.'
+      : 'Logo change not saved.'}</p>}
     {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
   </div>;
 }

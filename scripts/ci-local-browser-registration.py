@@ -650,6 +650,42 @@ COMMIT;
     check(code == 200 and a_projects == [{"code": "CI-PKG"}], "first tenant positive search fixture")
     code, b_projects = request("/rest/v1/projects?select=code&status=eq.active", jwt=second_jwt)
     check(code == 200 and b_projects == [{"code": "CI-PKG-B"}], "second tenant exact active-project count")
+    # TEN-01 / SEC-02: prove the other laboratory cannot read existing
+    # foreign rows using authenticated API requests, not an empty mock. The
+    # actual approved role matrix and write/delete sweep remain separate.
+    public_tenant_tables = (
+        "audit_logs", "calculation_rule_configs", "clients", "compliance_documents",
+        "departments", "lab_settings", "methods", "notifications",
+        "parameter_configs", "parameters", "pending_invitations", "profiles",
+        "projects", "result_calculation_provenance", "result_approval_snapshots",
+        "report_refresh_signals", "results", "samples", "lab_matrices",
+        "lab_starter_packs", "test_package_parameters", "test_packages",
+        "user_roles", "validation_errors", "validation_rule_configs",
+    )
+    # At least these Lab A tables contain actual persisted fixtures and are
+    # normally readable by its administrator. Never let an authorization error
+    # or a missing relation count as a successful positive control.
+    seeded_a = ("clients", "departments", "methods", "parameters",
+                "parameter_configs", "profiles", "projects", "samples",
+                "results", "lab_matrices", "lab_starter_packs", "user_roles")
+    for table in seeded_a:
+        code, rows = request("/rest/v1/" + table + "?select=organization_id&organization_id=eq." + first_lab,
+                             jwt=first_jwt)
+        check(code == 200 and isinstance(rows, list) and len(rows) > 0
+              and all(row["organization_id"] == first_lab for row in rows),
+              "Lab A positive tenant control: " + table)
+    for actor_jwt, foreign_lab in ((first_jwt, second_lab), (second_jwt, first_lab)):
+        code, own_auth = request("/auth/v1/user", jwt=actor_jwt)
+        check(code == 200 and own_auth.get("id"), "authenticated tenant sweep")
+        for table in public_tenant_tables:
+            code, rows = request("/rest/v1/" + table + "?select=organization_id&organization_id=eq." + foreign_lab,
+                                 jwt=actor_jwt)
+            check((code == 200 and rows == []) or (code == 403 and table not in seeded_a),
+                  "cross-laboratory read refused: " + table)
+        code, rows = request("/rest/v1/organizations?select=id&id=eq." + foreign_lab, jwt=actor_jwt)
+        check(code == 200 and rows == [], "foreign organization row hidden")
+    print("SEC-02 partial: authenticated administrator foreign-row read sweep across 25 tenant tables and organization identity; positive seeded controls verified.", flush=True)
+
     with Browser() as browser:
         browser.go(ORIGIN + "/auth")
         browser.fill("#login-email", second)
@@ -680,6 +716,52 @@ COMMIT;
         browser.go(ORIGIN + "/projects")
         browser.expect_text("Second Tenant Search Fixture")
         check("CI Package Project" not in browser.text(), "first tenant project not in second project register")
+        # TEN-01: load the actual protected screens and require known
+        # populated/empty states before checking for foreign fixture text.
+        foreign_markers = (
+            "CI Package Project", "CI Package Client", "PKG-001",
+            "CI Package Analyte", "Synthetic package method",
+            "CI Unconfigured Matrix", "CI Browser Branded Laboratory",
+            email, "Recorded synthetic QA contact",
+        )
+        def check_foreign_markers(route):
+            page = browser.text()
+            check(all(marker not in page for marker in foreign_markers),
+                  "foreign fixture visible in Lab B: " + route)
+
+        for route, ready in (
+            ("/samples", "No samples found."),
+            ("/review", "Second Tenant Search Fixture"),
+            ("/reports", "Second Tenant Search Fixture"),
+            ("/completed", "No completed projects"),
+            ("/validations", "No warnings returned"),
+            ("/audit", "Recorded events"),
+            ("/config/departments", "Wet Chemistry"),
+            ("/config/parameters", "Parameter and matrix register"),
+            ("/config/methods", "Methods register"),
+            ("/config/validations", "All rules"),
+            ("/config/calculations", "All rules"),
+            ("/config/matrices", "Depth Options by Matrix Type"),
+            ("/admin/users", second),
+        ):
+            browser.go(ORIGIN + route)
+            browser.expect_text(ready)
+            check_foreign_markers(route)
+        # Inspect each department's actual project selector. An unloaded
+        # dropdown cannot satisfy the exact positive/negative control.
+        for slug in ("wet-chemistry", "instrumentation", "microbiology"):
+            route = "/results/" + slug
+            browser.go(ORIGIN + route)
+            browser.expect_text("Results Entry")
+            browser.click('button[aria-label="Project"]')
+            browser.expect_text("Second Tenant Search Fixture")
+            wait_for(lambda: browser.command("POST", "/execute/sync", {"args": [], "script":
+                "const items=[...document.querySelectorAll('[role=option]')];"
+                "return items.length===1&&items[0].textContent.includes('CI-PKG-B')"
+                "&&!items[0].textContent.includes('CI Package Project');"}),
+                "second tenant exact department project list " + slug)
+            check_foreign_markers(route)
+        print("TEN-01: actual second-administrator navigation registers and three department selector isolation exercised.", flush=True)
     print("TEN-09: actual second-laboratory dashboard and shared-prefix search match its own persisted fixture only.", flush=True)
 
     # AUTH-03/06: one real unconfigured account and one absent account.
