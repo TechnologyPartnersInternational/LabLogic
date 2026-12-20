@@ -707,16 +707,38 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
             return False
 
         wait_for(close_comment, 'close saved ordinary comment')
+        # RES-18: seed a recorded warning in the disposable CI laboratory,
+        # then exercise the real first-submission confirmation and reviewer view.
+        warning_id = 'f3504200-0000-4000-8000-000000000099'
+        warning_reason = 'Synthetic warning checked against independent bench record'
+        sql("""INSERT INTO public.validation_errors(id,result_id,organization_id,error_code,message,severity)
+ VALUES(:'flag',:'result_id',:'lab','CI-RES18','Synthetic first-submission warning','warning');""",
+            flag=warning_id, result_id=noted['QENT-1']['id'])
         wait_for(lambda: browser._click(browser.element(
             "//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')), 'open current submission')
         browser.expect_text('Submit Results for Review')
         browser.expect_text('4 of your own saved result(s)')
         browser.expect_text('Visible blank drafts: 1.')
         browser.expect_text('Visible filled drafts owned by other users: 0.')
+        browser.expect_text('Synthetic first-submission warning')
+        disabled = "return [...document.querySelectorAll('[role=alertdialog] button')].find(b=>b.textContent.trim()==='Submit for Review')?.disabled;"
+        check(browser.command('POST','/execute/sync',{'args':[],'script':disabled}) is True,
+              'first submission blocked without warning explanation')
+        check(rows() == noted, 'unexplained warning has not changed any result')
+        browser.fill('textarea[id="submission-warning-reason"]', warning_reason)
+        wait_for(lambda: browser.command('POST','/execute/sync',{'args':[],'script':disabled}) is False,
+                 'reasoned first submission enabled')
         browser.click("//*[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", 'xpath')
         wait_for(lambda: all(rows()['QENT-' + str(i)]['status'] == 'pending_review' for i in range(1, 5)),
                  'only selected valid drafts submitted')
     final = rows()
+    explanation = final['QENT-1']['submission_warning_explanation']
+    check(explanation['reason']==warning_reason and explanation['actorId']==actors['analyst']
+          and explanation['sourceRevision']==noted['QENT-1']['updated_at']
+          and [flag['id'] for flag in explanation['flags']]==[warning_id]
+          and bool(explanation['recordedAt']), 'server records exact warning, actor, reason and source revision')
+    check(sql("SELECT (resolved IS NOT TRUE)::text FROM public.validation_errors WHERE id=:'flag' AND organization_id=:'lab';",
+              flag=warning_id)=='true', 'analyst explanation does not resolve warning')
     check(final['QENT-5'] == cleared['QENT-5'] and final['QENT-6'] == original['QENT-6'],
           'blank and colleague drafts excluded without revision changes')
     print('Actual browser: range/grammar feedback, atomic invalid batch refusal, numeric/ND/limit qualifiers, exact stored precision, guarded project switch, clear and selective submission verified.', flush=True)
@@ -743,6 +765,12 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
     with Browser() as supervisor:
         sign_in(supervisor, 'supervisor')
         open_review(supervisor)
+        warning_cell = 'button[aria-label^="QENT-1 · "]'
+        supervisor.click(warning_cell)
+        supervisor.expect_text(warning_reason)
+        supervisor.expect_text('Synthetic first-submission warning')
+        supervisor.click(warning_cell)
+        print('RES-18: first submission blocks unexplained recorded warning; exact actor, revision and reason retained and visible to independent supervisor.', flush=True)
         supervisor.click('input[aria-label^="Select QENT-2 / "]')
         supervisor.click(cell_feedback)
         supervisor.expect_text(ordinary_note)

@@ -143,6 +143,8 @@ SELECT is((SELECT count(*) FROM public.result_approval_snapshots ap
       'is_calculated', n.is_calculated, 'calculation_provenance_id', n.calculation_provenance_id, 'entered_by', n.entered_by,
       'entered_at', n.entered_at, 'analysis_date', n.analysis_date,
        'batch_id', n.batch_id, 'instrument_id', n.instrument_id,
+       'draft_edit_reason', n.draft_edit_reason, 'draft_edit_number', n.draft_edit_number,
+       'draft_handover_history', n.draft_handover_history, 'submission_warning_explanation', n.submission_warning_explanation,
        'reviewed_by', n.reviewed_by,
       'reviewed_at', n.reviewed_at, 'revision_number', n.revision_number
     )),2::bigint,
