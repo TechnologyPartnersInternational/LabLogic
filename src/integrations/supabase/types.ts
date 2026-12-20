@@ -926,6 +926,8 @@ export type Database = {
           canonical_unit: string | null
           canonical_value: number | null
           created_at: string
+          draft_edit_reason: string | null
+          draft_edit_number: number
           entered_at: string | null
           entered_by: string | null
           entered_unit: string | null
@@ -962,6 +964,8 @@ export type Database = {
           canonical_unit?: string | null
           canonical_value?: number | null
           created_at?: string
+          draft_edit_reason?: string | null
+          draft_edit_number?: number
           entered_at?: string | null
           entered_by?: string | null
           entered_unit?: string | null
@@ -997,6 +1001,8 @@ export type Database = {
           canonical_unit?: string | null
           canonical_value?: number | null
           created_at?: string
+          draft_edit_reason?: string | null
+          draft_edit_number?: number
           entered_at?: string | null
           entered_by?: string | null
           entered_unit?: string | null

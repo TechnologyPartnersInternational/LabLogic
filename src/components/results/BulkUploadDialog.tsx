@@ -21,6 +21,8 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { requiresSavedDraftReason, validSavedDraftReason } from '@/lib/savedDraftChange';
+import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
@@ -59,10 +61,11 @@ export function BulkUploadDialog(props:BulkUploadDialogProps) {
 }
 function BulkUploadSession({ projectId, projectCode, labSection, departmentId, labLabel, analyteGroups: analyteGroupsProp }: BulkUploadDialogProps) {
   const [open, setOpen] = useState(false);
+  const [changeReason,setChangeReason]=useState('');
   const [uploadedData, setUploadedData] = useState<BulkPreviewRow[] | null>(null);
   const [page, setPage] = useState(0);
   const [parseErrors, setParseErrors] = useState<string[]>([]);
-  const [recovery,setRecovery]=useState(false);
+  const [recovery,setRecovery]=useState<Parameters<typeof updateResults.mutateAsync>[0]|null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -117,7 +120,7 @@ function BulkUploadSession({ projectId, projectCode, labSection, departmentId, l
     previewScope.current = null;
     setUploadedData(null);
     setParseErrors([]);
-    setRecovery(false);
+    setRecovery(null);
     setIsParsing(false);
     setOpen(false);
     return () => { operation.current++; };
@@ -273,6 +276,7 @@ function BulkUploadSession({ projectId, projectCode, labSection, departmentId, l
     if (dataUnavailable) { setUploadedData(null); setParseErrors(['Complete analytical data is required. Retry loading the project.']); event.target.value = ''; return; }
     setUploadedData(null);
     setPage(0);
+    setChangeReason('');
     setParseErrors([]);
 
     const problem = checkUpload(file, 'bulkUpload');
@@ -445,7 +449,9 @@ function BulkUploadSession({ projectId, projectCode, labSection, departmentId, l
       if (!config?.parameter || config.matrix !== sample.matrix || !bulkPreviewStillCurrent(row,result,editable(result))) {
         errors.push(label + ': result changed or is no longer editable; download a fresh template.'); continue;
       }
-      updates.push(row.patch);
+      const requiresReason=!!result&&requiresSavedDraftReason(result,row.patch);
+      if(requiresReason&&!validSavedDraftReason(changeReason)){errors.push(label+': explain the change to the saved value.');continue;}
+      updates.push({...row.patch,...(requiresReason?{draft_edit_reason:changeReason.trim()}:{})});
     }
     if (errors.length) { setParseErrors(errors); setIsUploading(false); toast.error('Results changed or are invalid; upload a corrected file.'); return; }
     if (updates.length === 0) {
@@ -468,7 +474,7 @@ function BulkUploadSession({ projectId, projectCode, labSection, departmentId, l
     } catch (error) {
       if (!current()) return;
       const message=draftSaveErrorMessage(error);
-      if(message===UNCONFIRMED_DRAFT_SAVE)setRecovery(true);
+      if(message===UNCONFIRMED_DRAFT_SAVE)setRecovery(updates);
       toast.error(message);
     } finally {
       saving.current = false;
@@ -485,13 +491,17 @@ function BulkUploadSession({ projectId, projectCode, labSection, departmentId, l
     setOpen(false);
     setUploadedData(null);
     setParseErrors([]);
-    setRecovery(false);
+    setRecovery(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
   };
 
   // Count entries in uploaded data
+  const savedEditCount=uploadedData?.filter(row=>{
+    const result=allResults?.find(r=>r.id===row.patch.id);
+    return !!result&&requiresSavedDraftReason(result,row.patch);
+  }).length??0;
   const uploadedCount = uploadedData?.length ?? 0;
   const previewPage = bulkPreviewPage(uploadedData ?? [], page);
   const uploadedSampleCount = new Set(uploadedData?.map(row => row.sampleId) ?? []).size;
@@ -546,7 +556,7 @@ function BulkUploadSession({ projectId, projectCode, labSection, departmentId, l
                 aria-label="Completed bulk results workbook"
                 accept={UPLOAD_RULES.bulkUpload.accept}
                 onChange={handleFileUpload}
-                disabled={dataUnavailable || isUploading || isParsing || recovery}
+                disabled={dataUnavailable || isUploading || isParsing || !!recovery}
                 className="cursor-pointer"
               />
               <p className="text-xs text-muted-foreground mt-2">
@@ -571,13 +581,13 @@ function BulkUploadSession({ projectId, projectCode, labSection, departmentId, l
           )}
 
           {/* Preview */}
-          {recovery&&uploadedData&&<DraftSaveRecovery key={scopeKey} attempts={uploadedData.map(row=>({label:row.sampleLabel+' / '+row.parameter+' / '+row.method,patch:row.patch}))} refresh={async()=>{
+          {recovery&&uploadedData&&<DraftSaveRecovery key={scopeKey} attempts={uploadedData.map(row=>({label:row.sampleLabel+' / '+row.parameter+' / '+row.method,patch:recovery.find(p=>p.id===row.patch.id)??row.patch}))} refresh={async()=>{
             const started=scopeKey;
             const ticket=operation.current;
             const response=await resultsQuery.refetch();
             if(activeScope.current!==started||operation.current!==ticket||!response.isSuccess||!response.data)throw new Error('Read unavailable');
             return response.data;
-          }} onResume={()=>setRecovery(false)}/>}
+          }} onResume={()=>setRecovery(null)}/>}
           {uploadedData && uploadedCount > 0 && !recovery && (
             <div className="space-y-3">
             <Alert className="border-success/50 bg-success/10">
@@ -589,6 +599,11 @@ function BulkUploadSession({ projectId, projectCode, labSection, departmentId, l
                 </span>
               </AlertDescription>
             </Alert>
+            {savedEditCount>0&&<div className="space-y-2">
+              <Label htmlFor="bulk-saved-change-reason">Reason for changing saved results</Label>
+              <p className="text-xs text-muted-foreground">Applies to each of the {savedEditCount} changed saved measurements in this upload.</p>
+              <Textarea id="bulk-saved-change-reason" value={changeReason} onChange={e=>setChangeReason(e.target.value)} maxLength={2000} disabled={isUploading} required/>
+            </div>}
             <p className="text-sm text-muted-foreground">Review the existing and proposed entries. Saving replaces the listed draft values only. Empty cells and N/A placeholders in unavailable cells are excluded.</p>
             <div className="max-h-80 overflow-auto border rounded-md">
               <table aria-label="Bulk import preview" className="w-full text-sm text-left">
@@ -620,7 +635,7 @@ function BulkUploadSession({ projectId, projectCode, labSection, departmentId, l
           </Button>
           <Button 
             onClick={handleUploadResults} 
-            disabled={!uploadedData || uploadedCount === 0 || isUploading || isParsing || isDisabled || recovery || parseErrors.length > 0}
+            disabled={!uploadedData || uploadedCount === 0 || isUploading || isParsing || isDisabled || !!recovery || parseErrors.length > 0 || (savedEditCount>0&&!validSavedDraftReason(changeReason))}
           >
             {isUploading ? (
               <Loader2 className="w-4 h-4 mr-2 animate-spin" />

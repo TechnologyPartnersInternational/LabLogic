@@ -11,6 +11,8 @@ import { useState, useMemo, useRef, useLayoutEffect } from 'react';
 import type { EntryActivity } from '@/lib/entryExitGuard';
 import { parseResultEntry } from '@/lib/resultEntryParser';
 import { cn } from '@/lib/utils';
+import { requiresSavedDraftReason, validSavedDraftReason } from '@/lib/savedDraftChange';
+import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -54,6 +56,7 @@ export function ResultsEntryGrid(props:ResultsEntryGridProps) {
 function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectId, onActivityChange }: ResultsEntryGridProps) {
   const [entryErrors, setEntryErrors] = useState<string[]>([]);
   const [recovery,setRecovery]=useState<DraftSaveAttempt[]|null>(null);
+  const [changeReason,setChangeReason]=useState('');
   const [editedCells, setEditedCells] = useState<Record<string, Record<string, string>>>({});
   const [analystResponses, setAnalystResponses] = useState<Record<string, string>>({});
   const [metadataEdits,setMetadataEdits]=useState<Record<string,Partial<Record<'analysis_date'|'batch_id'|'instrument_id',string|null>>>>({});
@@ -262,7 +265,15 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
         if ((analystResponses[result.id]?.trim()||metadataEdits[result.id]) && !noteEditable(result)) { errors.push(label + ': analysis details or comment are no longer editable'); continue; }
         const detailError=metadataError(result);
         if(detailError){errors.push(label+': '+detailError);continue;}
+        const measurement={
+          entered_value:parsed.text,entered_unit:parsed.text===null?null:config.canonical_unit,
+          canonical_unit:parsed.text===null?null:config.canonical_unit,canonical_value:parsed.value,
+          qualifier:parsed.qualifier,is_below_mdl:parsed.belowMdl,
+        };
+        const requiresReason=requiresSavedDraftReason(result,measurement);
+        if(requiresReason&&!validSavedDraftReason(changeReason)){errors.push(label+': explain the change to the saved value.');continue;}
         updates.push({
+          ...(requiresReason?{draft_edit_reason:changeReason.trim()}:{}),
           id:result.id, expectedUpdatedAt, entered_value:parsed.text,
           entered_unit:parsed.text === null ? null : config.canonical_unit,
           canonical_unit:parsed.text === null ? null : config.canonical_unit,
@@ -301,6 +312,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
       setEditedCells({});
       setAnalystResponses({});
       setMetadataEdits({});
+      setChangeReason('');
       editVersions.current.clear();
     } catch (error) {
       if(active.current){
@@ -319,6 +331,14 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
     }
   };
 
+  const savedEditCount=Object.entries(editedCells).reduce((count,[sampleId,edits])=>count+Object.entries(edits).filter(([configId,raw])=>{
+    const result=getResult(sampleId,configId);
+    const config=parameterConfigs?.find(c=>c.id===configId);
+    if(!result||!config?.parameter)return false;
+    const parsed=parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
+    return parsed.ok&&requiresSavedDraftReason(result,{entered_value:parsed.text,entered_unit:parsed.text===null?null:config.canonical_unit,
+      canonical_unit:parsed.text===null?null:config.canonical_unit,canonical_value:parsed.value,qualifier:parsed.qualifier,is_below_mdl:parsed.belowMdl});
+  }).length,0);
   const hasChanges = Object.keys(editedCells).some(sampleId => 
     Object.keys(editedCells[sampleId]).length > 0
   ) || Object.values(analystResponses).some(r => r.trim() !== '') || Object.keys(metadataEdits).length>0;
@@ -330,6 +350,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
     setEditedCells({});
     setAnalystResponses({});
     setMetadataEdits({});
+    setChangeReason('');
     setEntryErrors([]);
     setRecovery(null);
     editVersions.current.clear();
@@ -728,11 +749,16 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
         )}
       </div>
 
+      {savedEditCount>0&&<div className="space-y-2 border rounded-md p-3">
+        <label htmlFor="saved-draft-change-reason" className="text-sm font-medium">Reason for changing saved results</label>
+        <p className="text-xs text-muted-foreground">This reason is required and will be recorded separately for each of the {savedEditCount} changed saved measurements. First entries do not need a reason.</p>
+        <Textarea id="saved-draft-change-reason" value={changeReason} onChange={e=>setChangeReason(e.target.value)} maxLength={2000} disabled={saving||!!recovery} required/>
+      </div>}
       <div className="workspace-entry-footer">
         <span role="status" className={cn("text-xs font-medium", hasChanges ? "text-warning" : "text-muted-foreground")}>{saving ? 'Saving changes…' : hasChanges ? 'Unsaved changes' : 'All changes saved'}</span>
         <div className="flex items-center flex-wrap gap-2">
           {hasChanges && <Button variant="outline" size="sm" disabled={saving} onClick={discardChanges}>Discard changes</Button>}
-          <Button size="sm" onClick={handleSaveAll} disabled={!hasChanges || !!isLoading || dataUnavailable || saving || !!recovery}>
+          <Button size="sm" onClick={handleSaveAll} disabled={!hasChanges || !!isLoading || dataUnavailable || saving || !!recovery || (savedEditCount>0&&!validSavedDraftReason(changeReason))}>
             {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin"/> : <Save className="w-4 h-4 mr-2"/>}Save All
           </Button>
         </div>
