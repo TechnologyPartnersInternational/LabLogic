@@ -8,6 +8,7 @@ import { LabCertificateLogo } from '@/components/admin/LabCertificateLogo';
 
 const fixture = vi.hoisted(() => ({
   config: { seawater: ['Surface', 'Bottom'] },
+  revision: 'synthetic-matrix-revision',
   matrices: [{ value: 'seawater', label: 'Seawater' }],
   save: vi.fn(),
   create: vi.fn(),
@@ -18,7 +19,7 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock('@/hooks/useMatrixDepths', () => ({
   useMatrixDepths: () => ({
-    data: fixture.config, isLoading: false, isError: false,
+    data: fixture.config, revision: fixture.revision, isLoading: false, isError: false, isFetching: false,
     updateConfig: { mutateAsync: fixture.save, isPending: false },
   }),
 }));
@@ -79,7 +80,7 @@ describe('UX-03 destructive settings confirmations', () => {
     confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
     expect(fixture.save).toHaveBeenCalledTimes(1);
-    expect(fixture.save).toHaveBeenCalledWith({ seawater: ['Bottom'] });
+    expect(fixture.save).toHaveBeenCalledWith({ config: { seawater: ['Bottom'] }, expectedRevision: fixture.revision });
   });
 
   it('does not demand destructive confirmation for an unchanged depth configuration', () => {
@@ -87,7 +88,7 @@ describe('UX-03 destructive settings confirmations', () => {
     render(<MatrixConfig />);
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
     expect(confirm).not.toHaveBeenCalled();
-    expect(fixture.save).toHaveBeenCalledWith(fixture.config);
+    expect(fixture.save).toHaveBeenCalledWith({ config: fixture.config, expectedRevision: fixture.revision });
   });
 
   it('does not remove a profile photo until the user confirms', () => {

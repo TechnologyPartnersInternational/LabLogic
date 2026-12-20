@@ -37,7 +37,7 @@ import { StarterPacksDialog } from './StarterPacksDialog';
 import { useRestoreStarterCatalogue } from '@/hooks/useStarterCatalogue';
 import { useAuth } from '@/hooks/useAuth';
 import { toast } from 'sonner';
-import { errorMessage } from '@/lib/errorMessage';
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog';
 
 type Parameter = Database['public']['Tables']['parameters']['Row'];
@@ -129,7 +129,7 @@ export function ParameterLibrary() {
       const result = await restore.mutateAsync();
       toast.success(`Starter catalogue: ${result.parameters} parameters, ${result.methods} methods and ${result.configurations} configurations added.`);
       setRestoreOpen(false);
-    } catch (error) { toast.error(errorMessage(error, 'Unable to restore starter catalogue.')); }
+    } catch (error) { toast.error(providerErrorMessage(error, 'Unable to confirm catalogue restoration. Refresh the register before retrying.')); }
   };
 
   const handleConfigureParameter = (paramId: string) => {

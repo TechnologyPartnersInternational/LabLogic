@@ -100,3 +100,37 @@ describe('project code collision recovery (#21 PRJ-04)',()=>{
     expect(fixture.createProject).toHaveBeenNthCalledWith(2,expect.objectContaining({code:'CI-RACE-002',title:'Synthetic collision recovery project',client_id:clientId}));
   });
 });
+
+
+describe('project and client provider error boundaries (#44 UX-01)',()=>{
+  it('retains client form and hides an uncoded provider Error',async()=>{
+    fixture.create.mockRejectedValueOnce(new Error('private backend diagnostic: clients_internal_constraint'));
+    const dialog=openClient('Synthetic pending client');
+    fireEvent.click(within(dialog).getByRole('button',{name:'Add Client'}));
+    await waitFor(()=>expect(fixture.error).toHaveBeenCalledWith('Client creation could not be confirmed. Refresh the client list and verify the contact details before retrying.'));
+    expect(fixture.error.mock.calls.flat().join(' ')).not.toMatch(/private backend|clients_internal_constraint/);
+    expect(within(dialog).getByLabelText('Company Name')).toHaveValue('Synthetic pending client');
+    expect(fixture.success).not.toHaveBeenCalled();
+    expect(fixture.refresh).not.toHaveBeenCalled();
+  });
+  it.each(['quick','full'] as const)('hides an uncoded provider Error in the %s form without clearing entry',async(mode)=>{
+    fixture.createProject.mockReset().mockRejectedValueOnce(new Error('private backend diagnostic: project_internal_constraint'));
+    render(<MemoryRouter><CreateProject/></MemoryRouter>);
+    if(mode==='full')fireEvent.mouseDown(screen.getByRole('tab',{name:'Full Details'}),{button:0,ctrlKey:false});
+    const panel=screen.getByRole('tabpanel');
+    const clientId=fixture.clients[0].id;
+    const clientSelect=Array.from(panel.querySelectorAll('select')).find(select=>Array.from(select.options).some(option=>option.value===clientId));
+    if(!clientSelect)throw new Error('Client form control not mounted');
+    fireEvent.change(clientSelect,{target:{value:clientId}});
+    const code=within(panel).getByLabelText('Project Code'),title=within(panel).getByLabelText('Project Title');
+    fireEvent.change(code,{target:{value:'CI-PRIVATE-001'}});
+    fireEvent.change(title,{target:{value:'Synthetic provider error'}});
+    fireEvent.click(within(panel).getByRole('button',{name:'Create Project'}));
+    await waitFor(()=>expect(fixture.error).toHaveBeenCalledWith('Project creation could not be confirmed. Check the project code, client and dates. Refresh the project list before retrying.'));
+    expect(fixture.error.mock.calls.flat().join(' ')).not.toMatch(/private backend|project_internal_constraint/);
+    expect(code).toHaveValue('CI-PRIVATE-001');
+    expect(title).toHaveValue('Synthetic provider error');
+    expect(fixture.createProject).toHaveBeenCalledTimes(1);
+    expect(fixture.success).not.toHaveBeenCalled();
+  });
+});

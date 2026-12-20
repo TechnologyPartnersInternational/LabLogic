@@ -5,7 +5,8 @@ import { AddParameterDialog } from './AddParameterDialog';
 import { ParameterLibrary } from './ParameterLibrary';
 import { RegisterSamplesDialog } from '@/components/samples/RegisterSamplesDialog';
 
-const fixture = vi.hoisted(() => ({ configs: [] as unknown[], customCollision: false, error: false, fetching: false, create: vi.fn(), restore: vi.fn(), refresh: vi.fn(), batch: vi.fn(), matrices: vi.fn() }));
+const fixture = vi.hoisted(() => ({ configs: [] as unknown[], customCollision: false, error: false, fetching: false, create: vi.fn(), restore: vi.fn(), refresh: vi.fn(), batch: vi.fn(), matrices: vi.fn(), errorToast: vi.fn() }));
+vi.mock('sonner',()=>({toast:{error:fixture.errorToast,success:vi.fn(),warning:vi.fn(),info:vi.fn()}}));
 const customDepartment = {id:'f9700000-0000-4000-8000-000000000041',name:'Custom spectroscopy',slug:'custom-spectroscopy',is_active:true};
 const inactiveDepartment = {id:'f9700000-0000-4000-8000-000000000042',name:'Inactive department',slug:'inactive',is_active:false};
 vi.mock('@/hooks/useDepartments',()=>({useDepartments:()=>({data:[customDepartment],isSuccess:true,isFetching:false,isError:false}),useAllDepartments:()=>({data:[customDepartment,inactiveDepartment],isLoading:false,isError:false})}));
@@ -34,7 +35,7 @@ const mountRegistration = () => {
   fireEvent.click(screen.getByRole('button',{name:'Generate Series'}));
   return {view};
 };
-beforeEach(()=>{fixture.customCollision=false;fixture.configs=[];fixture.error=false;fixture.fetching=false;fixture.create.mockReset().mockResolvedValue('created');fixture.restore.mockReset().mockResolvedValue({methods:7,parameters:50,configurations:159});fixture.refresh.mockReset();fixture.batch.mockReset().mockResolvedValue(1);fixture.matrices.mockReset().mockResolvedValue(2);});
+beforeEach(()=>{fixture.customCollision=false;fixture.configs=[];fixture.error=false;fixture.fetching=false;fixture.create.mockReset().mockResolvedValue('created');fixture.restore.mockReset().mockResolvedValue({methods:7,parameters:50,configurations:159});fixture.refresh.mockReset();fixture.batch.mockReset().mockResolvedValue(1);fixture.matrices.mockReset().mockResolvedValue(2);fixture.errorToast.mockReset();});
 beforeEach(()=>vi.stubGlobal("ResizeObserver",class { observe(){} unobserve(){} disconnect(){} }));
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 
@@ -130,6 +131,33 @@ describe('Starter catalogue and matrix association',()=>{
       expect.objectContaining({matrix:'groundwater',canonical_unit:'mg/L',mdl:0.1,loq:0.2}),
       expect.objectContaining({matrix:'soil',canonical_unit:'mg/kg',mdl:0.3,loq:0.5})
     ]}));
+    expect(fixture.matrices).toHaveBeenCalledTimes(1);
+  });
+  it('does not expose uncoded backend errors or assert a failed restoration committed nothing',async()=>{
+    fixture.restore.mockRejectedValueOnce(new Error('synthetic internal provider detail'));
+    render(wrap(<ParameterLibrary/>));
+    fireEvent.click(screen.getByRole('button',{name:'Load Starter Catalogue'}));
+    fireEvent.click(screen.getByRole('button',{name:'Load missing starter tests'}));
+    await waitFor(()=>expect(fixture.errorToast).toHaveBeenCalledWith('Unable to confirm catalogue restoration. Refresh the register before retrying.'));
+    expect(fixture.restore).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button',{name:'Load missing starter tests'})).toBeInTheDocument();
+  });
+  it('retains matrix input and sanitises an uncoded provider failure',async()=>{
+    fixture.configs=[config];
+    fixture.matrices.mockRejectedValueOnce(new Error('synthetic internal provider detail'));
+    render(wrap(<ParameterLibrary/>));
+    fireEvent.click(screen.getByRole('button',{name:'Configure multiple matrices for Total Nitrogen'}));
+    const dialog=screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('checkbox',{name:'Configure Groundwater'}));
+    const group=within(dialog).getByRole('group',{name:'Groundwater'});
+    fireEvent.change(within(group).getByLabelText('Analytical method'),{target:{value:method.id}});
+    fireEvent.change(within(group).getByLabelText('Reporting unit'),{target:{value:'mg/L'}});
+    fireEvent.change(within(group).getByLabelText('MDL',{exact:true}),{target:{value:'0.1'}});
+    fireEvent.change(within(group).getByLabelText('LOQ',{exact:true}),{target:{value:'0.2'}});
+    fireEvent.click(within(dialog).getByRole('button',{name:'Save 1 configurations'}));
+    await waitFor(()=>expect(within(dialog).getByRole('alert')).toHaveTextContent('Unable to configure matrices. Refresh the register before retrying.'));
+    expect(within(dialog).getByRole('alert')).not.toHaveTextContent('synthetic internal provider detail');
+    expect(within(group).getByLabelText('LOQ',{exact:true})).toHaveValue('0.2');
     expect(fixture.matrices).toHaveBeenCalledTimes(1);
   });
   it('distinguishes an unsuccessful catalogue query from no configured tests',()=>{

@@ -107,6 +107,12 @@ export default function ProjectDetail() {
           </Link>
         </Button>
 
+        {/* Keep the actual project identity visible after opening a register row or deep link. */}
+        <section aria-label="Selected project" className="min-w-0 space-y-1">
+          <h2 className="text-xl font-semibold text-foreground [overflow-wrap:anywhere]">{project.title}</h2>
+          <p className="text-sm font-mono text-muted-foreground [overflow-wrap:anywhere]">{project.code}</p>
+        </section>
+
         {/* Project Info Card */}
         <div className="lab-section-card">
           <div className="lab-section-header">

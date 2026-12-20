@@ -1,4 +1,4 @@
-import { errorMessage } from '@/lib/errorMessage';
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -97,7 +97,7 @@ export function EditParameterDialog({ open, onOpenChange, parameter }: EditParam
       toast.success('Parameter updated successfully');
       onOpenChange(false);
     } catch (error: unknown) {
-      toast.error(errorMessage(error, 'Failed to update parameter'));
+      toast.error(providerErrorMessage(error, 'Unable to confirm the parameter update. Refresh the register before retrying.'));
     }
   };
 

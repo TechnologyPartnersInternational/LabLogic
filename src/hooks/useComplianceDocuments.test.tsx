@@ -2,16 +2,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
-import { useComplianceDocuments, useDeleteComplianceDocument } from './useComplianceDocuments';
+import { openComplianceFile, useComplianceDocuments, useDeleteComplianceDocument, useUpdateComplianceDocument } from './useComplianceDocuments';
+import { toast } from 'sonner';
 
 const state = vi.hoisted(() => ({
   auth: { user: { id: 'a' }, profile: { id: 'a', organization_id: 'lab-a' }, roles: [], loading: false, isAdmin: true, isLabSupervisor: false },
-  from: vi.fn(), getUser: vi.fn(), remove: vi.fn(),
+  from: vi.fn(), getUser: vi.fn(), remove: vi.fn(), sign: vi.fn(),
 }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => state.auth }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {
   from: state.from, auth: { getUser: state.getUser },
-  storage: { from: () => ({ remove: state.remove }) },
+  storage: { from: () => ({ remove: state.remove, createSignedUrl: state.sign }) },
 } }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -23,7 +24,7 @@ function setup() {
 }
 
 describe('compliance records (#9, #42, #54)', () => {
-  afterEach(() => { cleanup(); vi.resetAllMocks(); });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.resetAllMocks(); });
   it('loads more than 1000 scoped records and never displays the previous laboratory after switching identity', async () => {
     const wrapper = setup();
     state.from.mockImplementation(() => {
@@ -60,6 +61,36 @@ describe('compliance records (#9, #42, #54)', () => {
     await view.result.current.mutateAsync({ id: 'doc', updated_at: 'v1' });
     expect(q.eq.mock.calls).toEqual([['organization_id','lab-a'], ['id','doc'], ['updated_at','v1']]);
     expect(state.remove).not.toHaveBeenCalled();
+  });
+  it('closes the provisional tab and shows safe recovery when signing fails or rejects', async () => {
+    const tab = { opener: window, location: { href: 'about:blank' }, close: vi.fn() };
+    vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
+    state.sign.mockRejectedValueOnce(new Error('private database detail'));
+    await openComplianceFile('lab-a/doc.pdf');
+    expect(tab.opener).toBeNull();
+    expect(tab.close).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledWith('Document could not be opened. Verify access and your connection, then retry.');
+    state.sign.mockResolvedValueOnce({ data: null, error: { message: 'private detail' } });
+    await openComplianceFile('lab-a/doc.pdf');
+    expect(tab.close).toHaveBeenCalledTimes(2);
+    state.sign.mockResolvedValueOnce({ data: { signedUrl: 'https://example.invalid/signed' }, error: null });
+    await openComplianceFile('lab-a/doc.pdf');
+    expect(tab.location.href).toBe('https://example.invalid/signed');
+    expect(tab.close).toHaveBeenCalledTimes(2);
+  });
+  it('refuses false update/delete success without the expected record identity', async () => {
+    const wrapper = setup();
+    const q = { update: vi.fn(() => q), delete: vi.fn(() => q), eq: vi.fn(() => q),
+      select: vi.fn(() => q), single: vi.fn(async () => ({ data: { id: 'other' }, error: null })) };
+    state.from.mockReturnValue(q);
+    const edit = renderHook(() => useUpdateComplianceDocument(), { wrapper });
+    await expect(edit.result.current.mutateAsync({ id: 'doc', updates: { name: 'Updated' } })).rejects.toThrow('not confirmed');
+    const del = renderHook(() => useDeleteComplianceDocument(), { wrapper });
+    await expect(del.result.current.mutateAsync({ id: 'doc', updated_at: 'v1' })).rejects.toThrow('not confirmed');
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(state.remove).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith('Document update could not be confirmed. Refresh the record and check the saved details before retrying.');
+    expect(toast.error).toHaveBeenCalledWith('Document removal could not be confirmed. Refresh the register before retrying; any uploaded file is retained.');
   });
   it('rejects a stale session before mutating any record', async () => {
     const wrapper = setup();

@@ -20,12 +20,13 @@ export default function MatrixConfig() {
   const {matrices,defaultMatrix}=registry;
   const {isAdmin}=useAuth();
   const [newMatrixOpen,setNewMatrixOpen]=useState(false);
-  const { data: matrixDepths, isLoading, isError, updateConfig } = useMatrixDepths();
+  const { data: matrixDepths, revision, isLoading, isError, isFetching, updateConfig } = useMatrixDepths();
   const [config, setConfig] = useState<MatrixDepthsConfig>({});
+  const [draftRevision, setDraftRevision] = useState<string | null>(null);
   const [newDepthName, setNewDepthName] = useState('');
   const [activeTab, setActiveTab] = useState<string>(defaultMatrix);
 
-  useEffect(()=>{setConfig(matrixDepths??{});},[matrixDepths]);
+  useEffect(()=>{setConfig(matrixDepths??{});setDraftRevision(revision);},[matrixDepths,revision]);
   useEffect(()=>{if(!matrices.some(m=>m.value===activeTab))setActiveTab(defaultMatrix);},[activeTab,defaultMatrix,matrices]);
 
   const handleAddDepth = (matrix: string) => {
@@ -56,7 +57,7 @@ export default function MatrixConfig() {
   };
 
   const handleSave = async () => {
-    if (updateConfig.isPending) return;
+    if (!isAdmin || isFetching || updateConfig.isPending || !revision || draftRevision !== revision) return;
     // Removing an existing depth changes future sample registration. Draft-only
     // edits do not remove a saved option, and historical sample depths are retained.
     const removed = Object.entries(matrixDepths ?? {}).flatMap(([matrix, depths]) =>
@@ -66,7 +67,7 @@ export default function MatrixConfig() {
     if (removed.length > 0 && !window.confirm(
       'Remove ' + removed.length + ' saved depth option(s) from future sample registration? Existing samples retain their recorded depth. Save these changes?'
     )) return;
-    await updateConfig.mutateAsync(config);
+    try { await updateConfig.mutateAsync({ config, expectedRevision: draftRevision }); } catch { /* Hook reports the safe error; retain the draft for inspection. */ }
   };
 
   if (registry.error) return <p role="alert" className="text-destructive">Matrix registry unavailable. <Button variant="link" onClick={()=>registry.refresh()}>Retry</Button></p>;
@@ -88,7 +89,7 @@ export default function MatrixConfig() {
             Manage laboratory matrices and optional depth values for sample registration.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">{isAdmin && <Button variant="outline" onClick={()=>setNewMatrixOpen(true)}><Plus className="w-4 h-4 mr-2"/>Add Matrix</Button>}<Button onClick={handleSave} disabled={updateConfig.isPending}>
+        <div className="flex flex-wrap gap-2">{isAdmin && <Button variant="outline" onClick={()=>setNewMatrixOpen(true)}><Plus className="w-4 h-4 mr-2"/>Add Matrix</Button>}<Button onClick={handleSave} disabled={!isAdmin || isFetching || updateConfig.isPending || !revision || draftRevision !== revision}>
           {updateConfig.isPending ? (
             <Loader2 className="w-4 h-4 mr-2 animate-spin" />
           ) : (

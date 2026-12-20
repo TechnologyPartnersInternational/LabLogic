@@ -1,4 +1,4 @@
-import { errorMessage } from '@/lib/errorMessage';
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { useEffect } from 'react';
 import { useForm, useFieldArray } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -124,7 +124,7 @@ export function AddParameterDialog({ open, onOpenChange, preselectedMatrix }: Ad
       toast.success(`Parameter created with ${configs.length} matrix configuration(s)`);
       onOpenChange(false);
     } catch (error: unknown) {
-      toast.error(errorMessage(error, 'Failed to create parameter and matrix configurations'));
+      toast.error(providerErrorMessage(error, 'Unable to confirm parameter creation. Refresh the register before retrying.'));
     }
   };
 

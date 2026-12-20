@@ -9,7 +9,7 @@ import {useParameterConfigs} from '@/hooks/useParameterConfigs';
 import {useConfigureParameterMatrices} from '@/hooks/useStarterCatalogue';
 import {useMatrixRegistry} from '@/hooks/useMatrixRegistry';
 import {validateParameterConfig, type ConfigFields} from '@/lib/parameterConfigValidation';
-import {errorMessage} from '@/lib/errorMessage';
+import { providerErrorMessage } from '@/lib/errorMessage';
 
 type Draft = ConfigFields & {method_id: string; report_below_mdl_as: '<MDL' | 'ND' | 'value'};
 const empty = (): Draft => ({method_id:'',canonical_unit:'',mdl:'',loq:'',min_value:'',max_value:'',decimal_places:'2',report_below_mdl_as:'<MDL'});
@@ -45,7 +45,7 @@ export function ConfigureParameterMatricesDialog({parameter,onClose}:{parameter:
     try{
       await mutation.mutateAsync({parameterId:parameter.id,configs});
       toast.success(`Added ${configs.length} matrix configurations`);onClose();
-    }catch(e){setError(errorMessage(e,'Unable to configure matrices. Refresh the register before retrying.'));}
+    }catch(e){setError(providerErrorMessage(e,'Unable to configure matrices. Refresh the register before retrying.'));}
   }
   return <Dialog open onOpenChange={open=>{if(!open&&!mutation.isPending)onClose();}}>
     <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
