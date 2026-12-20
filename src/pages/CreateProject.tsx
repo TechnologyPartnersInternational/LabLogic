@@ -1,4 +1,4 @@
-import { errorMessage } from '@/lib/errorMessage';
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
@@ -167,7 +167,7 @@ export default function CreateProject() {
         quickForm.setError('code', { type: 'server', message }, { shouldFocus: true });
         toast.error(message);
       } else {
-        toast.error(errorMessage(error, 'Failed to create project'));
+        toast.error(providerErrorMessage(error, 'Project creation could not be confirmed. Check the project code, client and dates. Refresh the project list before retrying.'));
       }
     }
   };
@@ -201,7 +201,7 @@ export default function CreateProject() {
         fullForm.setError('code', { type: 'server', message }, { shouldFocus: true });
         toast.error(message);
       } else {
-        toast.error(errorMessage(error, 'Failed to create project'));
+        toast.error(providerErrorMessage(error, 'Project creation could not be confirmed. Check the project code, client and dates. Refresh the project list before retrying.'));
       }
     }
   };
@@ -245,7 +245,7 @@ export default function CreateProject() {
       setShowNewClient(false);
       clientForm.reset();
     } catch (error: unknown) {
-      toast.error(errorMessage(error, 'Failed to create client'));
+      toast.error(providerErrorMessage(error, 'Client creation could not be confirmed. Refresh the client list and verify the contact details before retrying.'));
     }
   };
 
