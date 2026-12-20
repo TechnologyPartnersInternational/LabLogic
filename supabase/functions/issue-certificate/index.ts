@@ -21,7 +21,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if(authError || !user) return respond(401,{error:"Authentication required"});
     const input: unknown=await req.json();
     if(!input || typeof input!=="object" || Array.isArray(input)) return respond(400,{error:"Invalid request"});
-    const {projectId,includeCalculated,confirmAuthorization,expectedActor,expectedLab,expectedVersion,amendmentReason,scopedReport}=input as Record<string,unknown>;
+    const {projectId,includeCalculated,confirmAuthorization,expectedActor,expectedLab,expectedVersion,amendmentReason,scopedReport,analyticalAmendment}=input as Record<string,unknown>;
     if(typeof projectId!=="string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(projectId) || typeof includeCalculated!=="boolean" || confirmAuthorization!==true)
       return respond(400,{error:"Project and explicit reporting decision required"});
     // Bind confirmation to the intended identity even if the session changes during a request.
@@ -31,6 +31,27 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const server=createClient(url,service,{auth:{persistSession:false,autoRefreshToken:false}});
     const args={_actor:user.id,_project_id:projectId,_include_calculated:includeCalculated};
     const amendment=expectedVersion!==undefined || amendmentReason!==undefined;
+    if(analyticalAmendment!==undefined) {
+      if(amendment||scopedReport!==undefined||!analyticalAmendment||typeof analyticalAmendment!=="object"||Array.isArray(analyticalAmendment))
+        return respond(400,{error:"Invalid analytical amendment"});
+      const {requestId,sourceVersion,sourceHash,reason}=analyticalAmendment as Record<string,unknown>;
+      if(typeof requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(requestId)||
+        typeof sourceVersion!=="number"||!Number.isInteger(sourceVersion)||sourceVersion<1||sourceVersion>999||
+        typeof sourceHash!=="string"||!/^[a-f0-9]{64}$/.test(sourceHash)||typeof reason!=="string"||!reason.trim()||reason.trim().length>500)
+        return respond(400,{error:"Confirmed source and correction reason required"});
+      const correctionArgs={...args,_request_id:requestId,_expected_version:sourceVersion,_source_pdf_sha256:sourceHash,_reason:reason};
+      const {data:source,error}=await server.rpc("analytical_certificate_amendment_source",correctionArgs);
+      if(error||typeof source!=="string")return respond(409,{error:"Current independently approved correction required"});
+      const manifest=JSON.parse(source) as Record<string,unknown>;
+      if(manifest.issuer_id!==expectedActor||manifest.organization_id!==expectedLab||manifest.project_id!==projectId||
+        manifest.analytical_amendment_request_id!==requestId||manifest.analytical_source_pdf_sha256!==sourceHash||
+        manifest.amends_version!==sourceVersion||manifest.version!==sourceVersion+1)
+        return respond(409,{error:"Analytical amendment authorization changed"});
+      const pdf=renderCertificate(manifest);
+      const {data:number,error:storedError}=await server.rpc("store_analytical_certificate_amendment",{...correctionArgs,_manifest:source,_pdf_base64:pdf});
+      if(storedError||typeof number!=="string")return respond(409,{error:"Correction issuance not confirmed; retrieve the latest version before retrying"});
+      return respond(200,{number,version:sourceVersion+1,requestId});
+    }
     if(scopedReport!==undefined) {
       if(amendment || !scopedReport || typeof scopedReport!=="object" || Array.isArray(scopedReport))
         return respond(400,{error:"Invalid scoped report"});
