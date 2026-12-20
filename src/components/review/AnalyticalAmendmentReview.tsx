@@ -87,7 +87,7 @@ export function AnalyticalAmendmentReview({actor,lab,projectId}:{actor:string;la
     </select></label>
     {row&&<>
      <p className="text-sm">Issued: {row.source_value} {row.unit} · Proposed: {row.candidate_value} {row.unit}</p>
-     <p className="text-sm">Analyst reason: {row.reason}</p><p className="text-sm">Stage: {row.state.stage.replaceAll('_',' ')} — {row.state.last_reason}</p>
+     <p className="text-sm">Analyst reason: {row.reason}</p><p className="text-sm">Stage: {row.state.stage.replace(/_/g,' ')} — {row.state.last_reason}</p>
      {row.blockers.map(b=><p role="alert" className="text-sm text-destructive" key={b}>{b}</p>)}
      {row.flags.map((f,i)=><p className="text-sm" key={i}>Recorded {f.severity}{f.resolved?' (acknowledged)':''}: {f.message}</p>)}
      {advisoryError&&<p role="alert">Scientific advisory context unavailable; do not approve.</p>}

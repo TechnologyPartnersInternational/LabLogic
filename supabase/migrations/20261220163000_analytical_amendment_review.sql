@@ -43,7 +43,7 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $contex
       WHEN issued.row IS NOT NULL THEN issued.row->'analytical_value'->'is_below_mdl' ELSE to_jsonb(rr.is_below_mdl) END,
      'qualifier',CASE WHEN cc.proposed_value IS NOT NULL THEN cc.proposed_value->'qualifier'
       WHEN issued.row IS NOT NULL THEN issued.row->'analytical_value'->'qualifier' ELSE to_jsonb(rr.qualifier) END,
-     'is_calculated',rr.is_calculated,'config_version',rc.updated_at,'parameter_version',rp.updated_at,
+     'is_calculated',rr.is_calculated,'config_version',rc.updated_at,'parameter_version',to_jsonb(rp),
      'parameter_config',jsonb_build_object('matrix',rc.matrix,'mdl',rc.mdl,'loq',rc.loq,'canonical_unit',rc.canonical_unit,
       'parameter',jsonb_build_object('id',rp.id,'name',rp.name,'abbreviation',rp.abbreviation,'analyte_group',rp.analyte_group)))
      ORDER BY rr.id)

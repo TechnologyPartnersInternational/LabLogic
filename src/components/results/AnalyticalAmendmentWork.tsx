@@ -89,7 +89,7 @@ export function AnalyticalAmendmentWork({actor,lab,projectId,departmentId}:{acto
     {selected&&<>
      <p className="text-sm">Issued: {selected.source_value} {selected.unit??''} · Request: {selected.request_reason}</p>
      {selected.revision>0&&<p className="text-sm">Current candidate revision {selected.revision}: {selected.candidate_value} — {selected.candidate_reason}</p>}
-     {selected.state&&<p className="text-sm">Workflow: {selected.state.stage.replaceAll('_',' ')}{selected.state.last_reason?' — '+selected.state.last_reason:''}</p>}
+     {selected.state&&<p className="text-sm">Workflow: {selected.state.stage.replace(/_/g,' ')}{selected.state.last_reason?' — '+selected.state.last_reason:''}</p>}
      {editable&&<>
      <label className="block text-sm">Revised measured value<input className="block w-full rounded border p-2" maxLength={256} value={value} onChange={e=>{setValue(e.target.value);setConfirmed(false);}}/></label>
      <label className="block text-sm">Correction reason or submission explanation<textarea className="block w-full rounded border p-2" maxLength={2000} value={reason} onChange={e=>{setReason(e.target.value);setConfirmed(false);}}/></label>
