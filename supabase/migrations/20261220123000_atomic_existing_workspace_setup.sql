@@ -1,0 +1,69 @@
+-- Restore the existing workspace setup route without re-enabling destructive
+-- department replacement. Every requested change commits in one actor-bound
+-- transaction; existing departments, staff assignments and analysis history stay.
+CREATE FUNCTION public.configure_existing_lab_workspace(
+  _expected_actor uuid, _expected_lab uuid, _pack text, _departments jsonb, _settings jsonb
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
+DECLARE actor uuid:=auth.uid(); lab uuid:=public.get_my_org_id();
+  start_order integer; setting record; saved_settings jsonb; requested_slugs jsonb;
+BEGIN
+  IF actor IS NULL OR lab IS NULL OR actor IS DISTINCT FROM _expected_actor
+     OR lab IS DISTINCT FROM _expected_lab OR NOT coalesce(public.is_admin(actor),false) THEN
+    RAISE EXCEPTION 'Laboratory administrator required' USING ERRCODE='42501';
+  END IF;
+  IF jsonb_typeof(_departments) IS DISTINCT FROM 'array'
+     OR jsonb_typeof(_settings) IS DISTINCT FROM 'object' THEN
+    RAISE EXCEPTION 'Invalid workspace configuration' USING ERRCODE='23514';
+  END IF;
+  IF jsonb_array_length(_departments) NOT BETWEEN 1 AND 100 OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(_departments) d
+    WHERE jsonb_typeof(d) IS DISTINCT FROM 'object'
+      OR jsonb_typeof(d->'name') IS DISTINCT FROM 'string'
+      OR length(btrim(d->>'name')) NOT BETWEEN 1 AND 200
+      OR jsonb_typeof(d->'slug') IS DISTINCT FROM 'string'
+      OR d->>'slug' !~ '^[a-z0-9][a-z0-9-]{0,118}[a-z0-9]$'
+      OR jsonb_typeof(d->'icon') IS DISTINCT FROM 'string'
+      OR length(btrim(d->>'icon')) NOT BETWEEN 1 AND 100
+      OR jsonb_typeof(d->'analyte_groups') IS DISTINCT FROM 'array'
+  ) OR (SELECT count(DISTINCT d->>'slug') FROM jsonb_array_elements(_departments) d)<>jsonb_array_length(_departments)
+  THEN RAISE EXCEPTION 'Invalid starter departments' USING ERRCODE='23514'; END IF;
+  IF EXISTS (
+    SELECT 1 FROM jsonb_array_elements(_departments) d
+    WHERE jsonb_array_length(d->'analyte_groups') NOT BETWEEN 1 AND 200
+      OR EXISTS (SELECT 1 FROM jsonb_array_elements(d->'analyte_groups') g
+        WHERE jsonb_typeof(g) IS DISTINCT FROM 'object'
+          OR jsonb_typeof(g->'key') IS DISTINCT FROM 'string'
+          OR length(btrim(g->>'key')) NOT BETWEEN 1 AND 200
+          OR jsonb_typeof(g->'label') IS DISTINCT FROM 'string'
+          OR length(btrim(g->>'label')) NOT BETWEEN 1 AND 200)
+      OR (SELECT count(DISTINCT g->>'key') FROM jsonb_array_elements(d->'analyte_groups') g)<>jsonb_array_length(d->'analyte_groups')
+  ) THEN RAISE EXCEPTION 'Invalid starter analyte groups' USING ERRCODE='23514'; END IF;
+  IF EXISTS (SELECT 1 FROM jsonb_each(_settings) s
+    WHERE s.key NOT IN ('lab_tagline','lab_address','lab_phone','lab_email')
+       OR jsonb_typeof(s.value) IS DISTINCT FROM 'string'
+       OR length(btrim(s.value #>> '{}')) NOT BETWEEN 1 AND 2000)
+  THEN RAISE EXCEPTION 'Invalid workspace contact settings' USING ERRCODE='23514'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(lab::text,97));
+  SELECT coalesce(max(sort_order),0) INTO start_order FROM public.departments WHERE organization_id=lab;
+  INSERT INTO public.departments(name,slug,icon,analyte_groups,sort_order,organization_id,created_by)
+  SELECT d->>'name',d->>'slug',d->>'icon',d->'analyte_groups',start_order+n::integer,lab,actor
+  FROM jsonb_array_elements(_departments) WITH ORDINALITY AS x(d,n)
+  WHERE NOT EXISTS (SELECT 1 FROM public.departments e WHERE e.organization_id=lab AND e.slug=d->>'slug')
+  ON CONFLICT DO NOTHING;
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(_departments) d
+    WHERE NOT EXISTS (SELECT 1 FROM public.departments e WHERE e.organization_id=lab AND e.slug=d->>'slug'))
+  THEN RAISE EXCEPTION 'Requested departments could not be confirmed' USING ERRCODE='PT409'; END IF;
+  -- Existing installer validates the pack and actor; any failure rolls back the
+  -- new departments as well. Install after department creation for identity.
+  PERFORM public.install_lab_starter_packs(actor,lab,ARRAY[_pack]);
+  saved_settings:=jsonb_build_object('lab_type',public.save_lab_setting_for_actor(actor,lab,'lab_type',_pack));
+  FOR setting IN SELECT key,value FROM jsonb_each_text(_settings) ORDER BY key LOOP
+    saved_settings:=saved_settings || jsonb_build_object(setting.key,
+      public.save_lab_setting_for_actor(actor,lab,setting.key,setting.value));
+  END LOOP;
+  SELECT jsonb_agg(d->>'slug' ORDER BY d->>'slug') INTO requested_slugs FROM jsonb_array_elements(_departments) d;
+  RETURN jsonb_build_object('lab_id',lab,'pack',_pack,'department_slugs',requested_slugs,'settings',saved_settings);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.configure_existing_lab_workspace(uuid,uuid,text,jsonb,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.configure_existing_lab_workspace(uuid,uuid,text,jsonb,jsonb) TO authenticated;

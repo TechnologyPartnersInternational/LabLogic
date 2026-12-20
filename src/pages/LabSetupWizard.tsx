@@ -1,9 +1,11 @@
-import { useState } from 'react';
-import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
+import { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCommercialScope, requireCommercialIdentity } from '@/hooks/useCommercialScope';
+import { supabase } from '@/integrations/supabase/client';
 import { useNavigate } from 'react-router-dom';
 import { labTemplates, type LabTemplate } from '@/data/labTemplates';
-import { useReplaceWithTemplate } from '@/hooks/useDepartments';
-import { useUpsertLabSetting } from '@/hooks/useLabSettings';
+import { decodeDepartmentGroups } from '@/lib/departmentIntegrity';
+import { verifyWorkspaceSetupReceipt } from '@/lib/workspaceSetupReceipt';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -77,19 +79,25 @@ const FEATURES = [
   { icon: FileCheck, title: 'Multi-tier Review & Approval', desc: 'Supervisor → QA Officer approval pipeline' },
   { icon: BarChart3, title: 'Dashboard & Analytics', desc: 'Real-time lab performance and turnaround metrics' },
   { icon: Users, title: 'Role-Based Access Control', desc: 'Analyst, Supervisor, QA Officer, and Admin roles' },
-  { icon: Shield, title: 'Compliance & Audit Trail', desc: 'Full traceability with tamper-proof audit logs' },
+  { icon: Shield, title: 'Compliance & Audit Trail', desc: 'Recorded workflow history and audit controls' },
 ];
 
 export default function LabSetupWizard() {
+  const scope=useCommercialScope();
+  return <WorkspaceSetup key={JSON.stringify(scope.key)} scope={scope}/>;
+}
+
+function WorkspaceSetup({scope}:{scope:ReturnType<typeof useCommercialScope>}) {
   const navigate = useNavigate();
-  const registry = useMatrixRegistry();
-  const replaceWithTemplate = useReplaceWithTemplate();
-  const upsertSetting = useUpsertLabSetting();
+  const client=useQueryClient();
+  const active=useRef(false), busy=useRef(false);
+  useEffect(()=>{active.current=true;return ()=>{active.current=false;};},[]);
 
   const [step, setStep] = useState(0);
   const [selectedTemplate, setSelectedTemplate] = useState<LabTemplate | null>(null);
   const [showConfirm, setShowConfirm] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
+  const [failure, setFailure] = useState(false);
 
   // Step 3 - Details
   const [labTagline, setLabTagline] = useState('');
@@ -111,32 +119,42 @@ export default function LabSetupWizard() {
   };
 
   const handleConfirm = async () => {
-    if (!selectedTemplate) return;
+    if (!selectedTemplate || busy.current || !active.current || failure) return;
+    busy.current=true;
     setIsApplying(true);
-
     try {
-      await registry.install([selectedTemplate.id]);
-      await replaceWithTemplate.mutateAsync(selectedTemplate.departments);
-
-      await upsertSetting.mutateAsync({ key: 'lab_type', value: selectedTemplate.id });
-      await upsertSetting.mutateAsync({ key: 'lab_tagline', value: labTagline || selectedTemplate.name });
-      if (labAddress) await upsertSetting.mutateAsync({ key: 'lab_address', value: labAddress });
-      if (labPhone) await upsertSetting.mutateAsync({ key: 'lab_phone', value: labPhone });
-      if (labEmail) await upsertSetting.mutateAsync({ key: 'lab_email', value: labEmail });
-
-      toast.success(`Workspace configured as ${selectedTemplate.name}`);
-      navigate('/', { replace: true });
-    } catch (err) {
-      console.error('Setup failed:', err);
-      toast.error('Failed to configure workspace. Please try again.');
+      const {orgId,userId}=await requireCommercialIdentity(scope);
+      if(!active.current) return;
+      const departments=selectedTemplate.departments.map(d=>({
+        name:d.name,slug:d.slug,icon:d.icon,analyte_groups:decodeDepartmentGroups(d.analyteGroups),
+      }));
+      const settings=Object.fromEntries(Object.entries({
+        lab_tagline:labTagline,lab_address:labAddress,lab_phone:labPhone,lab_email:labEmail,
+      }).map(([key,value])=>[key,value.trim()]).filter(([,value])=>value!==''));
+      const {data,error}=await supabase.rpc('configure_existing_lab_workspace',{
+        _expected_actor:userId,_expected_lab:orgId,_pack:selectedTemplate.id,_departments:departments,_settings:settings,
+      });
+      if(error)throw error;
+      verifyWorkspaceSetupReceipt(data,orgId,selectedTemplate.id,departments.map(d=>d.slug),settings);
+      void Promise.allSettled(['matrix-catalogue','methods','parameters','parameter_configs','departments','departments-all','lab-settings','organization'].map(key=>client.invalidateQueries({queryKey:[key]})));
+      if(active.current){
+        toast.success(`Workspace configured as ${selectedTemplate.name}`);
+        navigate('/', { replace: true });
+      }
+    } catch {
+      if(active.current){
+        setFailure(true);
+        toast.error('Workspace configuration could not be confirmed. Review your current departments and settings before retrying.');
+      }
     } finally {
-      setIsApplying(false);
-      setShowConfirm(false);
+      busy.current=false;
+      if(active.current){setIsApplying(false);setShowConfirm(false);}
     }
   };
 
   return (
     <div className="min-h-screen bg-background flex flex-col">
+      {failure && <div role="alert" className="m-4 border rounded-lg p-4 space-y-2"><p>Workspace update could not be confirmed. Some changes may already have committed. Review your existing workspace before another attempt.</p><Button variant="outline" onClick={()=>navigate('/',{replace:true})}>Review current workspace</Button></div>}
       {/* Top bar */}
       <div className="border-b border-border bg-card px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
@@ -222,9 +240,8 @@ export default function LabSetupWizard() {
                   <div>
                     <h3 className="text-sm font-semibold text-foreground mb-1">Multi-Tenant & Secure</h3>
                     <p className="text-sm text-muted-foreground">
-                      Your data is completely isolated within your organization. Row-level security ensures
-                      only authorized team members can access your laboratory data. All actions are logged
-                      in an immutable audit trail for regulatory compliance.
+                      Laboratory-scoped access controls and recorded workflow history support
+                      authorized laboratory work. Verify the configured permissions before use.
                     </p>
                   </div>
                 </div>
@@ -468,7 +485,7 @@ export default function LabSetupWizard() {
                     <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
                       <div>
                         <span className="text-muted-foreground">Tagline</span>
-                        <p className="font-medium text-foreground">{labTagline || selectedTemplate.name}</p>
+                        <p className="font-medium text-foreground">{labTagline.trim() || 'Not changed'}</p>
                       </div>
                       <div>
                         <span className="text-muted-foreground">Method reference</span>
@@ -509,8 +526,8 @@ export default function LabSetupWizard() {
                   </h3>
                   <ul className="space-y-2">
                     {[
-                      'Your departments and analyte groups will be created',
-                      'Lab settings will be saved; accreditation must be configured separately',
+                      'Missing template departments and starter references will be added; existing departments and assignments are retained',
+                      'Only the entered contact details and selected laboratory type will be saved; accreditation must be configured separately',
                       'You\'ll be redirected to your dashboard',
                       'You can invite team members and start creating projects',
                     ].map((item) => (
@@ -550,7 +567,7 @@ export default function LabSetupWizard() {
               <ArrowRight className="w-4 h-4 ml-2" />
             </Button>
           ) : (
-            <Button onClick={() => setShowConfirm(true)} disabled={!selectedTemplate}>
+            <Button onClick={() => setShowConfirm(true)} disabled={!selectedTemplate || !scope.enabled || isApplying || failure}>
               Configure Workspace
               <Check className="w-4 h-4 ml-2" />
             </Button>
@@ -564,15 +581,15 @@ export default function LabSetupWizard() {
           <AlertDialogHeader>
             <AlertDialogTitle>Configure Workspace</AlertDialogTitle>
             <AlertDialogDescription>
-              This will set up your workspace as a <strong>{selectedTemplate?.name}</strong> with{' '}
+              This will add the missing departments and starter references for <strong>{selectedTemplate?.name}</strong>, from a template with{' '}
               <strong>{selectedTemplate?.departments.length} departments</strong> and{' '}
               <strong>{selectedTemplate?.departments.reduce((s, d) => s + d.analyteGroups.length, 0)} analyte groups</strong>.
-              You can customize everything later from settings.
+              Existing departments (including inactive departments), their assignments and blank optional settings are preserved. You can customize settings later.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isApplying}>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleConfirm} disabled={isApplying}>
+            <AlertDialogAction onClick={handleConfirm} disabled={isApplying || failure}>
               {isApplying ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin mr-2" />
