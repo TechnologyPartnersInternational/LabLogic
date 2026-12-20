@@ -46,11 +46,13 @@ def main():
              "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-qAt", "-c", sql],
             stderr=subprocess.DEVNULL, text=True).strip()
 
-    def request(path, body=None, jwt=None):
+    def request(path, body=None, jwt=None, method=None, representation=False):
         headers = {"apikey": key, "Content-Type": "application/json"}
         if jwt:
             headers["Authorization"] = "Bearer " + jwt
-        req = Request(api + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
+        if representation:
+            headers["Prefer"] = "return=representation"
+        req = Request(api + path, data=None if body is None else json.dumps(body).encode(), headers=headers, method=method)
         try:
             response = opener.open(req, timeout=20)
         except HTTPError as exc:
@@ -1057,6 +1059,45 @@ COMMIT;
               and final["entered_by"] == t["analyst"] and final["id"] == t["saved"]["id"],
               "independent pending review retains own result, actor, and data")
     print("E2E-04: simultaneous authenticated sample registration, analyst save and submission in two labs; same visible sample ID, distinct values and actors, foreign read/write refusal and exact unmodified readback.", flush=True)
+
+    # SEC-02: foreign direct table UPDATE and DELETE must be refused for both
+    # independently signed-in roles in both directions, against known positive
+    # own-admin row sets. Use no-op updates on exact synthetic rows, returning
+    # the representation to detect even silently permitted mutations. Confirm
+    # the complete original foreign row sets after the attempts.
+    def direct_rows(t, table):
+        code, rows = request("/rest/v1/" + table + "?select=*&organization_id=eq." + t["lab"] + "&order=id.asc",
+                             jwt=t["admin_jwt"])
+        check(code == 200 and isinstance(rows, list) and len(rows) > 0, "positive own admin " + table)
+        check(all(row["organization_id"] == t["lab"] for row in rows), "own positive row tenant " + table)
+        return rows
+
+    # Every selected table is populated by the earlier authenticated
+    # registration/analysis scenario or its explicitly named local fixtures.
+    direct_tables = ("clients", "projects", "samples", "results", "methods", "parameters",
+                     "parameter_configs", "departments", "profiles", "user_roles")
+    positive = {(t["lab"], table):direct_rows(t, table) for t in tenants for table in direct_tables}
+    for t in tenants:
+        other = tenants[1] if t is tenants[0] else tenants[0]
+        for jwt in (t["admin_jwt"], t["jwt"]):
+            for table in direct_tables:
+                foreign = positive[(other["lab"], table)][0]
+                endpoint = "/rest/v1/" + table + "?id=eq." + foreign["id"] + "&organization_id=eq." + other["lab"]
+                code, rows = request(endpoint + "&select=id", jwt=jwt)
+                check((code == 200 and rows == []) or code in (401,403), "direct foreign read " + table)
+                code, rows = request(endpoint, {"organization_id":other["lab"]}, jwt=jwt,
+                                     method="PATCH", representation=True)
+                check((code == 200 and rows == []) or code in (401,403),
+                      "direct foreign update " + table)
+                code, rows = request(endpoint, jwt=jwt, method="DELETE", representation=True)
+                check((code == 200 and rows == []) or code in (401,403),
+                      "direct foreign delete " + table)
+    for t in tenants:
+        for table in direct_tables:
+            check(direct_rows(t, table) == positive[(t["lab"], table)],
+                  "foreign direct attempts did not alter original records: " + table)
+    print("SEC-02: direct foreign read/update/delete refusal on ten populated tables, both independent admin and analyst accounts in each tenant; exact positive administrator row sets unchanged.", flush=True)
+
 
 
 if __name__ == "__main__":
