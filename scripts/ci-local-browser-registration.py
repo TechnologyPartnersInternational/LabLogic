@@ -296,6 +296,35 @@ COMMIT;
               == [{"parameter_config_id": config_id, "status": "draft", "organization_id": first_lab}], "only exact resolved package test assigned")
         print("Actual admin browser: reusable test package created, resolved and applied to registered sample; exact tenant, member, matrix, method, unit and result assignment verified.", flush=True)
 
+        # Exercise the existing workspace wizard after real sample registration.
+        # Its previous multi-step implementation could install a pack and then
+        # fail on the deliberately disabled destructive department replacement.
+        dept_query = "departments?select=id,name,slug,is_active,organization_id,analyte_groups&order=id.asc"
+        role_query = "user_roles?select=id,user_id,role,department_id,organization_id&order=id.asc"
+        test_query = "results?select=id,parameter_config_id,status,organization_id&sample_id=eq." + samples[0]["id"]
+        before_departments = admin_rows(dept_query)
+        before_roles = admin_rows(role_query)
+        before_tests = admin_rows(test_query)
+        browser.go(ORIGIN + "/setup")
+        browser.expect_text("Welcome to LabLogic")
+        browser.button("Next")
+        fresh_click("//button[.//h3[normalize-space(.)='Environmental Laboratory']]", "xpath")
+        browser.button("Next")
+        browser.fill("#tagline", "CI Existing Workspace")
+        browser.button("Next")
+        browser.button("Configure Workspace")
+        browser.button("Confirm & Launch")
+        wait_for(lambda: browser.path() != "/setup", "existing workspace configuration completed")
+        browser.element("#nav-projects")
+        check(admin_rows("lab_settings?select=setting_value&setting_key=eq.lab_tagline")
+              == [{"setting_value":"CI Existing Workspace"}], "workspace setup committed exact requested settings")
+        check(admin_rows(dept_query) == before_departments, "reapplying a starter preserves all departments, including inactive identities")
+        check(admin_rows(role_query) == before_roles, "existing workspace setup preserves staff role identities")
+        check(admin_rows(test_query) == before_tests, "existing workspace setup preserves registered analytical assignments")
+        check(admin_rows("samples?select=id,field_id,matrix,organization_id&project_id=eq." + project_id) == samples,
+              "existing workspace setup preserves registered samples")
+        print("Actual existing workspace wizard completed atomically; exact settings, departments, roles, samples and analytical assignments verified.", flush=True)
+
         # SMP-05: a real registered matrix with no tests must show the
         # configuration route and prevent an orphan sample from being saved.
         browser.go(ORIGIN + "/samples")
