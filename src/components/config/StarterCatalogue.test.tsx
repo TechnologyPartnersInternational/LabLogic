@@ -17,7 +17,7 @@ vi.mock('@/hooks/useStarterCatalogue',()=>({useCreateParameterWithMatrices:()=>(
 vi.mock('@/hooks/useMethods',()=>({ useMethods:()=>({data:[method],isSuccess:true,isFetching:false,isError:false}) }));
 vi.mock('@/hooks/useParameters',()=>({useParameters:()=>({data:fixture.customCollision?[parameter,{...parameter,id:'custom-p1',abbreviation:'CUSTOM-N',department_id:customDepartment.id}]:[parameter],isLoading:false,isError:false})}));
 vi.mock('@/hooks/useParameterConfigs',()=>({useParameterConfigs:()=>({data:fixture.error ? undefined : fixture.configs,isSuccess:!fixture.error&&!fixture.fetching,isError:fixture.error,isLoading:fixture.fetching,isFetching:fixture.fetching,refetch:fixture.refresh})}));
-vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({isAdmin:true,isLabSupervisor:false})}));
+vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({isAdmin:true,isLabSupervisor:false,user:{id:'synthetic-admin'},profile:{id:'synthetic-admin',organization_id:'synthetic-lab'},roles:[{role:'admin',department_id:null,lab_section:null}],loading:false})}));
 vi.mock('@/hooks/useProjects',()=>({useProjects:()=>({data:[]})}));
 // Package queries are independent of the starter catalogue refresh scenario.
 vi.mock('@/hooks/useTestPackages',()=>({useTestPackages:()=>({data:[],isSuccess:true,isFetching:false,isError:false}),useResolvedTestPackage:()=>({data:undefined,isSuccess:false,isFetching:false,isError:false})}));
