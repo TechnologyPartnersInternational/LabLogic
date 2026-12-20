@@ -36,6 +36,7 @@ import { isQcSampleType, isBlankQcSampleType } from '@/lib/qcSampleTypes';
 import { BlankQcDialog } from '@/components/samples/BlankQcDialog';
 import type { Sample } from '@/hooks/useSamples';
 import { CorrectSampleLabels } from '@/components/samples/CorrectSampleLabels';
+import { SampleCustody } from '@/components/samples/SampleCustody';
 
 export default function Samples() {
   const {labels:matrixLabels}=useMatrixRegistry();
@@ -262,6 +263,7 @@ function SampleTableRow({ sample, allSamples, statusStyles, statusIcons, matrixL
             <div><dt className="text-muted-foreground">Visible results entered</dt><dd>{resultProgress('entered')}</dd></div><div><dt className="text-muted-foreground">Visible results approved</dt><dd>{resultProgress('approved')}</dd></div>
           </dl>
           <CorrectSampleLabels sample={sample}/>
+          <SampleCustody sample={sample}/>
           <div className="flex justify-end gap-2"><Button variant="outline" asChild><Link to={`/projects/${sample.project_id}`}>View project</Link></Button><Button asChild><Link to={`/results?sample=${sample.id}`}>Open results</Link></Button></div>
         </DialogContent></Dialog>
       </TableCell>

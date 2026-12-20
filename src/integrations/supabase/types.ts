@@ -1716,6 +1716,18 @@ export type Database = {
         Args: { _expected_actor: string; _expected_lab: string; _parameter: Json; _configs: Json }
         Returns: string
       }
+      get_sample_custody_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string }
+        Returns: Json
+      }
+      set_sample_custody_policy_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_policy: string | null; _retention_days: number; _retention_anchor: string; _reason: string }
+        Returns: string
+      }
+      record_sample_custody_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_event: string | null; _expected_policy: string | null; _details: Json }
+        Returns: string
+      }
       correct_sample_registration_labels: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _sample_id: string; _expected_updated_at: string; _field_id: string; _location: string; _depth: string }
         Returns: string
