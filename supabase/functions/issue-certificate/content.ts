@@ -157,7 +157,7 @@ export function certificateSections(source: unknown): {header:string[];records:C
     ...(Object.prototype.hasOwnProperty.call(m,'lab_manager_name') ? ["Recorded laboratory manager (contact): " + recordedText(m.lab_manager_name)] : []),
     ...(Object.prototype.hasOwnProperty.call(m,'lab_qa_contact_name') ? ["Recorded QA contact: " + recordedText(m.lab_qa_contact_name)] : []),
     reportTitle + ": " + required(m.certificate_number) + " | Version " + m.version,
-    ...(scoped?["NOT A FINAL CERTIFICATE — project remains incomplete or only a selected scope is reported.",
+    ...(scoped?["NOT A FINAL CERTIFICATE - project remains incomplete or only a selected scope is reported.",
       "Final project certificate reference (when issued): "+required(m.final_certificate_number),
       "Only the independently approved samples listed below are reported.",...omitted]:prior),
     ...(amended ? ["AMENDED CERTIFICATE - supersedes version " + m.amends_version,

@@ -52,7 +52,7 @@ function ScopedReportContent({actor,lab,projectId}:{actor:string;lab:string;proj
   const {data,error}=await supabase.auth.getUser();
   if(error||data.user?.id!==actor||!active.current)throw Error('Session changed');
   const p=await supabase.from('profiles').select('organization_id,deactivated_at').eq('id',actor).single();
-  if(p.error||p.data.organization_id!==lab||p.data.deactivated_at||!active.current)throw Error('Laboratory changed');
+  if(p.error||p.data?.organization_id!==lab||p.data?.deactivated_at||!active.current)throw Error('Laboratory changed');
  }
  async function retrieve(id:string,type:Kind){
   if(inFlight.current)return;
