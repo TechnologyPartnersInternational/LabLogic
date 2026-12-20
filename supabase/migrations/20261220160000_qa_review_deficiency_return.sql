@@ -12,6 +12,7 @@ DECLARE
  open_project boolean;
  reserved_method boolean;
  has_value boolean;
+ transition_comparison public.results%ROWTYPE;
 BEGIN
  -- Privileged offline seed/migration sessions only; service-role API writes
  -- without an accountable user are not an alternate workflow.
@@ -154,9 +155,22 @@ BEGIN
  END IF;
  -- On a transition, permit only the current UI's status/actor/time/reason
  -- fields. All analytical inputs, keys, ownership and prior provenance freeze.
- IF (to_jsonb(NEW)-ARRAY['status','updated_at','reviewed_by','reviewed_at','approved_by','approved_at','rejected_by','rejected_at','rejection_reason','submission_warning_explanation'])
-    IS DISTINCT FROM
-    (to_jsonb(OLD)-ARRAY['status','updated_at','reviewed_by','reviewed_at','approved_by','approved_at','rejected_by','rejected_at','rejection_reason','submission_warning_explanation']) THEN
+ -- REV-15: avoid serializing both wide result records into JSONB for
+ -- every row of the 4,000-result review. Copy the typed row, neutralize
+ -- exactly the same allowlist, and compare every remaining column with
+ -- null-safe composite equality (including any future columns).
+ transition_comparison := NEW;
+ transition_comparison.status := OLD.status;
+ transition_comparison.updated_at := OLD.updated_at;
+ transition_comparison.reviewed_by := OLD.reviewed_by;
+ transition_comparison.reviewed_at := OLD.reviewed_at;
+ transition_comparison.approved_by := OLD.approved_by;
+ transition_comparison.approved_at := OLD.approved_at;
+ transition_comparison.rejected_by := OLD.rejected_by;
+ transition_comparison.rejected_at := OLD.rejected_at;
+ transition_comparison.rejection_reason := OLD.rejection_reason;
+ transition_comparison.submission_warning_explanation := OLD.submission_warning_explanation;
+ IF transition_comparison IS DISTINCT FROM OLD THEN
    RAISE EXCEPTION 'Cannot change analytical data during a workflow transition' USING ERRCODE='42501';
  END IF;
  IF NEW.status IN ('pending_review','reviewed','approved') AND OLD.is_calculated IS NOT TRUE AND reserved_method THEN RAISE EXCEPTION 'Reserved calculation method requires authoritative calculated evidence' USING ERRCODE='23514'; END IF;
@@ -372,7 +386,7 @@ BEGIN
      OR (r.entered_by=actor AND public.result_department_role(r.parameter_config_id,false)));
  IF NOT FOUND THEN RAISE EXCEPTION 'Feedback history access denied' USING ERRCODE='42501'; END IF;
  IF current_revision IS DISTINCT FROM _expected_updated_at THEN
-   RAISE EXCEPTION 'Result changed; reload feedback history' USING ERRCODE='40001';
+   RAISE EXCEPTION 'Result changed; reload feedback history' USING ERRCODE='PT409';
  END IF;
  RETURN QUERY
  SELECT a.id,a.organization_id,_result_id,current_revision,a.created_at::timestamptz,

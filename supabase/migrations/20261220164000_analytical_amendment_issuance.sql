@@ -239,7 +239,7 @@ CREATE FUNCTION public.analytical_certificate_amendment_source(
 RETURNS text LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $source$
 DECLARE lab uuid; issuer text; latest record; req public.analytical_amendment_requests%ROWTYPE;
  c public.analytical_amendment_candidates%ROWTYPE; qa public.analytical_amendment_events%ROWTYPE;
- st jsonb; original_row jsonb; revised_row jsonb; rows jsonb:='[]'::jsonb; outcome jsonb;
+ st jsonb; source_row_value jsonb; revised_row jsonb; rows jsonb:='[]'::jsonb; outcome jsonb;
  normalized_reason text:=btrim(_reason);
 BEGIN
  IF _expected_version IS NULL OR _expected_version NOT BETWEEN 1 AND 999 OR _source_pdf_sha256 IS NULL
@@ -262,12 +262,12 @@ BEGIN
  AND a.cancelled_at IS NULL AND a.completed_at IS NULL;
  IF NOT FOUND THEN RAISE EXCEPTION 'Open correction request unavailable' USING ERRCODE='40001'; END IF;
  IF NOT public.analytical_amendment_ready(req.id) THEN RAISE EXCEPTION 'Every selected correction requires current independent approval' USING ERRCODE='23514'; END IF;
- FOR original_row IN SELECT v FROM jsonb_array_elements(latest.manifest->'results') v LOOP
-  revised_row:=original_row;
-  IF EXISTS(SELECT 1 FROM jsonb_array_elements(req.source_rows) v WHERE v->>'result_id'=original_row->>'result_id') THEN
+ FOR source_row_value IN SELECT v FROM jsonb_array_elements(latest.manifest->'results') v LOOP
+  revised_row:=source_row_value;
+  IF EXISTS(SELECT 1 FROM jsonb_array_elements(req.source_rows) v WHERE v->>'result_id'=source_row_value->>'result_id') THEN
    SELECT * INTO c FROM public.analytical_amendment_candidates x WHERE x.request_id=req.id
-    AND x.result_id=(original_row->>'result_id')::uuid AND x.organization_id=lab ORDER BY revision DESC LIMIT 1;
-   IF NOT FOUND OR c.original_row IS DISTINCT FROM original_row THEN RAISE EXCEPTION 'Candidate source changed' USING ERRCODE='40001'; END IF;
+    AND x.result_id=(source_row_value->>'result_id')::uuid AND x.organization_id=lab ORDER BY revision DESC LIMIT 1;
+   IF NOT FOUND OR c.original_row IS DISTINCT FROM source_row_value THEN RAISE EXCEPTION 'Candidate source changed' USING ERRCODE='40001'; END IF;
    st:=public.analytical_amendment_review_state(req.id,c.result_id,c.revision);
    IF st->>'stage' IS DISTINCT FROM 'approved' OR _actor=c.recorded_by OR _actor::text=st->>'reviewed_by'
    OR jsonb_array_length(st->'evidence'->'blockers')<>0 THEN
@@ -276,11 +276,11 @@ BEGIN
      AND e.revision=c.revision AND e.event_no=(st->>'event_no')::integer AND e.action='approved' AND e.evidence_token=st->>'token';
    IF NOT FOUND OR qa.actor_id=c.recorded_by OR qa.actor_id::text=st->>'reviewed_by' THEN
     RAISE EXCEPTION 'Independent approval unavailable' USING ERRCODE='23514'; END IF;
-   revised_row:=original_row || jsonb_build_object(
-     'analytical_value',original_row->'analytical_value' || c.proposed_value || jsonb_build_object(
+   revised_row:=source_row_value || jsonb_build_object(
+     'analytical_value',source_row_value->'analytical_value' || c.proposed_value || jsonb_build_object(
        'canonical_value_text',c.proposed_value->>'canonical_value','entered_by',c.recorded_by,'entered_at',c.recorded_at,
        'reviewed_by',st->>'reviewed_by','reviewed_at',st->>'reviewed_at',
-       'revision_number',coalesce((original_row->'analytical_value'->>'revision_number')::integer,0)+1),
+       'revision_number',coalesce((source_row_value->'analytical_value'->>'revision_number')::integer,0)+1),
      'approved_at',qa.recorded_at,'approver_name',qa.actor_name,
      'analytical_correction',jsonb_build_object('request_id',req.id,'candidate_revision',c.revision,'source_version',req.source_version,
        'source_pdf_sha256',req.source_pdf_sha256,'reason',c.reason,'approval_event',qa.event_no,'evidence_token',qa.evidence_token));

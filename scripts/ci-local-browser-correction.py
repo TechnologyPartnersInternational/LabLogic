@@ -475,6 +475,17 @@ return !!action && action.disabled===!arguments[2];
         analyst.expect_text(f'{finished}/1 visible samples completed / released')
         analyst.expect_text(f'{100 * finished}% of visible results approved')
         check(analyst.command('POST', '/execute/sync', {'args': [], 'script': "return document.querySelector('input[aria-label=\"CORR-S1 / SP1\"]').disabled;"}) == bool(finished), 'assigned analyst editability agrees with workflow')
+    if finished:
+        for role in ('admin', 'supervisor'):
+            with Browser() as viewer:
+                sign_in(viewer, role)
+                viewer.go(ORIGIN + '/results/scale-chemistry?project=' + PROJECT)
+                viewer.element('input[aria-label="CORR-S1 / SP1"]')
+                check(viewer.command('POST', '/execute/sync', {'args': [], 'script': """
+const e=document.querySelector('input[aria-label="CORR-S1 / SP1"]');
+return !!e && e.disabled && e.value==='1.5';
+"""}) is True, 'approved or released result is read-only for ' + role)
+        print('REV-13: assigned supervisor and administrator see the unchanged approved value but cannot edit it.', flush=True)
     print('REV-10/PRJ-08/REP-01: cross-view sample and release status verified for ' + sample_state, flush=True)
 
 
