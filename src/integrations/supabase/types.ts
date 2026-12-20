@@ -1728,6 +1728,14 @@ export type Database = {
         Args: { _expected_actor: string; _expected_lab: string; _parameter: Json; _configs: Json }
         Returns: string
       }
+      get_sample_cancellation_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string }
+        Returns: Json
+      }
+      apply_sample_cancellation_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_request: string | null; _expected_token: string; _action: string; _reason: string }
+        Returns: string
+      }
       get_sample_custody_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _sample_id: string }
         Returns: Json
@@ -1977,7 +1985,7 @@ export type Database = {
         | "rejected"
         | "revision_required"
       result_type: "numeric" | "presence_absence" | "mpn" | "cfu" | "text"
-      sample_status: "received" | "in_progress" | "completed" | "released"
+      sample_status: "received" | "in_progress" | "completed" | "released" | "cancelled"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -2138,7 +2146,7 @@ export const Constants = {
         "revision_required",
       ],
       result_type: ["numeric", "presence_absence", "mpn", "cfu", "text"],
-      sample_status: ["received", "in_progress", "completed", "released"],
+      sample_status: ["received", "in_progress", "completed", "released", "cancelled"],
     },
   },
 } as const

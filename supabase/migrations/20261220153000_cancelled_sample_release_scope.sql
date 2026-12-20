@@ -8,7 +8,7 @@ WITH sample_evidence AS (
  SELECT s.organization_id IS NOT DISTINCT FROM _lab AS own_sample,
         s.status='released' AS released,
         NOT (
-          s.organization_id IS DISTINCT FROM _lab
+          s.organization_id IS DISTINCT FROM _lab OR s.status='cancelled'
          OR NOT EXISTS (SELECT 1 FROM public.results r WHERE r.sample_id=s.id)
          OR EXISTS (
            SELECT 1 FROM public.results r WHERE r.sample_id=s.id AND (

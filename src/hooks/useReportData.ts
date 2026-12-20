@@ -117,7 +117,7 @@ export function useProjectReportData(projectId: string) {
         .from('samples')
         .select('id, sample_id, field_id, matrix, depth, location, collection_date, status', { count: 'exact' })
         .eq('project_id', projectId)
-        .eq('organization_id', orgId)
+        .eq('organization_id', orgId).neq('status','cancelled')
         .order('sample_id').order('id')
         .range(from, to));
 

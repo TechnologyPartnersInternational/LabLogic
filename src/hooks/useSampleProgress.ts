@@ -145,7 +145,7 @@ export function useProjectSamplesProgress(projectId: string) {
 
       const samples = await readReportPages((from, to) => supabase
         .from('samples').select('id, sample_id, status', { count: 'exact' })
-        .eq('organization_id', scope.orgId!).eq('project_id', projectId)
+        .eq('organization_id', scope.orgId!).eq('project_id', projectId).neq('status','cancelled')
         .order('sample_id').order('id').range(from, to));
       if (!samples.length) return [];
 

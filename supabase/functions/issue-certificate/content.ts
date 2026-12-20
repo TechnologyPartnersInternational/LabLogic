@@ -110,6 +110,18 @@ export function certificateSections(source: unknown): {header:string[];records:C
     const sampleCount = conditions ? countCertificateSampleRecords(m.results) : new Set(m.results.map(item => required(obj(item).sample_id))).size;
     if (sampleCount !== m.sample_count) throw new Error("Certificate sample count mismatch");
   }
+  const cancelled: string[] = [];
+  if (m.cancelled_samples!==undefined) {
+    if(!Array.isArray(m.cancelled_samples)||!conditions) throw new Error("Invalid cancelled sample evidence");
+    const active=new Set(m.results.map(item=>required(obj(item).sample_record_id)));
+    const seen=new Set<string>();
+    for(const value of m.cancelled_samples) {
+      const item=obj(value), id=required(item.sample_record_id);
+      if(active.has(id)||seen.has(id)) throw new Error("Duplicate or active cancelled sample");
+      seen.add(id);
+      cancelled.push("Cancelled sample: "+required(item.sample_id)+" (excluded from analytical results).");
+    }
+  }
   const amended=m.version>1;
   if (amended && (m.amends_version!==m.version-1 || m.original_certificate_number!==m.certificate_number ||
       typeof m.amendment_reason!=="string" || !m.amendment_reason.trim() || m.amendment_reason.length>500 ||
@@ -142,6 +154,7 @@ export function certificateSections(source: unknown): {header:string[];records:C
     "Authorization is an authenticated application record, not a cryptographic signature.",
     m.include_calculated ? "Approved calculated results included and labelled." :
       "Approved calculated results excluded by issuer (" + numberText(m.excluded_calculated_count) + ").",
+    ...cancelled,
     "Results relate to the identified samples only.", ""
   ];
   const records: CertificateRecord[] = [];
