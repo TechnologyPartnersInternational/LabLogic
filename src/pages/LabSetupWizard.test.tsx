@@ -12,7 +12,7 @@ vi.mock('@/integrations/supabase/client',()=>({supabase:{rpc:mock.rpc}}));
 vi.mock('sonner',()=>({toast:{success:mock.success,error:mock.error}}));
 function fill(template:RegExp=/Environmental Laboratory/){
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
-  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/setup']}><Routes><Route path="/setup" element={<LabSetupWizard/>}/><Route path="/" element={<p>Current workspace</p>}/></Routes></MemoryRouter></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/setup']}><Routes><Route path="/setup" element={<LabSetupWizard/>}/><Route path="/" element={<p>Current workspace</p>}/><Route path="/config/parameters" element={<p>Parameter catalogue</p>}/></Routes></MemoryRouter></QueryClientProvider>);
   fireEvent.click(screen.getByRole('button',{name:'Next'}));
   fireEvent.click(screen.getByRole('button',{name:template}));
   fireEvent.click(screen.getByRole('button',{name:'Next'}));
@@ -42,6 +42,16 @@ describe('existing workspace setup',()=>{
     expect(rpc).toBe('configure_existing_lab_workspace');
     expect(args._pack).toBe('food_beverage');
     expect(args._departments.map((d:{slug:string})=>d.slug).sort()).toEqual(['instrumentation','microbiology','wet-chemistry']);
+  });
+  it('reports a confirmed rollback for legacy unmapped references and opens the catalogue without replay',async()=>{
+    mock.rpc.mockResolvedValue({data:null,error:{code:'23514',message:'Starter references have unmapped legacy departments; review the catalogue before retrying'}});
+    fill(/Food & Beverage Laboratory/);
+    expect(await screen.findByRole('alert')).toHaveTextContent('No changes from this request were committed.');
+    expect(mock.success).not.toHaveBeenCalled();
+    expect(mock.rpc).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button',{name:'Review parameter catalogue'}));
+    expect(await screen.findByText('Parameter catalogue')).toBeInTheDocument();
+    expect(mock.rpc).toHaveBeenCalledTimes(1);
   });
   it.each([{data:null,error:{message:'private SQL error'}},{data:{...receipt,lab_id:'lab-b'},error:null}])('does not claim success or replay an uncertain write',async response=>{
     mock.rpc.mockResolvedValue(response);
