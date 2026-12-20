@@ -619,6 +619,8 @@ export default function UserManagement() {
                         <Button
                           variant="ghost"
                           size="sm"
+                          aria-label={`Cancel invitation for ${invitation.email}`}
+                          disabled={cancelInvitationMutation.isPending}
                           onClick={() => {
                             if (confirm('Cancel this invitation?')) {
                               cancelInvitationMutation.mutate(invitation.id);

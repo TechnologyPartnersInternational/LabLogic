@@ -1,13 +1,18 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MatrixConfig from './MatrixConfig';
 import ProfileSettings from './ProfileSettings';
+import { ComplianceDocumentsCard } from '@/components/admin/ComplianceDocumentsCard';
+import { LabCertificateLogo } from '@/components/admin/LabCertificateLogo';
 
 const fixture = vi.hoisted(() => ({
   config: { seawater: ['Surface', 'Bottom'] },
   matrices: [{ value: 'seawater', label: 'Seawater' }],
   save: vi.fn(),
   removeAvatar: vi.fn(),
+  removeDocument: vi.fn(),
+  logoSave: vi.fn(),
+  doc: { id: 'synthetic-doc', name: 'Synthetic calibration record', document_type: 'calibration_certificate', expiry_date: '2030-01-01', status: 'active' },
 }));
 vi.mock('@/hooks/useMatrixDepths', () => ({
   useMatrixDepths: () => ({
@@ -26,6 +31,14 @@ vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ isAdmin: true, user: { id: 'synthetic-user', email: 'user@synthetic.test' } }),
 }));
 vi.mock('@/hooks/useDepartments', () => ({ useDepartments: () => ({ data: [] }) }));
+vi.mock('@/hooks/useComplianceDocuments', () => ({
+  useComplianceDocuments: () => ({ data: [fixture.doc], isLoading: false, isError: false }),
+  useAddComplianceDocument: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeleteComplianceDocument: () => ({ mutate: fixture.removeDocument, isPending: false }),
+  getDocumentTypeLabel: () => 'Calibration certificate',
+  openComplianceFile: vi.fn(),
+}));
+vi.mock('@/lib/certificateLogoBrowser', () => ({ importCertificateLogo: vi.fn(), paintCertificateLogo: vi.fn() }));
 vi.mock('@/hooks/useProfile', () => ({
   useProfile: () => ({
     profile: { id: 'synthetic-user', full_name: 'Synthetic user', avatar_url: '/avatars/synthetic-user/photo.png' },
@@ -35,7 +48,7 @@ vi.mock('@/hooks/useProfile', () => ({
 }));
 
 describe('UX-03 destructive settings confirmations', () => {
-  beforeEach(() => { fixture.save.mockReset(); fixture.removeAvatar.mockReset(); });
+  beforeEach(() => { fixture.save.mockReset(); fixture.removeAvatar.mockReset(); fixture.removeDocument.mockReset(); fixture.logoSave.mockReset().mockResolvedValue(undefined); });
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
   it('requires confirmation before persisting removal of a previously saved depth', () => {
@@ -70,5 +83,32 @@ describe('UX-03 destructive settings confirmations', () => {
     confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     expect(fixture.removeAvatar).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires explicit consent before removing a compliance tracking record', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<ComplianceDocumentsCard />);
+    const remove = screen.getByRole('button', { name: 'Remove tracking record for Synthetic calibration record' });
+    fireEvent.click(remove);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('uploaded file will be retained'));
+    expect(fixture.removeDocument).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    fireEvent.click(remove);
+    expect(fixture.removeDocument).toHaveBeenCalledTimes(1);
+    expect(fixture.removeDocument).toHaveBeenCalledWith(fixture.doc);
+  });
+
+  it('makes removal of the saved certificate logo an explicit, cancellable second step', async () => {
+    render(<LabCertificateLogo value="synthetic-raster" disabled={false} save={fixture.logoSave} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove certificate logo' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Save certificate logo to confirm removal');
+    expect(fixture.logoSave).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel logo change' }));
+    expect(screen.getByRole('img', { name: 'Certificate logo preview' })).toBeInTheDocument();
+    expect(fixture.logoSave).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove certificate logo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save certificate logo' }));
+    await waitFor(() => expect(fixture.logoSave).toHaveBeenCalledTimes(1));
+    expect(fixture.logoSave).toHaveBeenCalledWith('');
   });
 });
