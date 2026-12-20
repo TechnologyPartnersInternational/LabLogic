@@ -15,6 +15,10 @@ INSERT INTO public.user_roles(user_id,role,organization_id) VALUES
  ('f6100000-0000-4000-8000-000000000002','admin','f6100000-0000-4000-8000-000000000001'),
  ('f6100000-0000-4000-8000-000000000003','qa_officer','f6100000-0000-4000-8000-000000000001'),
  ('f6100000-0000-4000-8000-000000000004','admin','f6100000-0000-4000-8000-000000000005');
+INSERT INTO public.lab_settings(organization_id,setting_key,setting_value) VALUES
+ ('f6100000-0000-4000-8000-000000000001','matrix_depths','{"water":["Surface","10 m"],"sediment":["0–5 cm"]}'),
+ ('f6100000-0000-4000-8000-000000000005','matrix_depths','{"water":["External fixture"]}'),
+ ('f6100000-0000-4000-8000-000000000001','synthetic_unrecognized_archive_key','Not exportable');
 SELECT ok(NOT has_function_privilege('anon','public.save_lab_setting_for_actor(uuid,uuid,text,text)','EXECUTE'),'Anonymous write unavailable');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000002","role":"authenticated"}';
@@ -26,6 +30,10 @@ SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-
 SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_manager_name',' Synthetic manager '),'Synthetic manager','Manager designation recorded');
 SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_qa_contact_name','Synthetic contact'),'Synthetic contact','QA contact recorded');
 SELECT ok(public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_certificate_logo_rgb',repeat('/wAA',28800))=repeat('/wAA',28800),'Exact bounded raster saved');
+SELECT is((SELECT value->>'setting_value' FROM jsonb_array_elements(public.export_laboratory_records()::jsonb->'lab_settings') WHERE value->>'setting_key'='matrix_depths'),'{"water":["Surface","10 m"],"sediment":["0–5 cm"]}','Full archive retains exact own depth configuration');
+SELECT is((SELECT value->'record'->>'setting_value' FROM jsonb_array_elements(public.export_laboratory_archive_page(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_settings',NULL,200)::jsonb->'records') WHERE value->'record'->>'setting_key'='matrix_depths'),'{"water":["Surface","10 m"],"sediment":["0–5 cm"]}','Paged archive retains exact own depth configuration');
+SELECT ok(NOT EXISTS (SELECT 1 FROM jsonb_array_elements(public.export_laboratory_records()::jsonb->'lab_settings') r WHERE r->>'setting_key'='synthetic_unrecognized_archive_key' OR r->>'organization_id'<>'f6100000-0000-4000-8000-000000000001'),'Full archive still excludes unknown and foreign settings');
+SELECT ok(NOT EXISTS (SELECT 1 FROM jsonb_array_elements(public.export_laboratory_archive_page(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_settings',NULL,200)::jsonb->'records') r WHERE r->'record'->>'setting_key'='synthetic_unrecognized_archive_key' OR r->'record'->>'organization_id'<>'f6100000-0000-4000-8000-000000000001'),'Paged archive still excludes unknown and foreign settings');
 SELECT ok((SELECT value->>'setting_value' FROM jsonb_array_elements(public.export_laboratory_records()::jsonb->'lab_settings') WHERE value->>'setting_key'='lab_certificate_logo_rgb')=repeat('/wAA',28800),'Full archive includes exact certificate logo');
 SELECT ok((SELECT value->'record'->>'setting_value' FROM jsonb_array_elements(public.export_laboratory_archive_page(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_settings',NULL,200)::jsonb->'records') WHERE value->'record'->>'setting_key'='lab_certificate_logo_rgb')=repeat('/wAA',28800),'Paged archive includes exact certificate logo');
 SELECT throws_ok($$SELECT public.save_lab_setting_for_actor(auth.uid(),'f6100000-0000-4000-8000-000000000001','lab_certificate_logo_rgb','https://synthetic.test/logo.png')$$,'23514','Invalid laboratory setting','Logo URL refused');
