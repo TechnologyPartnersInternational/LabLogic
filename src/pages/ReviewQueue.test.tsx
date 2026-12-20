@@ -227,6 +227,19 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
     _items:[{id:'pending',expectedUpdatedAt:updated,reason:'Repeat checks\n\nSpecific issue: Check transcription'},{id:'second',expectedUpdatedAt:updated,reason:'Repeat checks\n\nSpecific issue: Check dilution'}],
   }));
  });
+ it('routes a QA review deficiency to supervisory review with exact selected revision',async()=>{
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
+  fireEvent.click(screen.getByRole('button',{name:'Reject Selected'}));
+  fireEvent.click(await screen.findByRole('radio',{name:'Review deficiency - supervisor review'}));
+  fireEvent.change(screen.getByLabelText('General rejection reason'),{target:{value:'Verify the method record'}});
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('without editing values');
+  fireEvent.click(screen.getByRole('button',{name:'Reject Selected Results'}));
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('transition_review_results_for_actor',{
+    _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_stage:'reviewed',_action:'return_supervisor',
+    _items:[{id:'pending',expectedUpdatedAt:updated,reason:'Verify the method record'}],
+  }));
+ });
  it('does not reject selected reviewed results if the confirmation is cancelled',async()=>{
   mount();await project();
   fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
