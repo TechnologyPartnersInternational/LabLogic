@@ -12,7 +12,7 @@ beforeEach(() => {
     disconnect() {}
   });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('#44 existing public page accuracy and explicit contact draft', () => {
   it('prepares a reviewable draft and does not treat preparation as delivery', () => {
