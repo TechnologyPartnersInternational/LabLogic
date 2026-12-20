@@ -68,8 +68,9 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   state.rpc.mockReset();state.rpc.mockImplementation(async(name:string)=>({data:['transition_review_results_for_actor','approve_confirmed_review_for_actor'].includes(name)?1:null,error:null}));
   state.from.mockReset();state.from.mockImplementation((table:string)=>{
     let ids:string[]|undefined;
-    const chain={select:()=>chain,eq:()=>chain,in:(_column:string,values:string[])=>{ids=values;return chain;},order:()=>chain,
-      range:async(from:number,to:number)=>{const data=table==='samples'?state.samples.map(s=>({id:s.id})):state.rows.filter(r=>!ids||ids.includes(String(r.sample_id)));return {data:data.slice(from,to+1),count:data.length,error:null};}};
+    let excludedStatus:string|undefined;
+    const chain={select:()=>chain,eq:()=>chain,neq:(column:string,value:string)=>{if(column==='status')excludedStatus=value;return chain;},in:(_column:string,values:string[])=>{ids=values;return chain;},order:()=>chain,
+      range:async(from:number,to:number)=>{const data=table==='samples'?state.samples.filter(s=>s.status!==excludedStatus).map(s=>({id:s.id})):state.rows.filter(r=>!ids||ids.includes(String(r.sample_id)));return {data:data.slice(from,to+1),count:data.length,error:null};}};
     return chain;
   });
  });

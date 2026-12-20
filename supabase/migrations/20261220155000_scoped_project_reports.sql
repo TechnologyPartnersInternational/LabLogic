@@ -105,7 +105,7 @@ $$;
 REVOKE ALL ON FUNCTION public.project_release_evidence(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 
 CREATE FUNCTION public.scoped_report_token(_lab uuid,_project uuid) RETURNS text
-LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' SET timezone='UTC' AS $
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' SET timezone='UTC' AS $$
 DECLARE evidence jsonb;
 BEGIN
  IF (SELECT count(*) FROM public.samples s WHERE s.project_id=_project)>500

@@ -22,14 +22,19 @@ printf '%s\n' "$cmd $*" >> "$MOCK_LOG"
 case "$cmd" in
   psql)
     if [[ " $* " == *' -c '* ]]; then
-      if [[ "$*" == *pg_database* ]]; then echo 0; else
+      if [[ "$*" == *pg_database* ]]; then echo 0
+      elif [[ "$*" == *'FROM public.scoped_project_reports'* ]]; then
+        if [[ "$MOCK_CASE" = scopedsourceempty && "$*" != *lablogic_ci_restore* ]]; then exit 0; fi
+        if [[ "$MOCK_CASE" = scopedrestoreempty && "$*" == *lablogic_ci_restore* ]]; then exit 0; fi
+        if [[ "$MOCK_CASE" = scopedmismatch && "$*" == *lablogic_ci_restore* ]]; then echo 'altered scoped report evidence'; else echo 'nonzero scoped report evidence'; fi
+      else
         [ "$MOCK_CASE" != auth ] || exit 2
         echo 1
       fi
     else
       sql=$(cat)
       if [[ "$sql" == *'COMMIT;'* ]]; then
-        echo '1..1'; if [[ "$MOCK_CASE" = tap || ( "$MOCK_CASE" = validationtap && "$sql" == *'-- validation fixture'* ) || ( "$MOCK_CASE" = registrytap && "$sql" == *'-- registry fixture'* ) ]]; then echo 'not ok 1 - failure'; else echo 'ok 1 - pass'; fi
+        echo '1..1'; if [[ "$MOCK_CASE" = tap || ( "$MOCK_CASE" = validationtap && "$sql" == *'-- validation fixture'* ) || ( "$MOCK_CASE" = registrytap && "$sql" == *'-- registry fixture'* ) || ( "$MOCK_CASE" = scopedtap && "$sql" == *'-- scoped fixture'* ) ]]; then echo 'not ok 1 - failure'; else echo 'ok 1 - pass'; fi
       elif [[ "$sql" == *'CI-only nonzero evidence for restored custom matrix and installed industry packs'* ]]; then
         if [[ "$MOCK_CASE" = registrysourceempty && "$*" != *lablogic_ci_restore* ]]; then exit 0; fi
         if [[ "$MOCK_CASE" = registryrestoreempty && "$*" == *lablogic_ci_restore* ]]; then exit 0; fi
@@ -82,13 +87,14 @@ echo 'PASS: non-CI execution refused'
 # The integrated edge mode must stop before dumping when its prerequisite
 # fails. Exercise the branch without a database or actual HTTP requests.
 printf 'BEGIN;\nSELECT 1;\n-- Certificate source must select only the final approval revision and preserve measured hardness.\nSELECT 2;\nROLLBACK;\n' > "$root/supabase/tests/calculated_hardness.test.sql"
+printf 'BEGIN;\n-- scoped fixture\nSELECT 1;\n-- Keep the approved open-project fixture for real edge and restore verification.\nSELECT 2;\nROLLBACK;\n' > "$root/supabase/tests/scoped_project_reports.test.sql"
 cat > "$root/scripts/ci-local-certificate-edge.sh" <<'MOCK_EDGE'
 #!/usr/bin/env bash
 set -eu
 echo edge >> "$MOCK_LOG"
 test "$MOCK_CASE" != edgefail
 MOCK_EDGE
-for case_name in success edgefail pilotsourceempty pilotrestoreempty pilotmismatch; do
+for case_name in success scopedtap edgefail pilotsourceempty pilotrestoreempty pilotmismatch scopedsourceempty scopedrestoreempty scopedmismatch; do
   export MOCK_CASE="$case_name"; : > "$MOCK_LOG"
   if CI=true CI_CERTIFICATE_EDGE=1 bash scripts/ci-local-restore.sh > "$root/output" 2>&1; then
     test "$case_name" = success
@@ -98,8 +104,15 @@ for case_name in success edgefail pilotsourceempty pilotrestoreempty pilotmismat
     grep -q '^pg_dump ' "$MOCK_LOG"
   else
     test "$case_name" != success
-    grep -q '^edge$' "$MOCK_LOG"
-    if [[ "$case_name" = edgefail || "$case_name" = pilotsourceempty ]]; then
+    if [[ "$case_name" = scopedtap ]]; then
+      if grep -q '^edge$' "$MOCK_LOG"; then
+        echo 'Unexpected edge issuance after a failed scoped fixture' >&2
+        exit 1
+      fi
+    else
+      grep -q '^edge$' "$MOCK_LOG"
+    fi
+    if [[ "$case_name" = scopedtap || "$case_name" = edgefail || "$case_name" = pilotsourceempty || "$case_name" = scopedsourceempty ]]; then
       if grep -Eq '^(pg_dump|createdb) ' "$MOCK_LOG"; then exit 1; fi
     else
       grep -q '^pg_restore ' "$MOCK_LOG"
