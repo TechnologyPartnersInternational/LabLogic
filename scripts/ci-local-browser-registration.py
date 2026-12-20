@@ -732,11 +732,15 @@ COMMIT;
         for route, ready in (
             ("/samples", "No samples found."),
             ("/review", "Second Tenant Search Fixture"),
+            ("/reports", "Second Tenant Search Fixture"),
             ("/completed", "No completed projects"),
             ("/validations", "No warnings returned"),
+            ("/audit", "Recorded events"),
             ("/config/departments", "Wet Chemistry"),
             ("/config/parameters", "Parameter and matrix register"),
             ("/config/methods", "Methods register"),
+            ("/config/validations", "All rules"),
+            ("/config/calculations", "All rules"),
             ("/config/matrices", "Depth Options by Matrix Type"),
             ("/admin/users", second),
         ):
@@ -757,7 +761,7 @@ COMMIT;
                 "&&!items[0].textContent.includes('CI Package Project');"}),
                 "second tenant exact department project list " + slug)
             check_foreign_markers(route)
-        print("TEN-01 partial: actual second-administrator register and three department selector isolation verified.", flush=True)
+        print("TEN-01: actual second-administrator navigation registers and three department selector isolation exercised.", flush=True)
     print("TEN-09: actual second-laboratory dashboard and shared-prefix search match its own persisted fixture only.", flush=True)
 
     # AUTH-03/06: one real unconfigured account and one absent account.
