@@ -41,6 +41,7 @@ SELECT is(public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),
 SELECT is(public.submit_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','f6300000-0000-4000-8000-000000000007',(SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at) ORDER BY r.id) FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.project_id='f6300000-0000-4000-8000-000000000010')),1,'Submit recovered drafts');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6300000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','pending_review','approve',(SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at) ORDER BY r.id) FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.project_id='f6300000-0000-4000-8000-000000000010')),1,'Independent supervisor review');
+SELECT throws_ok($q$SELECT public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','reviewed','approve',(SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at)) FROM public.results r WHERE r.id='f6300000-0000-4000-8000-000000000015'))$q$,'42501',NULL,'Supervisor QA combination cannot finally approve own review');
 SELECT throws_ok($q$SELECT public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','reviewed','return_supervisor',(SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at,'reason','Self-review return attempt')) FROM public.results r WHERE r.id='f6300000-0000-4000-8000-000000000015'))$q$,'42501',NULL,'Combined supervisor QA cannot use QA return on own review');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6300000-0000-4000-8000-000000000005","role":"authenticated"}';
 SELECT throws_ok($q$SELECT public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','reviewed','return_supervisor',(SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at,'reason','   ')) FROM public.results r WHERE r.id='f6300000-0000-4000-8000-000000000015'))$q$,'22023',NULL,'Blank deficiency reason refused');
@@ -65,5 +66,26 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f6300000-0000-4000-8000-000000000005"
 SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','reviewed','approve',(SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at)) FROM public.results r WHERE r.id='f6300000-0000-4000-8000-000000000015')),1,'Independent QA can approve after renewed review');
 SELECT is((SELECT entered_value FROM public.results WHERE id='f6300000-0000-4000-8000-000000000015'),'1.2','Reapproval retains analytical value');
 RESET ROLE;
+
+-- ROLE-09 / ROLE-16: positively exercise both dual-role combinations on
+-- another analyst's result, keeping all three accountable actors distinct.
+SET LOCAL "request.jwt.claims" TO '{}';
+INSERT INTO auth.users(id,email) VALUES ('f6300000-0000-4000-8000-000000000023','independent-analyst@scoped-report.test');
+UPDATE public.profiles SET organization_id='f6300000-0000-4000-8000-000000000001',full_name='Independent synthetic analyst' WHERE id='f6300000-0000-4000-8000-000000000023';
+INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES ('f6300000-0000-4000-8000-000000000023','wet_chemistry_analyst','f6300000-0000-4000-8000-000000000007','f6300000-0000-4000-8000-000000000001');
+INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status)
+VALUES ('f6300000-0000-4000-8000-000000000024','f6300000-0000-4000-8000-000000000016','f6300000-0000-4000-8000-000000000014','f6300000-0000-4000-8000-000000000023','f6300000-0000-4000-8000-000000000001','draft');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6300000-0000-4000-8000-000000000023","role":"authenticated"}';
+SELECT is(public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010',
+ (SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at,'patch',jsonb_build_object('entered_value','2.3','canonical_value',2.3,'entered_unit','mg/L','canonical_unit','mg/L','is_below_mdl',false,'analysis_date',current_date)) FROM public.results r WHERE r.id='f6300000-0000-4000-8000-000000000024')),1,'Independent analyst saves measurement through authenticated RPC');
+SELECT is(public.submit_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','f6300000-0000-4000-8000-000000000007',(SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at)) FROM public.results r WHERE r.id='f6300000-0000-4000-8000-000000000024')),1,'Independent analyst submits exact revision');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6300000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','pending_review','approve',(SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at)) FROM public.results r WHERE r.id='f6300000-0000-4000-8000-000000000024')),1,'Analyst supervisor combination may review another analyst in assigned department');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6300000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6300000-0000-4000-8000-000000000010','reviewed','approve',(SELECT jsonb_agg(jsonb_build_object('id',r.id,'expectedUpdatedAt',r.updated_at)) FROM public.results r WHERE r.id='f6300000-0000-4000-8000-000000000024')),1,'Supervisor QA combination may finally approve another supervisor review');
+SELECT ok((SELECT status='approved' AND entered_by='f6300000-0000-4000-8000-000000000023' AND reviewed_by='f6300000-0000-4000-8000-000000000003' AND approved_by='f6300000-0000-4000-8000-000000000004' AND approved_at IS NOT NULL AND canonical_value=2.3 FROM public.results WHERE id='f6300000-0000-4000-8000-000000000024'),'Approved row preserves distinct analyst, reviewer and QA identities');
+RESET ROLE;
+
 SELECT * FROM finish();
 ROLLBACK;
