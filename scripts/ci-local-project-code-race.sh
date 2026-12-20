@@ -103,3 +103,54 @@ SQL
 test "$(run_sql -c "SELECT count(*) FROM public.projects WHERE organization_id='f2110000-0000-4000-8000-000000000001' AND code IN ('CI-RACE-001','CI-RACE-002')")" = 2
 test "$(run_sql -c "SELECT count(*) FROM public.projects WHERE organization_id='f2110000-0000-4000-8000-000000000002' AND code='CI-RACE-001'")" = 1
 echo 'Concurrent explicit project codes: actual overlap, duplicate refused without overwriting, distinct retry and independent laboratory reuse committed.'
+
+# Automatic allocator must serialize concurrent authorized requests, and both must commit.
+run_sql >"$work/a.log" 2>&1 <<'SQL' &
+\set VERBOSITY verbose
+BEGIN;
+SET LOCAL application_name='lablogic-ci-project-auto-a';
+SET LOCAL statement_timeout='40s';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f2110000-0000-4000-8000-000000000011","role":"authenticated"}';
+INSERT INTO public.projects(id,code,title,client_id,organization_id,created_by) VALUES ('f2110000-0000-4000-8000-000000000041','','Automatic concurrent project A','f2110000-0000-4000-8000-000000000021',public.get_my_org_id(),auth.uid()) RETURNING id;
+SELECT pg_sleep(8);
+COMMIT;
+SQL
+a_pid=$!
+sleeping=false
+for _ in $(seq 1 60); do
+  if [ "$(run_sql -c "SELECT count(*) FROM pg_stat_activity WHERE application_name='lablogic-ci-project-auto-a' AND wait_event='PgSleep'")" = 1 ]; then sleeping=true; break; fi
+  sleep 0.1
+done
+if [ "$sleeping" != true ]; then cat "$work/a.log"; exit 1; fi
+run_sql >"$work/b.log" 2>&1 <<'SQL' &
+\set VERBOSITY verbose
+BEGIN;
+SET LOCAL application_name='lablogic-ci-project-auto-b';
+SET LOCAL statement_timeout='40s';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f2110000-0000-4000-8000-000000000012","role":"authenticated"}';
+INSERT INTO public.projects(id,code,title,client_id,organization_id,created_by) VALUES ('f2110000-0000-4000-8000-000000000042','','Automatic concurrent project B','f2110000-0000-4000-8000-000000000021',public.get_my_org_id(),auth.uid()) RETURNING id;
+COMMIT;
+SQL
+b_pid=$!
+blocked=false
+for _ in $(seq 1 60); do
+  if [ "$(run_sql -c "SELECT count(*) FROM pg_stat_activity a JOIN pg_stat_activity b ON b.pid=ANY(pg_blocking_pids(a.pid)) WHERE a.application_name='lablogic-ci-project-auto-b' AND b.application_name='lablogic-ci-project-auto-a'")" = 1 ]; then blocked=true; break; fi
+  sleep 0.1
+done
+if [ "$blocked" != true ]; then cat "$work/a.log" "$work/b.log"; exit 1; fi
+wait "$a_pid"
+a_pid=''
+wait "$b_pid"
+b_pid=''
+run_sql <<'SQL' >/dev/null
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f2110000-0000-4000-8000-000000000013","role":"authenticated"}';
+INSERT INTO public.projects(id,code,title,client_id,organization_id,created_by) VALUES ('f2110000-0000-4000-8000-000000000043','','Automatic independent project','f2110000-0000-4000-8000-000000000022',public.get_my_org_id(),auth.uid());
+COMMIT;
+SQL
+test "$(run_sql -c "SELECT count(*) FROM public.projects WHERE organization_id='f2110000-0000-4000-8000-000000000001' AND ((id='f2110000-0000-4000-8000-000000000041' AND code='PRJ-'||extract(year FROM (statement_timestamp() AT TIME ZONE 'UTC'))::integer::text||'-0001') OR (id='f2110000-0000-4000-8000-000000000042' AND code='PRJ-'||extract(year FROM (statement_timestamp() AT TIME ZONE 'UTC'))::integer::text||'-0002'))")" = 2
+test "$(run_sql -c "SELECT count(*) FROM public.projects WHERE organization_id='f2110000-0000-4000-8000-000000000002' AND id='f2110000-0000-4000-8000-000000000043' AND code='PRJ-'||extract(year FROM (statement_timestamp() AT TIME ZONE 'UTC'))::integer::text||'-0001'")" = 1
+echo 'Concurrent automatic project references: both same-laboratory requests committed distinct sequence values, independent tenant starts at its own sequence.'

@@ -268,9 +268,14 @@ return !!d && [...d.querySelectorAll('h2')].some(h=>h.textContent.trim()==='CORR
         wait_for(lambda: result()['batch_id'] == metadata_batch and result()['instrument_id'] == metadata_instrument and result()['analysis_date'] == metadata_date, 'analysis details persisted')
         check(result()['canonical_value'] == reopened['canonical_value'] and result()['entered_at'] == reopened['entered_at'] and result()['status'] == 'draft', 'metadata-only change preserves measurement evidence')
         analyst.fill(selector, '1.5')
+        analyst.expect_text('Reason for changing saved results')
+        check(analyst.command('POST','/execute/sync',{'args':[],
+              "script":"return [...document.querySelectorAll('button')].some(b=>b.textContent.includes('Save All')&&b.disabled);"}), 'saved change without reason cannot save')
+        analyst.fill('textarea[id="saved-draft-change-reason"]','Synthetic instrument reading correction')
         analyst.button('Save All')
         wait_for(lambda: result()['canonical_value'] == 1.5 and result()['status'] == 'draft', 'corrected value persisted')
         analyst.expect_text('All changes saved')
+        check(result()['draft_edit_reason']=='Synthetic instrument reading correction' and result()['draft_edit_number']==1, 'saved edit reason retained on actual result')
         analyst.click("//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')
         analyst.expect_text('Submit Results for Review')
         analyst.click("//*[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", 'xpath')
@@ -641,6 +646,7 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         browser.command('POST', '/element/' + cell + '/value', {'text': '\ue009a\ue000\ue003',
             'value': ['\ue009', 'a', '\ue000', '\ue003']})
         wait_for(lambda: cell_value(browser, 5) == '', 'cleared input')
+        browser.fill('textarea[id="saved-draft-change-reason"]','Synthetic correction: clear prior reading')
         # Lose only the acknowledgement of a genuinely committed clear. Verify
         # the actual recovery UI, authorized readback, and no automatic replay.
         install_draft_probe(browser, 'drop')
@@ -701,16 +707,38 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
             return False
 
         wait_for(close_comment, 'close saved ordinary comment')
+        # RES-18: seed a recorded warning in the disposable CI laboratory,
+        # then exercise the real first-submission confirmation and reviewer view.
+        warning_id = 'f3504200-0000-4000-8000-000000000099'
+        warning_reason = 'Synthetic warning checked against independent bench record'
+        sql("""INSERT INTO public.validation_errors(id,result_id,organization_id,error_code,message,severity)
+ VALUES(:'flag',:'result_id',:'lab','CI-RES18','Synthetic first-submission warning','warning');""",
+            flag=warning_id, result_id=noted['QENT-1']['id'])
         wait_for(lambda: browser._click(browser.element(
             "//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')), 'open current submission')
         browser.expect_text('Submit Results for Review')
         browser.expect_text('4 of your own saved result(s)')
         browser.expect_text('Visible blank drafts: 1.')
         browser.expect_text('Visible filled drafts owned by other users: 0.')
+        browser.expect_text('Synthetic first-submission warning')
+        disabled = "return [...document.querySelectorAll('[role=alertdialog] button')].find(b=>b.textContent.trim()==='Submit for Review')?.disabled;"
+        check(browser.command('POST','/execute/sync',{'args':[],'script':disabled}) is True,
+              'first submission blocked without warning explanation')
+        check(rows() == noted, 'unexplained warning has not changed any result')
+        browser.fill('textarea[id="submission-warning-reason"]', warning_reason)
+        wait_for(lambda: browser.command('POST','/execute/sync',{'args':[],'script':disabled}) is False,
+                 'reasoned first submission enabled')
         browser.click("//*[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", 'xpath')
         wait_for(lambda: all(rows()['QENT-' + str(i)]['status'] == 'pending_review' for i in range(1, 5)),
                  'only selected valid drafts submitted')
     final = rows()
+    explanation = final['QENT-1']['submission_warning_explanation']
+    check(explanation['reason']==warning_reason and explanation['actorId']==actors['analyst']
+          and explanation['sourceRevision']==noted['QENT-1']['updated_at']
+          and [flag['id'] for flag in explanation['flags']]==[warning_id]
+          and bool(explanation['recordedAt']), 'server records exact warning, actor, reason and source revision')
+    check(sql("SELECT (resolved IS NOT TRUE)::text FROM public.validation_errors WHERE id=:'flag' AND organization_id=:'lab';",
+              flag=warning_id)=='true', 'analyst explanation does not resolve warning')
     check(final['QENT-5'] == cleared['QENT-5'] and final['QENT-6'] == original['QENT-6'],
           'blank and colleague drafts excluded without revision changes')
     print('Actual browser: range/grammar feedback, atomic invalid batch refusal, numeric/ND/limit qualifiers, exact stored precision, guarded project switch, clear and selective submission verified.', flush=True)
@@ -737,20 +765,39 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
     with Browser() as supervisor:
         sign_in(supervisor, 'supervisor')
         open_review(supervisor)
+        warning_cell = 'button[aria-label^="QENT-1 · "]'
+        supervisor.click(warning_cell)
+        supervisor.expect_text(warning_reason)
+        supervisor.expect_text('Synthetic first-submission warning')
+        print('RES-18: first submission blocks unexplained recorded warning; exact actor, revision and reason retained and visible to independent supervisor.', flush=True)
+    # Exercise the existing rejection workflow in a fresh reviewer session:
+    # closing one Radix popover can leave focus restoration pending.
+    with Browser() as supervisor:
+        sign_in(supervisor, 'supervisor')
+        open_review(supervisor)
         supervisor.click('input[aria-label^="Select QENT-2 / "]')
         supervisor.click(cell_feedback)
         supervisor.expect_text(ordinary_note)
         supervisor.fill('textarea[aria-label="Feedback draft"]', specific)
+        wait_for(lambda: supervisor.command('POST', '/execute/sync', {
+            'args': [specific], 'script': 'return document.querySelector(\'textarea[aria-label="Feedback draft"]\')?.value === arguments[0];'}),
+            'specific feedback input contains the complete intended text')
         supervisor.button('Save draft')
+        wait_for(lambda: supervisor.command('POST', '/execute/sync', {
+            'args': [cell_feedback], 'script': 'return document.querySelector(arguments[0])?.getAttribute("aria-expanded") === "false";'}),
+            'saved reviewer feedback popover closed')
         supervisor.button('Reject Selected')
         supervisor.expect_text('This will send 1 selected results back')
+        supervisor.expect_text('Individual comments (1):')
+        supervisor.expect_text(specific)
         supervisor.fill('textarea[aria-label="General rejection reason"]', general)
         supervisor.button('Reject Selected Results')
         wait_for(lambda: rows()[target]['status'] == 'draft', 'only selected result returned')
     rejected = rows()
-    check(general in rejected[target]['rejection_reason'] and specific in rejected[target]['rejection_reason']
-          and rejected[target]['analyst_notes'] == ordinary_note
-          and rejected[target]['entered_by'] == actors['analyst'], 'rejection is bound to the original analyst and exact result')
+    check(general in (rejected[target]['rejection_reason'] or ''), 'general rejection reason retained')
+    check(specific in (rejected[target]['rejection_reason'] or ''), 'individual rejection reason retained')
+    check(rejected[target]['analyst_notes'] == ordinary_note, 'rejection retains original analyst note')
+    check(rejected[target]['entered_by'] == actors['analyst'], 'rejection retains original analyst identity')
     others_unchanged(final, rejected, 'unselected results unchanged after rejection')
 
     with Browser() as analyst:
@@ -810,6 +857,55 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         supervisor.expect_text(specific)
     print('RES-19/21 REV-04/05: actual note-only save, independent selective rejection, analyst reply and resubmission, exact reviewer comment indicator and durable history verified.', flush=True)
     verify_incomplete_review(sign_in, open_review, rows, target, actors, resubmitted, others_unchanged)
+
+    # RES-14: use a separate supervisor and receiving analyst through the
+    # actual UI. The previous colleague remained protected until authorization.
+    handover_target = 'QENT-6'
+    before_handover = rows()
+    check(before_handover[handover_target]['entered_by'] == colleague
+          and before_handover[handover_target]['entered_value'] == '3.2'
+          and before_handover[handover_target]['status'] == 'draft', 'original colleague measurement before handover')
+    handover_reason = 'Synthetic authorized shift handover'
+    with Browser() as supervisor:
+        sign_in(supervisor, 'supervisor')
+        supervisor.go(entry_route)
+        supervisor.button('Transfer draft')
+        supervisor.expect_text('Controlled analyst handover')
+        supervisor.click('select[aria-label="Saved draft"]')
+        supervisor.click("//select[@aria-label='Saved draft']/option[contains(.,'QENT-6')]", 'xpath')
+        supervisor.click('select[aria-label="Receiving analyst"]')
+        supervisor.click("//select[@aria-label='Receiving analyst']/option[@value='"+actors['analyst']+"']", 'xpath')
+        confirm = "return [...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent.trim()==='Authorize handover')?.disabled;"
+        check(supervisor.command('POST','/execute/sync',{'args':[],'script':confirm}) is True,'handover requires reason')
+        supervisor.fill('textarea[aria-label="Handover reason"]', handover_reason)
+        supervisor.button('Authorize handover')
+        wait_for(lambda: rows()[handover_target]['entered_by'] == actors['analyst'], 'authorized draft custody transfer')
+    handed = rows()
+    old = before_handover[handover_target]
+    transferred = handed[handover_target]
+    check(all(old[k] == transferred[k] for k in ('entered_value','canonical_value','entered_at','status','analyst_notes')), 'transfer does not rewrite the measurement')
+    history = transferred['draft_handover_history']
+    check(len(history)==1 and history[0]['from_actor']==colleague and history[0]['to_actor']==actors['analyst']
+          and history[0]['authorized_by']==actors['supervisor'] and history[0]['reason']==handover_reason,
+          'original actor, receiving actor, independent authorizer and reason preserved')
+    check(all(handed[k]==before_handover[k] for k in handed if k!=handover_target),'transfer changes only selected draft')
+    with Browser() as receiver:
+        sign_in(receiver,'analyst')
+        receiver.go(entry_route)
+        receiver.element(selector(6))
+        check(cell_value(receiver,6)=='3.2','receiving analyst sees exact original value')
+        receiver.click("//td[.//input[@aria-label='QENT-6 / QENTRY']]//summary[contains(.,'Analyst handover history')]", 'xpath')
+        receiver.expect_text(handover_reason)
+        receiver.expect_text('Synthetic Entry Colleague')
+        receiver.fill(selector(6),'3.4')
+        receiver.fill('textarea[id="saved-draft-change-reason"]','Synthetic receiving analyst correction')
+        receiver.button('Save All')
+        wait_for(lambda: rows()[handover_target]['entered_value']=='3.4','receiving analyst correction persisted')
+    corrected = rows()
+    check(corrected[handover_target]['draft_handover_history']==history and corrected[handover_target]['entered_by']==actors['analyst']
+          and corrected[handover_target]['draft_edit_reason']=='Synthetic receiving analyst correction','corrected draft preserves handover and actual correcting identity')
+    check(all(corrected[k]==handed[k] for k in corrected if k!=handover_target),'correction changes only selected draft')
+    print('RES-14: actual supervisor-authorized handover, original and receiving identities, exact unchanged source measurement and receiving analyst reasoned correction verified.',flush=True)
 
 
 
@@ -1329,6 +1425,29 @@ def verify_project_register(sql, sign_in, actors):
         admin.button('Delete')
         wait_for(lambda:quick_code not in projects(),'confirmed empty project deleted')
         check(projects()=={full_code:full},'unrelated full project unchanged')
+
+        # Real browser leaves the reference blank; the database allocates it.
+        admin.go(ORIGIN+'/projects/new')
+        admin.expect_text('Quick Project Setup')
+        auto_title = 'CI Browser Automatic Project'
+        fill_field('title', auto_title)
+        click("//button[@role='combobox' and contains(normalize-space(.),'Select client')]",'xpath')
+        click("//*[@role='option' and normalize-space(.)='" + scale_client + "']", 'xpath')
+        admin.button('Create Project')
+
+        def automatic_project():
+            return json.loads(sql("""SELECT coalesce(jsonb_agg(to_jsonb(p)),'[]'::jsonb)
+ FROM public.projects p WHERE p.organization_id=:'lab'::uuid AND p.title=:'title';""", title=auto_title))
+        wait_for(lambda: len(automatic_project())==1,'automatic project saved')
+        automatic = automatic_project()[0]
+        wait_for(lambda: admin.path()=='/projects/'+automatic['id'],'automatically numbered project opened')
+        year = sql("SELECT extract(year FROM (statement_timestamp() AT TIME ZONE 'UTC'))::integer;")
+        prefix = 'PRJ-'+year+'-'
+        check(automatic['code'].startswith(prefix) and len(automatic['code'][len(prefix):])>=4
+              and automatic['code'][len(prefix):].isdigit() and automatic['created_by']==actors['admin'],
+              'automatic reference allocated in actual authenticated browser')
+        check(projects()=={full_code:full},'automatic creation preserves previous manual reference')
+
     print('PRJ-01/02/03/05/06/07/09: actual browser client creation and duplicate warning, full/quick projects, invalid dates and duplicate code refused, overdue flag, exact action routes and sample counts, nonempty deletion refusal and empty deletion verified.',flush=True)
 
 

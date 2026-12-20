@@ -84,3 +84,17 @@ describe('administrator laboratory branding',()=>{
    expect(screen.queryByRole('button',{name:'Edit Address'})).not.toBeInTheDocument();
  });
 });
+
+describe('project number format',()=>{
+ it('validates and saves the laboratory format through the actor-bound RPC',async()=>{
+   mount();await screen.findByText('PRJ-{YYYY}-{SEQ:4}');
+   fireEvent.click(screen.getByRole('button',{name:'Edit Project number format'}));
+   fireEvent.change(screen.getByLabelText('Project number format'),{target:{value:'invalid'}});
+   expect(screen.getByRole('button',{name:'Save Project number format'})).toBeDisabled();
+   expect(state.rpc).not.toHaveBeenCalled();
+   fireEvent.change(screen.getByLabelText('Project number format'),{target:{value:'LAB/{YYYY}/{SEQ:3}'}});
+   fireEvent.click(screen.getByRole('button',{name:'Save Project number format'}));
+   await screen.findByText('LAB/{YYYY}/{SEQ:3}');
+   expect(state.rpc).toHaveBeenCalledWith('save_lab_setting_for_actor',{_expected_actor:'admin',_expected_lab:'lab-a',_key:'project_number_format',_value:'LAB/{YYYY}/{SEQ:3}'});
+ });
+});

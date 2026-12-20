@@ -1,6 +1,6 @@
 /** Compare a failed save with a fresh, authorized result read, without inferring
  * that a particular network request committed. Missing values are not matches. */
-export const draftSaveFields = ['entered_value','entered_unit','canonical_value','canonical_unit','qualifier','is_below_mdl','analyst_notes','analysis_date','batch_id','instrument_id'] as const;
+export const draftSaveFields = ['entered_value','entered_unit','canonical_value','canonical_unit','qualifier','is_below_mdl','analyst_notes','analysis_date','batch_id','instrument_id','draft_edit_reason'] as const;
 export type DraftSaveField = typeof draftSaveFields[number];
 type DraftValue = string | number | boolean | null;
 export type DraftSavePatch = Partial<Record<DraftSaveField,DraftValue>> & {id:string;expectedUpdatedAt:string};

@@ -17,6 +17,7 @@ vi.mock('sonner',()=>({toast:{error:vi.fn(),success:vi.fn(),warning:vi.fn()}}));
 const component=()=> <BulkUploadDialog projectId="project" projectCode="P-01" departmentId="dept" labSection="wet_chemistry" labLabel="Wet chemistry" analyteGroups={['Physico-Chemical']}/>;
 const input=()=>screen.getByLabelText('Completed bulk results workbook');
 const save=()=>screen.getByRole('button',{name:'Upload Results'});
+const explain=()=>fireEvent.change(screen.getByLabelText('Reason for changing saved results'),{target:{value:'Verified transcription correction'}});
 const revision=JSON.stringify([config.updated_at,config.parameter_id,config.matrix,config.method_id,config.canonical_unit,config.mdl,config.loq,config.min_value,config.max_value,config.decimal_places,config.report_below_mdl_as,parameter.result_type,parameter.abbreviation,parameter.name,parameter.department_id,parameter.analyte_group,parameter.lab_section,method.code,method.name]);
 async function workbook(value:ExcelJS.CellValue,identity=[sample.sample_id,sample.field_id,sample.matrix,sample.depth,sample.id],project='project'){
   const book=new ExcelJS.Workbook();
@@ -45,8 +46,9 @@ describe('real XLSX bulk import with revision-bound preview (#28)',()=>{
     expect(within(preview).getByText('3 mg/L')).toBeInTheDocument();
     expect(within(preview).getByText('ND mg/L')).toBeInTheDocument();
     expect(within(preview).getByText('— / ND')).toBeInTheDocument();
+    expect(save()).toBeDisabled();explain();
     fireEvent.click(save());
-    await waitFor(()=>expect(state.save).toHaveBeenCalledWith([{id:'result',expectedUpdatedAt:'v1',entered_value:'ND',entered_unit:'mg/L',canonical_value:null,canonical_unit:'mg/L',qualifier:'ND',is_below_mdl:true}]));
+    await waitFor(()=>expect(state.save).toHaveBeenCalledWith([{id:'result',expectedUpdatedAt:'v1',entered_value:'ND',entered_unit:'mg/L',canonical_value:null,canonical_unit:'mg/L',qualifier:'ND',is_below_mdl:true,draft_edit_reason:'Verified transcription correction'}]));
     expect(state.save).toHaveBeenCalledTimes(1);
   });
   it('round-trips the actual generated template with a measured value',async()=>{
@@ -82,8 +84,8 @@ describe('real XLSX bulk import with revision-bound preview (#28)',()=>{
       await upload(file);
       const preview=await screen.findByRole('table',{name:'Bulk import preview'});
       expect(within(preview).getByText('25 mg/L')).toBeInTheDocument();
-      fireEvent.click(save());
-      await waitFor(()=>expect(state.save).toHaveBeenCalledWith([{id:'result',expectedUpdatedAt:'v1',entered_value:'25',entered_unit:'mg/L',canonical_value:25,canonical_unit:'mg/L',qualifier:null,is_below_mdl:false}]));
+      explain();fireEvent.click(save());
+      await waitFor(()=>expect(state.save).toHaveBeenCalledWith([{id:'result',expectedUpdatedAt:'v1',entered_value:'25',entered_unit:'mg/L',canonical_value:25,canonical_unit:'mg/L',qualifier:null,is_below_mdl:false,draft_edit_reason:'Verified transcription correction'}]));
     } finally {
       click.mockRestore();
       if(originalCreate)Object.defineProperty(URL,'createObjectURL',originalCreate);else Reflect.deleteProperty(URL,'createObjectURL');
@@ -93,7 +95,7 @@ describe('real XLSX bulk import with revision-bound preview (#28)',()=>{
   it('prevents saving when the result revision changes after preview',async()=>{
     const view=mount();await upload(await workbook(25));
     await screen.findByRole('table',{name:'Bulk import preview'});
-    state.version='v2';view.rerender(component());fireEvent.click(save());
+    explain();state.version='v2';view.rerender(component());fireEvent.click(save());
     await screen.findByText(/result changed or is no longer editable/);
     expect(state.save).not.toHaveBeenCalled();
     expect(save()).toBeDisabled();
@@ -126,7 +128,7 @@ describe('real XLSX bulk import with revision-bound preview (#28)',()=>{
   it('retains an uncertain upload and blocks blind resubmission',async()=>{
     state.save.mockRejectedValueOnce(new Error('lost response'));
     mount();await upload(await workbook(25));await screen.findByRole('table',{name:'Bulk import preview'});
-    fireEvent.click(save());await screen.findByText('Save outcome not confirmed');
+    explain();fireEvent.click(save());await screen.findByText('Save outcome not confirmed');
     expect(save()).toBeDisabled();expect(input()).toBeDisabled();
     expect(state.save).toHaveBeenCalledTimes(1);
   });

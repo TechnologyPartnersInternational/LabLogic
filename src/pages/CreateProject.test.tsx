@@ -134,3 +134,21 @@ describe('project and client provider error boundaries (#44 UX-01)',()=>{
     expect(fixture.success).not.toHaveBeenCalled();
   });
 });
+
+describe('automatic project numbering (#21 PRJ-04)',()=>{
+ it.each(['quick','full'] as const)('submits the %s form without a manual code',async(mode)=>{
+   fixture.createProject.mockReset().mockResolvedValueOnce({id:'f2100000-0000-4000-8000-000000000010',code:'PRJ-2026-0001'});
+   render(<MemoryRouter><CreateProject/></MemoryRouter>);
+   if(mode==='full')fireEvent.mouseDown(screen.getByRole('tab',{name:'Full Details'}),{button:0,ctrlKey:false});
+   const panel=screen.getByRole('tabpanel');
+   const clientId=fixture.clients[0].id;
+   const select=Array.from(panel.querySelectorAll('select')).find(s=>Array.from(s.options).some(option=>option.value===clientId));
+   if(!select)throw new Error('Client form control not mounted');
+   fireEvent.change(select,{target:{value:clientId}});
+   fireEvent.change(within(panel).getByLabelText('Project Title'),{target:{value:'Automatic project'}});
+   expect(within(panel).getByLabelText('Project Code')).toHaveValue('');
+   fireEvent.click(within(panel).getByRole('button',{name:'Create Project'}));
+   await waitFor(()=>expect(fixture.createProject).toHaveBeenCalledWith(expect.objectContaining({code:'',title:'Automatic project',client_id:clientId})));
+   await waitFor(()=>expect(fixture.success).toHaveBeenCalledWith('Project created successfully'));
+ });
+});

@@ -5,7 +5,10 @@ import { useAuth } from '@/hooks/useAuth';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
 import { isCertificateLogo } from '../../supabase/functions/_shared/certificateLogo';
 
+import { DEFAULT_PROJECT_NUMBER_FORMAT, isProjectNumberFormat } from '@/lib/projectNumbering';
+
 export interface LabSettings {
+  project_number_format?: string;
   lab_name: string;
   lab_short_name: string;
   lab_address: string;
@@ -20,6 +23,7 @@ export interface LabSettings {
 }
 
 const defaultSettings: LabSettings = {
+  project_number_format: DEFAULT_PROJECT_NUMBER_FORMAT,
   lab_name: '', lab_short_name: '', lab_address: '', lab_phone: '',
   lab_email: '', lab_accreditation: '', lab_tagline: '', lab_type: '',
   lab_manager_name: '', lab_qa_contact_name: '', lab_certificate_logo_rgb: undefined,
@@ -65,7 +69,7 @@ export function useUpdateLabSetting() {
         throw new Error('Current laboratory administrator required');
       const saved=value.trim();
       if ((key==='lab_certificate_logo_rgb' ? value!=='' && !isCertificateLogo(value) : value.length>2000)
-          || (key==='lab_name' && !saved)) throw new Error('Invalid laboratory setting');
+          || (key==='lab_name' && !saved) || (key==='project_number_format' && !isProjectNumberFormat(saved))) throw new Error('Invalid laboratory setting');
       const { data, error } = await supabase.rpc('save_lab_setting_for_actor',{
         _expected_actor:user.id,_expected_lab:scope.orgId,_key:key,_value:value,
       });

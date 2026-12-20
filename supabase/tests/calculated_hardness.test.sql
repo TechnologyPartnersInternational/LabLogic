@@ -70,7 +70,7 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000002"
 SELECT throws_ok($$SELECT public.release_project('f3300000-0000-4000-8000-000000000008')$$,'23514',NULL,'Invalidated result blocks release');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT throws_ok($$SELECT public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020'))$$,'23514',NULL,'Cannot recompute from unapproved revision');
-SELECT isnt_empty($$UPDATE public.results SET entered_value='50',canonical_value=50 WHERE id='f3300000-0000-4000-8000-000000000018' RETURNING id$$,'Correct calcium measurement');
+SELECT isnt_empty($$UPDATE public.results SET entered_value='50',canonical_value=50,draft_edit_reason='Synthetic calcium correction',draft_edit_number=draft_edit_number+1 WHERE id='f3300000-0000-4000-8000-000000000018' RETURNING id$$,'Correct calcium measurement');
 SELECT isnt_empty($$UPDATE public.results SET status='pending_review' WHERE id='f3300000-0000-4000-8000-000000000018' RETURNING id$$,'Resubmit calcium');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3300000-0000-4000-8000-000000000004","role":"authenticated"}';
 SELECT isnt_empty($$UPDATE public.results SET status='reviewed' WHERE id='f3300000-0000-4000-8000-000000000018' RETURNING id$$,'Review correction');

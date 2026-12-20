@@ -169,7 +169,7 @@ run_sql <<'SQL' >/dev/null
 BEGIN;
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3730000-0000-4000-8000-000000000003","role":"authenticated"}';
-UPDATE public.results SET entered_value='50',canonical_value=50 WHERE id='f3730000-0000-4000-8000-000000000018';
+UPDATE public.results SET entered_value='50',canonical_value=50,draft_edit_reason='Synthetic calcium correction',draft_edit_number=draft_edit_number+1 WHERE id='f3730000-0000-4000-8000-000000000018';
 UPDATE public.results SET status='pending_review' WHERE id='f3730000-0000-4000-8000-000000000018';
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3730000-0000-4000-8000-000000000004","role":"authenticated"}';
 UPDATE public.results SET status='reviewed' WHERE id='f3730000-0000-4000-8000-000000000018';

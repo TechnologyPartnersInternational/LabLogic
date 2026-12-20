@@ -1,3 +1,4 @@
+import {parseDraftWarningMap,type ExplainedSubmissionItem} from '@/lib/submissionWarnings';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { Database } from '@/integrations/supabase/types';
@@ -24,6 +25,9 @@ export interface Result {
   status: string;
   entered_by: string | null;
   entered_at: string | null;
+  draft_edit_reason?: string | null;
+  draft_edit_number?: number;
+  draft_handover_history?: unknown;
   analysis_date?: string | null;
   batch_id?: string | null;
   instrument_id?: string | null;
@@ -229,7 +233,7 @@ export function useUpdateResultsBatch() {
 }
 
 type DraftResultUpdate = Pick<ResultUpdate, 'entered_value' | 'entered_unit' | 'canonical_value' |
-  'canonical_unit' | 'qualifier' | 'is_below_mdl' | 'analyst_notes' | 'analysis_date' | 'batch_id' | 'instrument_id'> & {
+  'canonical_unit' | 'qualifier' | 'is_below_mdl' | 'analyst_notes' | 'analysis_date' | 'batch_id' | 'instrument_id' | 'draft_edit_reason'> & {
   id: string;
   expectedUpdatedAt: string;
 };
@@ -270,11 +274,18 @@ export function useSaveDraftResults(projectId: string) {
 }
 
 /** Version-bound, own-result submission. The RPC commits the entire selection or none. */
+export async function readDraftSubmissionWarnings(actor:string,lab:string,project:string,department:string,ids:string[]) {
+  const {data,error}=await supabase.rpc('read_draft_submission_warnings_for_actor',{
+    _expected_actor:actor,_expected_lab:lab,_project_id:project,_department_id:department,_result_ids:ids,
+  });
+  if(error)throw error;
+  return parseDraftWarningMap(data,ids);
+}
 export function useSubmitDraftResults(projectId:string,departmentId:string) {
   const queryClient=useQueryClient();
   const {user,profile,isAnalyst}=useAuth();
   return useMutation({
-    mutationFn:async (items:Array<{id:string;expectedUpdatedAt:string}>)=>{
+    mutationFn:async (items:ExplainedSubmissionItem[])=>{
       if (!projectId || !departmentId || !user || profile?.id!==user.id || !profile.organization_id || !isAnalyst)
         throw new Error('Assigned analyst login required');
       if (!items.length || items.length>5000 || items.some(item=>!item.expectedUpdatedAt))
