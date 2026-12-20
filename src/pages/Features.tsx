@@ -36,10 +36,10 @@ const sections = [
   {
     icon: TestTubes,
     title: 'Sample Management',
-    desc: 'Track every sample from receipt to disposal with full chain-of-custody documentation.',
+    desc: 'Track registered samples through assigned analysis, review and release, with recorded collection and receipt details.',
     bullets: [
-      'Auto-generated sample IDs with configurable formats',
-      'Support for 12+ environmental matrices',
+      'Laboratory sample ID previews with duplicate protection',
+      'Environmental matrices and laboratory-defined matrix configurations',
       'Batch sample registration with test-package assignment',
       'Real-time status tracking across departments',
     ],
@@ -47,12 +47,12 @@ const sections = [
   {
     icon: Calculator,
     title: 'Automated Calculations',
-    desc: 'Let the system compute derived parameters in real-time as analysts enter raw results.',
+    desc: 'Preview derived values from recorded measurements. Supported calculated-result workflows retain their inputs and approval evidence.',
     bullets: [
-      'Total Hardness, SAR, Langelier Index, and more',
+      'Hardness, SAR and other configured calculation previews',
       'Nitrogen & solids balance checks',
       'Ionic balance (cation-anion) validation',
-      'Configurable conversion factors per organization',
+      'Laboratory-specific calculation settings',
     ],
   },
   {
@@ -61,42 +61,42 @@ const sections = [
     desc: 'A purpose-built grid for fast, accurate data entry with inline validation feedback.',
     bullets: [
       'Department-grouped parameter grids',
-      'MDL / LOQ enforcement and below-MDL reporting',
+      'Configured MDL / LOQ flags and recorded result qualifiers',
       'Bulk upload from instruments via CSV',
-      'Revision tracking with full audit trail',
+      'Recorded result revisions and review history',
     ],
   },
   {
     icon: ShieldCheck,
     title: 'Review & QA Validation',
-    desc: 'Multi-tier review workflow ensures nothing leaves the lab without proper sign-off.',
+    desc: 'Department review and separate QA approval support the controlled release workflow.',
     bullets: [
       'Supervisor review with approve / reject / revise actions',
       'QA officer final approval layer',
-      'Scientific validation rules (range, spike recovery, duplicates)',
-      'Override with documented justification',
+      'Configured scientific warnings and QC evidence',
+      'Recorded warning acknowledgement with a reason',
     ],
   },
   {
     icon: FileBarChart,
     title: 'Reporting & COA',
-    desc: 'Generate client-ready Certificates of Analysis with one click.',
+    desc: 'Prepare working-copy reports and issue retained PDF certificates through the authorized release workflow.',
     bullets: [
-      'Branded Excel COA export',
+      'Excel working-copy export and immutable issued PDF retrieval',
       'Method references and regulatory program tags',
       'Below-MDL result formatting per parameter',
-      'Project release workflow with audit stamp',
+      'Recorded project release and named approval evidence',
     ],
   },
   {
     icon: Users,
     title: 'Role-Based Access Control',
-    desc: 'Fine-grained permissions keep data secure and workflows clean.',
+    desc: 'Laboratory-scoped permissions separate access by role and assigned department.',
     bullets: [
-      'Six lab-specific roles (Analyst, Supervisor, QA Officer, Admin...)',
+      'Laboratory roles including analyst, supervisor, QA officer and administrator',
       'Department-level access restrictions',
       'Invitation-based onboarding with pre-assigned roles',
-      'Full audit log of every action',
+      'Audit records for controlled workflow changes',
     ],
   },
   {
@@ -116,7 +116,7 @@ const sections = [
     desc: 'Every lab is different. Configure parameters, methods, matrices, and validation rules to match your SOPs.',
     bullets: [
       'Parameter library with MDL, LOQ, unit, and method links',
-      'Method library tied to regulatory standards',
+      'Method library with recorded method references',
       'Matrix-specific parameter configurations',
       'Calculation and validation rule toggle per org',
     ],
@@ -130,7 +130,7 @@ export default function Features() {
       <section className="pt-32 pb-20 md:pt-40 md:pb-28 px-6 text-center">
         <Reveal>
           <h1 className="text-4xl sm:text-5xl font-bold tracking-tight text-foreground leading-[1.1]" style={{ textWrap: 'balance' }}>
-            From sample receipt to signed report
+            From sample receipt to approved report
           </h1>
         </Reveal>
         <Reveal delay={80}>
