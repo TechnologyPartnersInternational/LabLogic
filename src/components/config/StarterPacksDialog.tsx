@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import { toast } from 'sonner';
-import { errorMessage } from '@/lib/errorMessage';
+import { providerErrorMessage } from '@/lib/errorMessage';
 
 export function StarterPacksDialog({onClose}:{onClose:()=>void}) {
   const registry=useMatrixRegistry();
@@ -18,7 +18,7 @@ export function StarterPacksDialog({onClose}:{onClose:()=>void}) {
       const result=await registry.install(selected);
       toast.success(`Catalogue updated: ${result.matrices} matrices, ${result.parameters} parameters, ${result.methods} methods and ${result.configurations} starter tests added.`);
       onClose();
-    }catch(error){toast.error(errorMessage(error,'Unable to install starter packs. Refresh before retrying.'));}
+    }catch(error){toast.error(providerErrorMessage(error,'Unable to confirm starter pack installation. Refresh the register before retrying.'));}
     finally{setPending(false);}
   };
   return <Dialog open onOpenChange={open=>{if(!open&&!pending)onClose();}}>

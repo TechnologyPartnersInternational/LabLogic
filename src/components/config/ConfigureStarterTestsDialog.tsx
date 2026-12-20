@@ -10,7 +10,7 @@ import { validateParameterConfig, type ConfigFields } from '@/lib/parameterConfi
 import { type StarterProfile } from '@/constants/matrixCatalogue';
 import { type MatrixType } from '@/constants/matrices';
 import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
-import { errorMessage } from '@/lib/errorMessage';
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { toast } from 'sonner';
 
 export type StarterTestRow = StarterProfile & { parameterId: string };
@@ -58,7 +58,7 @@ export function ConfigureStarterTestsDialog({ matrix, tests, onClose }: Props) {
       const added = await configure.mutateAsync({matrix, configs});
       toast.success(`Configured ${added} ${label(matrix)} tests.`);
       onClose();
-    } catch (error) { toast.error(errorMessage(error,'Unable to save starter tests. No partial batch was saved; refresh before retrying.')); }
+    } catch (error) { toast.error(providerErrorMessage(error,'Unable to confirm starter test configuration. Refresh the register before retrying.')); }
   };
   return <Dialog open onOpenChange={open => {if (!open && !configure.isPending) onClose();}}>
     <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
