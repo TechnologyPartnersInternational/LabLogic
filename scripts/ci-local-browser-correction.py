@@ -1634,6 +1634,71 @@ SELECT jsonb_object_agg(s.sample_id||'/'||p.abbreviation,a.analytical_value)
     print('RES-09: actual typed microbiology input, invalid batch refusal, exact saved and independently approved evidence verified.', flush=True)
 
 
+    # SEC-10: render each persisted text field through the actual application.
+    # Use only the already-proven disposable CI laboratory, not live data.
+    literal_project = 'f3504700-0000-4000-8000-000000000001'
+    literal_sample = 'f3504700-0000-4000-8000-000000000002'
+    def literal(field):
+        return '='+field+' <script id="ci-sec10-'+field+'">window.__ciSec10Executed=true</script> & text'
+    title, location, notes, lab_name = (literal(field) for field in ('title','location','notes','lab'))
+    original_name = sql("SELECT name FROM public.organizations WHERE id=:'lab'::uuid;")
+    check(bool(original_name), 'synthetic laboratory original name')
+    sql("""
+BEGIN;
+INSERT INTO public.projects(id,code,title,client_id,organization_id,notes)
+ VALUES(:'literal_project','CI-SEC10-LITERAL',:'literal_title','f3504000-0000-4000-8000-000000000003',:'lab',:'literal_notes');
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id,location)
+ VALUES(:'literal_sample',:'literal_project','SEC10-LITERAL-S1','surface_water',current_date,:'lab',:'literal_location');
+COMMIT;
+""",literal_project=literal_project,literal_sample=literal_sample,literal_title=title,literal_notes=notes,literal_location=location)
+    def assert_literal(browser, value):
+        browser.expect_text(value)
+        check(browser.command('POST','/execute/sync',{'args':[], 'script':
+            "return !document.querySelector('[id^=ci-sec10-]') && window.__ciSec10Executed !== true;"}),
+              'persisted content is literal text, never a script element')
+    try:
+        with Browser() as browser:
+            sign_in(browser,'admin')
+            browser.go(ORIGIN+'/projects')
+            browser.fill('input[aria-label="Search projects"]','CI-SEC10-LITERAL')
+            assert_literal(browser,title)
+            browser.go(ORIGIN+'/projects/'+literal_project)
+            assert_literal(browser,notes)
+            assert_literal(browser,location)
+            browser.go(ORIGIN+'/samples')
+            browser.fill('input[aria-label="Search samples"]','SEC10-LITERAL-S1')
+            assert_literal(browser,location)
+            browser.go(ORIGIN+'/admin/users')
+            browser.expect_text(original_name)
+            browser.click('button[aria-label="Edit Laboratory Name"]')
+            browser.fill('#lab-setting-lab_name',lab_name)
+            browser.click('button[aria-label="Save Laboratory Name"]')
+            wait_for(lambda:sql("SELECT name FROM public.organizations WHERE id=:'lab'::uuid;")==lab_name,
+                     'literal laboratory name saved by actual administrator')
+            assert_literal(browser,lab_name)
+            browser.go(ORIGIN+'/admin/users')
+            assert_literal(browser,lab_name)
+            browser.click('button[aria-label="Edit Laboratory Name"]')
+            browser.fill('#lab-setting-lab_name',original_name)
+            browser.click('button[aria-label="Save Laboratory Name"]')
+            wait_for(lambda:sql("SELECT name FROM public.organizations WHERE id=:'lab'::uuid;")==original_name,
+                     'synthetic laboratory name restored by administrator')
+            browser.expect_text(original_name)
+    finally:
+        # Restore fixtures even if a browser assertion fails. All rows here
+        # are disposable and the local-only CI guard has already passed.
+        sql("""
+BEGIN;
+UPDATE public.organizations SET name=:'original_name' WHERE id=:'lab'::uuid;
+UPDATE public.lab_settings SET setting_value=:'original_name'
+ WHERE organization_id=:'lab'::uuid AND setting_key='lab_name';
+DELETE FROM public.samples WHERE id=:'literal_sample'::uuid AND organization_id=:'lab'::uuid;
+DELETE FROM public.projects WHERE id=:'literal_project'::uuid AND organization_id=:'lab'::uuid;
+COMMIT;
+""",original_name=original_name,literal_project=literal_project,literal_sample=literal_sample)
+    print('SEC-10: actual project register, detail, sample register and laboratory settings show literal persisted formula/script text; no injected DOM or script execution.',flush=True)
+
+
 if __name__ == '__main__':
     try:
         main()
