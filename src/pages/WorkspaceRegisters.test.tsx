@@ -50,6 +50,25 @@ const renderPage = (page: React.ReactNode, initialEntry='/')=> {
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
 beforeEach(()=>{fixture.samplesError=false;fixture.isAdmin=true;fixture.actor='admin1';fixture.projects.splice(2);fixture.projects[0].tat=null;fixture.projects[1].tat=null;fixture.projects[0].sample_receipt_date='2026-12-11';fixture.mutateAsync.mockReset();});
 describe('Unified workspace registers',()=>{
+  it('renders saved project and station markup and formula-like text literally (#44 SEC-10)',()=>{
+    const project=fixture.projects[0],sample=fixture.samples[0];
+    const title='<script data-ll-probe="title">synthetic</script> =1+1';
+    const station='<img data-ll-probe="station" src="invalid"> =2+2';
+    fixture.projects[0]={...project,title,location:station};
+    fixture.samples[0]={...sample,project:fixture.projects[0],location:station} as typeof sample;
+    try {
+      const first=renderPage(<Projects/>);
+      expect(within(screen.getByRole('table')).getByText(title)).toBeInTheDocument();
+      expect(within(screen.getByRole('table')).getByText(station)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button',{name:'Quick view LL-001'}));
+      expect(within(screen.getByRole('dialog')).getByText(title)).toBeInTheDocument();
+      expect(document.querySelector('[data-ll-probe]')).toBeNull();
+      first.unmount();
+      renderPage(<Samples/>,'/samples?project=p1');
+      expect(within(screen.getByRole('table')).getByText(station)).toBeInTheDocument();
+      expect(document.querySelector('[data-ll-probe]')).toBeNull();
+    }finally{fixture.projects[0]=project;fixture.samples[0]=sample;}
+  });
   it('filters actual projects and distinguishes sample completion from project status',()=>{
     renderPage(<Projects/>);
     const table=screen.getByRole('table');
@@ -117,6 +136,17 @@ describe('Unified workspace registers',()=>{
     await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('This project has associated records and cannot be deleted.'));
     expect(screen.getByRole('alertdialog')).toBeInTheDocument();
     expect(fixture.mutateAsync).toHaveBeenCalledWith('p3');
+  });
+  it('does not expose an unknown project deletion transport failure (#44)',async()=>{
+    fixture.projects.push({...fixture.projects[0],id:'p3',code:'LL-003',title:'Empty project'});
+    fixture.mutateAsync.mockRejectedValueOnce(new Error('synthetic private backend deletion payload'));
+    renderPage(<Projects/>);
+    fireEvent.click(screen.getByRole('button',{name:'Delete project LL-003'}));
+    fireEvent.click(screen.getByRole('button',{name:'Delete'}));
+    await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('Project deletion could not be confirmed. Refresh the project register before retrying.'));
+    expect(screen.getByRole('alert')).not.toHaveTextContent('synthetic private backend deletion payload');
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+    expect(fixture.mutateAsync).toHaveBeenCalledTimes(1);
   });
   it('cancels deletion of an eligible empty project without writing',async()=>{
     fixture.projects.push({...fixture.projects[0],id:'p3',code:'LL-003',title:'Empty project'});

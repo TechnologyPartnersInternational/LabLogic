@@ -7,3 +7,6 @@ For compliance_documents, the existing admin-bound metadata page is limited to o
 
 
 The new lab_matrices and lab_starter_packs collections use code and pack_id respectively as stable tenant-scoped cursors and include matrix labels and installation timestamps. Both collections are included in the complete archive. As elsewhere, pagination is not a cross-page database snapshot.
+
+## Matrix-depth configuration and collection coverage (#42)
+Both archive allowlists include the saved `matrix_depths` configuration without adding arbitrary setting keys. The setting is exported as its original text; historical sample depth values are unaffected. Tests cover distinct tenant settings and continued unknown-key exclusion. The browser archive test compares every ordinary collection exposed in the actual selector with the complete operational archive and retains the existing binary attachment and amendment checks. These are isolated verification changes; external objects, hosted schedules, and approved retention remain outside this export contract.

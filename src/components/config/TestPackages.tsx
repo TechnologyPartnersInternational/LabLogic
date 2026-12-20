@@ -7,6 +7,7 @@ import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import { useParameterConfigs } from '@/hooks/useParameterConfigs';
 import { useCreateTestPackage, useTestPackages, useResolvedTestPackage } from '@/hooks/useTestPackages';
 import { toast } from 'sonner';
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { mergePackageSelection } from '@/lib/testPackages';
 
 export function TestPackageCard() {
@@ -29,7 +30,7 @@ export function TestPackageCard() {
       await create.mutateAsync({name,departmentId:department,matrix,configIds:ids});
       setName('');setIds([]);toast.success('Test package created');
     } catch(error) {
-      toast.error(error && typeof error==='object' && 'message' in error ? String(error.message) : 'Package could not be created');
+      toast.error(providerErrorMessage(error, 'Package could not be created. Check the package name and current laboratory test selections, then refresh before retrying.'));
     }
   };
   return <section className="lab-section-card p-4 space-y-3">

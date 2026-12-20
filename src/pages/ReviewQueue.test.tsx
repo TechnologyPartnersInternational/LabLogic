@@ -114,6 +114,17 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   });
   expect(state.rpc).not.toHaveBeenCalled();
  });
+ it('renders saved analyst and return notes as literal text, not markup (#44 SEC-10)',async()=>{
+  const note='<script data-ll-probe="note">synthetic</script> =1+1';
+  const rejection='<img data-ll-probe="return" src="invalid"> =2+2';
+  state.rows=[{...row('pending','Other analyte',2,false,'reviewed'),analyst_notes:note,rejection_reason:rejection}];
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'SYN-1 · Other analyte · 2 · Feedback'}));
+  expect(await screen.findByText(note)).toBeInTheDocument();
+  expect(screen.getByText(rejection)).toBeInTheDocument();
+  expect(document.querySelector('[data-ll-probe]')).toBeNull();
+  expect(state.rpc).not.toHaveBeenCalled();
+ });
  it('shows all REV-01 measured and calculated evidence to a supervisor-only reviewer',async()=>{
   state.actor='supervisor';state.role='lab_supervisor';
   const measured=row('pending','Measured analyte',2,false,'pending_review');

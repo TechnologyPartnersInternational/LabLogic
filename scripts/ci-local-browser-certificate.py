@@ -340,6 +340,48 @@ UPDATE public.organizations SET logo_url=:'lab'||'/ci-archive.png' WHERE id=:'la
         check_bytes(attachment, 'org-logos', 'ci-archive.png', png, 'image/png')
         browser.expect_text('1 of 1 records downloaded')
         browser.expect_text('collection complete')
+        # Compare every ordinary collection exposed by the actual selector with the
+        # complete tenant archive. The three attachment/amendment routes above
+        # already check original bytes and cursor continuity independently.
+        collections = browser.command('POST', '/execute/sync', {'args': [], 'script':
+            "return Array.from(document.querySelector('[role=dialog] select').options).map(o => o.value)"})
+        expected_collections = {'organizations', 'clients', 'projects', 'samples', 'results', 'departments',
+            'parameters', 'parameter_configs', 'methods', 'lab_matrices', 'lab_starter_packs', 'test_packages',
+            'test_package_parameters', 'calculation_rule_configs', 'validation_rule_configs', 'validation_errors',
+            'compliance_documents', 'user_roles', 'result_calculation_provenance', 'profiles', 'lab_settings',
+            'approval_snapshots', 'audit_events', 'issued_certificates', 'certificate_amendments'}
+        check(set(collections) == expected_collections, 'all supported archive collections exposed')
+        def sorted_records(records):
+            return sorted(json.dumps(row, sort_keys=True, ensure_ascii=False) for row in records)
+        check(org_page['records'][0]['record'] == lab_archive['organization'], 'exact organization metadata')
+        check(sorted_records([p['records'][0]['record'] for p in (inner, second, third)]) ==
+              sorted_records(lab_archive['compliance_documents']), 'all exact compliance metadata')
+        for collection in sorted(expected_collections - {'organizations', 'compliance_documents', 'certificate_amendments'}):
+            select_collection(collection)
+            expected_rows = lab_archive[collection]
+            rows, previous, seen_keys = [], None, set()
+            # At least one request, even for an empty collection; strict
+            # progress and finite bound for a one-row-per-page certificate.
+            for page_number in range(1, len(expected_rows) + 2):
+                browser.button('Download page ' + str(page_number))
+                data = read_file('LAB_RECORDS_' + LAB + '_' + collection + '_page_' + str(page_number).zfill(5) + '.json')
+                check(data['archive_type'] == 'laboratory_operational_page' and data['collection'] == collection
+                      and data['after'] == previous and data['total_count'] == len(expected_rows),
+                      'exact archive identity and count: ' + collection)
+                for item in data['records']:
+                    check(item['key'] not in seen_keys and item['record']['organization_id'] == LAB,
+                          'unique own-lab record: ' + collection)
+                    seen_keys.add(item['key'])
+                    rows.append(item['record'])
+                previous = data['next_cursor']
+                if previous is None:
+                    break
+                check(bool(data['records']) and previous == data['records'][-1]['key'],
+                      'archive cursor advances: ' + collection)
+            check(previous is None and sorted_records(rows) == sorted_records(expected_rows),
+                  'paged records equal complete archive: ' + collection)
+            browser.expect_text('collection complete')
+        print('DATA-08: all 25 supported collection routes exercised; metadata and ordinary paged records compared to tenant archive.', flush=True)
     print('DATA-08 binary archive: exact referenced PDF and logo bytes, missing-object retry without cursor advance, and external metadata-only reference verified.', flush=True)
     check(json.loads(sql(evidence_query)) == expected, 'archive downloads did not mutate released records')
     print('DATA-08 browser: independent administrator downloaded exact tenant and released project records, historical evidence and all stored PDF versions; paged amendments complete. Hosted retention and full backup policy not asserted.', flush=True)

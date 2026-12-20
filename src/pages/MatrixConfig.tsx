@@ -12,7 +12,7 @@ import { matrixCodePattern } from '@/constants/matrices';
 import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import { useAuth } from '@/hooks/useAuth';
 import { toast } from 'sonner';
-import { errorMessage } from '@/lib/errorMessage';
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 export default function MatrixConfig() {
@@ -187,7 +187,7 @@ function CreateMatrixDialog({onClose,onCreated}:{onClose:()=>void;onCreated:(cod
     if(saving||!registry.ready||!matrixCodePattern.test(code)||label.trim().length<2)return;
     setSaving(true);
     try{const added=await registry.create(code,label);onCreated(added);toast.success('Matrix added to this laboratory.');onClose();}
-    catch(e){toast.error(errorMessage(e,'Matrix could not be created.'));}
+    catch(e){toast.error(providerErrorMessage(e,'Matrix creation could not be confirmed. Refresh the registry and check the unique code before retrying.'));}
     finally{setSaving(false);}
   };
   return <Dialog open onOpenChange={open=>{if(!open&&!saving)onClose();}}><DialogContent>

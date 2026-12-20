@@ -3,7 +3,7 @@ import { useSamples } from '@/hooks/useSamples';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { formatLabDate } from '@/lib/labDates';
 import { TurnaroundIndicator,useTurnaroundToday } from '@/components/projects/TurnaroundIndicator';
-import { errorMessage } from '@/lib/errorMessage';
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -103,7 +103,14 @@ export default function Projects() {
       toast.success(`Project ${projectToDelete.code} deleted successfully`);
       setProjectToDelete(null);
     } catch (err: unknown) {
-      setDeleteError(errorMessage(err, 'Failed to delete project'));
+      // Preserve only fixed, intentional workflow messages. A rejected
+      // transport Error may contain a private backend payload.
+      const known = err instanceof Error && [
+        'This project has associated records and cannot be deleted.',
+        'Project was not deleted. Check access and current status.',
+      ].includes(err.message);
+      setDeleteError(known && err instanceof Error ? err.message : providerErrorMessage(err,
+        'Project deletion could not be confirmed. Refresh the project register before retrying.'));
     } finally {
       deleteLock.current = false;
     }
