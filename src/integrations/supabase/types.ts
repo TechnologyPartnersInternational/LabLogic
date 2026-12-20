@@ -1918,6 +1918,9 @@ export type Database = {
       get_issued_certificate_version: { Args: { _project_id: string; _version?: number | null }; Returns: string | null }
       update_validation_rule_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _id: string; _expected_updated_at: string; _expected_enabled: boolean; _expected_thresholds: Json; _enabled: boolean; _thresholds: Json }; Returns: boolean }
       update_calculation_rule_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _id: string; _expected_updated_at: string; _expected_enabled: boolean; _expected_overrides: Json; _enabled: boolean; _overrides: Json }; Returns: boolean }
+      get_analytical_amendment_register_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string }; Returns: Json }
+      request_analytical_amendment_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _request_id:string; _source_version:number; _source_pdf_sha256:string; _result_ids:string[]; _reason:string }; Returns: string }
+      cancel_analytical_amendment_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _request_id:string; _reason:string }; Returns: string }
       get_scoped_report_register_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _project_id: string }; Returns: Json }
       get_scoped_report_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _report_id: string }; Returns: string | null }
       get_issued_certificate_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _version?: number | null }; Returns: string | null }
