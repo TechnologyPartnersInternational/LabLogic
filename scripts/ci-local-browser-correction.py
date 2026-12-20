@@ -268,9 +268,14 @@ return !!d && [...d.querySelectorAll('h2')].some(h=>h.textContent.trim()==='CORR
         wait_for(lambda: result()['batch_id'] == metadata_batch and result()['instrument_id'] == metadata_instrument and result()['analysis_date'] == metadata_date, 'analysis details persisted')
         check(result()['canonical_value'] == reopened['canonical_value'] and result()['entered_at'] == reopened['entered_at'] and result()['status'] == 'draft', 'metadata-only change preserves measurement evidence')
         analyst.fill(selector, '1.5')
+        analyst.expect_text('Reason for changing saved results')
+        check(analyst.command('POST','/execute/sync',{'args':[],
+              "script":"return [...document.querySelectorAll('button')].some(b=>b.textContent.includes('Save All')&&b.disabled);"}), 'saved change without reason cannot save')
+        analyst.fill('textarea[id="saved-draft-change-reason"]','Synthetic instrument reading correction')
         analyst.button('Save All')
         wait_for(lambda: result()['canonical_value'] == 1.5 and result()['status'] == 'draft', 'corrected value persisted')
         analyst.expect_text('All changes saved')
+        check(result()['draft_edit_reason']=='Synthetic instrument reading correction' and result()['draft_edit_number']==1, 'saved edit reason retained on actual result')
         analyst.click("//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')
         analyst.expect_text('Submit Results for Review')
         analyst.click("//*[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", 'xpath')
@@ -641,6 +646,7 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
         browser.command('POST', '/element/' + cell + '/value', {'text': '\ue009a\ue000\ue003',
             'value': ['\ue009', 'a', '\ue000', '\ue003']})
         wait_for(lambda: cell_value(browser, 5) == '', 'cleared input')
+        browser.fill('textarea[id="saved-draft-change-reason"]','Synthetic correction: clear prior reading')
         # Lose only the acknowledgement of a genuinely committed clear. Verify
         # the actual recovery UI, authorized readback, and no automatic replay.
         install_draft_probe(browser, 'drop')
