@@ -166,7 +166,24 @@ return r.width>0 && r.left>=-1 && r.right<=innerWidth+1 &&
 """}),'compact task control remains in viewport: '+route)
 
             compact_route('nav-projects','/projects','input[aria-label="Search projects"]')
+            browser.fill('input[aria-label="Search projects"]', TITLE)
+            browser.click('a[href="/projects/'+PROJECT+'"]')
+            wait_for(lambda: browser.path()=='/projects/'+PROJECT,'compact project lookup opens exact project')
+            browser.expect_text(TITLE)
             compact_route('nav-samples','/samples','input[aria-label="Search samples"]')
+            browser.fill('input[aria-label="Search samples"]','CORR-S1')
+            browser.button('CORR-S1')
+            browser.element('[role=dialog]')
+            wait_for(lambda: browser.command('POST','/execute/sync',{'args':[], 'script':r"""
+const d=document.querySelector('[role=dialog]');
+return !!d && [...d.querySelectorAll('h2')].some(h=>h.textContent.trim()==='CORR-S1')
+  && d.textContent.includes('CI-BROWSER-CORR')
+  && d.getBoundingClientRect().left>=-1 && d.getBoundingClientRect().right<=innerWidth+1;
+"""}),'compact exact sample detail visible without horizontal clipping')
+            browser.click('[role=dialog] a[href="/projects/'+PROJECT+'"]')
+            wait_for(lambda: browser.path()=='/projects/'+PROJECT,'compact sample detail links to exact project')
+            wait_for(lambda: browser.command('POST','/execute/sync',{'args':[], 'script':
+                "return !document.querySelector('[role=dialog]');"}),'sample detail closes after navigation')
             if role=='analyst':
                 compact_route('nav-results-entry','/results/scale-chemistry','[aria-label="Project"]')
                 browser.click(toggle)
