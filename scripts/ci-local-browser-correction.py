@@ -137,6 +137,52 @@ return href('nav-dashboard','/') && href('nav-projects','/projects') && href('na
  && !!root.querySelector('a[href="/review"]')===review
  && !!root.querySelector('a[href="/validations"]')===validation;
 """}), 'DASH-05 exact actor counts and navigation: '+role, seconds=60)
+            # UX-02: native compact navigation and real screen controls on
+            # tablet and phone-sized viewports. Keep the workflow fixtures
+            # unchanged; this does not substitute for staff usability signoff.
+            width=480 if role in ('analyst','qa') else 820
+            browser.command('POST','/window/rect',{'width':width,'height':900})
+            toggle='button[aria-label="Open laboratory navigation"]'
+            browser.element(toggle)
+            check(browser.command('POST','/execute/sync',{'args':[width],'script':
+                "return arguments[0]===480 ? innerWidth<=550 : innerWidth>=760&&innerWidth<1024;"}),
+                  'actual compact viewport: '+role)
+
+            def compact_route(nav,route,control):
+                browser.click(toggle)
+                browser.element('[role=dialog]')
+                # Use the native click, not a script navigation bypass.
+                browser.click('#'+nav)
+                wait_for(lambda: browser.path()==route,'compact navigation route: '+route)
+                wait_for(lambda: browser.command('POST','/execute/sync',{'args':[], 'script':
+                    "return !document.querySelector('[role=dialog]');"}),'compact navigation closes after route')
+                browser.element(control)
+                wait_for(lambda: browser.command('POST','/execute/sync',{'args':[control],'script':r"""
+const e=document.querySelector(arguments[0]);
+if(!e)return false;
+const r=e.getBoundingClientRect();
+return r.width>0 && r.left>=-1 && r.right<=innerWidth+1 &&
+ document.documentElement.scrollWidth<=innerWidth+1;
+"""}),'compact task control remains in viewport: '+route)
+
+            compact_route('nav-projects','/projects','input[aria-label="Search projects"]')
+            compact_route('nav-samples','/samples','input[aria-label="Search samples"]')
+            if role=='analyst':
+                compact_route('nav-results-entry','/results/scale-chemistry','[aria-label="Project"]')
+                browser.click(toggle)
+                browser.element('[role=dialog]')
+                check(browser.command('POST','/execute/sync',{'args':[], 'script':
+                    "return !document.querySelector('#nav-review-approval,#nav-reports,#nav-configuration,#nav-user-management');"}),
+                      'compact analyst menu excludes privileged routes')
+                # Route directly to the next screen only after confirming the
+                # negative navigation check; no production data is involved.
+                browser.go(ORIGIN+'/')
+            elif role in ('supervisor','qa'):
+                compact_route('nav-review-approval','/review','input[aria-label="Search review projects"]')
+                compact_route('nav-reports','/reports','input[aria-label="Search projects"]')
+            else:
+                compact_route('nav-dashboard','/','section[aria-label="Current workflow totals"]')
+            print('UX-02: actual compact workflow navigation and primary controls: '+role+' '+str(width)+'px.',flush=True)
         print('DASH-05: independently authenticated dashboard counts and implemented routes verified: '+role, flush=True)
 
     old, history = result(), snapshots()
