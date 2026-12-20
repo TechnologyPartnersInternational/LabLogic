@@ -386,6 +386,90 @@ UPDATE public.organizations SET logo_url=:'lab'||'/ci-archive.png' WHERE id=:'la
     check(json.loads(sql(evidence_query)) == expected, 'archive downloads did not mutate released records')
     print('DATA-08 browser: independent administrator downloaded exact tenant and released project records, historical evidence and all stored PDF versions; paged amendments complete. Hosted retention and full backup policy not asserted.', flush=True)
 
+
+    # REP-06: actual named QA intake against the current verified PDF, with
+    # explicit confirmation and reason. This records an investigation only.
+    qa_email = 'ci-amendment-intake@lablogic.test'
+    request = Request(status['API_URL'].rstrip('/') + '/auth/v1/signup',
+                      data=json.dumps({'email': qa_email, 'password': PASSWORD}).encode(),
+                      headers={'apikey': key, 'Content-Type': 'application/json'})
+    with opener.open(request, timeout=20) as response:
+        user = json.loads(response.read())
+    qa = (user.get('user') or user).get('id')
+    check(isinstance(qa, str) and re.fullmatch(r'[0-9a-f-]{36}', qa), 'synthetic independent QA')
+    sql("""
+BEGIN;
+UPDATE public.profiles SET organization_id=:'lab'::uuid,full_name='CI Amendment Intake QA',has_completed_tour=true
+ WHERE id=:'qa'::uuid AND organization_id IS NULL
+ AND EXISTS (SELECT 1 FROM auth.users WHERE id=:'qa'::uuid AND email=:'qa_email');
+INSERT INTO public.user_roles(user_id,role,organization_id)
+ SELECT id,'qa_officer',organization_id FROM public.profiles WHERE id=:'qa'::uuid AND organization_id=:'lab'::uuid;
+COMMIT;
+""", {'qa': qa, 'qa_email': qa_email})
+    check(sql("SELECT count(*) FROM public.user_roles WHERE user_id=:'qa'::uuid AND organization_id=:'lab'::uuid AND role='qa_officer';",
+              {'qa': qa}) == '1', 'independent named QA authorization')
+    analytical_query = """
+SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.id),'[]'::jsonb)
+FROM public.results r JOIN public.samples s ON s.id=r.sample_id AND s.organization_id=r.organization_id
+WHERE s.project_id=:'project'::uuid AND r.organization_id=:'lab'::uuid;
+"""
+    analytical_before = json.loads(sql(analytical_query))
+    check(bool(analytical_before), 'nonempty released analytical records')
+    reason = 'CI investigate reported analytical value'
+    cancellation = 'CI investigation closed without value changes'
+    with tempfile.TemporaryDirectory(prefix='lablogic-ci-intake-') as downloads, Browser() as browser:
+        browser.command('POST', '/goog/cdp/execute', {'cmd': 'Browser.setDownloadBehavior',
+                        'params': {'behavior': 'allow', 'downloadPath': downloads}})
+        browser.go(ORIGIN + '/auth')
+        browser.fill('#login-email', qa_email)
+        browser.fill('#login-password', PASSWORD)
+        browser.button('Sign In')
+        wait_for(lambda: browser.path() != '/auth', 'independent QA authenticated', seconds=60)
+        browser.go(ORIGIN + '/completed')
+        browser.expect_text('Synthetic hardness')
+        browser.click("//tr[.//a[normalize-space(.)='HARD-01']]//button[normalize-space(.)='Issued certificate']", 'xpath')
+        browser.button('Retrieve latest issued version')
+        browser.expect_text(NUMBER + ' / version 3')
+        target = Path(downloads) / (NUMBER + '_v3.pdf')
+        wait_for(target.is_file, 'QA downloaded verified latest', seconds=60)
+        check(hashlib.sha256(target.read_bytes()).hexdigest() == expected['versions']['3'], 'QA exact version bytes')
+        browser.button('Load correction register')
+        browser.expect_text('Record correction request')
+        section = 'section[aria-label="Analytical correction request"]'
+        def disabled(label):
+            return browser.command('POST', '/execute/sync', {'args': [section, label], 'script': """
+const root=document.querySelector(arguments[0]);
+const b=Array.from(root.querySelectorAll('button')).find(x=>x.textContent.trim()===arguments[1]);
+return b ? b.disabled : null;
+"""})
+        check(disabled('Record correction request') is True, 'no unconfirmed correction request')
+        browser.click(section + ' fieldset input[type="checkbox"]')
+        browser.fill(section + ' textarea', reason)
+        check(disabled('Record correction request') is True, 'reason and result do not replace explicit confirmation')
+        browser.click(section + ' fieldset > label input[type="checkbox"]')
+        browser.button('Record correction request')
+        browser.expect_text('Correction request recorded. No analytical value or certificate has changed.')
+        recorded = json.loads(sql("""
+SELECT to_jsonb(a) FROM public.analytical_amendment_requests a
+WHERE project_id=:'project'::uuid AND organization_id=:'lab'::uuid AND cancelled_at IS NULL;
+"""))
+        check(recorded['requested_by'] == qa and recorded['reason'] == reason
+              and recorded['source_version'] == 3 and recorded['source_pdf_sha256'] == expected['versions']['3']
+              and len(recorded['source_rows']) == 1, 'exact issued evidence and authenticated request')
+        check(disabled('Cancel correction request') is True, 'cancellation requires reason')
+        browser.fill(section + ' textarea', cancellation)
+        browser.button('Cancel correction request')
+        browser.expect_text('Correction request cancelled. Historical reason and original issued evidence retained.')
+    cancelled = json.loads(sql("""
+SELECT to_jsonb(a) FROM public.analytical_amendment_requests a WHERE id=:'request'::uuid;
+""", {'request': recorded['id']}))
+    check(cancelled['cancelled_by'] == qa and cancelled['cancellation_reason'] == cancellation
+          and bool(cancelled['cancelled_at']) and cancelled['source_rows'] == recorded['source_rows']
+          and cancelled['reason'] == reason, 'cancellation retains original evidence')
+    check(json.loads(sql(analytical_query)) == analytical_before and json.loads(sql(evidence_query)) == expected,
+          'intake and cancellation preserve all released analytical values and all original PDF versions')
+    print('REP-06 intake: real independent QA, exact PDF-bound request, reasoned cancellation, unchanged released records and versions. Correction and reissue not asserted.', flush=True)
+
     # Exercise actual tenant isolation with the independently registered
     # synthetic administrator, not a combined role or changed session.
     foreign_email = os.environ.get('TEST_EMAIL')
