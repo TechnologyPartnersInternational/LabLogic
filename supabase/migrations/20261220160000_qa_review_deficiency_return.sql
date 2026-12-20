@@ -372,7 +372,7 @@ BEGIN
      OR (r.entered_by=actor AND public.result_department_role(r.parameter_config_id,false)));
  IF NOT FOUND THEN RAISE EXCEPTION 'Feedback history access denied' USING ERRCODE='42501'; END IF;
  IF current_revision IS DISTINCT FROM _expected_updated_at THEN
-   RAISE EXCEPTION 'Result changed; reload feedback history' USING ERRCODE='40001';
+   RAISE EXCEPTION 'Result changed; reload feedback history' USING ERRCODE='PT409';
  END IF;
  RETURN QUERY
  SELECT a.id,a.organization_id,_result_id,current_revision,a.created_at::timestamptz,
