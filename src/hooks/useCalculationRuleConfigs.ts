@@ -6,6 +6,7 @@ import { readReportPages } from '@/lib/reportIntegrity';
 import { indexRuleConfigs } from '@/lib/ruleConfigReadiness';
 import { CALCULATION_RULES } from '@/lib/labCalculations';
 import { toast } from 'sonner';
+import { providerErrorMessage } from '@/lib/errorMessage';
 
 export interface CalculationRuleConfig {
   id: string;
@@ -95,7 +96,7 @@ export function useUpdateCalculationRuleConfig() {
     },
     onError: (error) => {
       queryClient.invalidateQueries({ queryKey: ['calculation-rule-configs'] });
-      toast.error(error.message);
+      toast.error(providerErrorMessage(error, 'Calculation settings were not saved. Refresh and verify the current rule before retrying.'));
     },
   });
 }

@@ -59,6 +59,26 @@ describe('large collection export entry point',()=>{
   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('button',{name:'Download page 2'})).toBeEnabled();
  });
+ it('never exposes a rejected provider exception or malformed JSON and permits a safe retry',async()=>{
+  state.rpc.mockRejectedValueOnce(new Error('private archive row: synthetic credential detail'))
+   .mockResolvedValueOnce({data:'{"private archive row":',error:null})
+   .mockResolvedValueOnce({data:JSON.stringify(first),error:null});
+  open();
+  const download=()=>fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));
+  const safe='Archive page could not be verified or downloaded. No page was delivered; check your access and refresh before retrying.';
+  download();
+  expect(await screen.findByRole('alert')).toHaveTextContent(safe);
+  expect(screen.getByRole('alert')).not.toHaveTextContent(/private archive row|credential detail/);
+  expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+  download();
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledTimes(2));
+  expect(await screen.findByRole('alert')).toHaveTextContent(safe);
+  expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+  expect(screen.getByRole('status')).toHaveTextContent('Ready to start');
+  download();
+  await screen.findByText('1 of 2 records downloaded');
+  expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
+ });
  it('does not download a mismatched laboratory response',async()=>{
   state.rpc.mockResolvedValue({data:JSON.stringify({...first,organization_id:'other'}),error:null});
   open();fireEvent.click(screen.getByRole('button',{name:'Download page 1'}));

@@ -5,6 +5,7 @@ import { analyticalReadScope } from '@/lib/analyticalReadScope';
 import { readReportPages } from '@/lib/reportIntegrity';
 import { indexRuleConfigs } from '@/lib/ruleConfigReadiness';
 import { toast } from 'sonner';
+import { providerErrorMessage } from '@/lib/errorMessage';
 
 export interface ValidationRuleConfig {
   id: string;
@@ -103,7 +104,7 @@ export function useUpdateValidationRuleConfig() {
     },
     onError: (error) => {
       queryClient.invalidateQueries({ queryKey: ['validation-rule-configs'] });
-      toast.error(error.message);
+      toast.error(providerErrorMessage(error, 'Validation settings were not saved. Refresh and verify the current rule before retrying.'));
     },
   });
 }
