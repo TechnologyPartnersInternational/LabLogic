@@ -537,6 +537,54 @@ APHA_SQL
   grep -Fq 'Result: 1.23 mg/L' "$work/apha.txt"
   grep -Eq 'MDL: 0\.140* \| LOQ: 0\.420* \| Method: APHA 4500 CI' "$work/apha.txt"
   echo 'CFG-06: exact UI-created and edited APHA configuration propagated through independent authenticated approval and actual edge-issued PDF.'
+
+  # REP-06: exercise the real edge renderer and immutable storage for a
+  # corrected measured value on the isolated APHA fixture.
+  local analyst correction source_hash corrected_hash original_date
+  analyst=$("${db[@]}" psql "${psql_args[@]}" -c "SELECT entered_by FROM public.results WHERE id='$result' AND organization_id='$l'")
+  [[ "$analyst" =~ ^[a-f0-9-]{36}$ && "$analyst" != "$reviewer" && "$analyst" != "$qa" ]]
+  correction=f1801000-0000-4000-8000-000000000016
+  source_hash=$(sha256sum "$work/apha.pdf" | cut -d ' ' -f1)
+  original_date=$("${db[@]}" psql "${psql_args[@]}" -c "SELECT manifest->>'release_date' FROM public.issued_certificates WHERE project_id='$p' AND organization_id='$l'")
+  test -n "$original_date"
+  body=$(jq -nc --arg p "$p" --arg a "$qa" --arg l "$l" --arg q "$correction" --arg h "$source_hash" --arg r "$result" '{_project_id:$p,_expected_actor:$a,_expected_lab:$l,_request_id:$q,_source_version:1,_source_pdf_sha256:$h,_result_ids:[$r],_reason:"CI APHA correction"}')
+  request "$token" rest/v1/rpc/request_analytical_amendment_for_actor "$body" 200
+  jq -e --arg q "$correction" '.==$q' "$work/response.json" >/dev/null
+  body=$(jq -nc --arg p "$p" --arg a "$qa" --arg l "$l" --arg q "$correction" --arg h "$source_hash" '{projectId:$p,includeCalculated:false,confirmAuthorization:true,expectedActor:$a,expectedLab:$l,analyticalAmendment:{requestId:$q,sourceVersion:1,sourceHash:$h,reason:"CI APHA correction"}}')
+  request "$token" functions/v1/issue-certificate "$body" 409
+  "${db[@]}" psql "${psql_args[@]}" -v l="$l" -v p="$p" -v d="$d" -v analyst="$analyst" -v reviewer="$reviewer" -v qa="$qa" -v r="$result" -v q="$correction" -v h="$source_hash" <<'AMEND_SQL' >"$work/apha-correction-actors.txt"
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'analyst','role','authenticated')::text,true);
+SELECT public.record_analytical_amendment_candidate_for_actor(:'analyst',:'l',:'p',:'d',:'q',:'r',1,:'h',0,'1.24','Verified original bench record')=1;
+RESET ROLE;
+SELECT public.analytical_amendment_review_state(:'q',:'r',1)->>'token' AS proof \gset
+SET LOCAL ROLE authenticated;
+SELECT public.transition_analytical_amendment_for_actor(:'analyst',:'l',:'p',:'q',:'r',1,0,:'proof','submitted','Independent review required')=1;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'reviewer','role','authenticated')::text,true);
+SELECT public.transition_analytical_amendment_for_actor(:'reviewer',:'l',:'p',:'q',:'r',1,1,:'proof','reviewed','Bench record and method checked')=2;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'qa','role','authenticated')::text,true);
+SELECT public.transition_analytical_amendment_for_actor(:'qa',:'l',:'p',:'q',:'r',1,2,:'proof','approved','Independent QA reviewed exact candidate')=3;
+COMMIT;
+AMEND_SQL
+  test "$(grep -Fxc t "$work/apha-correction-actors.txt")" = 4
+  request "$token" functions/v1/issue-certificate "$body" 200
+  jq -e --arg q "$correction" '.version==2 and .requestId==$q' "$work/response.json" >/dev/null
+  request "$token" functions/v1/issue-certificate "$body" 409
+  request "$token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq '._version=2' <<<"$retrieval")" 200
+  corrected_hash=$(jq -er 'fromjson|.pdf_sha256' "$work/response.json")
+  jq -er 'fromjson|select(.version==2)|.pdf_base64' "$work/response.json" | base64 --decode >"$work/apha-amended.pdf"
+  test "$corrected_hash" != "$source_hash"
+  test "$(sha256sum "$work/apha-amended.pdf"|cut -d ' ' -f1)" = "$corrected_hash"
+  pdftotext "$work/apha-amended.pdf" "$work/apha-amended.txt"
+  grep -Fq 'AMENDED CERTIFICATE - supersedes version 1' "$work/apha-amended.txt"
+  grep -Fq 'Result: 1.24 mg/L' "$work/apha-amended.txt"
+  grep -Fq 'Reason (analytical correction): CI APHA correction' "$work/apha-amended.txt"
+  request "$token" rest/v1/rpc/get_issued_certificate_for_actor "$retrieval" 200
+  jq -er 'fromjson|select(.version==1)|.pdf_base64' "$work/response.json" | base64 --decode >"$work/apha-original-retrieved.pdf"
+  cmp "$work/apha.pdf" "$work/apha-original-retrieved.pdf"
+  test "$("${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.results r JOIN public.issued_certificate_amendments c ON c.project_id='$p' AND c.organization_id=r.organization_id AND c.version=2 WHERE r.id='$result' AND r.canonical_value=1.23 AND r.status='approved' AND c.manifest->>'amendment_kind'='analytical' AND c.manifest->>'analytical_source_pdf_sha256'='$source_hash' AND c.manifest->>'release_date'='$original_date'")" = 1
+  echo 'REP-06: actual edge analytical amendment with independent actor evidence, corrected PDF bytes, source fingerprint, original date and original PDF preserved.'
 }
 verify_browser_apha_certificate
 
