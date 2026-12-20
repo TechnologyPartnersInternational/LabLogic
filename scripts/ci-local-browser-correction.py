@@ -851,7 +851,7 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
             'args': [cell_feedback], 'script': 'return document.querySelector(arguments[0])?.getAttribute("aria-expanded") === "false";'}),
             'saved reviewer feedback popover closed')
         supervisor.button('Reject Selected')
-        supervisor.expect_text('This will send 1 selected results back')
+        supervisor.expect_text('This will return 1 selected results to the analyst for correction and renewed review.')
         supervisor.expect_text('Individual comments (1):')
         supervisor.expect_text(specific)
         supervisor.fill('textarea[aria-label="General rejection reason"]', general)
