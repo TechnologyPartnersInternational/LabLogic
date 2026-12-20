@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { CALCULATION_RULES } from '@/lib/labCalculations';
@@ -51,5 +51,18 @@ describe('#57 calculation settings required and optional inputs', () => {
     expect(within(ohCard as HTMLElement).getByText('Required: pH, Alkalinity')).toBeInTheDocument();
     expect(within(ohCard as HTMLElement).getByText('Context required: verified freshwater and temperature at 25 °C. Estimate only.')).toBeInTheDocument();
     expect(mocks.mutateAsync).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('#44 calculation settings error boundary', () => {
+  it('does not expose unknown backend messages and offers a retry', () => {
+    const refetch = vi.fn();
+    mocks.rules.mockReturnValue({ isLoading:false, data:undefined, error:new Error('private server record <script>secret</script>'), refetch });
+    render(<TooltipProvider><CalculationsConfig /></TooltipProvider>);
+    expect(screen.getByRole('alert')).toHaveTextContent('Calculation settings could not be loaded.');
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/private server|secret|script/);
+    fireEvent.click(screen.getByRole('button', {name:'Retry loading calculation settings'}));
+    expect(refetch).toHaveBeenCalledOnce();
   });
 });
