@@ -18,7 +18,7 @@ export function renderCertificateWith(source: unknown, doc: CertificatePdf): str
   const logo=rawLogo===undefined?null:decodeCertificateLogo(rawLogo);
   doc.setFont("helvetica","normal");
   const identity=header[0];
-  const certificate=header.slice(1).find(line=>line.startsWith("Certificate of analysis: "));
+  const certificate=header.slice(1).find(line=>/^(Certificate of analysis|INTERIM REPORT|PARTIAL REPORT): /.test(line));
   if(!certificate)throw new Error("Certificate identity unavailable");
   doc.setFontSize(8);
   const nameFooter=doc.splitTextToSize("Laboratory: "+identity,180);

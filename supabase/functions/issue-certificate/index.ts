@@ -21,7 +21,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if(authError || !user) return respond(401,{error:"Authentication required"});
     const input: unknown=await req.json();
     if(!input || typeof input!=="object" || Array.isArray(input)) return respond(400,{error:"Invalid request"});
-    const {projectId,includeCalculated,confirmAuthorization,expectedActor,expectedLab,expectedVersion,amendmentReason}=input as Record<string,unknown>;
+    const {projectId,includeCalculated,confirmAuthorization,expectedActor,expectedLab,expectedVersion,amendmentReason,scopedReport}=input as Record<string,unknown>;
     if(typeof projectId!=="string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(projectId) || typeof includeCalculated!=="boolean" || confirmAuthorization!==true)
       return respond(400,{error:"Project and explicit reporting decision required"});
     // Bind confirmation to the intended identity even if the session changes during a request.
@@ -31,6 +31,27 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const server=createClient(url,service,{auth:{persistSession:false,autoRefreshToken:false}});
     const args={_actor:user.id,_project_id:projectId,_include_calculated:includeCalculated};
     const amendment=expectedVersion!==undefined || amendmentReason!==undefined;
+    if(scopedReport!==undefined) {
+      if(amendment || !scopedReport || typeof scopedReport!=="object" || Array.isArray(scopedReport))
+        return respond(400,{error:"Invalid scoped report"});
+      const {id,kind,sampleIds,scopeToken}=scopedReport as Record<string,unknown>;
+      const uuid=(s:unknown):s is string=>typeof s==="string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(s);
+      if(!uuid(id) || (kind!=="interim"&&kind!=="partial") || !Array.isArray(sampleIds) ||
+         sampleIds.length<1||sampleIds.length>500||!sampleIds.every(uuid)||new Set(sampleIds).size!==sampleIds.length||
+         typeof scopeToken!=="string"||!(/^[a-f0-9]{64}$/).test(scopeToken))
+        return respond(400,{error:"Explicit report type and approved sample scope required"});
+      const scopedArgs={...args,_report_id:id,_kind:kind,_sample_ids:sampleIds,_scope_token:scopeToken};
+      const {data:source,error}=await server.rpc("scoped_report_source",scopedArgs);
+      if(error||typeof source!=="string")return respond(409,{error:"Scoped report evidence or QA authorization unavailable"});
+      const manifest=JSON.parse(source) as Record<string,unknown>;
+      if(manifest.issuer_id!==expectedActor||manifest.organization_id!==expectedLab||manifest.project_id!==projectId||
+         manifest.scoped_report_id!==id||manifest.report_kind!==kind||manifest.scope_token!==scopeToken)
+        return respond(409,{error:"Scoped report authorization changed"});
+      const pdf=renderCertificate(manifest);
+      const {data:number,error:storedError}=await server.rpc("store_scoped_report",{...scopedArgs,_manifest:source,_pdf_base64:pdf});
+      if(storedError||typeof number!=="string")return respond(409,{error:"Scoped issuance not confirmed; check stored report register before retrying"});
+      return respond(200,{number,id,kind});
+    }
     if(amendment && (typeof expectedVersion!=="number" || !Number.isInteger(expectedVersion) || expectedVersion<1 || expectedVersion>999 ||
        typeof amendmentReason!=="string" || !amendmentReason.trim() || amendmentReason.trim().length>500))
       return respond(400,{error:"Current certificate version and amendment reason required"});
