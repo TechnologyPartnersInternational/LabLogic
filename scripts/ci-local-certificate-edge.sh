@@ -632,3 +632,6 @@ SQL
   echo 'Actual scoped interim PDF, exact stored fingerprint, duplicate refusal and unreleased project verified.'
 }
 verify_scoped_report
+
+# #25: actual method-specific below-LOQ reporting through the isolated edge.
+source scripts/ci-local-qualified-loq-certificate.sh
