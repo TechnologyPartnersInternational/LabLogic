@@ -353,19 +353,19 @@ CROSS JOIN LATERAL (VALUES
  ('current_calculation_and_provenance', (EXISTS (
    SELECT 1 FROM jsonb_array_elements(p.doc->'results') r
    WHERE r->>'id'='f3300000-0000-4000-8000-000000000020'
-     AND r->'canonical_value'='174.3'::jsonb AND r->'is_calculated'='true'::jsonb
+     AND r->'canonical_value'='174.266'::jsonb AND r->'is_calculated'='true'::jsonb
      AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.doc->'calculation_provenance') q
        WHERE q->>'id'=r->>'calculation_provenance_id' AND q->>'result_id'=r->>'id'
-         AND q->'output_value'='174.3'::jsonb)
+         AND q->'output_value'='174.266'::jsonb)
  ))),
  ('historical_approval_value', (EXISTS (
    SELECT 1 FROM jsonb_array_elements(p.doc->'approval_snapshots') AS snap(entry)
    WHERE snap.entry->>'result_id'='f3300000-0000-4000-8000-000000000020'
-     AND snap.entry->'analytical_value'->'canonical_value'='149.3'::jsonb
+     AND snap.entry->'analytical_value'->'canonical_value'='149.296'::jsonb
  ))),
  ('historical_calculation_value', (EXISTS (
    SELECT 1 FROM jsonb_array_elements(p.doc->'calculation_provenance') q
-   WHERE q->'output_value'='149.3'::jsonb
+   WHERE q->'output_value'='149.296'::jsonb
  ))),
  ('historical_input_approval_identity_and_values', (NOT EXISTS (
    SELECT 1 FROM jsonb_array_elements(p.doc->'calculation_provenance') q

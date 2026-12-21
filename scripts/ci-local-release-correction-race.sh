@@ -101,7 +101,7 @@ SQL
   fi
 }
 assert_ready
-test "$(run_sql -c "SELECT count(*) FROM public.results WHERE id='$derived' AND status='approved' AND canonical_value=149.3 AND calculation_provenance_id IS NOT NULL")" = 1
+test "$(run_sql -c "SELECT count(*) FROM public.results WHERE id='$derived' AND status='approved' AND canonical_value=149.296 AND calculation_provenance_id IS NOT NULL")" = 1
 old_evidence=$(evidence_hash)
 
 # Capture the same pre-action version for the correction in either ordering.
@@ -185,7 +185,7 @@ UPDATE public.results SET status='approved' WHERE id='f3730000-0000-4000-8000-00
 COMMIT;
 SQL
 assert_ready
-test "$(run_sql -c "SELECT count(*) FROM public.results WHERE id='$derived' AND status='approved' AND canonical_value=174.3 AND calculation_provenance_id IS NOT NULL")" = 1
+test "$(run_sql -c "SELECT count(*) FROM public.results WHERE id='$derived' AND status='approved' AND canonical_value=174.266 AND calculation_provenance_id IS NOT NULL")" = 1
 test "$(run_sql -c "SELECT count(*) FROM public.result_calculation_provenance WHERE result_id='$derived'")" = 2
 test "$(run_sql -c "SELECT count(*) FROM public.result_approval_snapshots WHERE result_id='$derived'")" = 2
 final_evidence=$(evidence_hash)
@@ -197,8 +197,8 @@ test "$(run_sql -c "SELECT count(*) FROM public.projects WHERE id='$project' AND
 test "$(run_sql -c "SELECT count(*) FROM public.samples WHERE id='$sample' AND status='released'")" = 1
 test "$(run_sql -c "SELECT md5(jsonb_agg(to_jsonb(r) ORDER BY id)::text) FROM public.results r WHERE sample_id='$sample'")" = "$final_results"
 test "$(evidence_hash)" = "$final_evidence"
-# Compare decimal values numerically, not by textual scale (174.300 and
-# 174.3 are identical). Require one row per distinct measured/derived result.
+# Compare decimal values numerically, not by textual scale (174.26600 and
+# 174.266 are identical). Require one row per distinct measured/derived result.
 certificate_values=$(run_sql <<'SQL'
 BEGIN;
 SET LOCAL ROLE service_role;
@@ -210,7 +210,7 @@ WITH manifest AS (
 SELECT jsonb_build_object(
   'total',count(*),
   'derived_rows',count(*) FILTER (WHERE a->>'result_id'='f3730000-0000-4000-8000-000000000020'),
-  'derived_correct',count(*) FILTER (WHERE a->>'result_id'='f3730000-0000-4000-8000-000000000020' AND (a->'analytical_value'->>'canonical_value_text')::numeric=174.3 AND a->'analytical_value'->>'is_calculated'='true'),
+  'derived_correct',count(*) FILTER (WHERE a->>'result_id'='f3730000-0000-4000-8000-000000000020' AND (a->'analytical_value'->>'canonical_value_text')::numeric=174.266 AND a->'analytical_value'->>'is_calculated'='true'),
   'measured_rows',count(*) FILTER (WHERE a->>'result_id'='f3730000-0000-4000-8000-000000000022'),
   'measured_correct',count(*) FILTER (WHERE a->>'result_id'='f3730000-0000-4000-8000-000000000022' AND (a->'analytical_value'->>'canonical_value_text')::numeric=150 AND a->'analytical_value'->>'is_calculated'='false'),
   'values',jsonb_agg(jsonb_build_object('result_id',a->>'result_id','value',a->'analytical_value'->>'canonical_value_text','calculated',a->'analytical_value'->>'is_calculated') ORDER BY a->>'result_id')
@@ -220,4 +220,4 @@ SQL
 )
 printf 'Final certificate manifest values: %s\n' "$certificate_values"
 python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["total"]==4 and d["derived_rows"]==1 and d["derived_correct"]==1 and d["measured_rows"]==1 and d["measured_correct"]==1, d' <<< "$certificate_values"
-echo 'Release-first contention: late correction refused, actual releaser and note retained, final approved 174.3 certificate source and historical evidence unchanged.'
+echo 'Release-first contention: late correction refused, actual releaser and note retained, final approved 174.266 certificate source and historical evidence unchanged.'

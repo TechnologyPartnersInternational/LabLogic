@@ -142,3 +142,30 @@ describe('below-MDL recorded measurement evidence (#25 RES-07)',()=>{
     expect(reportValue(edge,{...policy,mdl:0.001001})).toBe('0.001 (below MDL)');
   });
 });
+
+describe('authoritative stored calculation precision (#19 CALC-14)',()=>{
+  const raw:ReportValue={entered_value:'149.296123456',entered_unit:'mg/L as CaCO3',canonical_unit:'mg/L as CaCO3',canonical_value:149.296123456,qualifier:null,is_below_mdl:false,is_calculated:true};
+  const edge={...raw,canonical_value_text:raw.entered_value};
+  it('retains exact calculated digits and uses the same configured reporting policy in both renderers',()=>{
+    const original=JSON.stringify(raw);
+    for(const [settings,expected] of [
+      [{decimal_places:1},'149.3'],
+      [{decimal_places:4},'149.2961'],
+      [{decimal_places:9},'149.296123456'],
+      [{decimal_places:3,significant_figures:4},'149.3'],
+      [{decimal_places:3,significant_figures:6},'149.296'],
+    ] as const){
+      const m={canonical_unit:raw.canonical_unit,...settings};
+      expect(formatReportValue(raw,m)).toBe(expected);
+      expect(reportValue(edge,m)).toBe(expected);
+    }
+    expect(JSON.stringify(raw)).toBe(original);
+    expect(()=>formatReportValue({...raw,canonical_value:149.3},{decimal_places:1})).toThrow();
+  });
+  it('does not turn a small nonzero calculated output into an unqualified zero',()=>{
+    const small={...raw,entered_value:'0.000000003',canonical_value:0.000000003};
+    const m={canonical_unit:raw.canonical_unit,decimal_places:2};
+    expect(formatReportValue(small,m)).toBe('0.00 (rounded from 3e-9)');
+    expect(reportValue({...small,canonical_value_text:small.entered_value},m)).toBe('0.00 (rounded from 3e-9)');
+  });
+});
