@@ -81,6 +81,7 @@ BEGIN
     'method_code', m.code, 'method_name', m.name
   ) || CASE WHEN c.significant_figures IS NULL THEN '{}'::jsonb
       ELSE jsonb_build_object('significant_figures',c.significant_figures) END
+    || CASE WHEN coalesce(cardinality(c.allowed_units),0)=0 THEN '{}'::jsonb ELSE jsonb_build_object('allowed_units',c.allowed_units) END
     || CASE WHEN c.qc_limit_reference IS NULL THEN '{}'::jsonb
       ELSE jsonb_build_object('qc_limits',jsonb_strip_nulls(jsonb_build_object(
         'FB',c.qc_field_blank_max,'TB',c.qc_trip_blank_max,'EB',c.qc_equipment_blank_max,

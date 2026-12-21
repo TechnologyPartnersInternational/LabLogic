@@ -1,3 +1,4 @@
+import { verifiedConvertedEntry } from "../_shared/entryUnits.ts";
 // Server-side renderer. No user-supplied PDF, HTML, compressed images or remote fonts.
 import { recordedConditions } from "./conditions.ts";
 import { formatScientificPdfText } from "../_shared/pdfScientificText.ts";
@@ -65,6 +66,7 @@ export function reportValue(value: unknown, metadata: unknown): string {
   const same = unit === unitKey(v.entered_unit);
   const below = v.is_below_mdl === true;
   const canonicalText = v.canonical_value_text == null ? null : required(v.canonical_value_text);
+  const converted=!same&&verifiedConvertedEntry(entered,required(v.entered_unit),required(v.canonical_unit),canonicalText)&&Array.isArray(m.allowed_units)&&m.allowed_units.includes(v.entered_unit);
   const bound = /^([<>])\s*(.+)$/.exec(entered);
   if (bound) {
     if (!same || !finite(bound[2].trim()) || (q && q !== bound[1]) || (below && bound[1] === ">")) throw new Error("Invalid qualified value");
@@ -81,16 +83,16 @@ export function reportValue(value: unknown, metadata: unknown): string {
     return entered;
   }
   if (below || q === "below_mdl") {
-    if (!same || !finite(entered) || q === "below_loq") throw new Error("Invalid below-MDL value");
-    return formatBelowMdlValue(entered, canonicalText, m);
+    if ((!same&&!converted) || !finite(entered) || q === "below_loq") throw new Error("Invalid below-MDL value");
+    return formatBelowMdlValue(same?entered:canonicalText!, canonicalText, m);
   }
   if (q === "below_loq") {
-    if (!same || !finite(entered)) throw new Error("Invalid below-LOQ value");
+    if ((!same&&!converted) || !finite(entered)) throw new Error("Invalid below-LOQ value");
     return "<LOQ";
   }
   if (same) return !q && finite(entered) ? formatQuantifiedValue(entered, canonicalText, m) : entered;
   const canonical = required(v.canonical_value_text);
-  if (q || !finite(entered) || !numeric.test(canonical) || !Number.isFinite(Number(canonical))) throw new Error("Invalid converted value");
+  if ((Array.isArray(m.allowed_units)&&!converted) || q || !finite(entered) || !numeric.test(canonical) || !Number.isFinite(Number(canonical))) throw new Error("Invalid converted value");
   return formatQuantifiedValue(canonical, canonical, m);
 }
 export interface CertificateRecord {

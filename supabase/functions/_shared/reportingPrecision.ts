@@ -2,7 +2,7 @@
  * Decimal ties are rounded away from zero, using decimal digits rather than
  * binary floating point. Legacy records without settings retain their text.
  */
-export type ReportingSettings = { decimal_places?: unknown; significant_figures?: unknown; report_below_mdl_as?: unknown };
+export type ReportingSettings = { decimal_places?: unknown; significant_figures?: unknown; report_below_mdl_as?: unknown; allowed_units?:unknown };
 export function readReportingPrecision(value: unknown): number | undefined {
   if (value == null) return undefined;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 10) {

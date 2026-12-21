@@ -1,3 +1,32 @@
+
+-- Exact, same-basis SI prefix shifts. No implicit species, density, moisture or ppm conversion.
+CREATE FUNCTION public.measured_entry_unit_exponent(_from text,_to text)
+RETURNS integer LANGUAGE plpgsql IMMUTABLE STRICT SECURITY INVOKER SET search_path=''
+AS $unit$
+DECLARE a text[]; b text[]; family text;
+BEGIN
+ IF _from='' OR _to='' THEN RETURN NULL; END IF;
+ IF _from=_to THEN RETURN 0; END IF;
+ a:=regexp_match(_from,'^(ng|ug|µg|μg|mg|g|kg)/(L|mL|kg|g|m3|m³)( .+)?$');
+ b:=regexp_match(_to,'^(ng|ug|µg|μg|mg|g|kg)/(L|mL|kg|g|m3|m³)( .+)?$');
+ family:='mass';
+ IF a IS NULL OR b IS NULL THEN
+   a:=regexp_match(_from,'^(uS|µS|μS|mS|S)/(cm|m)( .+)?$');
+   b:=regexp_match(_to,'^(uS|µS|μS|mS|S)/(cm|m)( .+)?$');
+   family:='conductance';
+ END IF;
+ IF a IS NULL OR b IS NULL OR a[2] IS DISTINCT FROM b[2] OR coalesce(a[3],'')<>coalesce(b[3],'') THEN RETURN NULL; END IF;
+ IF family='mass' THEN
+   RETURN (CASE a[1] WHEN 'ng' THEN -9 WHEN 'ug' THEN -6 WHEN 'µg' THEN -6 WHEN 'μg' THEN -6 WHEN 'mg' THEN -3 WHEN 'g' THEN 0 WHEN 'kg' THEN 3 END)
+     -(CASE b[1] WHEN 'ng' THEN -9 WHEN 'ug' THEN -6 WHEN 'µg' THEN -6 WHEN 'μg' THEN -6 WHEN 'mg' THEN -3 WHEN 'g' THEN 0 WHEN 'kg' THEN 3 END);
+ END IF;
+ RETURN (CASE a[1] WHEN 'uS' THEN -6 WHEN 'µS' THEN -6 WHEN 'μS' THEN -6 WHEN 'mS' THEN -3 WHEN 'S' THEN 0 END)
+   -(CASE b[1] WHEN 'uS' THEN -6 WHEN 'µS' THEN -6 WHEN 'μS' THEN -6 WHEN 'mS' THEN -3 WHEN 'S' THEN 0 END);
+END;
+$unit$;
+REVOKE ALL ON FUNCTION public.measured_entry_unit_exponent(text,text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.measured_entry_unit_exponent(text,text) TO authenticated;
+
 -- #25: retain reported Nil only for count result types, without zero/ND substitution.
 -- Unchanged historical rows and all existing workflow authorization remain protected.
 CREATE OR REPLACE FUNCTION public.guard_measured_entry_representation()
@@ -17,6 +46,9 @@ DECLARE
  expected_qualifier text;
  expected_below boolean := false;
  count_type boolean;
+ source_unit text;
+ unit_shift integer := 0;
+ shifted_exponent integer;
 BEGIN
  -- The existing workflow guard authorizes the write before this trigger.
  -- Only offline privileged fixture/migration sessions have no actor.
@@ -46,7 +78,7 @@ BEGIN
  IF char_length(raw)>256 THEN
    RAISE EXCEPTION 'Result exceeds 256 characters' USING ERRCODE='23514';
  END IF;
- SELECT p.result_type::text AS result_type,c.canonical_unit,c.mdl,c.loq,c.min_value,c.max_value
+ SELECT p.result_type::text AS result_type,c.canonical_unit,c.allowed_units,c.mdl,c.loq,c.min_value,c.max_value
  INTO cfg FROM public.parameter_configs c JOIN public.parameters p
  ON p.id=c.parameter_id AND p.organization_id=c.organization_id
  WHERE c.id=NEW.parameter_config_id AND c.organization_id=NEW.organization_id
@@ -54,11 +86,19 @@ BEGIN
  IF NOT FOUND THEN
    RAISE EXCEPTION 'Result configuration is unavailable' USING ERRCODE='23514';
  END IF;
- -- Both current measured-entry clients record the configured unit, with no
- -- implicit conversion. A new direct entry may omit it, but cannot invent one.
- IF (NEW.entered_unit IS NOT NULL AND NEW.entered_unit IS DISTINCT FROM cfg.canonical_unit)
-    OR (NEW.canonical_unit IS NOT NULL AND NEW.canonical_unit IS DISTINCT FROM cfg.canonical_unit) THEN
+ -- The entered unit is explicit, while detection/range checks use the canonical unit.
+ source_unit:=coalesce(NEW.entered_unit,cfg.canonical_unit);
+ IF NEW.canonical_unit IS NOT NULL AND NEW.canonical_unit IS DISTINCT FROM cfg.canonical_unit THEN
    RAISE EXCEPTION 'Result unit differs from the configured reporting unit' USING ERRCODE='23514';
+ END IF;
+ IF source_unit IS DISTINCT FROM cfg.canonical_unit THEN
+   unit_shift:=public.measured_entry_unit_exponent(source_unit,cfg.canonical_unit);
+   IF cfg.result_type<>'numeric' OR NOT coalesce(source_unit=ANY(cfg.allowed_units),false) OR unit_shift IS NULL THEN
+     RAISE EXCEPTION 'Result unit differs from the configured reporting unit or is not an approved comparable alternative' USING ERRCODE='23514';
+   END IF;
+   IF raw !~* '^[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:e[+-]?[0-9]+)?$' THEN
+     RAISE EXCEPTION 'Enter complete numeric measurements in alternative units; use the canonical unit for ND and bounds' USING ERRCODE='23514';
+   END IF;
  END IF;
  token:=lower(raw);
  count_type:=cfg.result_type IN ('cfu','mpn');
@@ -100,6 +140,24 @@ BEGIN
      IF abs(parsed)>9007199254740991 OR (parsed<>0 AND as_float=0) THEN
        RAISE EXCEPTION 'Result is outside the supported numeric range' USING ERRCODE='23514';
      END IF;
+     IF source_unit IS DISTINCT FROM cfg.canonical_unit THEN
+       shifted_exponent:=coalesce(exponent::integer,0)+unit_shift;
+       IF abs(shifted_exponent)>400 THEN
+         RAISE EXCEPTION 'Converted result exponent is outside the supported numeric range' USING ERRCODE='23514';
+       END IF;
+       -- Shift the exact written decimal exponent instead of multiplying a float
+       -- or dividing numeric with a rounded intermediate.
+       literal:=regexp_replace(literal,'[eE].*$','')||'e'||shifted_exponent::text;
+       BEGIN
+         parsed:=literal::numeric;
+         as_float:=literal::double precision;
+       EXCEPTION WHEN numeric_value_out_of_range OR invalid_text_representation THEN
+         RAISE EXCEPTION 'Converted result is outside the supported numeric range' USING ERRCODE='23514';
+       END;
+       IF parsed<>0 AND as_float=0 THEN
+         RAISE EXCEPTION 'Converted result is outside the supported numeric range' USING ERRCODE='23514';
+       END IF;
+     END IF;
      IF (count_type OR bound IS NOT NULL) AND parsed<0 THEN
        RAISE EXCEPTION 'Counts and reporting limits cannot be negative' USING ERRCODE='23514';
      END IF;
@@ -129,7 +187,7 @@ BEGIN
    RAISE EXCEPTION 'Recorded value, numeric representation or qualifier disagree; re-enter the result' USING ERRCODE='23514';
  END IF;
  NEW.entered_value:=raw;
- NEW.entered_unit:=cfg.canonical_unit;
+ NEW.entered_unit:=source_unit;
  NEW.canonical_unit:=cfg.canonical_unit;
  RETURN NEW;
 END;

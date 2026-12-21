@@ -1,3 +1,4 @@
+import { verifiedConvertedEntry } from '../../supabase/functions/_shared/entryUnits';
 import { formatBelowMdlValue, formatQuantifiedValue, type ReportingSettings } from '../../supabase/functions/_shared/reportingPrecision';
 export type ReportValue = {
   entered_value: string | null;
@@ -32,6 +33,7 @@ export function formatReportValue(result: ReportValue, settings?: ReportingSetti
   if (!text || !unit || !enteredUnit) throw new Error('Result is missing its recorded value or reporting unit');
   const sameUnit = unit === enteredUnit;
   const canonicalText = result.canonical_value === null ? null : String(result.canonical_value);
+  const converted=!sameUnit&&verifiedConvertedEntry(text,result.entered_unit!,result.canonical_unit!,canonicalText)&&Array.isArray(settings?.allowed_units)&&settings.allowed_units.includes(result.entered_unit);
   const bound = /^([<>])\s*(.+)$/.exec(text);
   if (bound) {
     if (!sameUnit || !finiteNumber(bound[2].trim()) || (qualifier && qualifier !== bound[1]) || (result.is_below_mdl && bound[1] === '>')) {
@@ -50,15 +52,15 @@ export function formatReportValue(result: ReportValue, settings?: ReportingSetti
     return text;
   }
   if (result.is_below_mdl || qualifier === 'below_mdl') {
-    if (!sameUnit || !finiteNumber(text) || qualifier === 'below_loq') throw new Error('Below-MDL result cannot be verified');
-    return formatBelowMdlValue(text, canonicalText, settings);
+    if ((!sameUnit&&!converted) || !finiteNumber(text) || qualifier === 'below_loq') throw new Error('Below-MDL result cannot be verified');
+    return formatBelowMdlValue(sameUnit?text:canonicalText!, canonicalText, settings);
   }
   if (qualifier === 'below_loq') {
-    if (!sameUnit || !finiteNumber(text)) throw new Error('Below-LOQ result cannot be verified');
+    if ((!sameUnit&&!converted) || !finiteNumber(text)) throw new Error('Below-LOQ result cannot be verified');
     return '<LOQ';
   }
   if (sameUnit) return !qualifier && finiteNumber(text) ? formatQuantifiedValue(text, canonicalText, settings) : text;
-  if (qualifier || !finiteNumber(text) || result.canonical_value === null || !Number.isFinite(result.canonical_value)) {
+  if ((Array.isArray(settings?.allowed_units)&&!converted) || qualifier || !finiteNumber(text) || result.canonical_value === null || !Number.isFinite(result.canonical_value)) {
     throw new Error('Result cannot be represented in the report unit');
   }
   return formatQuantifiedValue(String(result.canonical_value), canonicalText, settings);

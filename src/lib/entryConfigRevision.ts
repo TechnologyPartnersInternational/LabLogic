@@ -6,7 +6,7 @@ import type { ParameterConfigWithRelations } from '@/hooks/useParameterConfigs';
  */
 export function entryConfigRevision(c:ParameterConfigWithRelations):string{
   return JSON.stringify([
-    c.updated_at,c.parameter_id,c.matrix,c.method_id,c.canonical_unit,c.mdl,c.loq,c.min_value,c.max_value,
+    c.updated_at,c.parameter_id,c.matrix,c.method_id,c.canonical_unit,c.allowed_units,c.mdl,c.loq,c.min_value,c.max_value,
     c.decimal_places,c.report_below_mdl_as,c.parameter?.result_type,c.parameter?.abbreviation,c.parameter?.name,
     c.parameter?.department_id,c.parameter?.analyte_group,c.parameter?.lab_section,c.method?.code,c.method?.name,
   ]);
