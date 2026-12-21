@@ -7,7 +7,7 @@ export type Filters={project:string;matrix:string;department:string};
 type Count={label:string;count:number};
 const ALL='all';
 export function departmentKey(r:ResultRow) {const p=r.parameter_config?.parameter; return p?.department_id ? 'id:'+p.department_id : p?.lab_section ? 'legacy:'+p.lab_section : 'unknown';}
-const label=(key:string,departments:readonly DepartmentRow[])=>key.startsWith('id:')?departments.find(d=>d.id===key.slice(3))?.name??'Unresolved department':key.startsWith('legacy:')?key.slice(7).replaceAll('_',' ')+' (legacy)':'Unmapped';
+const label=(key:string,departments:readonly DepartmentRow[])=>key.startsWith('id:')?departments.find(d=>d.id===key.slice(3))?.name??'Unresolved department':key.startsWith('legacy:')?key.slice(7).replace(/_/g,' ')+' (legacy)':'Unmapped';
 export function counts<T>(rows:readonly T[], name:(row:T)=>string):Count[] {
   const map=new Map<string,number>();
   for(const r of rows){const key=name(r);map.set(key,(map.get(key)??0)+1);}
