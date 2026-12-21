@@ -392,6 +392,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
     return parsed.ok&&requiresSavedDraftReason(result,{entered_value:parsed.text,entered_unit:parsed.text===null?null:unitFor(result,config),
       canonical_unit:parsed.text===null?null:config.canonical_unit,canonical_value:parsed.value,qualifier:parsed.qualifier,is_below_mdl:parsed.belowMdl});
   }).length,0);
+  const unitSelectionPending=(allResults??[]).some(result=>editedUnits[result.id]!==undefined&&!editedCells[result.sample_id]?.[result.parameter_config_id]?.trim());
   const hasChanges = Object.keys(editedCells).some(sampleId => 
     Object.keys(editedCells[sampleId]).length > 0
   ) || Object.keys(editedUnits).length>0 || Object.values(analystResponses).some(r => r.trim() !== '') || Object.keys(metadataEdits).length>0;
@@ -828,7 +829,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
         <span role="status" className={cn("text-xs font-medium", hasChanges ? "text-warning" : "text-muted-foreground")}>{saving ? 'Saving changes…' : hasChanges ? 'Unsaved changes' : 'All changes saved'}</span>
         <div className="flex items-center flex-wrap gap-2">
           {hasChanges && <Button variant="outline" size="sm" disabled={saving} onClick={discardChanges}>Discard changes</Button>}
-          <Button size="sm" onClick={handleSaveAll} disabled={!hasChanges || !!isLoading || dataUnavailable || saving || !!recovery || (savedEditCount>0&&!validSavedDraftReason(changeReason))}>
+          <Button size="sm" onClick={handleSaveAll} disabled={!hasChanges || !!isLoading || dataUnavailable || saving || !!recovery || unitSelectionPending || (savedEditCount>0&&!validSavedDraftReason(changeReason))}>
             {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin"/> : <Save className="w-4 h-4 mr-2"/>}Save All
           </Button>
         </div>
