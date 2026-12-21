@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(13);
+SELECT plan(17);
 INSERT INTO auth.users(id,email) VALUES ('f2510000-0000-4000-8000-000000000002','loq-2@synthetic.test'),('f2510000-0000-4000-8000-000000000003','loq-3@synthetic.test'),('f2510000-0000-4000-8000-000000000004','loq-4@synthetic.test'),('f2510000-0000-4000-8000-000000000005','loq-5@synthetic.test');
 INSERT INTO public.organizations(id,name,slug) VALUES ('f2510000-0000-4000-8000-000000000001','Synthetic LOQ Laboratory','synthetic-loq-lab');
 UPDATE public.profiles SET organization_id='f2510000-0000-4000-8000-000000000001',full_name='Synthetic LOQ reviewer' WHERE id IN ('f2510000-0000-4000-8000-000000000002','f2510000-0000-4000-8000-000000000003','f2510000-0000-4000-8000-000000000004','f2510000-0000-4000-8000-000000000005');
@@ -39,7 +39,26 @@ SELECT is((SELECT (metadata->>'loq')::numeric FROM public.result_approval_snapsh
 SET LOCAL "request.jwt.claims" TO '{"sub":"f2510000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT throws_ok($test$ UPDATE public.parameter_configs SET report_below_loq_as='<LOQ',loq_reporting_reference=NULL WHERE id='f2510000-0000-4000-8000-000000000012' $test$,'23514','Assigned parameter configuration requires a controlled revision','Administrator cannot retrospectively change assigned reporting policy');
 SELECT is((SELECT metadata->>'loq_reporting_reference' FROM public.result_approval_snapshots WHERE result_id='f2510000-0000-4000-8000-000000000013'),'Synthetic SOP v1','Failed policy change leaves immutable reference intact');
+SELECT lives_ok($test$ SELECT public.release_project_for_actor(auth.uid(),public.get_my_org_id(),'f2510000-0000-4000-8000-000000000008','Synthetic qualified estimate release') $test$,'Release both reporting modes after independent approval');
 RESET ROLE;
 SET LOCAL "request.jwt.claims" TO '{}';
+CREATE TEMP TABLE qualified_report_manifest AS SELECT public.certificate_source(
+ 'f2510000-0000-4000-8000-000000000005','f2510000-0000-4000-8000-000000000008',false)::jsonb AS manifest;
+SELECT is((SELECT jsonb_array_length(manifest->'results') FROM qualified_report_manifest),2,'Certificate source includes both qualified and conservative results');
+SELECT ok((SELECT v->'metadata'->>'report_below_loq_as'='qualified_value'
+ AND v->'metadata'->>'loq_reporting_reference'='Synthetic SOP v1'
+ AND (v->'metadata'->>'decimal_places')::integer=3
+ AND (v->'metadata'->>'mdl')::numeric=0.1 AND (v->'metadata'->>'loq')::numeric=0.5
+ AND v->'analytical_value'->>'entered_value'='0.23456'
+ AND (v->'analytical_value'->>'canonical_value_text')::numeric=0.23456
+ AND v->'analytical_value'->>'qualifier'='below_loq'
+ FROM qualified_report_manifest m CROSS JOIN LATERAL jsonb_array_elements(m.manifest->'results') v
+ WHERE v->>'result_id'='f2510000-0000-4000-8000-000000000013'),'Issued source retains exact measured point, limits, qualification and approved reporting policy');
+SELECT ok((SELECT v->'metadata'->>'report_below_loq_as' IS NULL
+ AND v->'metadata'->>'loq_reporting_reference' IS NULL
+ AND v->'analytical_value'->>'qualifier'='below_loq'
+ AND (v->'analytical_value'->>'canonical_value_text')::numeric=0.23456
+ FROM qualified_report_manifest m CROSS JOIN LATERAL jsonb_array_elements(m.manifest->'results') v
+ WHERE v->>'result_id'='f2510000-0000-4000-8000-000000000016'),'Conservative result retains raw point without implicitly opting into estimated reporting');
 SELECT * FROM finish();
 ROLLBACK;

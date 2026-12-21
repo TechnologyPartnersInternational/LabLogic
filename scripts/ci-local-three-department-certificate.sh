@@ -149,7 +149,7 @@ SQL
   request "$pilot_admin_token" "$paged" "$(jq '._limit=201' <<<"$page_body")" 400
   request "$admin_token" "$paged" "$(jq --arg a "$other_id" --arg l "$other_lab" '._expected_actor=$a | ._expected_lab=$l | ._collection="organizations"' <<<"$page_body")" 200
   jq -e --arg l "$other_lab" 'fromjson | .organization_id==$l and .total_count==1 and (.records|length)==1 and .records[0].record.id==$l' "$work/response.json" >/dev/null
-  for collection in organizations clients projects samples results departments parameters parameter_configs methods test_packages test_package_parameters calculation_rule_configs validation_rule_configs validation_errors compliance_documents user_roles result_calculation_provenance profiles lab_settings approval_snapshots audit_events issued_certificates certificate_amendments; do
+  for collection in organizations clients projects samples results departments parameters parameter_configs methods test_packages test_package_parameters calculation_rule_configs validation_rule_configs validation_errors compliance_documents user_roles result_calculation_provenance qc_spike_assessments profiles lab_settings approval_snapshots audit_events issued_certificates certificate_amendments; do
     expected_rows="$work/pilot-expected-rows.json"
     jq -e --arg c "$collection" 'if $c=="organizations" then [.organization] else .[$c] end | select(type=="array")' "$work/pilot-lab-archive.json" > "$expected_rows"
     page_limit=100
@@ -179,7 +179,7 @@ SQL
     done
     jq -se --slurpfile expected "$expected_rows" 'sort_by(tojson)==($expected[0]|sort_by(tojson))' "$collected" >/dev/null
   done
-  printf 'All 23 paged archive collections match the complete synthetic laboratory export; paging, identity, tenant and role restrictions verified.\n'
+  printf 'All 24 paged archive collections match the complete synthetic laboratory export; paging, identity, tenant and role restrictions verified.\n'
   # Source only inside the guarded local pilot function, with its authenticated sessions.
   source scripts/ci-local-pilot-role-sessions.sh
   printf 'Three-department archives: real admin-only session, exact approved values and prior returns, byte-identical issued PDF, complete project evidence in laboratory archive, unauthorized export refusal verified.\n'
