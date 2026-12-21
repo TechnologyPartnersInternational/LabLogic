@@ -1788,7 +1788,7 @@ INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_
  ('f3504600-0000-4000-8000-000000000008','f3504600-0000-4000-8000-000000000005','surface_water',
  'f3504000-0000-4000-8000-000000000005','Presence/Absence',0,0,:'lab');
 INSERT INTO public.samples(project_id,sample_id,matrix,collection_date,organization_id)
- SELECT :'micro_project',v,'surface_water',current_date,:'lab' FROM unnest(ARRAY['MICRO-1','MICRO-2']) v;
+ SELECT :'micro_project',v,'surface_water',current_date,:'lab' FROM unnest(ARRAY['MICRO-1','MICRO-2','MICRO-3']) v;
 INSERT INTO public.results(sample_id,parameter_config_id,organization_id,entered_by,status)
  SELECT s.id,c.id,s.organization_id,:'micro','draft' FROM public.samples s
  JOIN public.parameter_configs c ON c.organization_id=s.organization_id AND c.matrix=s.matrix
@@ -1815,6 +1815,9 @@ SELECT jsonb_object_agg(s.sample_id || '/' || p.abbreviation,to_jsonb(r)) FROM p
         'MICRO-2/MMPN': ('12',12,None,False,'MPN/100 mL'),
         'MICRO-1/MPA': ('Present',None,'present',False,'Presence/Absence'),
         'MICRO-2/MPA': ('Absent',None,'absent',False,'Presence/Absence'),
+        'MICRO-3/MCFU': ('Nil',None,'Nil',False,'CFU/100 mL'),
+        'MICRO-3/MMPN': ('ND',None,'ND',True,'MPN/100 mL'),
+        'MICRO-3/MPA': ('Present',None,'present',False,'Presence/Absence'),
     }
 
     def selector(key):
@@ -1822,15 +1825,15 @@ SELECT jsonb_object_agg(s.sample_id || '/' || p.abbreviation,to_jsonb(r)) FROM p
 
     initial = rows()
     check(set(initial) == set(values) and all(r['entered_value'] is None for r in initial.values()),
-          'six exact blank microbiology assignments')
+          'nine exact blank microbiology assignments')
     with Browser() as browser:
         sign_in(browser, 'microbiologist')
         browser.go(ORIGIN + '/results/scale-microbiology?project=' + project)
         browser.element(selector('MICRO-1/MCFU'))
         # RES-22: verify the third department's actual generated work order,
-        # including the two samples and each of the three configured test types.
+        # including the three samples and each of the three configured test types.
         browser.button('Work Order')
-        browser.expect_text('2 samples · 6 assigned tests')
+        browser.expect_text('3 samples · 9 assigned tests')
         browser.command('POST','/execute/sync',{'args':[],'script':"""
             window.__ciMicroPrint=null;
             const original=window.open;
@@ -1846,13 +1849,13 @@ SELECT jsonb_object_agg(s.sample_id || '/' || p.abbreviation,to_jsonb(r)) FROM p
             printed=wait_for(lambda:browser.command('POST','/execute/sync',{'args':[],'script':'return window.__ciMicroPrint;'}),'microbiology print document')
             expected={(key.split('/')[0]+'—',key.split('/')[1],item[4]) for key,item in values.items()}
             observed={(row[0],row[2].split('(')[-1].rstrip(')'),row[3].removeprefix('CI-SCALE-M')) for row in printed}
-            check(len(printed)==6 and observed==expected,'exact microbiology work order sample, test and unit assignments')
+            check(len(printed)==9 and observed==expected,'exact microbiology work order sample, test and unit assignments')
         finally:
             browser.command('POST','/execute/sync',{'args':[],'script':'window.__ciMicroRestore();delete window.__ciMicroRestore;delete window.__ciMicroPrint;'})
         browser.click("//div[@role='dialog']//button[normalize-space(.)='Close']",'xpath')
         check(rows()==initial,'work order printing leaves all analytical evidence unchanged')
-        print('RES-22: third department actual print document verified with six exact sample/test/unit assignments.',flush=True)
-        for key, hint in [('MICRO-1/MCFU','Count / ND / TNTC'),('MICRO-1/MMPN','Count / ND / TNTC'),
+        print('RES-22: third department actual print document verified with nine exact sample/test/unit assignments.',flush=True)
+        for key, hint in [('MICRO-1/MCFU','Count / ND / TNTC / Nil'),('MICRO-1/MMPN','Count / ND / TNTC / Nil'),
                           ('MICRO-1/MPA','Present / Absent')]:
             check(browser.command('GET','/element/' + browser.element(selector(key)) + '/attribute/placeholder') == hint,
                   'configured result type guides the actual entry cell')
@@ -1875,7 +1878,7 @@ SELECT jsonb_object_agg(s.sample_id || '/' || p.abbreviation,to_jsonb(r)) FROM p
             browser.fill(selector(key), raw)
         browser.button('Save All')
         wait_for(lambda: all(rows()[key]['entered_value'] == value[0] for key,value in values.items()),
-                 'six exact microbiology values saved')
+                 'nine exact microbiology values saved')
         browser.expect_text('All changes saved')
         saved = rows()
         for key, (raw,number,qualifier,below,unit) in values.items():
@@ -1886,9 +1889,9 @@ SELECT jsonb_object_agg(s.sample_id || '/' || p.abbreviation,to_jsonb(r)) FROM p
                   and r['entered_by'] == micro and r['status'] == 'draft',
                   'exact microbiology analytical evidence: ' + key)
         browser.click("//button[starts-with(normalize-space(.),'Submit for Review')]", 'xpath')
-        browser.expect_text('6 of your own saved result(s)')
+        browser.expect_text('9 of your own saved result(s)')
         browser.click("//*[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", 'xpath')
-        wait_for(lambda: all(r['status'] == 'pending_review' for r in rows().values()), 'all six assigned results submitted')
+        wait_for(lambda: all(r['status'] == 'pending_review' for r in rows().values()), 'all nine assigned results submitted')
 
     # A separately authenticated supervisor is department-scoped. Grant
     # the existing single-role supervisor a temporary assignment only if it
@@ -1930,9 +1933,9 @@ COMMIT;
                 wait_for(lambda: browser.command('POST','/execute/sync',{'args':[sample,raw,unit],
                     'script':"return [...document.querySelectorAll('button[aria-label]')].some(b=>b.getAttribute('aria-label').startsWith(arguments[0]+' · ')&&b.getAttribute('aria-label').includes(' · '+arguments[1]+' · Feedback')&&b.textContent.includes(arguments[2]));"}),
                     'independent reviewer sees recorded microbiology value ' + key)
-            browser.button('Select eligible (6)')
+            browser.button('Select eligible (9)')
             browser.button(button)
-            browser.expect_text('Authorize 6 selected results.')
+            browser.expect_text('Authorize 9 selected results.')
             browser.button('Confirm approval')
             wait_for(lambda: all(r['status'] == stage for r in rows().values()), 'independent microbiology ' + stage)
     final = rows()
@@ -1944,7 +1947,7 @@ SELECT jsonb_object_agg(s.sample_id||'/'||p.abbreviation,a.analytical_value)
  JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=c.organization_id
  WHERE s.project_id=:'micro_project'::uuid AND s.organization_id=:'lab'::uuid;
 """, micro_project=project))
-    check(set(snapshots) == set(values), 'immutable snapshots for all six result types')
+    check(set(snapshots) == set(values), 'immutable snapshots for all nine result records')
     for key,(raw,number,qualifier,below,unit) in values.items():
         r=final[key]; a=snapshots[key]
         check(r['entered_by']==micro and r['reviewed_by']==supervisor and r['approved_by']==actors['qa']
