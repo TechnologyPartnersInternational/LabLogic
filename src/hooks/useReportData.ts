@@ -220,7 +220,7 @@ export function useProjectReportData(projectId: string) {
           })();
           const value = snapshot?.value ?? r;
           const reportUnit = assertReportUnit(value.canonical_unit, metadata.canonical_unit);
-          const reportValue = formatReportValue(value, metadata) + (r.is_calculated ? ' (calculated)' : '');
+          const reportValue = formatReportValue({...value, is_calculated:r.is_calculated}, metadata) + (r.is_calculated ? ' (calculated)' : '');
           return {
             id: r.id,
             sample_id: r.sample_id,

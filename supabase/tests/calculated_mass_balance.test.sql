@@ -22,10 +22,10 @@ INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,dep
 INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id) VALUES
  ('f3400000-0000-4000-8000-000000000020','f3400000-0000-4000-8000-000000000012','surface_water','f3400000-0000-4000-8000-000000000010','mg/L',0,0,2,'f3400000-0000-4000-8000-000000000001'),
  ('f3400000-0000-4000-8000-000000000021','f3400000-0000-4000-8000-000000000013','surface_water','f3400000-0000-4000-8000-000000000010','mg/L',0,0,2,'f3400000-0000-4000-8000-000000000001'),
- ('f3400000-0000-4000-8000-000000000029','f3400000-0000-4000-8000-000000000019','surface_water','f3400000-0000-4000-8000-000000000011','mg/L',0,0,0,'f3400000-0000-4000-8000-000000000001');
+ ('f3400000-0000-4000-8000-000000000029','f3400000-0000-4000-8000-000000000019','surface_water','f3400000-0000-4000-8000-000000000011','mg/L',0,0,3,'f3400000-0000-4000-8000-000000000001');
 INSERT INTO public.calculation_rule_configs(organization_id,rule_id,rule_name,category,enabled,overrides) VALUES ('f3400000-0000-4000-8000-000000000001','CALC_TDS_CHECK','TDS (calc)','solids',true,'{"persist_authorized":1}'::jsonb);
 INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl) VALUES
- ('f3400000-0000-4000-8000-000000000030','f3400000-0000-4000-8000-000000000009','f3400000-0000-4000-8000-000000000020','f3400000-0000-4000-8000-000000000003','f3400000-0000-4000-8000-000000000001','draft','120',120,'mg/L','mg/L',false),
+ ('f3400000-0000-4000-8000-000000000030','f3400000-0000-4000-8000-000000000009','f3400000-0000-4000-8000-000000000020','f3400000-0000-4000-8000-000000000003','f3400000-0000-4000-8000-000000000001','draft','120.1234',120.1234,'mg/L','mg/L',false),
  ('f3400000-0000-4000-8000-000000000031','f3400000-0000-4000-8000-000000000009','f3400000-0000-4000-8000-000000000021','f3400000-0000-4000-8000-000000000003','f3400000-0000-4000-8000-000000000001','draft','45',45,'mg/L','mg/L',false),
  ('f3400000-0000-4000-8000-000000000039','f3400000-0000-4000-8000-000000000009','f3400000-0000-4000-8000-000000000029','f3400000-0000-4000-8000-000000000002','f3400000-0000-4000-8000-000000000001','draft',NULL,NULL,NULL,NULL,false);
 SET LOCAL ROLE authenticated;
@@ -40,9 +40,9 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f3400000-0000-4000-8000-000000000005"
 SELECT isnt_empty($q$UPDATE public.results SET status='approved' WHERE id IN ('f3400000-0000-4000-8000-000000000030','f3400000-0000-4000-8000-000000000031') RETURNING id$q$,'CALC_TDS_CHECK: independently approved');
 SELECT throws_ok($q$SELECT public.persist_hardness_result('f3400000-0000-4000-8000-000000000008','f3400000-0000-4000-8000-000000000039',(SELECT updated_at FROM public.results WHERE id='f3400000-0000-4000-8000-000000000039'))$q$,'42501',NULL,'CALC_TDS_CHECK: QA cannot enter analyst result');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3400000-0000-4000-8000-000000000003","role":"authenticated"}';
-SELECT is(public.persist_hardness_result('f3400000-0000-4000-8000-000000000008','f3400000-0000-4000-8000-000000000039',(SELECT updated_at FROM public.results WHERE id='f3400000-0000-4000-8000-000000000039')),75::numeric,'CALC_TDS_CHECK: authoritative expected result');
-SELECT ok((SELECT is_calculated AND canonical_value=75 AND calculation_provenance_id IS NOT NULL FROM public.results WHERE id='f3400000-0000-4000-8000-000000000039'),'CALC_TDS_CHECK: value stored in ordinary result');
-SELECT ok((SELECT formula_version='mass-balance-v1' AND jsonb_array_length(input_snapshots)=2 FROM public.result_calculation_provenance WHERE result_id='f3400000-0000-4000-8000-000000000039'),'CALC_TDS_CHECK: source approval evidence and formula stored');
+SELECT is(public.persist_hardness_result('f3400000-0000-4000-8000-000000000008','f3400000-0000-4000-8000-000000000039',(SELECT updated_at FROM public.results WHERE id='f3400000-0000-4000-8000-000000000039')),75.1234::numeric,'CALC_TDS_CHECK: authoritative expected result');
+SELECT ok((SELECT is_calculated AND canonical_value=75.1234 AND calculation_provenance_id IS NOT NULL FROM public.results WHERE id='f3400000-0000-4000-8000-000000000039'),'CALC_TDS_CHECK: value stored in ordinary result');
+SELECT ok((SELECT formula_version='mass-balance-v2' AND jsonb_array_length(input_snapshots)=2 FROM public.result_calculation_provenance WHERE result_id='f3400000-0000-4000-8000-000000000039'),'CALC_TDS_CHECK: source approval evidence and formula stored');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3400000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT isnt_empty($q$UPDATE public.results SET status='pending_review' WHERE id IN ('f3400000-0000-4000-8000-000000000039') RETURNING id$q$,'CALC_TDS_CHECK: submitted');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3400000-0000-4000-8000-000000000004","role":"authenticated"}';
@@ -54,7 +54,7 @@ SELECT lives_ok($q$SELECT public.reopen_approved_result('f3400000-0000-4000-8000
 SELECT ok((SELECT status='draft' AND canonical_value IS NULL AND calculation_provenance_id IS NULL AND revision_reason='Synthetic QA calculation correction' FROM public.results WHERE id='f3400000-0000-4000-8000-000000000039'),'CALC_TDS_CHECK: direct reopen clears value, retains reason');
 SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE result_id='f3400000-0000-4000-8000-000000000039'),1::bigint,'CALC_TDS_CHECK: prior approval retained');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3400000-0000-4000-8000-000000000003","role":"authenticated"}';
-SELECT is(public.persist_hardness_result('f3400000-0000-4000-8000-000000000008','f3400000-0000-4000-8000-000000000039',(SELECT updated_at FROM public.results WHERE id='f3400000-0000-4000-8000-000000000039')),75::numeric,'CALC_TDS_CHECK: recalculation from unchanged measured approvals');
+SELECT is(public.persist_hardness_result('f3400000-0000-4000-8000-000000000008','f3400000-0000-4000-8000-000000000039',(SELECT updated_at FROM public.results WHERE id='f3400000-0000-4000-8000-000000000039')),75.1234::numeric,'CALC_TDS_CHECK: recalculation from unchanged measured approvals');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3400000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT isnt_empty($q$UPDATE public.results SET status='pending_review' WHERE id IN ('f3400000-0000-4000-8000-000000000039') RETURNING id$q$,'CALC_TDS_CHECK: submitted');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3400000-0000-4000-8000-000000000004","role":"authenticated"}';
@@ -130,7 +130,7 @@ SELECT throws_ok($q$SELECT public.persist_hardness_result('f3410000-0000-4000-80
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3410000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT is(public.persist_hardness_result('f3410000-0000-4000-8000-000000000008','f3410000-0000-4000-8000-000000000039',(SELECT updated_at FROM public.results WHERE id='f3410000-0000-4000-8000-000000000039')),120::numeric,'CALC_TS_CHECK: authoritative expected result');
 SELECT ok((SELECT is_calculated AND canonical_value=120 AND calculation_provenance_id IS NOT NULL FROM public.results WHERE id='f3410000-0000-4000-8000-000000000039'),'CALC_TS_CHECK: value stored in ordinary result');
-SELECT ok((SELECT formula_version='mass-balance-v1' AND jsonb_array_length(input_snapshots)=2 FROM public.result_calculation_provenance WHERE result_id='f3410000-0000-4000-8000-000000000039'),'CALC_TS_CHECK: source approval evidence and formula stored');
+SELECT ok((SELECT formula_version='mass-balance-v2' AND jsonb_array_length(input_snapshots)=2 FROM public.result_calculation_provenance WHERE result_id='f3410000-0000-4000-8000-000000000039'),'CALC_TS_CHECK: source approval evidence and formula stored');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3410000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT isnt_empty($q$UPDATE public.results SET status='pending_review' WHERE id IN ('f3410000-0000-4000-8000-000000000039') RETURNING id$q$,'CALC_TS_CHECK: submitted');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3410000-0000-4000-8000-000000000004","role":"authenticated"}';
@@ -218,7 +218,7 @@ SELECT throws_ok($q$SELECT public.persist_hardness_result('f3420000-0000-4000-80
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3420000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT is(public.persist_hardness_result('f3420000-0000-4000-8000-000000000008','f3420000-0000-4000-8000-000000000039',(SELECT updated_at FROM public.results WHERE id='f3420000-0000-4000-8000-000000000039')),9::numeric,'CALC_ORG_N: authoritative expected result');
 SELECT ok((SELECT is_calculated AND canonical_value=9 AND calculation_provenance_id IS NOT NULL FROM public.results WHERE id='f3420000-0000-4000-8000-000000000039'),'CALC_ORG_N: value stored in ordinary result');
-SELECT ok((SELECT formula_version='mass-balance-v1' AND jsonb_array_length(input_snapshots)=2 FROM public.result_calculation_provenance WHERE result_id='f3420000-0000-4000-8000-000000000039'),'CALC_ORG_N: source approval evidence and formula stored');
+SELECT ok((SELECT formula_version='mass-balance-v2' AND jsonb_array_length(input_snapshots)=2 FROM public.result_calculation_provenance WHERE result_id='f3420000-0000-4000-8000-000000000039'),'CALC_ORG_N: source approval evidence and formula stored');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3420000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT isnt_empty($q$UPDATE public.results SET status='pending_review' WHERE id IN ('f3420000-0000-4000-8000-000000000039') RETURNING id$q$,'CALC_ORG_N: submitted');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3420000-0000-4000-8000-000000000004","role":"authenticated"}';
@@ -309,7 +309,7 @@ SELECT throws_ok($q$SELECT public.persist_hardness_result('f3430000-0000-4000-80
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3430000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT is(public.persist_hardness_result('f3430000-0000-4000-8000-000000000008','f3430000-0000-4000-8000-000000000039',(SELECT updated_at FROM public.results WHERE id='f3430000-0000-4000-8000-000000000039')),14.5::numeric,'CALC_TN: authoritative expected result');
 SELECT ok((SELECT is_calculated AND canonical_value=14.5 AND calculation_provenance_id IS NOT NULL FROM public.results WHERE id='f3430000-0000-4000-8000-000000000039'),'CALC_TN: value stored in ordinary result');
-SELECT ok((SELECT formula_version='mass-balance-v1' AND jsonb_array_length(input_snapshots)=3 FROM public.result_calculation_provenance WHERE result_id='f3430000-0000-4000-8000-000000000039'),'CALC_TN: source approval evidence and formula stored');
+SELECT ok((SELECT formula_version='mass-balance-v2' AND jsonb_array_length(input_snapshots)=3 FROM public.result_calculation_provenance WHERE result_id='f3430000-0000-4000-8000-000000000039'),'CALC_TN: source approval evidence and formula stored');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3430000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT isnt_empty($q$UPDATE public.results SET status='pending_review' WHERE id IN ('f3430000-0000-4000-8000-000000000039') RETURNING id$q$,'CALC_TN: submitted');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3430000-0000-4000-8000-000000000004","role":"authenticated"}';
