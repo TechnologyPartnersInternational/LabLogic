@@ -149,6 +149,6 @@ export function readAnalyticalValue(input: {
   const belowLimit = limitValue !== null && Number.isFinite(limitValue) &&
     positiveLimits.some(limit => limitValue < limit);
   const censored = invalidText || (!local && (!!input.belowMdl ||
-    ['below_mdl', 'below_loq', 'non_detect', 'ND', 'TNTC', '<', '>'].includes(input.qualifier ?? ''))) || belowLimit || unverifiedLimit;
+    ['below_mdl', 'below_loq', 'non_detect', 'ND', 'TNTC', 'Nil', '<', '>'].includes(input.qualifier ?? ''))) || belowLimit || unverifiedLimit;
   return {value: value !== null && Number.isFinite(value) && !invalidText && !(local && !hasText) ? value : null, unit: unit ?? '', censored};
 }

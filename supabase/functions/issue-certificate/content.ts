@@ -74,6 +74,10 @@ export function reportValue(value: unknown, metadata: unknown): string {
     return "ND";
   }
   if (["ND","non_detect"].includes(q)) throw new Error("Conflicting non-detect");
+  if (q === "Nil") {
+    if (!same || !/^nil$/i.test(entered) || v.canonical_value_text !== null || v.is_below_mdl !== false) throw new Error("Invalid qualitative Nil");
+    return entered;
+  }
   if (below || q === "below_mdl") {
     if (!same || !finite(entered) || q === "below_loq") throw new Error("Invalid below-MDL value");
     return "<MDL";

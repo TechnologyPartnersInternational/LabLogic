@@ -43,6 +43,10 @@ export function formatReportValue(result: ReportValue): string {
     return 'ND';
   }
   if (['ND', 'non_detect'].includes(qualifier)) throw new Error('Non-detect qualifier conflicts with the recorded value');
+  if (qualifier === 'Nil') {
+    if (!sameUnit || !/^nil$/i.test(text) || result.canonical_value !== null || result.is_below_mdl !== false) throw new Error('Qualitative Nil must not carry a numeric or detection-limit substitution');
+    return text;
+  }
   if (result.is_below_mdl || qualifier === 'below_mdl') {
     if (!sameUnit || !finiteNumber(text) || qualifier === 'below_loq') throw new Error('Below-MDL result cannot be verified');
     return '<MDL';

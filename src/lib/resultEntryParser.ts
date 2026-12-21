@@ -44,6 +44,8 @@ export function parseResultEntry(raw: string, config: EntryConfig): ParsedEntry 
   const count = config.type === 'mpn' || config.type === 'cfu';
   if (token === 'nd') return pass(null,'ND',true);
   if (count && token === 'tntc') return pass(null,'TNTC');
+  // Nil is a reported qualitative count convention, not a zero or an ND substitution.
+  if (count && token === 'nil') return pass(null,'Nil');
   const qualified = /^([<>])\s*(.+)$/.exec(text);
   const value = numberFrom(qualified ? qualified[2] : text, count);
   if (value === null) return fail('Enter a complete number, ND or a numeric < or > limit; do not use commas or units.');

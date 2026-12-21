@@ -641,7 +641,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                               )}
                               placeholder={!canEdit ? '' : config.parameter?.result_type === 'presence_absence'
                                 ? 'Present / Absent' : config.parameter?.result_type === 'cfu' || config.parameter?.result_type === 'mpn'
-                                ? 'Count / ND / TNTC' : config.parameter?.result_type === 'text'
+                                ? 'Count / ND / TNTC / Nil' : config.parameter?.result_type === 'text'
                                 ? 'Text result' : `< ${config.mdl}`}
                             />
                           );

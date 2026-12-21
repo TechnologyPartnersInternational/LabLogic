@@ -21,6 +21,8 @@ describe('result entry parser',()=>{
     expect(parseResultEntry('TNTC',{...cfg,type:'mpn'})).toMatchObject({ok:true,value:null,qualifier:'TNTC'});
     expect(parseResultEntry('Present',{...cfg,type:'presence_absence'})).toMatchObject({ok:true,value:null,qualifier:'present'});
     expect(parseResultEntry('TNTC',cfg).ok).toBe(false);
+    for (const type of ['cfu','mpn'] as const) expect(parseResultEntry('Nil',{...cfg,type})).toEqual({ok:true,text:'Nil',value:null,qualifier:'Nil',belowMdl:false,belowLoq:false});
+    expect(parseResultEntry('Nil',cfg).ok).toBe(false);
     expect(parseResultEntry('Nil',{...cfg,type:'presence_absence'}).ok).toBe(false);
   });
   it('rejects loss of precision in the current numeric(12,6) storage contract',()=>{

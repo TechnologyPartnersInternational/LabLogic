@@ -25,6 +25,7 @@ describe('report value and unit integrity (#25, #39, #40)', () => {
       ['<1','CFU/100 mL',null,'<',true],
       ['12','MPN/100 mL',12,null,false],
       ['TNTC','MPN/100 mL',null,'TNTC',false],
+      ['Nil','CFU/100 mL',null,'Nil',false],
       ['Present','Presence/Absence',null,'present',false],
       ['Absent','Presence/Absence',null,'absent',false],
     ];
@@ -42,6 +43,9 @@ describe('report value and unit integrity (#25, #39, #40)', () => {
       {entered_value:'>10',qualifier:'>',is_below_mdl:true},{entered_value:'TNTC',qualifier:'below_loq'},
       {qualifier:'below_loq',is_below_mdl:true},{entered_unit:'ug/L',qualifier:'below_loq'},
       {entered_value:'<unknown',qualifier:'<'},
+      {entered_value:'Nil',qualifier:'Nil',canonical_value:0},
+      {entered_value:'12',qualifier:'Nil',canonical_value:null},
+      {entered_value:'Nil',qualifier:'Nil',canonical_value:null,is_below_mdl:true},
     ];
     for (const patch of invalid) expect(() => formatReportValue({...r,...patch})).toThrow();
   });
