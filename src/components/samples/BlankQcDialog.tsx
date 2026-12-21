@@ -37,7 +37,7 @@ function BlankEvidence({sample,actor,lab,scopeKey}:{sample:Sample;actor:string;l
     <DialogTrigger asChild><Button type="button" size="sm" variant="ghost" className="block px-1">Blank evidence</Button></DialogTrigger>
     <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
       <DialogHeader><DialogTitle>Blank QC — {sample.sample_id}</DialogTitle>
-        <DialogDescription>Current independently approved measured evidence. No blank acceptance limit or release permission is inferred. A censored value is not zero.</DialogDescription></DialogHeader>
+        <DialogDescription>Current independently approved measured evidence, compared only with the limit captured for this blank classification at approval. Missing limits and censored results remain not assessed. This does not authorize release.</DialogDescription></DialogHeader>
       <Button type="button" size="sm" variant="outline" disabled={query.isFetching} onClick={()=>void query.refetch()}>Refresh evidence</Button>
       {query.isFetching ? <p>Checking evidence…</p> : query.isError ? <p role="alert">Evidence unavailable. Refresh and check sample classification and permissions.</p> :
         !query.data?.length ? <p>No recorded analytical evidence.</p> : <div className="space-y-2">

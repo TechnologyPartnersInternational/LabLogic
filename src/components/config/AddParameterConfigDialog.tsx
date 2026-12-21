@@ -40,6 +40,19 @@ import { matrixCodePattern, type MatrixType } from '@/constants/matrices';
 import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import type { StarterProfile } from '@/constants/matrixCatalogue';
 
+const qcLimitFields = [
+  ['qc_field_blank_max','Field blank maximum'],
+  ['qc_trip_blank_max','Trip blank maximum'],
+  ['qc_equipment_blank_max','Equipment blank maximum'],
+  ['qc_duplicate_max_rpd','Duplicate maximum RPD (%)'],
+] as const;
+const optionalQcLimit = (maximum:number) => z.string().refine(raw => {
+  if (raw === '') return true;
+  return /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)
+    && Number.isFinite(Number(raw)) && Number(raw) >= 0 && Number(raw) <= maximum
+    && !(Number(raw) === 0 && /[1-9]/.test(raw.split(/[eE]/)[0]));
+}, 'Enter a non-negative numerical maximum within the supported range, or leave blank.');
+
 const configSchema = z.object({
   parameter_id: z.string().uuid('Please select a parameter'),
   method_id: z.string().uuid('Please select a method'),
@@ -51,8 +64,17 @@ const configSchema = z.object({
   max_value: z.string(),
   decimal_places: z.string(),
   significant_figures: z.string().refine(value => value === '' || /^(?:[1-9]|1[0-5])$/.test(value), 'Enter 1–15 significant figures, or leave blank for decimal places.'),
+  qc_field_blank_max: optionalQcLimit(999999.999999),
+  qc_trip_blank_max: optionalQcLimit(999999.999999),
+  qc_equipment_blank_max: optionalQcLimit(999999.999999),
+  qc_duplicate_max_rpd: optionalQcLimit(200),
+  qc_limit_reference: z.string().trim().max(500),
   report_below_mdl_as: z.enum(['<MDL', 'ND', 'value']),
 }).superRefine((data, ctx) => {
+  const hasQcLimits = qcLimitFields.some(([key]) => data[key] !== '');
+  if (hasQcLimits !== !!data.qc_limit_reference) {
+    ctx.addIssue({code:z.ZodIssueCode.custom,path:['qc_limit_reference'],message:'Supply the approved method/SOP reference when configuring QC limits; otherwise leave it blank.'});
+  }
   const result = validateParameterConfig(data);
   if ('errors' in result) for (const [field, message] of Object.entries(result.errors)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message });
@@ -93,7 +115,7 @@ export function AddParameterConfigDialog({
     resolver: zodResolver(configSchema),
     defaultValues: {
       parameter_id: '', method_id: '', matrix: defaultMatrix, canonical_unit: '',
-      mdl: '', loq: '', min_value: '', max_value: '', decimal_places: '2', significant_figures: '', report_below_mdl_as: '<MDL',
+      mdl: '', loq: '', min_value: '', max_value: '', decimal_places: '2', significant_figures: '', qc_field_blank_max: '', qc_trip_blank_max: '', qc_equipment_blank_max: '', qc_duplicate_max_rpd: '', qc_limit_reference: '', report_below_mdl_as: '<MDL',
     },
   });
   const { reset } = form;
@@ -111,6 +133,11 @@ export function AddParameterConfigDialog({
       max_value: configuration?.max_value == null ? '' : String(configuration.max_value),
       decimal_places: String(configuration?.decimal_places ?? (starter?.resultType === 'presence_absence' ? 0 : 2)),
       significant_figures: configuration?.significant_figures == null ? '' : String(configuration.significant_figures),
+      qc_field_blank_max: configuration?.qc_field_blank_max == null ? '' : String(configuration.qc_field_blank_max),
+      qc_trip_blank_max: configuration?.qc_trip_blank_max == null ? '' : String(configuration.qc_trip_blank_max),
+      qc_equipment_blank_max: configuration?.qc_equipment_blank_max == null ? '' : String(configuration.qc_equipment_blank_max),
+      qc_duplicate_max_rpd: configuration?.qc_duplicate_max_rpd == null ? '' : String(configuration.qc_duplicate_max_rpd),
+      qc_limit_reference: configuration?.qc_limit_reference ?? '',
       report_below_mdl_as: configuration?.report_below_mdl_as === 'ND' ? 'ND' : configuration?.report_below_mdl_as === 'value' ? 'value' : '<MDL',
     });
   }, [open, configuration, preselectedParameterId, initialMatrix, suggestedMethodId, suggestedUnit, starter?.resultType, reset]);
@@ -124,7 +151,12 @@ export function AddParameterConfigDialog({
         toast.error('Choose an available parameter, method and specific matrix.');
         return;
       }
-      const values = { ...parsed.values, significant_figures: data.significant_figures === '' ? null : Number(data.significant_figures), report_below_mdl_as: data.report_below_mdl_as };
+      const values = { ...parsed.values, significant_figures: data.significant_figures === '' ? null : Number(data.significant_figures), report_below_mdl_as: data.report_below_mdl_as,
+        qc_field_blank_max: data.qc_field_blank_max === '' ? null : Number(data.qc_field_blank_max),
+        qc_trip_blank_max: data.qc_trip_blank_max === '' ? null : Number(data.qc_trip_blank_max),
+        qc_equipment_blank_max: data.qc_equipment_blank_max === '' ? null : Number(data.qc_equipment_blank_max),
+        qc_duplicate_max_rpd: data.qc_duplicate_max_rpd === '' ? null : Number(data.qc_duplicate_max_rpd),
+        qc_limit_reference: data.qc_limit_reference || null };
       if (configuration) {
         await updateConfig.mutateAsync({ id: configuration.id, ...values });
       } else {
@@ -382,6 +414,19 @@ export function AddParameterConfigDialog({
               />
             </div>
 
+            <fieldset className="space-y-3 rounded-md border p-3">
+              <legend className="px-1 text-sm font-medium">QC acceptance limits (optional)</legend>
+              <p className="text-xs text-muted-foreground">Enter only laboratory-approved maxima. Blank limits use the canonical reporting unit; RPD is a percentage. Empty fields are not assessed. These comparisons do not by themselves authorize release.</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {qcLimitFields.map(([name,label]) => <FormField key={name} control={form.control} name={name}
+                  render={({field}) => <FormItem><FormLabel>{label}</FormLabel><FormControl>
+                    <Input type="number" min="0" step="any" placeholder="Not configured" {...field}/>
+                  </FormControl><FormMessage/></FormItem>}/>)}
+              </div>
+              <FormField control={form.control} name="qc_limit_reference" render={({field}) => <FormItem>
+                <FormLabel>Approved method / SOP reference</FormLabel><FormControl><Input maxLength={500} {...field}/></FormControl><FormMessage/>
+              </FormItem>}/>
+            </fieldset>
             </>}
             <div className="flex justify-end gap-2 pt-4">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

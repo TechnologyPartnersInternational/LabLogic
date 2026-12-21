@@ -504,6 +504,11 @@ export type Database = {
           created_at: string
           decimal_places: number
           significant_figures: number | null
+          qc_field_blank_max: number | null
+          qc_trip_blank_max: number | null
+          qc_equipment_blank_max: number | null
+          qc_duplicate_max_rpd: number | null
+          qc_limit_reference: string | null
           id: string
           loq: number
           matrix: string
@@ -523,6 +528,11 @@ export type Database = {
           created_at?: string
           decimal_places?: number
           significant_figures?: number | null
+          qc_field_blank_max?: number | null
+          qc_trip_blank_max?: number | null
+          qc_equipment_blank_max?: number | null
+          qc_duplicate_max_rpd?: number | null
+          qc_limit_reference?: string | null
           id?: string
           loq: number
           matrix: string
@@ -541,6 +551,11 @@ export type Database = {
           created_at?: string
           decimal_places?: number
           significant_figures?: number | null
+          qc_field_blank_max?: number | null
+          qc_trip_blank_max?: number | null
+          qc_equipment_blank_max?: number | null
+          qc_duplicate_max_rpd?: number | null
+          qc_limit_reference?: string | null
           id?: string
           loq?: number
           matrix?: string
