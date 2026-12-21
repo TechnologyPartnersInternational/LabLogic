@@ -132,7 +132,7 @@ CREATE FUNCTION public.transition_analytical_amendment_for_actor(_expected_actor
  _request_id uuid,_result_id uuid,_revision integer,_event_no integer,_token text,_action text,_reason text)
 RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $transition$
 DECLARE actor uuid:=auth.uid(); lab uuid:=public.get_my_org_id(); actor_name text; c public.analytical_amendment_candidates%ROWTYPE;
- current_state jsonb; evidence jsonb; stage text; config_id uuid; analyst uuid;
+ current_state jsonb; evidence jsonb; stage text; config_id uuid; analyst uuid; former_owner boolean;
  why text:=regexp_replace(coalesce(_reason,''),'^[[:space:]]+|[[:space:]]+$','','g');
 BEGIN
  IF actor IS NULL OR lab IS NULL OR actor IS DISTINCT FROM _expected_actor OR lab IS DISTINCT FROM _expected_lab THEN
@@ -149,7 +149,11 @@ BEGIN
  SELECT * INTO c FROM public.analytical_amendment_candidates x WHERE x.request_id=_request_id AND x.result_id=_result_id AND x.revision=_revision
   AND x.organization_id=lab AND x.project_id=_project_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'Correction candidate unavailable' USING ERRCODE='42501'; END IF;
- SELECT r.parameter_config_id,r.entered_by INTO config_id,analyst FROM public.results r WHERE r.id=c.result_id AND r.organization_id=lab;
+ SELECT r.parameter_config_id,r.entered_by,
+  r.draft_handover_history @> jsonb_build_array(jsonb_build_object('from_actor',actor::text))
+ INTO config_id,analyst,former_owner FROM public.results r WHERE r.id=c.result_id AND r.organization_id=lab;
+ IF _action<>'submitted' AND former_owner IS NOT FALSE THEN
+  RAISE EXCEPTION 'Former analytical owner cannot authorize this correction' USING ERRCODE='42501'; END IF;
  current_state:=public.analytical_amendment_review_state(_request_id,_result_id,_revision);
  IF current_state IS NULL OR current_state->>'token' IS DISTINCT FROM _token OR (current_state->>'event_no')::integer IS DISTINCT FROM _event_no THEN
   RAISE EXCEPTION 'Correction evidence changed; reload and confirm the current candidate' USING ERRCODE='40001';
@@ -197,8 +201,10 @@ BEGIN
    'flags',coalesce((SELECT jsonb_agg(v) FROM jsonb_array_elements(st.value->'evidence'->'flags') v WHERE v->>'result_id'=c.result_id::text),'[]'::jsonb),
    'qa_context',CASE WHEN qa THEN jsonb_build_object('cohort',st.value->'evidence'->'cohort','matrix',s.matrix,
      'sample_id',s.id,'rules',st.value->'evidence'->'rules','calculation_rules',st.value->'evidence'->'calculation_rules') ELSE NULL END,
-   'can_review',public.result_department_role(r.parameter_config_id,true) AND actor<>c.recorded_by AND actor<>r.entered_by,
-   'can_qa',qa AND actor<>c.recorded_by AND actor<>r.entered_by AND actor::text IS DISTINCT FROM st.value->>'reviewed_by')
+   'can_review',public.result_department_role(r.parameter_config_id,true) AND actor<>c.recorded_by AND actor<>r.entered_by
+     AND NOT (r.draft_handover_history @> jsonb_build_array(jsonb_build_object('from_actor',actor::text))),
+   'can_qa',qa AND actor<>c.recorded_by AND actor<>r.entered_by AND actor::text IS DISTINCT FROM st.value->>'reviewed_by'
+     AND NOT (r.draft_handover_history @> jsonb_build_array(jsonb_build_object('from_actor',actor::text))))
   ORDER BY s.sample_id,c.result_id),'[]'::jsonb)) INTO answer
  FROM public.analytical_amendment_candidates c JOIN public.results r ON r.id=c.result_id AND r.organization_id=lab
  JOIN public.samples s ON s.id=r.sample_id AND s.organization_id=lab
