@@ -25,6 +25,7 @@ describe('report value and unit integrity (#25, #39, #40)', () => {
       ['<1','CFU/100 mL',null,'<',true],
       ['12','MPN/100 mL',12,null,false],
       ['TNTC','MPN/100 mL',null,'TNTC',false],
+      ['Nil','CFU/100 mL',null,'Nil',false],
       ['Present','Presence/Absence',null,'present',false],
       ['Absent','Presence/Absence',null,'absent',false],
     ];
@@ -42,8 +43,20 @@ describe('report value and unit integrity (#25, #39, #40)', () => {
       {entered_value:'>10',qualifier:'>',is_below_mdl:true},{entered_value:'TNTC',qualifier:'below_loq'},
       {qualifier:'below_loq',is_below_mdl:true},{entered_unit:'ug/L',qualifier:'below_loq'},
       {entered_value:'<unknown',qualifier:'<'},
+      {entered_value:'Nil',qualifier:'Nil',canonical_value:0},
+      {entered_value:'12',qualifier:'Nil',canonical_value:null},
+      {entered_value:'Nil',qualifier:'Nil',canonical_value:null,is_below_mdl:true},
     ];
     for (const patch of invalid) expect(() => formatReportValue({...r,...patch})).toThrow();
+  });
+  it('uses an approved conversion for below-MDL and LOQ and rejects inconsistent converted evidence', () => {
+    const settings = {allowed_units:['ug/L'], decimal_places:3, report_below_mdl_as:'value' as const};
+    const converted = {...r, entered_value:'15', entered_unit:'ug/L'};
+    expect(formatReportValue(converted,settings)).toBe('0.015');
+    expect(formatReportValue({...converted,qualifier:'below_mdl',is_below_mdl:true},settings)).toContain('0.015');
+    expect(formatReportValue({...converted,qualifier:'below_loq'},settings)).toBe('<LOQ');
+    expect(() => formatReportValue({...converted,canonical_value:0.15},settings)).toThrow();
+    expect(() => formatReportValue(converted,{...settings,allowed_units:[]})).toThrow();
   });
   it('does not relabel historical results with the current configured unit', () => {
     expect(assertReportUnit('µg/L','μg/L')).toBe('µg/L');

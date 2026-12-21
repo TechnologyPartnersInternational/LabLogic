@@ -1,3 +1,5 @@
+import { verifiedConvertedEntry } from '../../supabase/functions/_shared/entryUnits';
+import { formatBelowMdlValue, formatQuantifiedValue, type ReportingSettings } from '../../supabase/functions/_shared/reportingPrecision';
 export type ReportValue = {
   entered_value: string | null;
   entered_unit: string | null;
@@ -23,13 +25,15 @@ function finiteNumber(text: string): boolean {
 }
 
 /** Render the recorded reporting basis without silently substituting today's limits. */
-export function formatReportValue(result: ReportValue): string {
+export function formatReportValue(result: ReportValue, settings?: ReportingSettings): string {
   const text = result.entered_value?.trim() ?? '';
   const qualifier = result.qualifier?.trim() ?? '';
   const unit = unitKey(result.canonical_unit);
   const enteredUnit = unitKey(result.entered_unit);
   if (!text || !unit || !enteredUnit) throw new Error('Result is missing its recorded value or reporting unit');
   const sameUnit = unit === enteredUnit;
+  const canonicalText = result.canonical_value === null ? null : String(result.canonical_value);
+  const converted=!sameUnit&&verifiedConvertedEntry(text,result.entered_unit!,result.canonical_unit!,canonicalText)&&Array.isArray(settings?.allowed_units)&&settings.allowed_units.includes(result.entered_unit);
   const bound = /^([<>])\s*(.+)$/.exec(text);
   if (bound) {
     if (!sameUnit || !finiteNumber(bound[2].trim()) || (qualifier && qualifier !== bound[1]) || (result.is_below_mdl && bound[1] === '>')) {
@@ -43,17 +47,27 @@ export function formatReportValue(result: ReportValue): string {
     return 'ND';
   }
   if (['ND', 'non_detect'].includes(qualifier)) throw new Error('Non-detect qualifier conflicts with the recorded value');
+  if (qualifier === 'Nil') {
+    if (!sameUnit || !/^nil$/i.test(text) || result.canonical_value !== null || result.is_below_mdl !== false) throw new Error('Qualitative Nil must not carry a numeric or detection-limit substitution');
+    return text;
+  }
   if (result.is_below_mdl || qualifier === 'below_mdl') {
-    if (!sameUnit || !finiteNumber(text) || qualifier === 'below_loq') throw new Error('Below-MDL result cannot be verified');
-    return '<MDL';
+    if ((!sameUnit&&!converted) || !finiteNumber(text) || qualifier === 'below_loq') throw new Error('Below-MDL result cannot be verified');
+    return formatBelowMdlValue(sameUnit?text:canonicalText!, canonicalText, settings);
   }
   if (qualifier === 'below_loq') {
-    if (!sameUnit || !finiteNumber(text)) throw new Error('Below-LOQ result cannot be verified');
+    if ((!sameUnit&&!converted) || !finiteNumber(text)) throw new Error('Below-LOQ result cannot be verified');
     return '<LOQ';
   }
-  if (sameUnit) return text;
-  if (qualifier || !finiteNumber(text) || result.canonical_value === null || !Number.isFinite(result.canonical_value)) {
+  if (sameUnit) return !qualifier && finiteNumber(text) ? formatQuantifiedValue(text, canonicalText, settings) : text;
+  if ((Array.isArray(settings?.allowed_units)&&!converted) || qualifier || !finiteNumber(text) || result.canonical_value === null || !Number.isFinite(result.canonical_value)) {
     throw new Error('Result cannot be represented in the report unit');
   }
-  return String(result.canonical_value);
+  return formatQuantifiedValue(String(result.canonical_value), canonicalText, settings);
+}
+
+/** Preview of current configuration only; the saved value remains untouched. */
+export function currentReportingPreview(result: ReportValue, settings: ReportingSettings): string | null {
+  if (!result.entered_value?.trim() || (settings.decimal_places == null && settings.significant_figures == null)) return null;
+  try { return formatReportValue(result, settings); } catch { return null; }
 }

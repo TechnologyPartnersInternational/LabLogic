@@ -10,7 +10,9 @@ import type { DraftSaveAttempt } from '@/lib/draftSaveRecovery';
 import { AnalystNoteEditor } from './AnalystNoteEditor';
 import { useState, useMemo, useRef, useLayoutEffect } from 'react';
 import type { EntryActivity } from '@/lib/entryExitGuard';
-import { parseResultEntry } from '@/lib/resultEntryParser';
+import { parseResultEntryInUnit } from '@/lib/resultEntryParser';
+import { alternativeEntryUnits } from '../../../supabase/functions/_shared/entryUnits';
+import { currentReportingPreview } from '@/lib/reportValue';
 import { cn } from '@/lib/utils';
 import { requiresSavedDraftReason, validSavedDraftReason } from '@/lib/savedDraftChange';
 import { Textarea } from '@/components/ui/textarea';
@@ -25,7 +27,7 @@ import {
 import { Save, AlertTriangle, CheckCircle, Info, Loader2, MessageSquare, Calculator } from 'lucide-react';
 import { useSamplesByProject } from '@/hooks/useSamples';
 import { useResultsByProject, useSaveDraftResults, type Result } from '@/hooks/useResults';
-import { useParameterConfigs } from '@/hooks/useParameterConfigs';
+import { useParameterConfigs, type ParameterConfigWithRelations } from '@/hooks/useParameterConfigs';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -59,6 +61,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
   const [recovery,setRecovery]=useState<DraftSaveAttempt[]|null>(null);
   const [changeReason,setChangeReason]=useState('');
   const [editedCells, setEditedCells] = useState<Record<string, Record<string, string>>>({});
+  const [editedUnits,setEditedUnits]=useState<Record<string,string>>({});
   const [analystResponses, setAnalystResponses] = useState<Record<string, string>>({});
   const [metadataEdits,setMetadataEdits]=useState<Record<string,Partial<Record<'analysis_date'|'batch_id'|'instrument_id',string|null>>>>({});
   
@@ -84,14 +87,42 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
   // Capture the version when the edit begins; a background refetch cannot silently rebase edits.
   const editVersions = useRef(new Map<string, {resultVersion:string;configVersion:string}>());
   
+  function unitFor(result:Result,config:ParameterConfigWithRelations){return editedUnits[result.id]??result.entered_unit??config.canonical_unit;}
+  function parseMeasurement(raw:string,result:Result,config:ParameterConfigWithRelations){
+    return parseResultEntryInUnit(raw,{type:config.parameter!.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value},
+      unitFor(result,config),config.canonical_unit,config.allowed_units);
+  }
+  // Existing calculation/validation hooks accept local edits in canonical units.
+  // A selected but not yet re-entered measurement or invalid/censored conversion
+  // is withheld rather than interpreted as a number on the wrong basis.
+  const canonicalEdits=useMemo(()=>{
+    const projected:Record<string,Record<string,string>>={};
+    const configs=new Map((parameterConfigs??[]).map(c=>[c.id,c]));
+    for(const result of allResults??[]){
+      const raw=editedCells[result.sample_id]?.[result.parameter_config_id],chosen=editedUnits[result.id];
+      if(raw===undefined&&chosen===undefined)continue;
+      const config=configs.get(result.parameter_config_id);
+      let value='';
+      if(raw!==undefined&&config?.parameter){
+        const unit=chosen??result.entered_unit??config.canonical_unit;
+        if(unit===config.canonical_unit)value=raw;
+        else{
+          const parsed=parseResultEntryInUnit(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value},unit,config.canonical_unit,config.allowed_units);
+          if(parsed.ok&&parsed.value!==null&&!parsed.belowMdl&&!parsed.belowLoq)value=String(parsed.value);
+        }
+      }
+      (projected[result.sample_id]??={})[result.parameter_config_id]=value;
+    }
+    return projected;
+  },[allResults,parameterConfigs,editedCells,editedUnits]);
   // Scientific validation on all project results
-  const { validations, warningCount: sciWarningCount, readiness: validationReadiness } = useScientificValidation(allResults || [], undefined, samples, editedCells);
+  const { validations, warningCount: sciWarningCount, readiness: validationReadiness } = useScientificValidation(allResults || [], undefined, samples, canonicalEdits);
 
   // Automated calculations
   const { calculatedValues, calculatedBySample, skippedBySample, readiness: calculationReadiness } = useLabCalculations(
     allResults || [],
     undefined,
-    editedCells,
+    canonicalEdits,
     samples,
   );
   // Get unique parameter_config_ids from the results for this category
@@ -165,6 +196,25 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
     }));
   };
 
+  function changeEntryUnit(result:Result,config:ParameterConfigWithRelations,nextUnit:string){
+    if(!measuredEditable(result)||saving||saveLock.current||dataUnavailable||!captureEdit(result))return;
+    if(nextUnit!==config.canonical_unit&&!alternativeEntryUnits(config.canonical_unit,config.allowed_units).includes(nextUnit))return;
+    const raw=editedCells[result.sample_id]?.[config.id];
+    if(raw?.trim())return;
+    // Never reinterpret a saved or unsaved number when the selected unit changes.
+    setEditedCells(prev=>{
+      const next={...prev},sampleEdits={...next[result.sample_id]};
+      delete sampleEdits[config.id];
+      if(Object.keys(sampleEdits).length)next[result.sample_id]=sampleEdits;else delete next[result.sample_id];
+      return next;
+    });
+    setEditedUnits(prev=>{
+      const next={...prev};
+      if(nextUnit===(result.entered_unit??config.canonical_unit))delete next[result.id];
+      else next[result.id]=nextUnit;
+      return next;
+    });
+  }
   const getCellValue = (sampleId: string, configId: string) => {
     // Check if edited
     if (editedCells[sampleId]?.[configId] !== undefined) {
@@ -172,7 +222,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
     }
     // Get from DB data
     const result = relevantResultsMap.get(sampleId)?.get(configId);
-    return result?.entered_value || '';
+    return result&&editedUnits[result.id]!==undefined?'':result?.entered_value || '';
   };
 
   const isBelowMdl = (sampleId: string, configId: string) => {
@@ -253,6 +303,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
     const errors: string[] = [];
     const addedResultIds = new Set<string>();
     const configs = new Map((parameterConfigs || []).map(c => [c.id,c]));
+    for(const result of allResults){if(editedUnits[result.id]!==undefined&&!editedCells[result.sample_id]?.[result.parameter_config_id]?.trim())errors.push('Re-enter a measurement in the newly selected unit before saving, or restore its original unit.');}
     for (const [sampleId, edits] of Object.entries(editedCells)) {
       for (const [configId, raw] of Object.entries(edits)) {
         const result = getResult(sampleId, configId);
@@ -261,13 +312,13 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
         if (!result || !measuredEditable(result) || !config?.parameter) { errors.push(label + ': result is no longer editable or configuration is missing'); continue; }
         const expectedUpdatedAt=currentEdit(result);
         if(!expectedUpdatedAt){errors.push(label + ': result or parameter configuration changed since editing began. Review the current record and discard/re-enter the unsaved edit.');continue;}
-        const parsed = parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
+        const parsed = parseMeasurement(raw,result,config);
         if (!parsed.ok) { errors.push(label + ': ' + ('error' in parsed ? parsed.error : 'Invalid value')); continue; }
         if ((analystResponses[result.id]?.trim()||metadataEdits[result.id]) && !noteEditable(result)) { errors.push(label + ': analysis details or comment are no longer editable'); continue; }
         const detailError=metadataError(result);
         if(detailError){errors.push(label+': '+detailError);continue;}
         const measurement={
-          entered_value:parsed.text,entered_unit:parsed.text===null?null:config.canonical_unit,
+          entered_value:parsed.text,entered_unit:parsed.text===null?null:unitFor(result,config),
           canonical_unit:parsed.text===null?null:config.canonical_unit,canonical_value:parsed.value,
           qualifier:parsed.qualifier,is_below_mdl:parsed.belowMdl,
         };
@@ -276,7 +327,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
         updates.push({
           ...(requiresReason?{draft_edit_reason:changeReason.trim()}:{}),
           id:result.id, expectedUpdatedAt, entered_value:parsed.text,
-          entered_unit:parsed.text === null ? null : config.canonical_unit,
+          entered_unit:parsed.text === null ? null : unitFor(result,config),
           canonical_unit:parsed.text === null ? null : config.canonical_unit,
           canonical_value:parsed.value, qualifier:parsed.qualifier, is_below_mdl:parsed.belowMdl,
           analyst_notes:analystResponses[result.id]?.trim() ? analystResponses[result.id] : undefined,
@@ -311,6 +362,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
       if(!active.current)return;
       toast.success(`${updates.length} result(s) saved`);
       setEditedCells({});
+      setEditedUnits({});
       setAnalystResponses({});
       setMetadataEdits({});
       setChangeReason('');
@@ -336,19 +388,21 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
     const result=getResult(sampleId,configId);
     const config=parameterConfigs?.find(c=>c.id===configId);
     if(!result||!config?.parameter)return false;
-    const parsed=parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
-    return parsed.ok&&requiresSavedDraftReason(result,{entered_value:parsed.text,entered_unit:parsed.text===null?null:config.canonical_unit,
+    const parsed=parseMeasurement(raw,result,config);
+    return parsed.ok&&requiresSavedDraftReason(result,{entered_value:parsed.text,entered_unit:parsed.text===null?null:unitFor(result,config),
       canonical_unit:parsed.text===null?null:config.canonical_unit,canonical_value:parsed.value,qualifier:parsed.qualifier,is_below_mdl:parsed.belowMdl});
   }).length,0);
+  const unitSelectionPending=(allResults??[]).some(result=>editedUnits[result.id]!==undefined&&!editedCells[result.sample_id]?.[result.parameter_config_id]?.trim());
   const hasChanges = Object.keys(editedCells).some(sampleId => 
     Object.keys(editedCells[sampleId]).length > 0
-  ) || Object.values(analystResponses).some(r => r.trim() !== '') || Object.keys(metadataEdits).length>0;
+  ) || Object.keys(editedUnits).length>0 || Object.values(analystResponses).some(r => r.trim() !== '') || Object.keys(metadataEdits).length>0;
   useLayoutEffect(()=>{
     onActivityChange({dirty:hasChanges,saving});
   },[hasChanges,saving,onActivityChange]);
   function discardChanges(){
     if(saving||saveLock.current||!hasChanges||!window.confirm('Discard all unsaved values, comments and analysis details in this grid?'))return;
     setEditedCells({});
+    setEditedUnits({});
     setAnalystResponses({});
     setMetadataEdits({});
     setChangeReason('');
@@ -600,16 +654,22 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                           // must not inherit an unrelated old MDL/LOQ status.
                           const rawEdit = editedCells[sample.id]?.[config.id];
                           const preview = rawEdit === undefined || !config.parameter ? undefined :
-                            parseResultEntry(rawEdit, {type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
+                            parseMeasurement(rawEdit,result,config);
                           const belowMdl = preview ? preview.ok && preview.belowMdl : isBelowMdl(sample.id, config.id);
                           const belowLoq = preview ? preview.ok && preview.belowLoq : result.qualifier === 'below_loq';
                           const previewError = preview && !preview.ok ? preview.error : undefined;
+                          const reportPreview = result.status !== 'draft' || previewError || (editedUnits[result.id]!==undefined && rawEdit===undefined) ? null : currentReportingPreview(preview?.ok ? {
+                            entered_value:preview.text, entered_unit:unitFor(result,config), canonical_value:preview.value,
+                            canonical_unit:config.canonical_unit, qualifier:preview.qualifier, is_below_mdl:preview.belowMdl,
+                          } : {...result, qualifier:result.qualifier??null},config);
                           const previewErrorId = `entry-error-${result.id}`;
                           const qualifierId = `entry-qualifier-${result.id}`;
                           const rejected = isRejected(sample.id, config.id);
                           const fullResult = getResult(sample.id, config.id);
                           
                           const canEdit = isEditable(sample.id, config.id);
+                          const selectableUnits=config.parameter?.result_type==='numeric'?[config.canonical_unit,...alternativeEntryUnits(config.canonical_unit,config.allowed_units)]:[config.canonical_unit];
+                          const selectedUnit=unitFor(result,config);
                           const isPendingOrReviewed = fullResult?.status === 'pending_review' || fullResult?.status === 'reviewed';
                           const isApproved = fullResult?.status === 'approved';
                           const returnReason = fullResult?.rejection_reason || null;
@@ -641,7 +701,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                               )}
                               placeholder={!canEdit ? '' : config.parameter?.result_type === 'presence_absence'
                                 ? 'Present / Absent' : config.parameter?.result_type === 'cfu' || config.parameter?.result_type === 'mpn'
-                                ? 'Count / ND / TNTC' : config.parameter?.result_type === 'text'
+                                ? 'Count / ND / TNTC / Nil' : config.parameter?.result_type === 'text'
                                 ? 'Text result' : `< ${config.mdl}`}
                             />
                           );
@@ -729,6 +789,15 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                                     <p className="text-xs text-muted-foreground">Optional recorded details. Save All commits them with the result; blank means not recorded.</p>
                                   </PopoverContent>
                                 </Popover>}
+                                {(selectableUnits.length>1||selectedUnit!==config.canonical_unit)&&
+                                  (canEdit&&config.parameter?.result_type==='numeric'?
+                                    <select aria-label={`Entry unit for ${sample.sample_id} / ${config.parameter?.abbreviation||'Parameter'}`} className="text-[10px] border rounded bg-background p-0.5" value={selectedUnit}
+                                      disabled={saving||!!rawEdit?.trim()} onChange={e=>changeEntryUnit(result,config,e.target.value)}>
+                                      {!selectableUnits.includes(selectedUnit)&&<option value={selectedUnit} disabled>{selectedUnit} (recorded; unavailable for new entry)</option>}
+                                      {selectableUnits.map(unit=><option key={unit} value={unit}>{unit}</option>)}
+                                    </select>:<span className="text-[10px] text-muted-foreground">Entered unit: {selectedUnit}</span>)}
+                                {editedUnits[result.id]!==undefined&&rawEdit===undefined&&<span className="text-[10px] text-muted-foreground">Enter the measurement in the selected unit; saved value unchanged until save.</span>}
+                                {reportPreview !== null && (reportPreview !== value || selectedUnit!==config.canonical_unit) && <span className="text-[10px] text-center text-muted-foreground">Report preview: {reportPreview} {config.canonical_unit}</span>}
                                 {previewError && <span id={previewErrorId} className="text-xs text-destructive">{previewError}</span>}
                                 {belowMdl && <span id={qualifierId} className="text-[10px] text-center text-info">Below MDL</span>}
                                 {belowLoq && <span id={qualifierId} className="text-[10px] text-center text-warning">Below LOQ</span>}
@@ -760,7 +829,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
         <span role="status" className={cn("text-xs font-medium", hasChanges ? "text-warning" : "text-muted-foreground")}>{saving ? 'Saving changes…' : hasChanges ? 'Unsaved changes' : 'All changes saved'}</span>
         <div className="flex items-center flex-wrap gap-2">
           {hasChanges && <Button variant="outline" size="sm" disabled={saving} onClick={discardChanges}>Discard changes</Button>}
-          <Button size="sm" onClick={handleSaveAll} disabled={!hasChanges || !!isLoading || dataUnavailable || saving || !!recovery || (savedEditCount>0&&!validSavedDraftReason(changeReason))}>
+          <Button size="sm" onClick={handleSaveAll} disabled={!hasChanges || !!isLoading || dataUnavailable || saving || !!recovery || unitSelectionPending || (savedEditCount>0&&!validSavedDraftReason(changeReason))}>
             {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin"/> : <Save className="w-4 h-4 mr-2"/>}Save All
           </Button>
         </div>

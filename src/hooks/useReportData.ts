@@ -175,6 +175,10 @@ export function useProjectReportData(projectId: string) {
             mdl,
             loq,
             canonical_unit,
+            decimal_places,
+            significant_figures,
+            allowed_units,
+            report_below_mdl_as,
             method:methods(code),
             parameter:parameters(name, abbreviation, lab_section, analyte_group)
           )
@@ -205,6 +209,7 @@ export function useProjectReportData(projectId: string) {
             }
             return {
               canonical_unit: config.canonical_unit, mdl: config.mdl, loq: config.loq,
+              decimal_places: config.decimal_places, significant_figures: config.significant_figures, allowed_units: config.allowed_units ?? undefined, report_below_mdl_as: config.report_below_mdl_as,
               parameter_name: config.parameter.name, parameter_abbr: config.parameter.abbreviation,
               lab_section: config.parameter.lab_section, analyte_group: config.parameter.analyte_group,
               method_code: config.method.code,
@@ -212,7 +217,7 @@ export function useProjectReportData(projectId: string) {
           })();
           const value = snapshot?.value ?? r;
           const reportUnit = assertReportUnit(value.canonical_unit, metadata.canonical_unit);
-          const reportValue = formatReportValue(value) + (r.is_calculated ? ' (calculated)' : '');
+          const reportValue = formatReportValue(value, metadata) + (r.is_calculated ? ' (calculated)' : '');
           return {
             id: r.id,
             sample_id: r.sample_id,

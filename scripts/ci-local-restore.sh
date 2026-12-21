@@ -83,6 +83,18 @@ if grep -Eq '^[[:space:]]*(not ok|Bail out!)' "$tap"; then
   echo 'Synthetic matrix archive fixture failed; refusing to run restore rehearsal.' >&2
   exit 1
 fi
+# Preserve the actual QA-recorded spike chain in the isolated source before backup.
+qc_fixture=supabase/tests/configured_qc_approval.test.sql
+test "$(head -n 1 "$qc_fixture")" = 'BEGIN;'
+test "$(tail -n 1 "$qc_fixture")" = 'ROLLBACK;'
+test "$(grep -c '^ROLLBACK;$' "$qc_fixture")" = 1
+{ printf '%s\n' 'SET search_path TO public, extensions;'; sed '$s/^ROLLBACK;$/COMMIT;/' "$qc_fixture"; } |
+  "${db[@]}" psql "${psql_args[@]}" -d "$source_db" > "$tap"
+grep -Eq '^[[:space:]]*1\.\.[1-9][0-9]*' "$tap"
+if grep -Eq '^[[:space:]]*(not ok|Bail out!)' "$tap"; then
+  echo 'Synthetic QC assessment fixture failed; refusing to run restore rehearsal.' >&2
+  exit 1
+fi
 if [ "$edge" = 1 ]; then
   # The helper fails closed: no dump/restore on incomplete HTTP evidence.
   scoped_fixture=supabase/tests/scoped_project_reports.test.sql
@@ -101,20 +113,22 @@ if [ "$edge" = 1 ]; then
   bash scripts/ci-local-certificate-edge.sh
 fi
 read_evidence() {
-  local analytical validation pilot registry scoped
+  local analytical validation pilot registry scoped qc
   analytical=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-evidence.sql) || return 1
-  test -n "$analytical" || return 1
+  test -n "$analytical" || { echo "Missing required analytical restore evidence in database $1" >&2; return 1; }
   validation=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-validation.sql) || return 1
-  test -n "$validation" || return 1
+  test -n "$validation" || { echo "Missing required validation restore evidence in database $1" >&2; return 1; }
   registry=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-matrix-registry.sql) || return 1
-  test -n "$registry" || return 1
-  printf '%s\n%s\n%s\n' "$analytical" "$validation" "$registry"
+  test -n "$registry" || { echo "Missing required registry restore evidence in database $1" >&2; return 1; }
+  qc=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-qc.sql) || return 1
+  test -n "$qc" || { echo "Missing required qc restore evidence in database $1" >&2; return 1; }
+  printf '%s\n%s\n%s\n%s\n' "$analytical" "$validation" "$registry" "$qc"
   if [ "$edge" = 1 ]; then
     pilot=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-three-department.sql) || return 1
-    test -n "$pilot" || return 1
+    test -n "$pilot" || { echo "Missing required pilot restore evidence in database $1" >&2; return 1; }
     printf '%s\n' "$pilot"
     scoped=$("${db[@]}" psql "${psql_args[@]}" -d "$1" -c "SELECT id,report_number,manifest,encode(pg_catalog.sha256(pdf_bytes),'hex') FROM public.scoped_project_reports WHERE id='f6300000-0000-4000-8000-000000000025'") || return 1
-    test -n "$scoped" || return 1
+    test -n "$scoped" || { echo "Missing required scoped restore evidence in database $1" >&2; return 1; }
     printf '%s\n' "$scoped"
   fi
 }
@@ -127,7 +141,7 @@ created=true
 "${db[@]}" pg_restore "${connection[@]}" --exit-on-error --no-owner --no-privileges --dbname="$restore_db" < "$tmp"
 restore_evidence=$(read_evidence "$restore_db")
 test -n "$restore_evidence"
-test "$source_evidence" = "$restore_evidence"
+test "$source_evidence" = "$restore_evidence" || { echo "Source and restored evidence differ; refusing restore verification" >&2; exit 1; }
 # On success, prove cleanup rather than relying on an unverified EXIT trap.
 "${db[@]}" dropdb "${connection[@]}" "$restore_db"
 created=false
@@ -142,5 +156,6 @@ else
 fi
 echo 'Tenant matrix registry and installed starter-pack identities and timestamps matched.'
 echo 'Recorded validation flags, accountable acknowledgement and audit history matched.'
+echo 'QC assessment history and exact recorded source revision tokens matched.'
 echo 'Hosted backup scheduling, ownership/grants and external object storage binary recovery remain unverified.'
 

@@ -5,11 +5,12 @@ base=$(cd "$(dirname "$0")/.." && pwd)
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/scripts" "$root/supabase/tests" "$root/bin"
-cp "$base/scripts/ci-local-restore.sh" "$base/scripts/ci-local-restore-evidence.sql" "$base/scripts/ci-local-restore-validation.sql" "$base/scripts/ci-local-restore-three-department.sql" "$base/scripts/ci-local-restore-matrix-registry.sql" "$root/scripts/"
+cp "$base/scripts/ci-local-restore.sh" "$base/scripts/ci-local-restore-evidence.sql" "$base/scripts/ci-local-restore-validation.sql" "$base/scripts/ci-local-restore-three-department.sql" "$base/scripts/ci-local-restore-matrix-registry.sql" "$base/scripts/ci-local-restore-qc.sql" "$root/scripts/"
 printf 'project_id = "synthetic"\n' > "$root/supabase/config.toml"
 printf 'BEGIN;\nSELECT 1;\nROLLBACK;\n' > "$root/supabase/tests/calculated_hardness.test.sql"
 printf 'BEGIN;\n-- validation fixture\nSELECT 1;\nROLLBACK;\n' > "$root/supabase/tests/recorded_validation_acknowledgement.test.sql"
 printf 'BEGIN;\n-- registry fixture\nSELECT 1;\nROLLBACK;\n' > "$root/supabase/tests/archive_matrix_registry.test.sql"
+printf 'BEGIN;\n-- QC fixture\nSELECT 1;\nROLLBACK;\n' > "$root/supabase/tests/configured_qc_approval.test.sql"
 cat > "$root/bin/docker" <<'MOCK'
 #!/usr/bin/env bash
 set -eu
@@ -34,7 +35,11 @@ case "$cmd" in
     else
       sql=$(cat)
       if [[ "$sql" == *'COMMIT;'* ]]; then
-        echo '1..1'; if [[ "$MOCK_CASE" = tap || ( "$MOCK_CASE" = validationtap && "$sql" == *'-- validation fixture'* ) || ( "$MOCK_CASE" = registrytap && "$sql" == *'-- registry fixture'* ) || ( "$MOCK_CASE" = scopedtap && "$sql" == *'-- scoped fixture'* ) ]]; then echo 'not ok 1 - failure'; else echo 'ok 1 - pass'; fi
+        echo '1..1'; if [[ "$MOCK_CASE" = tap || ( "$MOCK_CASE" = validationtap && "$sql" == *'-- validation fixture'* ) || ( "$MOCK_CASE" = registrytap && "$sql" == *'-- registry fixture'* ) || ( "$MOCK_CASE" = scopedtap && "$sql" == *'-- scoped fixture'* ) || ( "$MOCK_CASE" = qctap && "$sql" == *'-- QC fixture'* ) ]]; then echo 'not ok 1 - failure'; else echo 'ok 1 - pass'; fi
+      elif [[ "$sql" == *'CI-only nonzero evidence for recorded QC assessment history'* ]]; then
+        if [[ "$MOCK_CASE" = qcsourceempty && "$*" != *lablogic_ci_restore* ]]; then exit 0; fi
+        if [[ "$MOCK_CASE" = qcrestoreempty && "$*" == *lablogic_ci_restore* ]]; then exit 0; fi
+        if [[ "$MOCK_CASE" = qcmismatch && "$*" == *lablogic_ci_restore* ]]; then echo 'altered QC evidence'; else echo 'nonzero QC evidence'; fi
       elif [[ "$sql" == *'CI-only nonzero evidence for restored custom matrix and installed industry packs'* ]]; then
         if [[ "$MOCK_CASE" = registrysourceempty && "$*" != *lablogic_ci_restore* ]]; then exit 0; fi
         if [[ "$MOCK_CASE" = registryrestoreempty && "$*" == *lablogic_ci_restore* ]]; then exit 0; fi
@@ -60,7 +65,7 @@ MOCK
 chmod +x "$root/bin/docker"
 cd "$root"
 export PATH="$root/bin:$PATH" MOCK_LOG="$root/mock.log"
-for case_name in success auth tap validationtap registrytap validationsourceempty registrysourceempty mismatch registryrestoreempty registrymismatch validationrestoreempty validationmismatch restore; do
+for case_name in success auth tap validationtap registrytap qctap validationsourceempty registrysourceempty qcsourceempty mismatch registryrestoreempty registrymismatch validationrestoreempty validationmismatch qcrestoreempty qcmismatch restore; do
   export MOCK_CASE="$case_name"; : > "$MOCK_LOG"
   if CI=true bash scripts/ci-local-restore.sh > "$root/output" 2>&1; then
     test "$case_name" = success
@@ -68,7 +73,7 @@ for case_name in success auth tap validationtap registrytap validationsourceempt
     grep -q '^dropdb ' "$MOCK_LOG"
   else
     test "$case_name" != success
-    if [[ "$case_name" = auth || "$case_name" = tap || "$case_name" = validationtap || "$case_name" = validationsourceempty || "$case_name" = registrytap || "$case_name" = registrysourceempty ]]; then
+    if [[ "$case_name" = auth || "$case_name" = tap || "$case_name" = validationtap || "$case_name" = validationsourceempty || "$case_name" = registrytap || "$case_name" = registrysourceempty || "$case_name" = qctap || "$case_name" = qcsourceempty ]]; then
       if grep -Eq '^(pg_dump|createdb) ' "$MOCK_LOG"; then
         echo 'Unexpected dump or database creation after a failed prerequisite' >&2
         exit 1

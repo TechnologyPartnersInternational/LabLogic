@@ -1,3 +1,4 @@
+import { entryUnitExponent, verifiedConvertedEntry } from '../../supabase/functions/_shared/entryUnits';
 /** Explicit units and matrix gates for the environmental calculation engine. */
 export type WaterClass = 'freshwater' | 'brackish' | 'seawater' | 'unknown';
 export interface ContextRow {
@@ -132,8 +133,12 @@ export function readAnalyticalValue(input: {
   const parsed = hasText && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text!.trim()) ? Number(text) : null;
   const local = input.local !== undefined;
   const enteredPair = !!input.enteredUnit && hasText;
-  const value = local || enteredPair ? parsed : input.canonical;
-  const unit = local ? input.configUnit : enteredPair ? input.enteredUnit : input.canonicalUnit;
+  const converted=!local&&enteredPair&&!!input.canonicalUnit&&!!input.configUnit&&input.enteredUnit!==input.canonicalUnit&&unitText(input.canonicalUnit)===unitText(input.configUnit)
+    &&verifiedConvertedEntry(text!,input.enteredUnit!,input.canonicalUnit,input.canonical);
+  const incompatibleStoredConversion=!local&&enteredPair&&!!input.canonicalUnit&&input.enteredUnit!==input.canonicalUnit
+    &&entryUnitExponent(input.enteredUnit!,input.canonicalUnit)!==null&&!converted;
+  const value = converted?input.canonical:local || enteredPair ? parsed : input.canonical;
+  const unit = converted?input.canonicalUnit:local ? input.configUnit : enteredPair ? input.enteredUnit : input.canonicalUnit;
   const invalidText = hasText && (parsed === null || !Number.isFinite(parsed));
   const comparable = !!unit && !!input.configUnit && unitText(unit) === unitText(input.configUnit);
   // For historical entries in alternate units, compare the stored canonical pair,
@@ -148,7 +153,7 @@ export function readAnalyticalValue(input: {
   const unverifiedLimit = positiveLimits.length > 0 && (limitValue === null || !Number.isFinite(limitValue));
   const belowLimit = limitValue !== null && Number.isFinite(limitValue) &&
     positiveLimits.some(limit => limitValue < limit);
-  const censored = invalidText || (!local && (!!input.belowMdl ||
-    ['below_mdl', 'below_loq', 'non_detect', 'ND', 'TNTC', '<', '>'].includes(input.qualifier ?? ''))) || belowLimit || unverifiedLimit;
+  const censored = incompatibleStoredConversion || invalidText || (!local && (!!input.belowMdl ||
+    ['below_mdl', 'below_loq', 'non_detect', 'ND', 'TNTC', 'Nil', '<', '>'].includes(input.qualifier ?? ''))) || belowLimit || unverifiedLimit;
   return {value: value !== null && Number.isFinite(value) && !invalidText && !(local && !hasText) ? value : null, unit: unit ?? '', censored};
 }

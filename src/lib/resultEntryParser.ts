@@ -1,3 +1,4 @@
+import { alternativeEntryUnits, convertedEntryLiteral } from '../../supabase/functions/_shared/entryUnits';
 /** Parse a result in its configured reporting unit. No implicit conversion or rounding. */
 export type EntryType = 'numeric' | 'presence_absence' | 'mpn' | 'cfu' | 'text';
 export type EntryConfig = { type: EntryType; mdl: number; loq: number; min?: number | null; max?: number | null };
@@ -44,6 +45,8 @@ export function parseResultEntry(raw: string, config: EntryConfig): ParsedEntry 
   const count = config.type === 'mpn' || config.type === 'cfu';
   if (token === 'nd') return pass(null,'ND',true);
   if (count && token === 'tntc') return pass(null,'TNTC');
+  // Nil is a reported qualitative count convention, not a zero or an ND substitution.
+  if (count && token === 'nil') return pass(null,'Nil');
   const qualified = /^([<>])\s*(.+)$/.exec(text);
   const value = numberFrom(qualified ? qualified[2] : text, count);
   if (value === null) return fail('Enter a complete number, ND or a numeric < or > limit; do not use commas or units.');
@@ -55,4 +58,16 @@ export function parseResultEntry(raw: string, config: EntryConfig): ParsedEntry 
   const belowMdl = config.mdl > 0 && value < config.mdl;
   const belowLoq = config.loq > 0 && value < config.loq && !belowMdl;
   return pass(value, belowMdl ? 'below_mdl' : belowLoq ? 'below_loq' : null, belowMdl, belowLoq);
+}
+
+/** Numeric alternatives are explicitly approved per configuration. Qualified
+ * bounds and qualitative conventions are entered in the canonical unit. */
+export function parseResultEntryInUnit(raw:string,config:EntryConfig,enteredUnit:string,canonicalUnit:string,allowed:readonly string[]|null|undefined):ParsedEntry {
+  if(enteredUnit===canonicalUnit||!raw.trim())return parseResultEntry(raw,config);
+  if(config.type!=='numeric'||!alternativeEntryUnits(canonicalUnit,allowed).includes(enteredUnit))
+    return {ok:false,error:'Select an approved comparable entry unit for this numeric configuration.'};
+  const literal=convertedEntryLiteral(raw,enteredUnit,canonicalUnit);
+  if(literal===null)return {ok:false,error:'Enter a complete numeric measurement that converts exactly into the reporting unit and storage precision. Enter ND and bounds in the reporting unit.'};
+  const parsed=parseResultEntry(literal,config);
+  return parsed.ok?{...parsed,text:raw.trim()}:parsed;
 }

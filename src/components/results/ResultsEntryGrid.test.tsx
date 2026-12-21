@@ -8,12 +8,12 @@ const state=vi.hoisted(()=>({
   owner:'analyst',value:'3' as string|null,canonical:3 as number|null,
   role:'wet_chemistry_analyst',department:'dept',version:'v1',configVersion:'c1',
   qualifier:null as string|null,belowMdl:false,
-  unavailable:false,group:'Physico-Chemical',status:'draft',resultType:'numeric',
+  unavailable:false,group:'Physico-Chemical',status:'draft',resultType:'numeric',allowedUnits:[] as string[],
 }));
 const sample={id:'sample',sample_id:'S-01',field_id:'F-01',matrix:'surface_water',depth:'2 m',location:null,collection_date:'2026-12-01'};
 const config=()=>({
   id:'config',updated_at:state.configVersion,parameter_id:'p',matrix:'surface_water',method_id:'m',
-  canonical_unit:'mg/L',mdl:0.1,loq:0.5,min_value:0,max_value:100,decimal_places:2,report_below_mdl_as:'ND',
+  canonical_unit:'mg/L',allowed_units:state.allowedUnits,mdl:0.1,loq:0.5,min_value:0,max_value:100,decimal_places:2,report_below_mdl_as:'ND',
   parameter:{id:'p',name:'Calcium',abbreviation:'Ca',department_id:'dept',analyte_group:state.group,lab_section:'wet_chemistry',result_type:state.resultType},
   method:{code:'MEASURED',name:'Measured calcium'},
 });
@@ -40,7 +40,7 @@ const save=()=>screen.getByRole('button',{name:'Save All'});
 const explain=()=>fireEvent.change(screen.getByLabelText('Reason for changing saved results'),{target:{value:'Verified transcription correction'}});
 beforeEach(()=>{
   state.owner='analyst';state.value='3';state.canonical=3;state.role='wet_chemistry_analyst';state.department='dept';
-  state.version='v1';state.configVersion='c1';state.qualifier=null;state.belowMdl=false;state.unavailable=false;state.group='Physico-Chemical';state.status='draft';state.resultType='numeric';
+  state.version='v1';state.configVersion='c1';state.qualifier=null;state.belowMdl=false;state.unavailable=false;state.group='Physico-Chemical';state.status='draft';state.resultType='numeric';state.allowedUnits=[];
   state.save.mockReset().mockResolvedValue(1);state.errorToast.mockReset();state.successToast.mockReset();state.activity.mockReset();
 });
 afterEach(cleanup);
@@ -55,6 +55,25 @@ describe('manual analytical entry transaction (#27)',()=>{
       canonical_value:25,qualifier:null,is_below_mdl:false,analyst_notes:undefined,
     }]));
     await waitFor(()=>expect(state.successToast).toHaveBeenCalledWith('1 result(s) saved'));
+  });
+  it('selects an approved alternate unit without reinterpreting the saved number (#19 CFG-10)',async()=>{
+    state.allowedUnits=['ug/L','mg/kg'];
+    render(component());
+    const unit=screen.getByRole('combobox',{name:'Entry unit for S-01 / Ca'});
+    expect(within(unit).getByRole('option',{name:'ug/L'})).toBeInTheDocument();
+    expect(within(unit).queryByRole('option',{name:'mg/kg'})).not.toBeInTheDocument();
+    fireEvent.change(unit,{target:{value:'ug/L'}});
+    expect(cell()).toHaveValue('');
+    expect(save()).toBeDisabled();
+    fireEvent.change(cell(),{target:{value:'1234.56'}});
+    expect(quantitationCell().getByText('Report preview: 1.23 mg/L')).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+    explain();
+    fireEvent.click(save());
+    await waitFor(()=>expect(state.save).toHaveBeenCalledWith([expect.objectContaining({
+      id:'result',expectedUpdatedAt:'v1',entered_value:'1234.56',entered_unit:'ug/L',canonical_unit:'mg/L',
+      canonical_value:1.23456,qualifier:null,is_below_mdl:false,draft_edit_reason:'Verified transcription correction'
+    })]));
   });
   it('saves analysis details with the same measured draft revision (#26)',async()=>{
     render(component());
@@ -140,8 +159,9 @@ describe('manual analytical entry transaction (#27)',()=>{
   it.each([
     ['presence_absence','Present / Absent','Present',null,'present','Qualitative · Present or Absent'],
     ['presence_absence','Present / Absent','Absent',null,'absent','Qualitative · Present or Absent'],
-    ['cfu','Count / ND / TNTC','7.50x10^1',75,null,'Colony count (CFU)'],
-    ['mpn','Count / ND / TNTC','TNTC',null,'TNTC','Most probable number (MPN)'],
+    ['cfu','Count / ND / TNTC / Nil','7.50x10^1',75,null,'Colony count (CFU)'],
+    ['cfu','Count / ND / TNTC / Nil','Nil',null,'Nil','Colony count (CFU)'],
+    ['mpn','Count / ND / TNTC / Nil','TNTC',null,'TNTC','Most probable number (MPN)'],
   ] as const)('uses the configured %s entry type and preserves the measured evidence (#25)',async(type,placeholder,raw,number,qualifier,hint)=>{
     state.resultType=type;state.value=null;state.canonical=null;
     render(component());

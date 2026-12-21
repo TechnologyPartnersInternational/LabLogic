@@ -148,7 +148,7 @@ SQL
     pdftotext "$work/entry.pdf" "$work/entry.txt"
     grep -Fq 'Number of samples: 1' "$work/entry.txt"
     grep -Fq 'Authenticated QA issuance authorization: CI Pilot QA' "$work/entry.txt"
-    awk -v approver='CI Pilot QA' -v calcium_display=40 -f scripts/verify-three-department-certificate.awk "$work/entry.txt"
+    awk -v approver='CI Pilot QA' -f scripts/verify-three-department-certificate.awk "$work/entry.txt"
     request "$pilot_reader_token" rest/v1/rpc/get_issued_certificate_for_actor "$(jq --arg a "$pilot_reader_id" '._expected_actor=$a' <<<"$retrieval")" 200
     jq -er --arg n "$number" --arg d "$digest" 'fromjson | select(.number==$n and .version==1 and .pdf_sha256==$d) | .pdf_base64' "$work/response.json" | base64 --decode > "$work/entry-reader.pdf"
     cmp "$work/entry.pdf" "$work/entry-reader.pdf"

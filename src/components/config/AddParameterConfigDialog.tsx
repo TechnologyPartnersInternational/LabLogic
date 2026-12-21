@@ -6,6 +6,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { entryUnitExponent, isSpikeConcentrationUnit } from '../../../supabase/functions/_shared/entryUnits';
 import {
   Dialog,
   DialogContent,
@@ -40,18 +42,60 @@ import { matrixCodePattern, type MatrixType } from '@/constants/matrices';
 import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import type { StarterProfile } from '@/constants/matrixCatalogue';
 
+const qcLimitFields = [
+  ['qc_field_blank_max','Field blank maximum'],
+  ['qc_trip_blank_max','Trip blank maximum'],
+  ['qc_equipment_blank_max','Equipment blank maximum'],
+  ['qc_duplicate_max_rpd','Duplicate maximum RPD (%)'],
+  ['qc_spike_min_recovery','Spike minimum recovery (%)'],
+  ['qc_spike_max_recovery','Spike maximum recovery (%)'],
+] as const;
+const optionalQcLimit = (maximum:number) => z.string().refine(raw => {
+  if (raw === '') return true;
+  return /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)
+    && Number.isFinite(Number(raw)) && Number(raw) >= 0 && Number(raw) <= maximum
+    && !(Number(raw) === 0 && /[1-9]/.test(raw.split(/[eE]/)[0]));
+}, 'Enter a non-negative numerical maximum within the supported range, or leave blank.');
+
 const configSchema = z.object({
   parameter_id: z.string().uuid('Please select a parameter'),
   method_id: z.string().uuid('Please select a method'),
   matrix: z.string().regex(matrixCodePattern),
   canonical_unit: z.string(),
+  allowed_units: z.string().max(2500),
   mdl: z.string(),
   loq: z.string(),
   min_value: z.string(),
   max_value: z.string(),
   decimal_places: z.string(),
+  significant_figures: z.string().refine(value => value === '' || /^(?:[1-9]|1[0-5])$/.test(value), 'Enter 1–15 significant figures, or leave blank for decimal places.'),
+  qc_field_blank_max: optionalQcLimit(999999.999999),
+  qc_trip_blank_max: optionalQcLimit(999999.999999),
+  qc_equipment_blank_max: optionalQcLimit(999999.999999),
+  qc_duplicate_max_rpd: optionalQcLimit(200),
+  qc_spike_min_recovery: optionalQcLimit(1000000),
+  qc_spike_max_recovery: optionalQcLimit(1000000),
+  qc_limit_reference: z.string().trim().max(500),
+  qc_block_on_failure: z.boolean(),
   report_below_mdl_as: z.enum(['<MDL', 'ND', 'value']),
 }).superRefine((data, ctx) => {
+  const hasQcLimits = qcLimitFields.some(([key]) => data[key] !== '');
+  if (data.qc_block_on_failure && !hasQcLimits) {
+    ctx.addIssue({code:z.ZodIssueCode.custom,path:['qc_block_on_failure'],message:'Configure an approved QC limit before enabling blocking.'});
+  }
+  if (hasQcLimits !== !!data.qc_limit_reference) {
+    ctx.addIssue({code:z.ZodIssueCode.custom,path:['qc_limit_reference'],message:'Supply the approved method/SOP reference when configuring QC limits; otherwise leave it blank.'});
+  }
+  if ((data.qc_spike_min_recovery === '') !== (data.qc_spike_max_recovery === '') || (data.qc_spike_min_recovery !== '' && Number(data.qc_spike_min_recovery) > Number(data.qc_spike_max_recovery))) {
+    ctx.addIssue({code:z.ZodIssueCode.custom,path:['qc_spike_max_recovery'],message:'Enter both approved recovery limits, with maximum at least the minimum, or leave both blank.'});
+  }
+  if (data.qc_block_on_failure && data.qc_spike_min_recovery !== '' && !isSpikeConcentrationUnit(data.canonical_unit.trim())) {
+    ctx.addIssue({code:z.ZodIssueCode.custom,path:['qc_block_on_failure'],message:'Blocking spike recovery requires an explicit mass concentration or mass fraction, such as mg/L or mg/kg. Use the approved reporting basis; ambiguous units such as ppm are not supported.'});
+  }
+  const units=Array.from(new Set(data.allowed_units.split('\n').map(u=>u.trim()).filter(Boolean)));
+  if(units.length>20||units.some(u=>u.length>120||entryUnitExponent(u,data.canonical_unit.trim())===null)){
+    ctx.addIssue({code:z.ZodIssueCode.custom,path:['allowed_units'],message:'Use only approved SI-prefix alternatives with the exact same denominator and reporting basis. Remove unsupported units.'});
+  }
   const result = validateParameterConfig(data);
   if ('errors' in result) for (const [field, message] of Object.entries(result.errors)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message });
@@ -91,8 +135,8 @@ export function AddParameterConfigDialog({
   const form = useForm<ConfigFormData>({
     resolver: zodResolver(configSchema),
     defaultValues: {
-      parameter_id: '', method_id: '', matrix: defaultMatrix, canonical_unit: '',
-      mdl: '', loq: '', min_value: '', max_value: '', decimal_places: '2', report_below_mdl_as: '<MDL',
+      parameter_id: '', method_id: '', matrix: defaultMatrix, canonical_unit: '', allowed_units: '',
+      mdl: '', loq: '', min_value: '', max_value: '', decimal_places: '2', significant_figures: '', qc_field_blank_max: '', qc_trip_blank_max: '', qc_equipment_blank_max: '', qc_duplicate_max_rpd: '', qc_spike_min_recovery: '', qc_spike_max_recovery: '', qc_limit_reference: '', qc_block_on_failure: false, report_below_mdl_as: '<MDL',
     },
   });
   const { reset } = form;
@@ -104,11 +148,21 @@ export function AddParameterConfigDialog({
       method_id: configuration?.method_id ?? suggestedMethodId,
       matrix: configuration?.matrix ?? initialMatrix,
       canonical_unit: configuration?.canonical_unit ?? suggestedUnit,
+      allowed_units: (configuration?.allowed_units??[]).filter(u=>u!==configuration?.canonical_unit).join('\n'),
       mdl: configuration ? String(configuration.mdl) : starter?.resultType === 'presence_absence' ? '0' : '',
       loq: configuration ? String(configuration.loq) : starter?.resultType === 'presence_absence' ? '0' : '',
       min_value: configuration?.min_value == null ? '' : String(configuration.min_value),
       max_value: configuration?.max_value == null ? '' : String(configuration.max_value),
       decimal_places: String(configuration?.decimal_places ?? (starter?.resultType === 'presence_absence' ? 0 : 2)),
+      significant_figures: configuration?.significant_figures == null ? '' : String(configuration.significant_figures),
+      qc_field_blank_max: configuration?.qc_field_blank_max == null ? '' : String(configuration.qc_field_blank_max),
+      qc_trip_blank_max: configuration?.qc_trip_blank_max == null ? '' : String(configuration.qc_trip_blank_max),
+      qc_equipment_blank_max: configuration?.qc_equipment_blank_max == null ? '' : String(configuration.qc_equipment_blank_max),
+      qc_duplicate_max_rpd: configuration?.qc_duplicate_max_rpd == null ? '' : String(configuration.qc_duplicate_max_rpd),
+      qc_spike_min_recovery: configuration?.qc_spike_min_recovery == null ? '' : String(configuration.qc_spike_min_recovery),
+      qc_spike_max_recovery: configuration?.qc_spike_max_recovery == null ? '' : String(configuration.qc_spike_max_recovery),
+      qc_limit_reference: configuration?.qc_limit_reference ?? '',
+      qc_block_on_failure: configuration?.qc_block_on_failure ?? false,
       report_below_mdl_as: configuration?.report_below_mdl_as === 'ND' ? 'ND' : configuration?.report_below_mdl_as === 'value' ? 'value' : '<MDL',
     });
   }, [open, configuration, preselectedParameterId, initialMatrix, suggestedMethodId, suggestedUnit, starter?.resultType, reset]);
@@ -122,7 +176,15 @@ export function AddParameterConfigDialog({
         toast.error('Choose an available parameter, method and specific matrix.');
         return;
       }
-      const values = { ...parsed.values, report_below_mdl_as: data.report_below_mdl_as };
+      const allowedUnits=Array.from(new Set(data.allowed_units.split('\n').map(u=>u.trim()).filter(u=>u&&u!==parsed.values.canonical_unit)));
+      const values = { ...parsed.values, allowed_units:allowedUnits.length?allowedUnits:null, significant_figures: data.significant_figures === '' ? null : Number(data.significant_figures), report_below_mdl_as: data.report_below_mdl_as,
+        qc_field_blank_max: data.qc_field_blank_max === '' ? null : Number(data.qc_field_blank_max),
+        qc_trip_blank_max: data.qc_trip_blank_max === '' ? null : Number(data.qc_trip_blank_max),
+        qc_equipment_blank_max: data.qc_equipment_blank_max === '' ? null : Number(data.qc_equipment_blank_max),
+        qc_duplicate_max_rpd: data.qc_duplicate_max_rpd === '' ? null : Number(data.qc_duplicate_max_rpd),
+        qc_spike_min_recovery: data.qc_spike_min_recovery === '' ? null : Number(data.qc_spike_min_recovery),
+        qc_spike_max_recovery: data.qc_spike_max_recovery === '' ? null : Number(data.qc_spike_max_recovery),
+        qc_limit_reference: data.qc_limit_reference || null, qc_block_on_failure:data.qc_block_on_failure };
       if (configuration) {
         await updateConfig.mutateAsync({ id: configuration.id, ...values });
       } else {
@@ -251,7 +313,7 @@ export function AddParameterConfigDialog({
                 name="canonical_unit"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Unit</FormLabel>
+                    <FormLabel>Canonical reporting unit</FormLabel>
                     <FormControl>
                       <Input placeholder="e.g., mg/L" {...field} />
                     </FormControl>
@@ -261,6 +323,12 @@ export function AddParameterConfigDialog({
               />
             </div>
 
+            <FormField control={form.control} name="allowed_units" render={({field}) => <FormItem>
+              <FormLabel>Approved alternative entry units (optional)</FormLabel>
+              <FormControl><Textarea rows={2} placeholder={'ug/L\n'} {...field}/></FormControl>
+              <FormDescription>One per line, same denominator and explicit reporting basis as the canonical unit. SI-prefix conversions only; no ppm, density, moisture or species assumptions. Numeric values are converted before checking limits; enter ND and bounds in the canonical unit.</FormDescription>
+              <FormMessage/>
+            </FormItem>}/>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <FormField
                 control={form.control}
@@ -311,6 +379,16 @@ export function AddParameterConfigDialog({
               />
             </div>
 
+            <FormField
+              control={form.control}
+              name="significant_figures"
+              render={({field}) => <FormItem>
+                <FormLabel>Significant Figures (Optional)</FormLabel>
+                <FormControl><Input type="number" min="1" max="15" step="1" placeholder="Use decimal places" {...field}/></FormControl>
+                <FormDescription>Leave blank to use decimal places. A configured significant-figure count takes precedence for reporting; saved measurements and limits remain unchanged.</FormDescription>
+                <FormMessage/>
+              </FormItem>}
+            />
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <FormField
                 control={form.control}
@@ -370,6 +448,24 @@ export function AddParameterConfigDialog({
               />
             </div>
 
+            <fieldset className="space-y-3 rounded-md border p-3">
+              <legend className="px-1 text-sm font-medium">QC acceptance limits (optional)</legend>
+              <p className="text-xs text-muted-foreground">Enter only laboratory-approved limits. Blank limits use the canonical reporting unit; RPD and spike recovery are percentages. Empty fields are not assessed. By default these comparisons are advisory. The optional blocking policy applies only to the configured limits and registered QC evidence in the same project.</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {qcLimitFields.map(([name,label]) => <FormField key={name} control={form.control} name={name}
+                  render={({field}) => <FormItem><FormLabel>{label}</FormLabel><FormControl>
+                    <Input type="number" min="0" step="any" placeholder="Not configured" {...field}/>
+                  </FormControl><FormMessage/></FormItem>}/>)}
+              </div>
+              <FormField control={form.control} name="qc_limit_reference" render={({field}) => <FormItem>
+                <FormLabel>Approved method / SOP reference</FormLabel><FormControl><Input maxLength={500} {...field}/></FormControl><FormMessage/>
+              </FormItem>}/>
+              <FormField control={form.control} name="qc_block_on_failure" render={({field}) => <FormItem>
+                <div className="flex items-start gap-2"><FormControl><input type="checkbox" name={field.name} ref={field.ref} checked={field.value} onBlur={field.onBlur} onChange={e=>field.onChange(e.target.checked)}/></FormControl>
+                  <FormLabel>Block associated batch approval on a confirmed QC failure</FormLabel></div>
+                <FormDescription>QC specimens and paired native results may be approved to establish the comparison. Final release requires all registered, applicable configured QC comparisons to pass. No missing or censored evidence is treated as a pass.</FormDescription><FormMessage/>
+              </FormItem>}/>
+            </fieldset>
             </>}
             <div className="flex justify-end gap-2 pt-4">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

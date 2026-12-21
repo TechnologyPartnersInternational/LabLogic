@@ -79,6 +79,10 @@ interface ResultWithDetails {
   evidence?: ReviewEvidence;
   parameter_config: {
     id: string;
+    decimal_places?: number;
+    allowed_units?: string[] | null;
+    significant_figures?: number | null;
+    report_below_mdl_as?: string | null;
     mdl: number;
     loq: number;
     matrix: string;
@@ -151,7 +155,7 @@ function SessionReviewQueue() {
       const rows:ResultWithDetails[]=[];
       for(let i=0;i<ids.length;i+=50) {
         const chunk=await readReportPages((from,to)=>supabase.from('results')
-          .select('id,sample_id,entered_value,entered_unit,qualifier,canonical_value,canonical_unit,is_below_mdl,status,analyst_notes,submission_warning_explanation,draft_handover_history,analysis_date,batch_id,instrument_id,rejection_reason,entered_by,reviewed_by,updated_at,approved_at,is_calculated,calculation_provenance_id,parameter_config:parameter_configs(id,mdl,loq,matrix,canonical_unit,parameter:parameters(id,name,abbreviation,analyte_group,lab_section,department_id))',{count:'exact'})
+          .select('id,sample_id,entered_value,entered_unit,qualifier,canonical_value,canonical_unit,is_below_mdl,status,analyst_notes,submission_warning_explanation,draft_handover_history,analysis_date,batch_id,instrument_id,rejection_reason,entered_by,reviewed_by,updated_at,approved_at,is_calculated,calculation_provenance_id,parameter_config:parameter_configs(id,mdl,loq,matrix,canonical_unit,decimal_places,significant_figures,allowed_units,report_below_mdl_as,parameter:parameters(id,name,abbreviation,analyte_group,lab_section,department_id))',{count:'exact'})
           .eq('organization_id',scope.orgId!).in('sample_id',ids.slice(i,i+50)).order('id').range(from,to));
         rows.push(...chunk as unknown as ResultWithDetails[]);
       }
@@ -310,6 +314,8 @@ function SessionReviewQueue() {
         ? await supabase.rpc('approve_confirmed_review_for_actor',{...args,_snapshot:confirmedState!.serverSnapshot})
         : await supabase.rpc('transition_review_results_for_actor',{...args,_action:targetStatus==='reviewed'&&rejectRoute==='supervisor'?'return_supervisor':'reject'});
       if(error?.code==='PT409'&&action==='approve')throw new Error('Approval confirmation expired');
+      if(error?.code==='23514'&&error.message==='Unexplained recorded warnings require QA disposition before approval')throw new Error('QA warning disposition required');
+      if(error?.code==='23514'&&error.message==='Configured QC failure blocks batch approval')throw new Error('Configured QC failure');
       if(error)throw error;
       if(data!==items.length)throw new Error('Incomplete acknowledgement');
       return data;
@@ -319,6 +325,12 @@ function SessionReviewQueue() {
       if(error instanceof Error && error.message==='Approval confirmation expired'){
         setShowApproveDialog(false);setConfirmedState(null);
         toast.error('Review data changed or could not be refreshed. Review the current results and confirm approval again.');
+      }else if(error instanceof Error && error.message==='QA warning disposition required'){
+        setShowApproveDialog(false);setConfirmedState(null);
+        toast.error('A recorded warning was not explained at submission. Acknowledge it with a reason in Validations or return the result for correction, then review and confirm again.');
+      }else if(error instanceof Error && error.message==='Configured QC failure'){
+        setShowApproveDialog(false);setConfirmedState(null);
+        toast.error('Configured QC has failed for this analytical batch. Review the blank, duplicate or spike evidence and resolve the failure before confirming approval again.');
       }else toast.error('Review batch failed or acknowledgement was lost. Refresh and verify before retrying.');
     }},
     onSettled:()=>{running.current=false;for(const key of ['review-queue','results','samples','sample','dashboard-exact-counts','sample-progress','project-samples-progress','releasable-projects','project-report','all-validations','duplicate-qc'])queryClient.invalidateQueries({queryKey:[key]});},

@@ -97,8 +97,9 @@ describe('review follow-up: stored values and qualifiers', () => {
     expect(readAnalyticalValue({...saved,entered}).value).toBeNull();
     expect(readAnalyticalValue({...saved,entered}).censored).toBe(true);
   });
-  it('pairs raw value with its own unit rather than the canonical unit',()=>{
-    expect(readAnalyticalValue({...saved,entered:'0.012',enteredUnit:'g/L'})).toMatchObject({value:0.012,unit:'g/L'});
+  it('uses a verified canonical unit/value pair and censors a conflicting conversion',()=>{
+    expect(readAnalyticalValue({...saved,entered:'0.012',enteredUnit:'g/L'})).toMatchObject({value:12,unit:'mg/L',censored:false});
+    expect(readAnalyticalValue({...saved,entered:'0.012',enteredUnit:'g/L',canonical:13})).toMatchObject({value:0.012,unit:'g/L',censored:true});
   });
   it('does not silently revert to a saved result after a blank local edit',()=>{
     expect(readAnalyticalValue({...saved,local:''}).value).toBeNull();

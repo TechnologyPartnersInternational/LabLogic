@@ -150,6 +150,8 @@ describe('permanent certificate content',()=>{
    expect(reportValue({...value,entered_value:'<0.5',qualifier:'<'},meta)).toBe('<0.5');
    expect(reportValue({...value,entered_value:'0.2',qualifier:'below_loq'},meta)).toBe('<LOQ');
    expect(reportValue({...value,entered_value:'ND',qualifier:'non_detect'},meta)).toBe('ND');
+    expect(reportValue({...value,entered_value:'Nil',qualifier:'Nil',canonical_value_text:null,is_calculated:false},meta)).toBe('Nil');
+    expect(()=>reportValue({...value,entered_value:'Nil',qualifier:'Nil',canonical_value_text:'0',is_calculated:false},meta)).toThrow();
    expect(()=>reportValue({...value,canonical_unit:'g/L'},meta)).toThrow();
  });
  it('labels a scope-only amended certificate and rejects malformed version evidence',()=>{

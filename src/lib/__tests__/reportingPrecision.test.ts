@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import { formatConfiguredDecimal, formatConfiguredSignificant, readSignificantFigures, formatBelowMdlValue } from '../../../supabase/functions/_shared/reportingPrecision';
+import { reportValue } from '../../../supabase/functions/issue-certificate/content';
+import { formatReportValue, type ReportValue } from '../reportValue';
+
+describe('configured reporting precision, not storage precision (#19, #25)', () => {
+  it.each([
+    ['1.23456',3,'1.235'],['1.2',3,'1.200'],['1.005',2,'1.01'],
+    ['-1.005',2,'-1.01'],['9.9995',3,'10.000'],['0',3,'0.000'],
+    ['-0',3,'0.000'],['9.995e1',1,'100.0'],['.5',0,'1'],['-.5',0,'-1'],
+    ['999999.999999',3,'1000000.000'],['0.000001',2,'0.00 (rounded from 0.000001)'],
+  ] as const)('formats %s to %s places', (raw, places, expected) => {
+    expect(formatConfiguredDecimal(raw, places)).toBe(expected);
+  });
+  it('refuses malformed, overflowing and underflowing decimals and invalid precision', () => {
+    for(const raw of ['1e999','1e-400','NaN','','1,23']) expect(()=>formatConfiguredDecimal(raw,2)).toThrow();
+    for(const places of [-1,11,2.5]) expect(()=>formatConfiguredDecimal('1',places)).toThrow();
+  });
+  it('uses identical recorded precision in working copy and issued certificate, retaining original evidence', () => {
+    const row:ReportValue={entered_value:'1.23456',entered_unit:'mg/L',canonical_value:1.23456,canonical_unit:'mg/L',qualifier:null,is_below_mdl:false};
+    const before=JSON.stringify(row);
+    const meta={canonical_unit:'mg/L',decimal_places:3,report_below_mdl_as:'ND'};
+    const server={...row,canonical_value_text:String(row.canonical_value)};
+    expect(formatReportValue(row,meta)).toBe('1.235');
+    expect(reportValue(server,meta)).toBe('1.235');
+    expect(formatReportValue(row)).toBe('1.23456');
+    expect(JSON.stringify(row)).toBe(before);
+    const converted={...row,entered_value:'1234.56',entered_unit:'ug/L'};
+    expect(formatReportValue(converted,meta)).toBe('1.235');
+    expect(reportValue({...converted,canonical_value_text:'1.23456'},meta)).toBe('1.235');
+    const below={...row,entered_value:'0.001',canonical_value:0.001,qualifier:'below_mdl',is_below_mdl:true};
+    expect(formatReportValue(below,meta)).toBe('ND');
+    expect(reportValue({...below,canonical_value_text:'0.001'},meta)).toBe('ND');
+    expect(formatReportValue(below,{...meta,report_below_mdl_as:'value'})).toBe('0.001 (below MDL)');
+    expect(reportValue({...below,canonical_value_text:'0.001'},{...meta,report_below_mdl_as:'value'})).toBe('0.001 (below MDL)');
+    expect(()=>formatBelowMdlValue('0.001',null,{report_below_mdl_as:'value'})).toThrow();
+    for(const [raw,qualifier] of [['<0.00001','<'],['ND','ND'],['Nil','Nil']]) {
+      const r={...row,entered_value:raw,canonical_value:null,qualifier,is_below_mdl:false};
+      expect(formatReportValue(r,meta)).toBe(raw);
+      expect(reportValue({...r,canonical_value_text:null},meta)).toBe(raw);
+    }
+  });
+});
+
+describe('significant-figure reporting', () => {
+  it.each([
+    ['1.23456',3,'1.23'],['1.2',3,'1.20'],['1.005',3,'1.01'],['-1.005',3,'-1.01'],
+    ['999.5',3,'1.00e3'],['99.95',3,'1.00e2'],['1200',3,'1.20e3'],['120',3,'1.20e2'],
+    ['102',3,'102'],['0.00000123456',3,'0.00000123'],['0.000000123456',3,'1.23e-7'],
+    ['0',3,'0.00'],['-0',3,'0.00'],['0.00099',1,'0.001'],['.5',3,'0.500'],
+    ['1.2e-4',3,'0.000120'],['9.99e-7',1,'0.000001'],['9.99',1,'1e1'],
+    ['0.009995',3,'0.0100'],['1.234567890123456',15,'1.23456789012346'],['00120.0',4,'120.0'],
+  ] as const)('formats %s with %s significant figures', (raw,figures,expected) => {
+    expect(formatConfiguredSignificant(raw,figures)).toBe(expected);
+  });
+  it('rejects corrupt metadata and numeric underflow', () => {
+    for(const v of [0,16,2.5,'3',NaN]) expect(()=>readSignificantFigures(v)).toThrow();
+    for(const raw of ['1e999','1e-400','NaN','','1,23','0x1','+','.','1e401']) expect(()=>formatConfiguredSignificant(raw,2)).toThrow();
+  });
+  it('uses snapshot significant figures over decimals in both renderers without changing stored value or limits', () => {
+    const row:ReportValue={entered_value:'1200',entered_unit:'mg/L',canonical_value:1200,canonical_unit:'mg/L',qualifier:null,is_below_mdl:false};
+    const meta={canonical_unit:'mg/L',decimal_places:2,significant_figures:3};
+    expect(formatReportValue(row,meta)).toBe('1.20e3');
+    expect(reportValue({...row,canonical_value_text:'1200'},meta)).toBe('1.20e3');
+    expect(formatReportValue(row,{...meta,significant_figures:null})).toBe('1200.00');
+    const limit={...row,entered_value:'<0.00123456',qualifier:'<',canonical_value:null,is_below_mdl:true};
+    expect(formatReportValue(limit,meta)).toBe('<0.00123456');
+    expect(reportValue({...limit,canonical_value_text:null},meta)).toBe('<0.00123456');
+    expect(row.entered_value).toBe('1200');
+  });
+});

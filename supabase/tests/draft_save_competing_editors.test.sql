@@ -91,14 +91,18 @@ SET LOCAL "request.jwt.claims" TO '{}';
 -- Distinct configurations exercise the database's result-type dispatch.
 INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type) VALUES
  ('f6100000-0000-4000-8000-000000000018','Synthetic count','WF-CFU','wet_chemistry','Synthetic','f6100000-0000-4000-8000-000000000007','f6100000-0000-4000-8000-000000000001','cfu'),
- ('f6100000-0000-4000-8000-000000000019','Synthetic presence','WF-PA','wet_chemistry','Synthetic','f6100000-0000-4000-8000-000000000007','f6100000-0000-4000-8000-000000000001','presence_absence');
+ ('f6100000-0000-4000-8000-000000000019','Synthetic presence','WF-PA','wet_chemistry','Synthetic','f6100000-0000-4000-8000-000000000007','f6100000-0000-4000-8000-000000000001','presence_absence'),
+ ('f6100000-0000-4000-8000-000000000025','Synthetic nitrate as N','WF-N','wet_chemistry','Synthetic','f6100000-0000-4000-8000-000000000007','f6100000-0000-4000-8000-000000000001','numeric');
 INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,organization_id) VALUES
  ('f6100000-0000-4000-8000-000000000020','f6100000-0000-4000-8000-000000000018','water','f6100000-0000-4000-8000-000000000012','CFU/100 mL',1,2,'f6100000-0000-4000-8000-000000000001'),
  ('f6100000-0000-4000-8000-000000000021','f6100000-0000-4000-8000-000000000019','water','f6100000-0000-4000-8000-000000000012','Presence/Absence',0,0,'f6100000-0000-4000-8000-000000000001');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,allowed_units,mdl,loq,min_value,max_value,organization_id) VALUES
+ ('f6100000-0000-4000-8000-000000000026','f6100000-0000-4000-8000-000000000025','water','f6100000-0000-4000-8000-000000000012','mg/L as N',ARRAY['ug/L as N','ng/L as N'],0.1,0.5,0,1000,'f6100000-0000-4000-8000-000000000001');
 UPDATE public.parameter_configs SET min_value=0,max_value=1000 WHERE id='f6100000-0000-4000-8000-000000000020';
 INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status) VALUES
  ('f6100000-0000-4000-8000-000000000022','f6100000-0000-4000-8000-000000000016','f6100000-0000-4000-8000-000000000020','f6100000-0000-4000-8000-000000000003','f6100000-0000-4000-8000-000000000001','draft'),
- ('f6100000-0000-4000-8000-000000000023','f6100000-0000-4000-8000-000000000016','f6100000-0000-4000-8000-000000000021','f6100000-0000-4000-8000-000000000003','f6100000-0000-4000-8000-000000000001','draft');
+ ('f6100000-0000-4000-8000-000000000023','f6100000-0000-4000-8000-000000000016','f6100000-0000-4000-8000-000000000021','f6100000-0000-4000-8000-000000000003','f6100000-0000-4000-8000-000000000001','draft'),
+ ('f6100000-0000-4000-8000-000000000027','f6100000-0000-4000-8000-000000000016','f6100000-0000-4000-8000-000000000026','f6100000-0000-4000-8000-000000000003','f6100000-0000-4000-8000-000000000001','draft');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT throws_ok($q$UPDATE public.results SET entered_value='-2',canonical_value=-2 WHERE id='f6100000-0000-4000-8000-000000000022'$q$,'23514',NULL,'Negative count refused');
@@ -107,10 +111,73 @@ SELECT throws_ok($q$INSERT INTO public.results(id,sample_id,parameter_config_id,
 SELECT lives_ok($q$UPDATE public.results SET entered_value='7.50x10^1',canonical_value=75 WHERE id='f6100000-0000-4000-8000-000000000022'$q$,'Exact microbiology scientific count accepted');
 SELECT ok((SELECT entered_value='7.50x10^1' AND canonical_value=75 AND canonical_unit='CFU/100 mL' AND entered_unit=canonical_unit FROM public.results WHERE id='f6100000-0000-4000-8000-000000000022'),'Count notation and configured unit retained');
 SELECT lives_ok($q$UPDATE public.results SET entered_value='TNTC',canonical_value=NULL,qualifier='TNTC',is_below_mdl=false,draft_edit_reason='Synthetic count correction',draft_edit_number=draft_edit_number+1 WHERE id='f6100000-0000-4000-8000-000000000022'$q$,'TNTC remains qualitative, never a made-up count');
+SELECT lives_ok($q$UPDATE public.results SET entered_value='Nil',canonical_value=NULL,qualifier='Nil',is_below_mdl=false,draft_edit_reason='Synthetic Nil correction',draft_edit_number=draft_edit_number+1 WHERE id='f6100000-0000-4000-8000-000000000022'$q$,'Nil count stores original notation without numeric or ND substitution');
+SELECT ok((SELECT entered_value='Nil' AND canonical_value IS NULL AND qualifier='Nil' AND NOT is_below_mdl FROM public.results WHERE id='f6100000-0000-4000-8000-000000000022'),'Nil remains distinct from ND and zero');
+SELECT throws_ok($q$UPDATE public.results SET entered_value='Nil',canonical_value=0,qualifier='Nil',is_below_mdl=false,draft_edit_reason='Forged Nil',draft_edit_number=draft_edit_number+1 WHERE id='f6100000-0000-4000-8000-000000000022'$q$,'23514',NULL,'Nil cannot be forged as zero');
 SELECT throws_ok($q$UPDATE public.results SET entered_value='Nil',canonical_value=NULL WHERE id='f6100000-0000-4000-8000-000000000023'$q$,'23514','Enter Present or Absent','Unapproved qualitative convention refused');
 SELECT lives_ok($q$UPDATE public.results SET entered_value='Present',canonical_value=NULL,qualifier='present',is_below_mdl=false WHERE id='f6100000-0000-4000-8000-000000000023'$q$,'Presence result preserves exact text and qualifier');
 SELECT throws_ok($q$UPDATE public.results SET entered_value='Absent',canonical_value=0,qualifier='absent' WHERE id='f6100000-0000-4000-8000-000000000023'$q$,'23514','Recorded value, numeric representation or qualifier disagree; re-enter the result','Qualitative absence cannot be forged as a numeric zero');
-RESET ROLE;
 
+
+SELECT throws_ok($q$UPDATE public.results SET entered_value='1500',canonical_value=1500,entered_unit='ug/L as N',canonical_unit='mg/L as N',qualifier=NULL,is_below_mdl=false WHERE id='f6100000-0000-4000-8000-000000000027'$q$,'23514',NULL,'Forged conversion refused');
+SELECT throws_ok($q$UPDATE public.results SET entered_value='1',canonical_value=1000,entered_unit='g/L as N',canonical_unit='mg/L as N',qualifier=NULL,is_below_mdl=false WHERE id='f6100000-0000-4000-8000-000000000027'$q$,'23514',NULL,'Unapproved compatible unit refused');
+SELECT throws_ok($q$UPDATE public.results SET entered_value='1500',canonical_value=1.5,entered_unit='ug/L as NO3',canonical_unit='mg/L as N',qualifier=NULL,is_below_mdl=false WHERE id='f6100000-0000-4000-8000-000000000027'$q$,'23514',NULL,'Contradictory species basis refused');
+SELECT throws_ok($q$UPDATE public.results SET entered_value='0.0001',canonical_value=0,entered_unit='ug/L as N',canonical_unit='mg/L as N',qualifier='below_mdl',is_below_mdl=true WHERE id='f6100000-0000-4000-8000-000000000027'$q$,'23514',NULL,'Alternative measurement cannot be silently rounded to zero');
+SELECT throws_ok($q$UPDATE public.results SET entered_value='ND',canonical_value=NULL,entered_unit='ug/L as N',canonical_unit='mg/L as N',qualifier='ND',is_below_mdl=true WHERE id='f6100000-0000-4000-8000-000000000027'$q$,'23514',NULL,'Non-detect must use reporting unit');
+SELECT lives_ok($q$UPDATE public.results SET entered_value='50.00',canonical_value=0.05,entered_unit='ug/L as N',canonical_unit='mg/L as N',qualifier='below_mdl',is_below_mdl=true WHERE id='f6100000-0000-4000-8000-000000000027'$q$,'Canonical converted value classified below MDL');
+SELECT lives_ok($q$UPDATE public.results SET entered_value='100',canonical_value=0.1,entered_unit='ug/L as N',canonical_unit='mg/L as N',qualifier='below_loq',is_below_mdl=false,draft_edit_reason='Synthetic alternate-unit correction',draft_edit_number=draft_edit_number+1 WHERE id='f6100000-0000-4000-8000-000000000027'$q$,'Canonical converted value classified below LOQ');
+SELECT is(public.save_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010',jsonb_build_array(jsonb_build_object('id','f6100000-0000-4000-8000-000000000027','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6100000-0000-4000-8000-000000000027'),'patch',jsonb_build_object('entered_value','1500.000','entered_unit','ug/L as N','canonical_unit','mg/L as N','canonical_value',1.5,'qualifier',NULL,'is_below_mdl',false,'draft_edit_reason','Synthetic final conversion')))),1,'Actual browser RPC preserves approved alternative-unit measurement');
+SELECT ok((SELECT entered_value='1500.000' AND entered_unit='ug/L as N' AND canonical_unit='mg/L as N' AND canonical_value=1.5 FROM public.results WHERE id='f6100000-0000-4000-8000-000000000027'),'Exact original and canonical representation stored separately');
+
+-- RES-07/08/09: prove qualitative count evidence survives independent review,
+-- approval, project release and the actual immutable-certificate source.
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.profiles SET full_name=CASE id
+ WHEN 'f6100000-0000-4000-8000-000000000002' THEN 'Synthetic release officer'
+ WHEN 'f6100000-0000-4000-8000-000000000005' THEN 'Synthetic QA'
+ ELSE full_name END
+ WHERE id IN ('f6100000-0000-4000-8000-000000000002','f6100000-0000-4000-8000-000000000005');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT lives_ok($q$UPDATE public.results SET entered_value='ND',canonical_value=NULL,qualifier='ND',is_below_mdl=true,draft_edit_reason='Synthetic ND correction after clearing',draft_edit_number=draft_edit_number+1 WHERE id='f6100000-0000-4000-8000-000000000017'$q$,'Store a distinct non-detect alongside Nil');
+SELECT is(public.submit_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010','f6100000-0000-4000-8000-000000000007',
+ (SELECT jsonb_agg(jsonb_build_object('id',id,'expectedUpdatedAt',updated_at)) FROM public.results WHERE id IN (
+ 'f6100000-0000-4000-8000-000000000015','f6100000-0000-4000-8000-000000000017','f6100000-0000-4000-8000-000000000022','f6100000-0000-4000-8000-000000000023','f6100000-0000-4000-8000-000000000027'))),5,'Submit the actual measured and qualitative rows');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010','pending_review','approve',
+ (SELECT jsonb_agg(jsonb_build_object('id',id,'expectedUpdatedAt',updated_at)) FROM public.results WHERE id IN (
+ 'f6100000-0000-4000-8000-000000000015','f6100000-0000-4000-8000-000000000017','f6100000-0000-4000-8000-000000000022','f6100000-0000-4000-8000-000000000023','f6100000-0000-4000-8000-000000000027'))),5,'Independent supervisor reviews the actual rows');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010','reviewed','approve',
+ (SELECT jsonb_agg(jsonb_build_object('id',id,'expectedUpdatedAt',updated_at)) FROM public.results WHERE id IN (
+ 'f6100000-0000-4000-8000-000000000015','f6100000-0000-4000-8000-000000000017','f6100000-0000-4000-8000-000000000022','f6100000-0000-4000-8000-000000000023','f6100000-0000-4000-8000-000000000027'))),5,'Independent QA approves without numeric substitution');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT lives_ok($q$SELECT public.release_project_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010','Synthetic mixed-result release')$q$,'Release the completed mixed-result project');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+SELECT ok((SELECT analytical_value->>'entered_value'='Nil' AND analytical_value->>'qualifier'='Nil'
+ AND analytical_value->'canonical_value'='null'::jsonb AND analytical_value->'is_below_mdl'='false'::jsonb
+ FROM public.result_approval_snapshots WHERE result_id='f6100000-0000-4000-8000-000000000022'),'Immutable approval snapshot preserves Nil without a point or ND flag');
+SELECT ok((SELECT analytical_value->>'entered_value'='ND' AND analytical_value->>'qualifier'='ND'
+ AND analytical_value->'canonical_value'='null'::jsonb AND analytical_value->'is_below_mdl'='true'::jsonb
+ FROM public.result_approval_snapshots WHERE result_id='f6100000-0000-4000-8000-000000000017'),'Immutable approval snapshot separately retains ND');
+CREATE TEMP TABLE scientific_count_manifest AS SELECT public.certificate_source(
+ 'f6100000-0000-4000-8000-000000000005','f6100000-0000-4000-8000-000000000010',true)::jsonb AS manifest;
+SELECT ok((SELECT v->'analytical_value'->>'entered_value'='Nil' AND v->'analytical_value'->>'qualifier'='Nil'
+ AND v->'analytical_value'->'canonical_value_text'='null'::jsonb
+ AND v->'analytical_value'->'canonical_value'='null'::jsonb AND v->'analytical_value'->'is_below_mdl'='false'::jsonb
+ FROM scientific_count_manifest m CROSS JOIN LATERAL jsonb_array_elements(m.manifest->'results') v
+ WHERE v->>'result_id'='f6100000-0000-4000-8000-000000000022'),'Certificate source preserves both null representations and the Nil qualifier');
+SELECT ok((SELECT v->'analytical_value'->>'entered_value'='ND' AND v->'analytical_value'->>'qualifier'='ND'
+ AND v->'analytical_value'->'canonical_value_text'='null'::jsonb AND v->'analytical_value'->'is_below_mdl'='true'::jsonb
+ FROM scientific_count_manifest m CROSS JOIN LATERAL jsonb_array_elements(m.manifest->'results') v
+ WHERE v->>'result_id'='f6100000-0000-4000-8000-000000000017'),'Certificate source retains distinct ND evidence');
+SELECT ok((SELECT analytical_value->>'entered_value'='1500.000' AND analytical_value->>'entered_unit'='ug/L as N'
+ AND analytical_value->>'canonical_unit'='mg/L as N' AND (analytical_value->>'canonical_value')::numeric=1.5
+ AND metadata->'allowed_units' @> '["ug/L as N"]'::jsonb FROM public.result_approval_snapshots WHERE result_id='f6100000-0000-4000-8000-000000000027'),'Approval snapshot preserves both measurement bases and the approved alternatives');
+SELECT ok((SELECT v->'analytical_value'->>'entered_value'='1500.000' AND v->'analytical_value'->>'entered_unit'='ug/L as N'
+ AND v->'analytical_value'->>'canonical_unit'='mg/L as N' AND (v->'analytical_value'->>'canonical_value_text')::numeric=1.5
+ FROM scientific_count_manifest m CROSS JOIN LATERAL jsonb_array_elements(m.manifest->'results') v WHERE v->>'result_id'='f6100000-0000-4000-8000-000000000027'),'Immutable certificate source uses canonical reporting value but retains original measurement and unit');
 SELECT * FROM finish();
 ROLLBACK;

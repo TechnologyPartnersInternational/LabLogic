@@ -1,3 +1,4 @@
+import { readReportingPrecision, readSignificantFigures, readBelowMdlConvention } from '../../supabase/functions/_shared/reportingPrecision';
 type ApprovalIdentity = { id: string; sample_id: string; parameter_config_id: string; approved_at: string | null; approved_by: string | null };
 type Snapshot = { result_id: string; sample_id: string; organization_id: string; approved_at: string; approved_by: string; approver_name: string | null; metadata: unknown; analytical_value: unknown };
 
@@ -20,6 +21,12 @@ function nullableString(value: unknown): string | null {
 function finite(value: unknown) {
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('Invalid approval snapshot number');
   return value;
+}
+
+function readAllowedUnits(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some(u => typeof u !== 'string' || !u.trim())) throw new Error('Invalid approval snapshot allowed units');
+  return [...value];
 }
 
 function nullableFinite(value: unknown): number | null {
@@ -52,6 +59,8 @@ export function readApprovalSnapshot(snapshots: readonly Snapshot[], row: Approv
   return {
     metadata: {
       canonical_unit: requiredString(m.canonical_unit), mdl, loq,
+      allowed_units: readAllowedUnits(m.allowed_units),
+      decimal_places: readReportingPrecision(m.decimal_places), significant_figures: readSignificantFigures(m.significant_figures), report_below_mdl_as: readBelowMdlConvention(m.report_below_mdl_as),
       parameter_name: requiredString(m.parameter_name), parameter_abbr: requiredString(m.parameter_abbr),
       lab_section: requiredString(m.lab_section), analyte_group: requiredString(m.analyte_group),
       method_code: requiredString(m.method_code),

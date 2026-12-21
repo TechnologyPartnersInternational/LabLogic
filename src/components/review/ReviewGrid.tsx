@@ -26,6 +26,7 @@ import type { ReviewEvidence } from '@/lib/reviewEvidence';
 import type { ValidationResult } from '@/lib/scientificValidation';
 import { ResultFeedbackHistory } from '@/components/results/ResultFeedbackHistory';
 import { reviewGridPage } from '@/lib/reviewBatch';
+import { currentReportingPreview } from '@/lib/reportValue';
 
 type ResultStatus = Database['public']['Enums']['result_status'];
 
@@ -52,6 +53,10 @@ interface ResultWithDetails {
   updated_at: string;
   parameter_config: {
     id: string;
+    decimal_places?: number;
+    allowed_units?: string[] | null;
+    significant_figures?: number | null;
+    report_below_mdl_as?: string | null;
     mdl: number;
     loq: number;
     canonical_unit: string;
@@ -336,6 +341,8 @@ export function ReviewGrid({
                       const hasComment = !!comments.get(result.id)?.trim();
                       const e=result.evidence;
                       const actualUnit=result.entered_unit || (result.entered_value ? 'unit not recorded' : '');
+                      const reportPreview = result.status === 'pending_review' || result.status === 'reviewed'
+                        ? currentReportingPreview(result, result.parameter_config) : null;
                       
                       return (
                         <td key={col.configId} className="p-1">
@@ -366,6 +373,7 @@ export function ReviewGrid({
                                 )}
                               >
                                 <span className="block">{result.entered_value || '-'} {actualUnit}</span>
+                                {reportPreview !== null && reportPreview !== result.entered_value && <span className="block text-[10px] text-muted-foreground">Report preview: {reportPreview} {result.canonical_unit}</span>}
                                 <span className="block text-[10px] font-medium">{result.is_calculated?'Calculated':'Measured'}{e?.flag_count?` · ${e.flag_count} recorded flag(s)`:''}</span>
                                 {(result.analyst_notes || result.rejection_reason || result.submission_warning_explanation || hasComment) && (
                                   <MessageSquare aria-label="Has comment" 

@@ -99,18 +99,45 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004"
 SELECT ok(EXISTS(SELECT 1 FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010',ARRAY['f6000000-0000-4000-8000-000000000015'::uuid]) e
  CROSS JOIN LATERAL jsonb_array_elements(e.flags) AS item(entry)
  WHERE item.entry->>'id'='f6000000-0000-4000-8000-000000000016' AND item.entry->>'resolved_by_name'='Synthetic QA Approver'),'Assigned supervisor sees QA evidence without approver privileges');
+-- A second independently reviewed result has no recorded warnings. The
+-- mixed approval must roll back BOTH rows and their snapshots on a late flag.
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id)
+ VALUES ('f6000000-0000-4000-8000-000000000024','f6000000-0000-4000-8000-000000000010','WF-S2','water',current_date,'f6000000-0000-4000-8000-000000000001');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000003","role":"authenticated"}';
+INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,entered_value,canonical_value,entered_unit,canonical_unit)
+ VALUES('f6000000-0000-4000-8000-000000000025','f6000000-0000-4000-8000-000000000024','f6000000-0000-4000-8000-000000000014','f6000000-0000-4000-8000-000000000003','f6000000-0000-4000-8000-000000000001','2.4',2.4,'mg/L','mg/L');
+SELECT is(public.submit_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000007',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000025','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000025')))),1,'Second clean result submitted');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','pending_review','approve',jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000025','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000025')))),1,'Second clean result independently reviewed');
+-- #34: late warning was not in the analyst's immutable submission explanation.
+-- The independent supervisor may record it, but final QA may not skip disposition.
+INSERT INTO public.validation_errors(id,result_id,error_code,message,severity,organization_id)
+ VALUES('f6000000-0000-4000-8000-000000000019','f6000000-0000-4000-8000-000000000015','LATE','Late recorded warning','warning','f6000000-0000-4000-8000-000000000001');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT throws_ok($q$UPDATE public.results SET status='approved' WHERE id='f6000000-0000-4000-8000-000000000015'$q$,'23514','Unexplained recorded warnings require QA disposition before approval','Direct API refuses final approval with unexplained late warning');
+SELECT throws_ok($q$SELECT public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','reviewed','approve',
+ jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'))))$q$,'23514','Unexplained recorded warnings require QA disposition before approval','Batch approval also refuses unexplained late warning');
+SELECT is((SELECT status::text FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'reviewed','Blocked approval retains reviewed status');
+SELECT throws_ok($q$SELECT public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','reviewed','approve',(SELECT jsonb_agg(jsonb_build_object('id',id,'expectedUpdatedAt',updated_at) ORDER BY id) FROM public.results WHERE id IN ('f6000000-0000-4000-8000-000000000015','f6000000-0000-4000-8000-000000000025')))$q$,'23514','Unexplained recorded warnings require QA disposition before approval','Mixed batch approval refuses one unexplained warning atomically');
+SELECT is((SELECT count(*) FROM public.results WHERE id IN ('f6000000-0000-4000-8000-000000000015','f6000000-0000-4000-8000-000000000025') AND status='reviewed'),2::bigint,'Both reviewed rows survive failed mixed approval');
+SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE result_id IN ('f6000000-0000-4000-8000-000000000015','f6000000-0000-4000-8000-000000000025')),0::bigint,'No approval snapshots survive refused mixed approval');
+
+SELECT is(public.acknowledge_recorded_validation_flag_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000019',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Independent QA checked the late warning'),'f6000000-0000-4000-8000-000000000019'::uuid,'QA disposition recorded before approval');
 SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','reviewed','approve',
- jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015')))),1,'Existing QA approval remains separate');
+ (SELECT jsonb_agg(jsonb_build_object('id',id,'expectedUpdatedAt',updated_at) ORDER BY id) FROM public.results WHERE id IN ('f6000000-0000-4000-8000-000000000015','f6000000-0000-4000-8000-000000000025'))),2,'Both independently reviewed results approved after warning disposition');
+SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE result_id IN ('f6000000-0000-4000-8000-000000000015','f6000000-0000-4000-8000-000000000025')),2::bigint,'Successful mixed approval preserves both snapshots');
 SELECT is((SELECT count(*) FROM public.read_recorded_validation_flags_for_actor(auth.uid(),public.get_my_org_id(),NULL) WHERE can_acknowledge),0::bigint,'Approved result not actionable');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT lives_ok($q$SELECT public.release_project('f6000000-0000-4000-8000-000000000010')$q$,'Existing release remains separate from advisory acknowledgement policy');
 SELECT throws_ok($q$INSERT INTO public.validation_errors(result_id,error_code,message,severity,organization_id)
  VALUES('f6000000-0000-4000-8000-000000000015','AFTERRELEASE','Synthetic denied flag','warning','f6000000-0000-4000-8000-000000000001')$q$,'42501','Authorized laboratory result required for recorded flag','Admin cannot add a flag after release');
-SELECT is((SELECT count(*) FROM public.validation_errors),3::bigint,'Denied flag attempts did not create retained records');
+SELECT is((SELECT count(*) FROM public.validation_errors),4::bigint,'Denied flag attempts did not create retained records');
 -- The actual retained warning and accountable audit event must be exported in
 -- all applicable formats, not just shown in the live review dashboard.
-SELECT is(jsonb_array_length(public.export_released_project_records('f6000000-0000-4000-8000-000000000010')::jsonb->'validation_errors'),3,'Released project archive retains open, legacy and acknowledged flags');
+SELECT is(jsonb_array_length(public.export_released_project_records('f6000000-0000-4000-8000-000000000010')::jsonb->'validation_errors'),4,'Released project archive retains open, legacy and acknowledged flags');
 SELECT ok(EXISTS(SELECT 1 FROM jsonb_array_elements(public.export_released_project_records('f6000000-0000-4000-8000-000000000010')::jsonb->'validation_errors') v
  WHERE v->>'id'='f6000000-0000-4000-8000-000000000016' AND v->>'override_reason'='Check confirmed by QA'
  AND v->>'resolved_by_name'='Synthetic QA Approver' AND v->>'resolved_result_updated_at' IS NOT NULL),'Released archive retains accountable exact-revision resolution');

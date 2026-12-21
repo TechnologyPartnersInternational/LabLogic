@@ -214,12 +214,12 @@ function checkLaboratoryLinks(projects: ArchiveRow[],samples: ArchiveRow[],resul
   }
 }
 
-const projectCollections = ['samples','results','approval_snapshots','calculation_provenance','validation_errors','audit_events'] as const;
+const projectCollections = ['samples','results','approval_snapshots','calculation_provenance','validation_errors','qc_spike_assessments','audit_events'] as const;
 const labCollections = ['clients','projects','samples','results','departments','parameters','parameter_configs',
   'methods','test_packages','test_package_parameters','calculation_rule_configs','validation_rule_configs',
   'validation_errors','compliance_documents','user_roles','result_calculation_provenance','profiles','lab_settings',
   'lab_matrices','lab_starter_packs',
-  'approval_snapshots','audit_events'] as const;
+  'approval_snapshots','qc_spike_assessments','audit_events'] as const;
 
 /** Validate the complete single-read archive without rewriting server JSON or numeric literals.
  * The digest covers stored bytes, not a signature or a hosted-backup guarantee. */
@@ -279,6 +279,56 @@ export async function verifyArchiveContents(text: string, actor: string, lab: st
     }
     checkLaboratoryLinks(rows('projects'), rows('samples'), rows('results'),
       rows('approval_snapshots'), rows('result_calculation_provenance'), rows('validation_errors'),tokens);
+  }
+  // Keep superseded assessments and their historical approval identities.
+  const sampleById = new Map(rows('samples').map(s => [s.id,s]));
+  const resultById = new Map(rows('results').map(r => [r.id,r]));
+  const approvalKeys = new Set(rows('approval_snapshots').map(a =>
+    JSON.stringify([a.result_id,approvalInstant(a.approved_at),a.approved_by])));
+  const assessmentById = new Map<unknown,ArchiveRow>();
+  const spikeRows = rows('qc_spike_assessments');
+  for (const q of spikeRows) {
+    const sample = sampleById.get(q.sample_id), native = sampleById.get(q.native_sample_id);
+    if (typeof q.id !== 'string' || !q.id || assessmentById.has(q.id) ||
+        !sample || !native || sample.id === native.id || sample.project_id !== native.project_id ||
+        !Array.isArray(q.source_revisions) || q.source_revisions.length !== 2)
+      throw new Error('Archive QC assessment scope changed');
+    const sourceSamples = new Set<unknown>();
+    for (const token of q.source_revisions) {
+      if (!Array.isArray(token) || token.length !== 3 || !approvalInstant(token[1]))
+        throw new Error('Archive QC source revision changed');
+      const result = resultById.get(token[0]);
+      if (!result || result.parameter_config_id !== q.parameter_config_id ||
+          (result.sample_id !== sample.id && result.sample_id !== native.id) ||
+          !approvalKeys.has(JSON.stringify([token[0],approvalInstant(token[1]),token[2]])))
+        throw new Error('Archive QC source revision changed');
+      sourceSamples.add(result.sample_id);
+    }
+    if (sourceSamples.size !== 2) throw new Error('Archive QC source revision changed');
+    assessmentById.set(q.id,q);
+  }
+  const successors = new Set<unknown>();
+  for (const q of spikeRows) {
+    if (q.supersedes_id == null) continue;
+    const prev = assessmentById.get(q.supersedes_id);
+    if (!prev || prev.id === q.id || successors.has(prev.id) ||
+        prev.sample_id !== q.sample_id || prev.native_sample_id !== q.native_sample_id ||
+        prev.parameter_config_id !== q.parameter_config_id ||
+        approvalInstant(prev.paired_at) !== approvalInstant(q.paired_at) ||
+        JSON.stringify(prev.source_revisions) !== JSON.stringify(q.source_revisions))
+      throw new Error('Archive QC assessment history changed');
+    successors.add(prev.id);
+  }
+  const visited = new Set<unknown>();
+  for (const q of spikeRows) {
+    let current: ArchiveRow | undefined = q;
+    const chain = new Set<unknown>();
+    while (current && !visited.has(current.id)) {
+      if (chain.has(current.id)) throw new Error('Archive QC assessment history changed');
+      chain.add(current.id);
+      current = assessmentById.get(current.supersedes_id);
+    }
+    for (const id of chain) visited.add(id);
   }
   const projectIds = new Set(project ? [project] : rows('projects').map(p => p.id));
   let originals: unknown[];

@@ -44,6 +44,20 @@ describe('approval snapshot reporting', () => {
     expect(result?.value.canonical_value).toBe(0.15);
     expect(result?.approver_name).toBe('QA Person');
   });
+  it('retains approval-time decimal places and below-MDL policy', () => {
+    const s = {...snapshot, metadata:{...snapshot.metadata, decimal_places:3, report_below_mdl_as:'ND'}};
+    expect(readApprovalSnapshot([s], row, 'lab')?.metadata).toMatchObject({decimal_places:3, report_below_mdl_as:'ND'});
+    expect(readApprovalSnapshot([{...s,metadata:{...s.metadata, significant_figures:3}}],row,'lab')?.metadata.significant_figures).toBe(3);
+    expect(() => readApprovalSnapshot([{...s,metadata:{...s.metadata, significant_figures:0}}],row,'lab')).toThrow();
+    expect(() => readApprovalSnapshot([{...s,metadata:{...s.metadata, decimal_places:11}}],row,'lab')).toThrow();
+    expect(() => readApprovalSnapshot([{...s,metadata:{...s.metadata, report_below_mdl_as:'unknown'}}],row,'lab')).toThrow();
+  });
+  it('preserves approval-time approved alternative units, not current catalogue settings', () => {
+    const s = {...snapshot, metadata:{...snapshot.metadata,allowed_units:['ug/L']}};
+    expect(readApprovalSnapshot([s], row, 'lab')?.metadata.allowed_units).toEqual(['ug/L']);
+    expect(readApprovalSnapshot([snapshot], row, 'lab')?.metadata.allowed_units).toBeUndefined();
+    expect(() => readApprovalSnapshot([{...s,metadata:{...s.metadata,allowed_units:[42]}}],row,'lab')).toThrow();
+  });
   it('identifies legacy data and never substitutes an older approval', () => {
     expect(readApprovalSnapshot([], row, 'lab')).toBeNull();
     const old = { ...snapshot, approved_at: 'old' };
