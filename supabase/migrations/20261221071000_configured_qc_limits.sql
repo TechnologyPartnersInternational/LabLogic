@@ -11,6 +11,8 @@ ALTER TABLE public.parameter_configs
  ADD COLUMN qc_spike_max_recovery numeric CHECK (qc_spike_max_recovery IS NULL OR qc_spike_max_recovery BETWEEN 0 AND 1000000),
  ADD CONSTRAINT qc_spike_range_required CHECK ((qc_spike_min_recovery IS NULL AND qc_spike_max_recovery IS NULL) OR (qc_spike_min_recovery IS NOT NULL AND qc_spike_max_recovery IS NOT NULL AND qc_spike_min_recovery<=qc_spike_max_recovery)),
  ADD COLUMN qc_limit_reference text,
+ ADD COLUMN qc_block_on_failure boolean NOT NULL DEFAULT false,
+ ADD CONSTRAINT qc_block_requires_approved_limits CHECK (NOT qc_block_on_failure OR qc_limit_reference IS NOT NULL),
  ADD CONSTRAINT qc_limit_reference_required CHECK (
    (qc_limit_reference IS NULL AND qc_field_blank_max IS NULL AND qc_trip_blank_max IS NULL AND qc_equipment_blank_max IS NULL AND qc_duplicate_max_rpd IS NULL AND qc_spike_min_recovery IS NULL)
    OR (qc_limit_reference IS NOT NULL AND length(btrim(qc_limit_reference)) BETWEEN 1 AND 500
@@ -20,8 +22,8 @@ CREATE FUNCTION public.guard_assigned_qc_limits()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=''
 AS $guard$
 BEGIN
- IF ROW(NEW.qc_field_blank_max,NEW.qc_trip_blank_max,NEW.qc_equipment_blank_max,NEW.qc_duplicate_max_rpd,NEW.qc_spike_min_recovery,NEW.qc_spike_max_recovery,NEW.qc_limit_reference)
-    IS DISTINCT FROM ROW(OLD.qc_field_blank_max,OLD.qc_trip_blank_max,OLD.qc_equipment_blank_max,OLD.qc_duplicate_max_rpd,OLD.qc_spike_min_recovery,OLD.qc_spike_max_recovery,OLD.qc_limit_reference) THEN
+ IF ROW(NEW.qc_field_blank_max,NEW.qc_trip_blank_max,NEW.qc_equipment_blank_max,NEW.qc_duplicate_max_rpd,NEW.qc_spike_min_recovery,NEW.qc_spike_max_recovery,NEW.qc_limit_reference,NEW.qc_block_on_failure)
+    IS DISTINCT FROM ROW(OLD.qc_field_blank_max,OLD.qc_trip_blank_max,OLD.qc_equipment_blank_max,OLD.qc_duplicate_max_rpd,OLD.qc_spike_min_recovery,OLD.qc_spike_max_recovery,OLD.qc_limit_reference,OLD.qc_block_on_failure) THEN
    PERFORM 1 FROM public.parameter_configs WHERE id=OLD.id FOR UPDATE;
    IF EXISTS (SELECT 1 FROM public.results WHERE parameter_config_id=OLD.id) THEN
      RAISE EXCEPTION 'Assigned parameter configuration requires a controlled revision' USING ERRCODE='23514';
@@ -31,7 +33,7 @@ BEGIN
 END;
 $guard$;
 REVOKE ALL ON FUNCTION public.guard_assigned_qc_limits() FROM PUBLIC,anon,authenticated,service_role;
-CREATE TRIGGER guard_assigned_qc_limits BEFORE UPDATE OF qc_field_blank_max,qc_trip_blank_max,qc_equipment_blank_max,qc_duplicate_max_rpd,qc_spike_min_recovery,qc_spike_max_recovery,qc_limit_reference ON public.parameter_configs
+CREATE TRIGGER guard_assigned_qc_limits BEFORE UPDATE OF qc_field_blank_max,qc_trip_blank_max,qc_equipment_blank_max,qc_duplicate_max_rpd,qc_spike_min_recovery,qc_spike_max_recovery,qc_limit_reference,qc_block_on_failure ON public.parameter_configs
  FOR EACH ROW EXECUTE FUNCTION public.guard_assigned_qc_limits();
 
 CREATE OR REPLACE FUNCTION public.capture_result_approval_snapshot()
@@ -85,7 +87,7 @@ BEGIN
     || CASE WHEN c.qc_limit_reference IS NULL THEN '{}'::jsonb
       ELSE jsonb_build_object('qc_limits',jsonb_strip_nulls(jsonb_build_object(
         'FB',c.qc_field_blank_max,'TB',c.qc_trip_blank_max,'EB',c.qc_equipment_blank_max,
-        'DUP',c.qc_duplicate_max_rpd,'MS_min',c.qc_spike_min_recovery,'MS_max',c.qc_spike_max_recovery,'reference',btrim(c.qc_limit_reference)))) END AS metadata
+        'DUP',c.qc_duplicate_max_rpd,'MS_min',c.qc_spike_min_recovery,'MS_max',c.qc_spike_max_recovery,'reference',btrim(c.qc_limit_reference),'block_on_failure',c.qc_block_on_failure)))) END AS metadata
    FROM (SELECT DISTINCT parameter_config_id FROM approved) k
    JOIN public.parameter_configs c ON c.id=k.parameter_config_id AND c.organization_id=lab
    JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=lab

@@ -76,9 +76,13 @@ const configSchema = z.object({
   qc_spike_min_recovery: optionalQcLimit(1000000),
   qc_spike_max_recovery: optionalQcLimit(1000000),
   qc_limit_reference: z.string().trim().max(500),
+  qc_block_on_failure: z.boolean(),
   report_below_mdl_as: z.enum(['<MDL', 'ND', 'value']),
 }).superRefine((data, ctx) => {
   const hasQcLimits = qcLimitFields.some(([key]) => data[key] !== '');
+  if (data.qc_block_on_failure && !hasQcLimits) {
+    ctx.addIssue({code:z.ZodIssueCode.custom,path:['qc_block_on_failure'],message:'Configure an approved QC limit before enabling blocking.'});
+  }
   if (hasQcLimits !== !!data.qc_limit_reference) {
     ctx.addIssue({code:z.ZodIssueCode.custom,path:['qc_limit_reference'],message:'Supply the approved method/SOP reference when configuring QC limits; otherwise leave it blank.'});
   }
@@ -129,7 +133,7 @@ export function AddParameterConfigDialog({
     resolver: zodResolver(configSchema),
     defaultValues: {
       parameter_id: '', method_id: '', matrix: defaultMatrix, canonical_unit: '', allowed_units: '',
-      mdl: '', loq: '', min_value: '', max_value: '', decimal_places: '2', significant_figures: '', qc_field_blank_max: '', qc_trip_blank_max: '', qc_equipment_blank_max: '', qc_duplicate_max_rpd: '', qc_spike_min_recovery: '', qc_spike_max_recovery: '', qc_limit_reference: '', report_below_mdl_as: '<MDL',
+      mdl: '', loq: '', min_value: '', max_value: '', decimal_places: '2', significant_figures: '', qc_field_blank_max: '', qc_trip_blank_max: '', qc_equipment_blank_max: '', qc_duplicate_max_rpd: '', qc_spike_min_recovery: '', qc_spike_max_recovery: '', qc_limit_reference: '', qc_block_on_failure: false, report_below_mdl_as: '<MDL',
     },
   });
   const { reset } = form;
@@ -155,6 +159,7 @@ export function AddParameterConfigDialog({
       qc_spike_min_recovery: configuration?.qc_spike_min_recovery == null ? '' : String(configuration.qc_spike_min_recovery),
       qc_spike_max_recovery: configuration?.qc_spike_max_recovery == null ? '' : String(configuration.qc_spike_max_recovery),
       qc_limit_reference: configuration?.qc_limit_reference ?? '',
+      qc_block_on_failure: configuration?.qc_block_on_failure ?? false,
       report_below_mdl_as: configuration?.report_below_mdl_as === 'ND' ? 'ND' : configuration?.report_below_mdl_as === 'value' ? 'value' : '<MDL',
     });
   }, [open, configuration, preselectedParameterId, initialMatrix, suggestedMethodId, suggestedUnit, starter?.resultType, reset]);
@@ -176,7 +181,7 @@ export function AddParameterConfigDialog({
         qc_duplicate_max_rpd: data.qc_duplicate_max_rpd === '' ? null : Number(data.qc_duplicate_max_rpd),
         qc_spike_min_recovery: data.qc_spike_min_recovery === '' ? null : Number(data.qc_spike_min_recovery),
         qc_spike_max_recovery: data.qc_spike_max_recovery === '' ? null : Number(data.qc_spike_max_recovery),
-        qc_limit_reference: data.qc_limit_reference || null };
+        qc_limit_reference: data.qc_limit_reference || null, qc_block_on_failure:data.qc_block_on_failure };
       if (configuration) {
         await updateConfig.mutateAsync({ id: configuration.id, ...values });
       } else {
@@ -442,7 +447,7 @@ export function AddParameterConfigDialog({
 
             <fieldset className="space-y-3 rounded-md border p-3">
               <legend className="px-1 text-sm font-medium">QC acceptance limits (optional)</legend>
-              <p className="text-xs text-muted-foreground">Enter only laboratory-approved limits. Blank limits use the canonical reporting unit; RPD and spike recovery are percentages. Empty fields are not assessed. These comparisons do not by themselves authorize release.</p>
+              <p className="text-xs text-muted-foreground">Enter only laboratory-approved limits. Blank limits use the canonical reporting unit; RPD and spike recovery are percentages. Empty fields are not assessed. By default these comparisons are advisory. The optional blocking policy applies only to the configured limits and registered QC evidence in the same project.</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {qcLimitFields.map(([name,label]) => <FormField key={name} control={form.control} name={name}
                   render={({field}) => <FormItem><FormLabel>{label}</FormLabel><FormControl>
@@ -451,6 +456,11 @@ export function AddParameterConfigDialog({
               </div>
               <FormField control={form.control} name="qc_limit_reference" render={({field}) => <FormItem>
                 <FormLabel>Approved method / SOP reference</FormLabel><FormControl><Input maxLength={500} {...field}/></FormControl><FormMessage/>
+              </FormItem>}/>
+              <FormField control={form.control} name="qc_block_on_failure" render={({field}) => <FormItem>
+                <div className="flex items-start gap-2"><FormControl><input type="checkbox" name={field.name} ref={field.ref} checked={field.value} onBlur={field.onBlur} onChange={e=>field.onChange(e.target.checked)}/></FormControl>
+                  <FormLabel>Block associated batch approval on a confirmed QC failure</FormLabel></div>
+                <FormDescription>QC specimens and paired native results may be approved to establish the comparison. Final release requires all registered, applicable configured QC comparisons to pass. No missing or censored evidence is treated as a pass.</FormDescription><FormMessage/>
               </FormItem>}/>
             </fieldset>
             </>}

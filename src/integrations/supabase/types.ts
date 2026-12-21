@@ -511,6 +511,7 @@ export type Database = {
           qc_spike_min_recovery: number | null
           qc_spike_max_recovery: number | null
           qc_limit_reference: string | null
+          qc_block_on_failure: boolean
           id: string
           loq: number
           matrix: string
@@ -537,6 +538,7 @@ export type Database = {
           qc_spike_min_recovery?: number | null
           qc_spike_max_recovery?: number | null
           qc_limit_reference?: string | null
+          qc_block_on_failure?: boolean
           id?: string
           loq: number
           matrix: string
@@ -562,6 +564,7 @@ export type Database = {
           qc_spike_min_recovery?: number | null
           qc_spike_max_recovery?: number | null
           qc_limit_reference?: string | null
+          qc_block_on_failure?: boolean
           id?: string
           loq?: number
           matrix?: string

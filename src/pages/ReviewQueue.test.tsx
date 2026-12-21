@@ -338,6 +338,16 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   expect(state.rpc.mock.calls[0][0]).toBe('approve_confirmed_review_for_actor');
   await waitFor(()=>expect(screen.queryByRole('button',{name:'Confirm approval'})).not.toBeInTheDocument());
  });
+ it('explains an authoritative configured QC block and does not retry',async()=>{
+  state.rpc.mockResolvedValue({data:null,error:{code:'23514',message:'Configured QC failure blocks batch approval'}});
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
+  fireEvent.click(screen.getByRole('button',{name:'Final Approve Selected'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Confirm approval'}));
+  await waitFor(()=>expect(toast.error).toHaveBeenCalledWith('Configured QC has failed for this analytical batch. Review the blank, duplicate or spike evidence and resolve the failure before confirming approval again.'));
+  expect(state.rpc).toHaveBeenCalledTimes(1);
+  await waitFor(()=>expect(screen.queryByRole('button',{name:'Confirm approval'})).not.toBeInTheDocument());
+ });
  it('requires renewed confirmation when an unselected result changes after the completeness preview',async()=>{
   mount();await project();
   fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
