@@ -84,7 +84,7 @@ export function reportValue(value: unknown, metadata: unknown): string {
   }
   if (below || q === "below_mdl") {
     if ((!same&&!converted) || !finite(entered) || q === "below_loq") throw new Error("Invalid below-MDL value");
-    return formatBelowMdlValue(same?entered:canonicalText!, canonicalText, m);
+    return formatBelowMdlValue(same?entered:canonicalText!, canonicalText, m, converted || (same && verifiedSameUnitPoint(entered,required(v.canonical_unit),canonicalText)));
   }
   if (q === "below_loq") {
     if ((!same&&!converted) || !finite(entered)) throw new Error("Invalid below-LOQ value");

@@ -113,3 +113,24 @@ describe('method-approved qualified estimates (#25 RES-07)',()=>{
 
   });
 });
+
+
+describe('below-MDL recorded measurement evidence (#25 RES-07)',()=>{
+  const point:ReportValue={entered_value:'0.001',entered_unit:'mg/L',canonical_value:0.001,canonical_unit:'mg/L',qualifier:'below_mdl',is_below_mdl:true};
+  const edge={...point,canonical_value_text:'0.001'};
+  const policy={canonical_unit:'mg/L',mdl:0.01,loq:0.1,decimal_places:3,report_below_mdl_as:'value'};
+  it('accepts only an exact measured point or an approved equivalent conversion',()=>{
+    expect(formatReportValue(point,policy)).toBe('0.001 (below MDL)');
+    expect(reportValue(edge,policy)).toBe('0.001 (below MDL)');
+    expect(formatReportValue({...point,entered_value:'1',entered_unit:'ug/L'},{...policy,allowed_units:['ug/L']})).toBe('0.001 (below MDL)');
+    expect(reportValue({...edge,entered_value:'1',entered_unit:'ug/L'},{...policy,allowed_units:['ug/L']})).toBe('0.001 (below MDL)');
+    for(const raw of ['0.002','0.0010001','1e-400']){
+      expect(()=>formatReportValue({...point,entered_value:raw},policy)).toThrow();
+      expect(()=>reportValue({...edge,entered_value:raw},policy)).toThrow();
+    }
+    expect(()=>formatReportValue({...point,entered_value:'1',entered_unit:'ug/L'},policy)).toThrow();
+    expect(()=>reportValue({...edge,entered_value:'1',entered_unit:'ug/L'},policy)).toThrow();
+    expect(formatReportValue({...point,entered_value:'0.002'},{...policy,report_below_mdl_as:'ND'})).toBe('ND');
+    expect(reportValue({...edge,entered_value:'0.002'},{...policy,report_below_mdl_as:'<MDL'})).toBe('<MDL');
+  });
+});

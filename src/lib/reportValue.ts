@@ -53,7 +53,7 @@ export function formatReportValue(result: ReportValue, settings?: ReportingSetti
   }
   if (result.is_below_mdl || qualifier === 'below_mdl') {
     if ((!sameUnit&&!converted) || !finiteNumber(text) || qualifier === 'below_loq') throw new Error('Below-MDL result cannot be verified');
-    return formatBelowMdlValue(sameUnit?text:canonicalText!, canonicalText, settings);
+    return formatBelowMdlValue(sameUnit?text:canonicalText!, canonicalText, settings, converted || (sameUnit && verifiedSameUnitPoint(text,result.canonical_unit!,canonicalText)));
   }
   if (qualifier === 'below_loq') {
     if ((!sameUnit&&!converted) || !finiteNumber(text)) throw new Error('Below-LOQ result cannot be verified');

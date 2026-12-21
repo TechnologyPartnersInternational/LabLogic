@@ -76,10 +76,11 @@ export function formatQuantifiedValue(original: string, canonicalText: string | 
   if (precision === undefined || canonicalText === null) return original;
   return formatConfiguredDecimal(canonicalText, precision);
 }
-export function formatBelowMdlValue(original: string, canonicalText: string | null, settings?: ReportingSettings): string {
+export function formatBelowMdlValue(original: string, canonicalText: string | null, settings?: ReportingSettings, sourceMatches = false): string {
   const convention = readBelowMdlConvention(settings?.report_below_mdl_as);
   if (convention === 'ND') return 'ND';
   if (convention === '<MDL') return '<MDL';
+  if (!sourceMatches) throw new Error('Below-MDL reported value differs from the recorded measurement or approved conversion');
   if (canonicalText === null) throw new Error('Below-MDL recorded value is unavailable');
   return formatQuantifiedValue(original, canonicalText, settings) + ' (below MDL)';
 }
