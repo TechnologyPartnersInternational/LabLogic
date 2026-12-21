@@ -291,8 +291,9 @@ export default function DepartmentManagement() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>Analyte Groups</Label>
+              <Label htmlFor="department-analyte-groups">Analyte Groups</Label>
               <Input
+                id="department-analyte-groups"
                 value={formGroups}
                 onChange={e => setFormGroups(e.target.value)}
                 placeholder="e.g. Heavy Metals, Hydrocarbons, Organics"
