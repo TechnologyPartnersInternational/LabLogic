@@ -410,6 +410,102 @@ COMMIT;""", admin=actors['admin'], before_result=RESULT[:-1]).splitlines()[-1])
     verify_project_register(sql, sign_in, actors)
     verify_unused_test_removal(sql, sign_in, actors)
     verify_microbiology_entry(sql, sign_in, actors, status)
+    verify_three_department_review(sql, sign_in, actors)
+
+
+def verify_three_department_review(sql, sign_in, actors):
+    """ROLE-08/17: actual three-department project; only assigned supervision and independent QA can authorize."""
+    project = 'f3504900-0000-4000-8000-000000000001'
+    sample = 'f3504900-0000-4000-8000-000000000002'
+    title = 'CI Three Department Role Scope'
+    row_ids = {key: 'f3504900-0000-4000-8000-00000000000' + suffix
+               for key, suffix in [('SP1','3'), ('WOB','4'), ('MCFU','5')]}
+    ids = {'wet_id':row_ids['SP1'],'instrument_id':row_ids['WOB'],'micro_id':row_ids['MCFU']}
+    for key, email in [('instrument','ci-scale-custom-analyst@lablogic.test'),
+                       ('micro','ci-scale-microbiologist@lablogic.test')]:
+        ids[key] = sql("""SELECT p.id FROM public.profiles p JOIN auth.users u ON u.id=p.id
+            WHERE p.organization_id=:'lab'::uuid AND p.deactivated_at IS NULL AND u.email=:'email';""", email=email)
+        check(bool(re.fullmatch(r'[0-9a-f-]{36}', ids[key])), 'independent actor '+key)
+    check(len({actors['analyst'], ids['instrument'], ids['micro'], actors['supervisor'], actors['qa'], actors['admin']}) == 6,
+          'six independently authenticated actors')
+    sql("""
+BEGIN;
+INSERT INTO public.projects(id,code,title,client_id,organization_id)
+ VALUES(:'role_project','CI-ROLE-SCOPE',:'role_title','f3504000-0000-4000-8000-000000000003',:'lab');
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id)
+ VALUES(:'role_sample',:'role_project','ROLE-S1','surface_water',current_date,:'lab');
+INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl,analysis_date)
+ SELECT v.id::uuid,:'role_sample',c.id,v.actor::uuid,:'lab','draft',v.value,v.value::numeric,c.canonical_unit,c.canonical_unit,false,current_date
+ FROM (VALUES (:'wet_id',:'analyst','SP1','2.1'),(:'instrument_id',:'instrument','WOB','3.4'),(:'micro_id',:'micro','MCFU','20')) v(id,actor,abbr,value)
+ JOIN public.parameters p ON p.abbreviation=v.abbr AND p.organization_id=:'lab'::uuid
+ JOIN public.parameter_configs c ON c.parameter_id=p.id AND c.organization_id=p.organization_id AND c.matrix='surface_water';
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'analyst','role','authenticated')::text,true);
+UPDATE public.results SET status='pending_review' WHERE id=:'wet_id'::uuid;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'instrument','role','authenticated')::text,true);
+UPDATE public.results SET status='pending_review' WHERE id=:'instrument_id'::uuid;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'micro','role','authenticated')::text,true);
+UPDATE public.results SET status='pending_review' WHERE id=:'micro_id'::uuid;
+COMMIT;
+""", role_project=project, role_sample=sample, role_title=title, analyst=actors['analyst'], **ids)
+
+    def rows():
+        return json.loads(sql("""SELECT jsonb_object_agg(p.abbreviation,jsonb_build_object('row',to_jsonb(r),'name',p.name,'department',p.department_id))
+            FROM public.results r JOIN public.parameter_configs c ON c.id=r.parameter_config_id AND c.organization_id=r.organization_id
+            JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=c.organization_id
+            WHERE r.sample_id=:'role_sample'::uuid AND r.organization_id=:'lab'::uuid;""",role_sample=sample))
+
+    initial = rows()
+    check(set(initial)==set(row_ids) and len({x['department'] for x in initial.values()})==3
+          and all(x['row']['status']=='pending_review' and x['row']['id']==row_ids[k] for k,x in initial.items()),
+          'exact three departments with one submitted analytical result each')
+    labels = {key:'Select ROLE-S1 / '+x['name'] for key,x in initial.items()}
+    def open_project(browser, role):
+        sign_in(browser, role)
+        browser.go(ORIGIN+'/review')
+        browser.expect_text(title)
+        browser.click("//tr[.//span[normalize-space(.)='"+title+"']]//button[normalize-space(.)='Open review']",'xpath')
+
+    with Browser() as admin:
+        open_project(admin,'admin')
+        admin.expect_text('Read-only review stage.')
+        wait_for(lambda: admin.command('POST','/execute/sync',{'args':[list(labels.values())],'script':"""
+const all=Array.from(document.querySelectorAll('input[type=checkbox][aria-label]'));
+const buttons=Array.from(document.querySelectorAll('button'));
+return arguments[0].every(label=>all.some(e=>e.getAttribute('aria-label')===label&&e.disabled))
+ && !buttons.some(b=>['Approve Selected for QA','Final Approve Selected','Reject Selected'].includes(b.textContent.trim()));
+"""}), 'administrator sees all submitted cells read-only')
+    check(rows()==initial,'administrator-only review does not alter any result')
+    with Browser() as supervisor:
+        open_project(supervisor,'supervisor')
+        supervisor.button('Select eligible (1)')
+        wait_for(lambda: supervisor.command('POST','/execute/sync',{'args':[labels['SP1'],[labels['WOB'],labels['MCFU']]],'script':"""
+const all=Array.from(document.querySelectorAll('input[type=checkbox][aria-label]'));
+const one=all.find(e=>e.getAttribute('aria-label')===arguments[0]);
+return !!one && one.checked && !one.disabled && arguments[1].every(label=>{
+ const e=all.find(e=>e.getAttribute('aria-label')===label);return !e || (e.disabled&&!e.checked);
+});
+"""}), 'assigned supervisor selects only wet chemistry result')
+        supervisor.button('Approve Selected for QA')
+        supervisor.expect_text('Authorize 1 selected results.')
+        supervisor.button('Confirm approval')
+        wait_for(lambda: rows()['SP1']['row']['status']=='reviewed','actual scoped supervisory transition')
+    reviewed = rows()
+    check(reviewed['SP1']['row']['reviewed_by']==actors['supervisor'] and all(reviewed[k]==initial[k] for k in ('WOB','MCFU')),
+          'technical review leaves both other departments byte-for-byte unchanged')
+    with Browser() as qa:
+        open_project(qa,'qa')
+        qa.button('Select eligible (1)')
+        qa.button('Final Approve Selected')
+        qa.expect_text('Authorize 1 selected results.')
+        qa.button('Confirm approval')
+        wait_for(lambda: rows()['SP1']['row']['status']=='approved','independent QA approves reviewed result')
+    final = rows()
+    r = final['SP1']['row']
+    check(r['entered_by']==actors['analyst'] and r['reviewed_by']==actors['supervisor'] and r['approved_by']==actors['qa']
+          and r['approved_at'] and r['canonical_value']==initial['SP1']['row']['canonical_value']
+          and all(final[k]==initial[k] for k in ('WOB','MCFU')), 'independent QA and unchanged unrelated department evidence')
+    print('ROLE-08/17: real three-department review; admin read-only, assigned supervisor and independent QA authorize only the reviewed result.',flush=True)
 
 
 def verify_status_views(sign_in, sample_state, ready, released=False):
