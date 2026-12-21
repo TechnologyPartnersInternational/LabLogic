@@ -5,7 +5,8 @@ ALTER TABLE public.parameter_configs ADD COLUMN report_below_loq_as text NOT NUL
  ADD CONSTRAINT parameter_configs_below_loq_policy_check CHECK (
    (report_below_loq_as='<LOQ' AND loq_reporting_reference IS NULL)
    OR (report_below_loq_as='qualified_value' AND loq_reporting_reference IS NOT NULL
-       AND char_length(btrim(loq_reporting_reference)) BETWEEN 1 AND 500 AND mdl>=0 AND loq>mdl)
+       AND char_length(btrim(loq_reporting_reference)) BETWEEN 1 AND 500
+       AND mdl IS NOT NULL AND loq IS NOT NULL AND mdl>=0 AND loq>mdl)
  );
 CREATE FUNCTION public.guard_assigned_loq_reporting_policy()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=''
