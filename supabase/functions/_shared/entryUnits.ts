@@ -44,3 +44,10 @@ export function verifiedConvertedEntry(raw:string,from:string,to:string,canonica
   const literal=convertedEntryLiteral(raw,from,to);
   return literal!==null&&Number.isFinite(Number(canonical))&&Number(literal)===Number(canonical);
 }
+
+/** Verify a recorded point in its own unit, including accepted microbiology count notation.
+ * Reject altered, underflowed or overprecision raw evidence instead of substituting a point. */
+export function verifiedSameUnitPoint(raw:string,unit:string,canonical:string|number|null):boolean {
+  const count = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*[x×]\s*10\s*\^\s*([+-]?\d+)$/i.exec(raw.trim());
+  return verifiedConvertedEntry(count ? count[1]+'e'+count[2] : raw,unit,unit,canonical);
+}

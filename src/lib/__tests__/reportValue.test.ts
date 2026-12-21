@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatReportValue, assertReportUnit, type ReportValue } from '../reportValue';
+import { formatReportValue, assertReportUnit, currentReportingPreview, type ReportValue } from '../reportValue';
 const r: ReportValue = {entered_value:'0.015',entered_unit:'mg/L',canonical_value:0.015,canonical_unit:'mg/L',qualifier:null,is_below_mdl:false};
 describe('report value and unit integrity (#25, #39, #40)', () => {
   const valid: [Partial<ReportValue>, string][] = [
@@ -57,6 +57,18 @@ describe('report value and unit integrity (#25, #39, #40)', () => {
     expect(formatReportValue({...converted,qualifier:'below_loq'},settings)).toBe('<LOQ');
     expect(() => formatReportValue({...converted,canonical_value:0.15},settings)).toThrow();
     expect(() => formatReportValue(converted,{...settings,allowed_units:[]})).toThrow();
+  });
+  it('previews reporting conventions and conversions without requiring decimal or significant-figure settings', () => {
+    const estimate = {...r,qualifier:'below_loq'};
+    const settings = {mdl:0.005,loq:0.02,report_below_loq_as:'qualified_value',loq_reporting_reference:'Synthetic method'};
+    expect(currentReportingPreview(estimate,settings)).toBe('0.015 (estimated, below LOQ)');
+    expect(currentReportingPreview(estimate,{})).toBe('<LOQ');
+    expect(currentReportingPreview({...r,is_below_mdl:true,qualifier:'below_mdl'},{report_below_mdl_as:'ND'})).toBe('ND');
+    expect(currentReportingPreview({...r,entered_value:'15',entered_unit:'ug/L'},{allowed_units:['ug/L']})).toBe('0.015');
+    expect(currentReportingPreview(estimate,{...settings,loq_reporting_reference:null})).toBeNull();
+    expect(currentReportingPreview({...r,entered_value:null},settings)).toBeNull();
+    expect(estimate.canonical_value).toBe(0.015);
+    expect(estimate.entered_value).toBe('0.015');
   });
   it('does not relabel historical results with the current configured unit', () => {
     expect(assertReportUnit('µg/L','μg/L')).toBe('µg/L');

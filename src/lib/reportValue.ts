@@ -1,5 +1,5 @@
-import { verifiedConvertedEntry } from '../../supabase/functions/_shared/entryUnits';
-import { formatBelowMdlValue, formatQuantifiedValue, type ReportingSettings } from '../../supabase/functions/_shared/reportingPrecision';
+import { verifiedConvertedEntry, verifiedSameUnitPoint } from '../../supabase/functions/_shared/entryUnits';
+import { formatBelowMdlValue, formatBelowLoqValue, formatQuantifiedValue, type ReportingSettings } from '../../supabase/functions/_shared/reportingPrecision';
 export type ReportValue = {
   entered_value: string | null;
   entered_unit: string | null;
@@ -53,11 +53,11 @@ export function formatReportValue(result: ReportValue, settings?: ReportingSetti
   }
   if (result.is_below_mdl || qualifier === 'below_mdl') {
     if ((!sameUnit&&!converted) || !finiteNumber(text) || qualifier === 'below_loq') throw new Error('Below-MDL result cannot be verified');
-    return formatBelowMdlValue(sameUnit?text:canonicalText!, canonicalText, settings);
+    return formatBelowMdlValue(sameUnit?text:canonicalText!, canonicalText, settings, converted || (sameUnit && verifiedSameUnitPoint(text,result.canonical_unit!,canonicalText)));
   }
   if (qualifier === 'below_loq') {
     if ((!sameUnit&&!converted) || !finiteNumber(text)) throw new Error('Below-LOQ result cannot be verified');
-    return '<LOQ';
+    return formatBelowLoqValue(canonicalText,settings,converted || (sameUnit && verifiedSameUnitPoint(text,result.canonical_unit!,canonicalText)));
   }
   if (sameUnit) return !qualifier && finiteNumber(text) ? formatQuantifiedValue(text, canonicalText, settings) : text;
   if ((Array.isArray(settings?.allowed_units)&&!converted) || qualifier || !finiteNumber(text) || result.canonical_value === null || !Number.isFinite(result.canonical_value)) {
@@ -68,6 +68,7 @@ export function formatReportValue(result: ReportValue, settings?: ReportingSetti
 
 /** Preview of current configuration only; the saved value remains untouched. */
 export function currentReportingPreview(result: ReportValue, settings: ReportingSettings): string | null {
-  if (!result.entered_value?.trim() || (settings.decimal_places == null && settings.significant_figures == null)) return null;
+  // Report conventions and approved unit conversions apply even without a rounding policy.
+  if (!result.entered_value?.trim()) return null;
   try { return formatReportValue(result, settings); } catch { return null; }
 }

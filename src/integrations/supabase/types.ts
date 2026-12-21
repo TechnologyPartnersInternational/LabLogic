@@ -522,6 +522,8 @@ export type Database = {
           organization_id: string | null
           parameter_id: string
           report_below_mdl_as: string
+          report_below_loq_as: string
+          loq_reporting_reference: string | null
           updated_at: string
         }
         ComputedFields: never
@@ -549,6 +551,8 @@ export type Database = {
           organization_id?: string | null
           parameter_id: string
           report_below_mdl_as?: string
+          report_below_loq_as?: string
+          loq_reporting_reference?: string | null
           updated_at?: string
         }
         Update: {
@@ -575,6 +579,8 @@ export type Database = {
           organization_id?: string | null
           parameter_id?: string
           report_below_mdl_as?: string
+          report_below_loq_as?: string
+          loq_reporting_reference?: string | null
           updated_at?: string
         }
         Relationships: [

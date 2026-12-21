@@ -1,10 +1,10 @@
-import { verifiedConvertedEntry } from "../_shared/entryUnits.ts";
+import { verifiedConvertedEntry, verifiedSameUnitPoint } from "../_shared/entryUnits.ts";
 // Server-side renderer. No user-supplied PDF, HTML, compressed images or remote fonts.
 import { recordedConditions } from "./conditions.ts";
 import { formatScientificPdfText } from "../_shared/pdfScientificText.ts";
 import { formatLabDate, formatLabTimestamp } from "../_shared/labDates.ts";
 import { countCertificateSampleRecords } from "./sampleIdentity.ts";
-import { formatBelowMdlValue, formatQuantifiedValue } from "../_shared/reportingPrecision.ts";
+import { formatBelowMdlValue, formatBelowLoqValue, formatQuantifiedValue } from "../_shared/reportingPrecision.ts";
 
 type Obj = Record<string, unknown>;
 function obj(value: unknown): Obj {
@@ -84,11 +84,11 @@ export function reportValue(value: unknown, metadata: unknown): string {
   }
   if (below || q === "below_mdl") {
     if ((!same&&!converted) || !finite(entered) || q === "below_loq") throw new Error("Invalid below-MDL value");
-    return formatBelowMdlValue(same?entered:canonicalText!, canonicalText, m);
+    return formatBelowMdlValue(same?entered:canonicalText!, canonicalText, m, converted || (same && verifiedSameUnitPoint(entered,required(v.canonical_unit),canonicalText)));
   }
   if (q === "below_loq") {
     if ((!same&&!converted) || !finite(entered)) throw new Error("Invalid below-LOQ value");
-    return "<LOQ";
+    return formatBelowLoqValue(canonicalText,m,converted || (same && verifiedSameUnitPoint(entered,required(v.canonical_unit),canonicalText)));
   }
   if (same) return !q && finite(entered) ? formatQuantifiedValue(entered, canonicalText, m) : entered;
   const canonical = required(v.canonical_value_text);

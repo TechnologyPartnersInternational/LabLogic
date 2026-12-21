@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(20);
+SELECT plan(28);
 INSERT INTO public.organizations (id,name,slug) VALUES
 ('e3000000-0000-4000-8000-000000000001','Synthetic config lab A','synthetic-config-a'),
 ('e3000000-0000-4000-8000-000000000002','Synthetic config lab B','synthetic-config-b');
@@ -13,6 +13,12 @@ SELECT lives_ok($$
  INSERT INTO public.parameter_configs (id,parameter_id,method_id,matrix,canonical_unit,mdl,loq,organization_id)
  VALUES ('e3100000-0000-4000-8000-000000000003','e3100000-0000-4000-8000-000000000001','e3100000-0000-4000-8000-000000000002','surface_water','mg/L',0,0.005,'e3000000-0000-4000-8000-000000000001')
 $$,'Explicit zero MDL allowed');
+SELECT is((SELECT report_below_loq_as FROM public.parameter_configs WHERE id='e3100000-0000-4000-8000-000000000003'),'<LOQ','Legacy/default qualified result convention is conservative');
+SELECT throws_ok($test$ UPDATE public.parameter_configs SET report_below_loq_as='qualified_value' WHERE id='e3100000-0000-4000-8000-000000000003' $test$,'23514',NULL,'A qualified estimate needs an approved method reference');
+SELECT throws_ok($test$ UPDATE public.parameter_configs SET report_below_loq_as='qualified_value',loq_reporting_reference='Synthetic SOP',loq=mdl WHERE id='e3100000-0000-4000-8000-000000000003' $test$,'23514',NULL,'A qualified estimate requires a quantitation interval');
+SELECT lives_ok($test$ UPDATE public.parameter_configs SET report_below_loq_as='qualified_value',loq_reporting_reference='Synthetic SOP' WHERE id='e3100000-0000-4000-8000-000000000003' $test$,'Unused config permits documented estimate policy');
+SELECT throws_ok($test$ UPDATE public.parameter_configs SET mdl=NULL WHERE id='e3100000-0000-4000-8000-000000000003' $test$,'23502',NULL,'NOT NULL constraint refuses missing MDL before policy check');
+SELECT throws_ok($test$ UPDATE public.parameter_configs SET loq=NULL WHERE id='e3100000-0000-4000-8000-000000000003' $test$,'23502',NULL,'NOT NULL constraint refuses missing LOQ before policy check');
 SELECT lives_ok($$ UPDATE public.parameter_configs SET mdl=0.001,loq=0.01 WHERE id='e3100000-0000-4000-8000-000000000003' $$,'Unused config editable');
 SELECT throws_ok($$ UPDATE public.parameter_configs SET mdl=-1 WHERE id='e3100000-0000-4000-8000-000000000003' $$,'23514',NULL,'Negative MDL refused');
 SELECT throws_ok($$ UPDATE public.parameter_configs SET loq=0 WHERE id='e3100000-0000-4000-8000-000000000003' $$,'23514',NULL,'LOQ below MDL refused');
@@ -34,6 +40,8 @@ SELECT throws_ok($$ UPDATE public.parameter_configs SET mdl=0.002 WHERE id='e310
 SELECT throws_ok($test$ UPDATE public.parameter_configs SET significant_figures=NULL WHERE id='e3100000-0000-4000-8000-000000000003' $test$,'23514','Assigned parameter configuration requires a controlled revision','Assigned reporting mode protected');
 SELECT is((SELECT significant_figures FROM public.parameter_configs WHERE id='e3100000-0000-4000-8000-000000000003'),3,'Original reporting mode retained');
 SELECT throws_ok($test$ UPDATE public.parameter_configs SET qc_field_blank_max=0.8 WHERE id='e3100000-0000-4000-8000-000000000003' $test$,'23514','Assigned parameter configuration requires a controlled revision','Assigned QC limit is immutable');
+SELECT throws_ok($test$ UPDATE public.parameter_configs SET report_below_loq_as='<LOQ',loq_reporting_reference=NULL WHERE id='e3100000-0000-4000-8000-000000000003' $test$,'23514','Assigned parameter configuration requires a controlled revision','Assigned LOQ policy cannot be rewritten');
+SELECT is((SELECT loq_reporting_reference FROM public.parameter_configs WHERE id='e3100000-0000-4000-8000-000000000003'),'Synthetic SOP','Documented policy retained');
 SELECT ok(NOT has_function_privilege('authenticated','public.guard_parameter_config_integrity()','EXECUTE'),'Trigger not callable as RPC');
 SELECT throws_ok($$
  INSERT INTO public.parameter_configs (parameter_id,method_id,matrix,canonical_unit,mdl,loq,organization_id)

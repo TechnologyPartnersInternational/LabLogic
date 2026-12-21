@@ -69,3 +69,76 @@ describe('significant-figure reporting', () => {
     expect(row.entered_value).toBe('1200');
   });
 });
+
+describe('method-approved qualified estimates (#25 RES-07)',()=>{
+  const result:ReportValue={entered_value:'0.23456',entered_unit:'mg/L',canonical_value:0.23456,canonical_unit:'mg/L',qualifier:'below_loq',is_below_mdl:false};
+  const legacy={canonical_unit:'mg/L',mdl:0.1,loq:0.5,decimal_places:3};
+  const approved={...legacy,report_below_loq_as:'qualified_value',loq_reporting_reference:'Synthetic SOP revision 1'};
+  const edge={...result,canonical_value_text:'0.23456'};
+  it('defaults conservatively and shows an estimate only under the recorded method policy',()=>{
+    expect(formatReportValue(result,legacy)).toBe('<LOQ');
+    expect(reportValue(edge,legacy)).toBe('<LOQ');
+    expect(formatReportValue(result,approved)).toBe('0.235 (estimated, below LOQ)');
+    expect(reportValue(edge,approved)).toBe('0.235 (estimated, below LOQ)');
+    expect(formatReportValue({...result,entered_value:'234.56',entered_unit:'ug/L'},{...approved,allowed_units:['ug/L']})).toBe('0.235 (estimated, below LOQ)');
+    expect(reportValue({...edge,entered_value:'234.56',entered_unit:'ug/L'},{...approved,allowed_units:['ug/L']})).toBe('0.235 (estimated, below LOQ)');
+    expect(result.canonical_value).toBe(0.23456);
+  });
+  it('rejects missing method basis, invalid limits, conflicting point and absent numeric evidence',()=>{
+    for(const policy of [{...approved,loq_reporting_reference:null},{...approved,loq_reporting_reference:' '},{...approved,loq:0.2},{...approved,mdl:0.3},{...approved,report_below_loq_as:'unknown'}]){
+      expect(()=>formatReportValue(result,policy)).toThrow();
+      expect(()=>reportValue(edge,policy)).toThrow();
+    }
+    expect(()=>formatReportValue({...result,canonical_value:null},approved)).toThrow();
+    expect(()=>reportValue({...edge,canonical_value_text:null},approved)).toThrow();
+  });
+  it('rejects contradictory measured points in both renderers, including same-unit historical evidence',()=>{
+    for(const raw of ['0.34567','0.2345601','1e-400','234.56']){
+      expect(()=>formatReportValue({...result,entered_value:raw},approved)).toThrow();
+      expect(()=>reportValue({...edge,entered_value:raw},approved)).toThrow();
+    }
+    expect(formatReportValue({...result,entered_value:'0.234560'},approved)).toBe('0.235 (estimated, below LOQ)');
+    expect(reportValue({...edge,entered_value:'2.3456e-1'},approved)).toBe('0.235 (estimated, below LOQ)');
+    expect(formatReportValue({...result,entered_value:'0.34567'},legacy)).toBe('<LOQ');
+    expect(reportValue({...edge,entered_value:'0.34567'},legacy)).toBe('<LOQ');
+  });
+  it('verifies scientific count notation before reporting a method-qualified microbiology estimate',()=>{
+    const count:ReportValue={...result,entered_value:'7.50x10^1',entered_unit:'CFU/100 mL',canonical_unit:'CFU/100 mL',canonical_value:75};
+    const policy={...approved,canonical_unit:'CFU/100 mL',mdl:1,loq:100,decimal_places:0};
+    const countEdge={...count,canonical_value_text:'75'};
+    expect(formatReportValue(count,policy)).toBe('75 (estimated, below LOQ)');
+    expect(reportValue(countEdge,policy)).toBe('75 (estimated, below LOQ)');
+    expect(()=>formatReportValue({...count,entered_value:'8.50x10^1'},policy)).toThrow();
+    expect(()=>reportValue({...countEdge,entered_value:'8.50x10^1'},policy)).toThrow();
+
+  });
+});
+
+
+describe('below-MDL recorded measurement evidence (#25 RES-07)',()=>{
+  const point:ReportValue={entered_value:'0.001',entered_unit:'mg/L',canonical_value:0.001,canonical_unit:'mg/L',qualifier:'below_mdl',is_below_mdl:true};
+  const edge={...point,canonical_value_text:'0.001'};
+  const policy={canonical_unit:'mg/L',mdl:0.01,loq:0.1,decimal_places:3,report_below_mdl_as:'value'};
+  it('accepts only an exact measured point or an approved equivalent conversion',()=>{
+    expect(formatReportValue(point,policy)).toBe('0.001 (below MDL)');
+    expect(reportValue(edge,policy)).toBe('0.001 (below MDL)');
+    expect(formatReportValue({...point,entered_value:'1',entered_unit:'ug/L'},{...policy,allowed_units:['ug/L']})).toBe('0.001 (below MDL)');
+    expect(reportValue({...edge,entered_value:'1',entered_unit:'ug/L'},{...policy,allowed_units:['ug/L']})).toBe('0.001 (below MDL)');
+    for(const raw of ['0.002','0.0010001','1e-400']){
+      expect(()=>formatReportValue({...point,entered_value:raw},policy)).toThrow();
+      expect(()=>reportValue({...edge,entered_value:raw},policy)).toThrow();
+    }
+    expect(()=>formatReportValue({...point,entered_value:'1',entered_unit:'ug/L'},policy)).toThrow();
+    expect(()=>reportValue({...edge,entered_value:'1',entered_unit:'ug/L'},policy)).toThrow();
+    expect(formatReportValue({...point,entered_value:'0.002'},{...policy,report_below_mdl_as:'ND'})).toBe('ND');
+    expect(reportValue({...edge,entered_value:'0.002'},{...policy,report_below_mdl_as:'<MDL'})).toBe('<MDL');
+  });
+  it('refuses a measured below-MDL display when the recorded point is at or above the approved detection limit',()=>{
+    for(const mdl of [0,0.0009,0.001,-1,NaN,'0.01']) {
+      expect(()=>formatReportValue(point,{...policy,mdl})).toThrow();
+      expect(()=>reportValue(edge,{...policy,mdl})).toThrow();
+    }
+    expect(formatReportValue(point,{...policy,mdl:0.001001})).toBe('0.001 (below MDL)');
+    expect(reportValue(edge,{...policy,mdl:0.001001})).toBe('0.001 (below MDL)');
+  });
+});

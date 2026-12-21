@@ -47,6 +47,9 @@ export interface Result {
     decimal_places: number;
     significant_figures?: number | null;
     report_below_mdl_as?: string | null;
+    allowed_units?: string[] | null;
+    report_below_loq_as?: string | null;
+    loq_reporting_reference?: string | null;
     method?: { code: string } | null;
     parameter?: {
       id: string;
@@ -62,7 +65,7 @@ export interface Result {
 const RESULT_READ_COLUMNS = `
   *,
   parameter_config:parameter_configs(
-    id, parameter_id, matrix, mdl, loq, canonical_unit, decimal_places, significant_figures, report_below_mdl_as, method:methods(code),
+    id, parameter_id, matrix, mdl, loq, canonical_unit, decimal_places, significant_figures, allowed_units, report_below_mdl_as, report_below_loq_as, loq_reporting_reference, method:methods(code),
     parameter:parameters(id, name, abbreviation, lab_section, department_id, analyte_group)
   )
 ` as const;

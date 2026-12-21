@@ -179,6 +179,8 @@ export function useProjectReportData(projectId: string) {
             significant_figures,
             allowed_units,
             report_below_mdl_as,
+            report_below_loq_as,
+            loq_reporting_reference,
             method:methods(code),
             parameter:parameters(name, abbreviation, lab_section, analyte_group)
           )
@@ -210,6 +212,7 @@ export function useProjectReportData(projectId: string) {
             return {
               canonical_unit: config.canonical_unit, mdl: config.mdl, loq: config.loq,
               decimal_places: config.decimal_places, significant_figures: config.significant_figures, allowed_units: config.allowed_units ?? undefined, report_below_mdl_as: config.report_below_mdl_as,
+              report_below_loq_as:config.report_below_loq_as,loq_reporting_reference:config.loq_reporting_reference,
               parameter_name: config.parameter.name, parameter_abbr: config.parameter.abbreviation,
               lab_section: config.parameter.lab_section, analyte_group: config.parameter.analyte_group,
               method_code: config.method.code,

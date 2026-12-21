@@ -78,7 +78,13 @@ const configSchema = z.object({
   qc_limit_reference: z.string().trim().max(500),
   qc_block_on_failure: z.boolean(),
   report_below_mdl_as: z.enum(['<MDL', 'ND', 'value']),
+  report_below_loq_as: z.enum(['<LOQ','qualified_value']),
+  loq_reporting_reference: z.string().trim().max(500),
 }).superRefine((data, ctx) => {
+  const documentedEstimate=data.report_below_loq_as==='qualified_value';
+  if(documentedEstimate!==!!data.loq_reporting_reference || (documentedEstimate&&Number(data.loq)<=Number(data.mdl))){
+    ctx.addIssue({code:z.ZodIssueCode.custom,path:['loq_reporting_reference'],message:'A qualified estimate requires a documented approved method/SOP and LOQ greater than MDL; otherwise use <LOQ with no reference.'});
+  }
   const hasQcLimits = qcLimitFields.some(([key]) => data[key] !== '');
   if (data.qc_block_on_failure && !hasQcLimits) {
     ctx.addIssue({code:z.ZodIssueCode.custom,path:['qc_block_on_failure'],message:'Configure an approved QC limit before enabling blocking.'});
@@ -136,7 +142,7 @@ export function AddParameterConfigDialog({
     resolver: zodResolver(configSchema),
     defaultValues: {
       parameter_id: '', method_id: '', matrix: defaultMatrix, canonical_unit: '', allowed_units: '',
-      mdl: '', loq: '', min_value: '', max_value: '', decimal_places: '2', significant_figures: '', qc_field_blank_max: '', qc_trip_blank_max: '', qc_equipment_blank_max: '', qc_duplicate_max_rpd: '', qc_spike_min_recovery: '', qc_spike_max_recovery: '', qc_limit_reference: '', qc_block_on_failure: false, report_below_mdl_as: '<MDL',
+      mdl: '', loq: '', min_value: '', max_value: '', decimal_places: '2', significant_figures: '', qc_field_blank_max: '', qc_trip_blank_max: '', qc_equipment_blank_max: '', qc_duplicate_max_rpd: '', qc_spike_min_recovery: '', qc_spike_max_recovery: '', qc_limit_reference: '', qc_block_on_failure: false, report_below_mdl_as: '<MDL',report_below_loq_as:'<LOQ',loq_reporting_reference:'',
     },
   });
   const { reset } = form;
@@ -164,6 +170,8 @@ export function AddParameterConfigDialog({
       qc_limit_reference: configuration?.qc_limit_reference ?? '',
       qc_block_on_failure: configuration?.qc_block_on_failure ?? false,
       report_below_mdl_as: configuration?.report_below_mdl_as === 'ND' ? 'ND' : configuration?.report_below_mdl_as === 'value' ? 'value' : '<MDL',
+      report_below_loq_as:configuration?.report_below_loq_as==='qualified_value'?'qualified_value':'<LOQ',
+      loq_reporting_reference:configuration?.loq_reporting_reference??'',
     });
   }, [open, configuration, preselectedParameterId, initialMatrix, suggestedMethodId, suggestedUnit, starter?.resultType, reset]);
 
@@ -178,6 +186,7 @@ export function AddParameterConfigDialog({
       }
       const allowedUnits=Array.from(new Set(data.allowed_units.split('\n').map(u=>u.trim()).filter(u=>u&&u!==parsed.values.canonical_unit)));
       const values = { ...parsed.values, allowed_units:allowedUnits.length?allowedUnits:null, significant_figures: data.significant_figures === '' ? null : Number(data.significant_figures), report_below_mdl_as: data.report_below_mdl_as,
+        report_below_loq_as:data.report_below_loq_as,loq_reporting_reference:data.loq_reporting_reference||null,
         qc_field_blank_max: data.qc_field_blank_max === '' ? null : Number(data.qc_field_blank_max),
         qc_trip_blank_max: data.qc_trip_blank_max === '' ? null : Number(data.qc_trip_blank_max),
         qc_equipment_blank_max: data.qc_equipment_blank_max === '' ? null : Number(data.qc_equipment_blank_max),
@@ -448,6 +457,21 @@ export function AddParameterConfigDialog({
               />
             </div>
 
+            <fieldset className="space-y-3 rounded-md border p-3">
+              <legend className="px-1 text-sm font-medium">Below-LOQ reporting</legend>
+              <FormField control={form.control} name="report_below_loq_as" render={({field})=><FormItem>
+                <FormLabel>Results at or above MDL but below LOQ</FormLabel>
+                <Select value={field.value} onValueChange={value=>{field.onChange(value);if(value==='<LOQ')form.setValue('loq_reporting_reference','',{shouldValidate:true});}}>
+                  <FormControl><SelectTrigger><SelectValue/></SelectTrigger></FormControl>
+                  <SelectContent><SelectItem value="<LOQ">&lt;LOQ (default)</SelectItem><SelectItem value="qualified_value">Qualified measured estimate</SelectItem></SelectContent>
+                </Select>
+                <FormDescription>Use a qualified estimate only when the approved method permits it. Original measurements and limits are always retained.</FormDescription><FormMessage/>
+              </FormItem>}/>
+              <FormField control={form.control} name="loq_reporting_reference" render={({field})=><FormItem>
+                <FormLabel>Approved method / SOP reference for qualified estimates</FormLabel>
+                <FormControl><Input maxLength={500} disabled={form.watch('report_below_loq_as')!=='qualified_value'} {...field}/></FormControl><FormMessage/>
+              </FormItem>}/>
+            </fieldset>
             <fieldset className="space-y-3 rounded-md border p-3">
               <legend className="px-1 text-sm font-medium">QC acceptance limits (optional)</legend>
               <p className="text-xs text-muted-foreground">Enter only laboratory-approved limits. Blank limits use the canonical reporting unit; RPD and spike recovery are percentages. Empty fields are not assessed. By default these comparisons are advisory. The optional blocking policy applies only to the configured limits and registered QC evidence in the same project.</p>
