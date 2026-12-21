@@ -4,7 +4,69 @@
 -- fractional digits (six-decimal inputs multiplied by three-decimal factors).
 -- Drop the coercing typmod, not the value bounds: do not rewrite or re-round
 -- historical approvals, proof rows or issued certificates.
-ALTER TABLE public.results ALTER COLUMN canonical_value TYPE numeric;
+-- PostgreSQL tracks column-type dependencies in RLS policy expressions.
+-- Preserve every dependent policy exactly, including role set, command,
+-- permissiveness, expressions and comment. All DDL is in one atomic DO
+-- statement under an exclusive table lock; RLS is never disabled.
+DO $precision$
+DECLARE
+ policies jsonb; item jsonb; current_policy record; role_list text;
+ target_table constant regclass := 'public.results'::regclass;
+ target_attnum smallint;
+BEGIN
+ LOCK TABLE public.results IN ACCESS EXCLUSIVE MODE;
+ SELECT attnum INTO STRICT target_attnum FROM pg_catalog.pg_attribute
+  WHERE attrelid=target_table AND attname='canonical_value' AND NOT attisdropped;
+ SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.schema_name,x.table_name,x.policy_name),'[]'::jsonb)
+ INTO policies
+ FROM (
+  SELECT p.polrelid AS relation_id, n.nspname AS schema_name, c.relname AS table_name,
+   p.polname AS policy_name, p.polpermissive AS permissive, p.polcmd::text AS command,
+   p.polroles AS role_ids, pg_catalog.pg_get_expr(p.polqual,p.polrelid) AS using_expression,
+   pg_catalog.pg_get_expr(p.polwithcheck,p.polrelid) AS check_expression,
+   pg_catalog.obj_description(p.oid,'pg_policy') AS policy_comment
+  FROM pg_catalog.pg_policy p
+  JOIN pg_catalog.pg_class c ON c.oid=p.polrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+  WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
+   WHERE d.classid='pg_catalog.pg_policy'::regclass AND d.objid=p.oid
+     AND d.refclassid='pg_catalog.pg_class'::regclass AND d.refobjid=target_table
+     AND d.refobjsubid=target_attnum)
+ ) x;
+ FOR item IN SELECT value FROM jsonb_array_elements(policies) LOOP
+  EXECUTE format('DROP POLICY %I ON %I.%I',item->>'policy_name',item->>'schema_name',item->>'table_name');
+ END LOOP;
+ ALTER TABLE public.results ALTER COLUMN canonical_value TYPE numeric;
+ FOR item IN SELECT value FROM jsonb_array_elements(policies) LOOP
+  SELECT string_agg(CASE WHEN r.value::oid=0 THEN 'PUBLIC' ELSE format('%I',pg_catalog.pg_get_userbyid(r.value::oid)) END,', ' ORDER BY r.ordinality)
+   INTO role_list FROM jsonb_array_elements_text(item->'role_ids') WITH ORDINALITY r(value,ordinality);
+  EXECUTE format('CREATE POLICY %I ON %I.%I AS %s FOR %s TO %s%s%s',
+   item->>'policy_name',item->>'schema_name',item->>'table_name',
+   CASE WHEN (item->>'permissive')::boolean THEN 'PERMISSIVE' ELSE 'RESTRICTIVE' END,
+   CASE item->>'command' WHEN '*' THEN 'ALL' WHEN 'r' THEN 'SELECT' WHEN 'a' THEN 'INSERT' WHEN 'w' THEN 'UPDATE' WHEN 'd' THEN 'DELETE' END,
+   role_list,
+   CASE WHEN item->>'using_expression' IS NULL THEN '' ELSE format(' USING (%s)',item->>'using_expression') END,
+   CASE WHEN item->>'check_expression' IS NULL THEN '' ELSE format(' WITH CHECK (%s)',item->>'check_expression') END);
+  IF item->>'policy_comment' IS NOT NULL THEN
+   EXECUTE format('COMMENT ON POLICY %I ON %I.%I IS %L',item->>'policy_name',item->>'schema_name',item->>'table_name',item->>'policy_comment');
+  END IF;
+  SELECT p.polpermissive AS permissive,p.polcmd::text AS command,to_jsonb(p.polroles) AS role_ids,
+    pg_catalog.pg_get_expr(p.polqual,p.polrelid) AS using_expression,
+    pg_catalog.pg_get_expr(p.polwithcheck,p.polrelid) AS check_expression,
+    pg_catalog.obj_description(p.oid,'pg_policy') AS policy_comment
+   INTO STRICT current_policy FROM pg_catalog.pg_policy p
+   WHERE p.polrelid=(item->>'relation_id')::oid AND p.polname=item->>'policy_name';
+  IF current_policy.permissive IS DISTINCT FROM (item->>'permissive')::boolean
+   OR current_policy.command IS DISTINCT FROM item->>'command'
+   OR current_policy.role_ids IS DISTINCT FROM item->'role_ids'
+   OR current_policy.using_expression IS DISTINCT FROM item->>'using_expression'
+   OR current_policy.check_expression IS DISTINCT FROM item->>'check_expression'
+   OR current_policy.policy_comment IS DISTINCT FROM item->>'policy_comment' THEN
+   RAISE EXCEPTION 'Precision migration could not preserve policy %',item->>'policy_name';
+  END IF;
+ END LOOP;
+END;
+$precision$;
 ALTER TABLE public.results ADD CONSTRAINT results_canonical_precision_check CHECK (
  canonical_value IS NULL OR (
  canonical_value BETWEEN -999999.999999 AND 999999.999999
