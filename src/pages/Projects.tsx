@@ -1,10 +1,11 @@
 import { WorkspaceHeading, MetricStrip, RegisterHeader, CountProgress } from '@/components/workspace/Workspace';
 import { useSamples } from '@/hooks/useSamples';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import type { Project } from '@/hooks/useProjects';
 import { formatLabDate } from '@/lib/labDates';
-import { errorMessage } from '@/lib/errorMessage';
-import { useEffect, useState } from 'react';
+import { TurnaroundIndicator,useTurnaroundToday } from '@/components/projects/TurnaroundIndicator';
+import { providerErrorMessage } from '@/lib/errorMessage';
+import { useEffect, useRef, useState } from 'react';
+import { useAuth } from '@/hooks/useAuth';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { useProjects, useDeleteProject } from '@/hooks/useProjects';
@@ -36,17 +37,29 @@ import { toast } from 'sonner';
 
 export default function Projects() {
   const navigate = useNavigate();
+  const today=useTurnaroundToday();
+  const { isAdmin, user, profile } = useAuth();
+  const deleteScope = `${user?.id ?? ''}:${profile?.organization_id ?? ''}`;
   const [searchParams] = useSearchParams();
   const urlQuery = searchParams.get('q') ?? '';
   const [searchQuery, setSearchQuery] = useState(urlQuery);
   const [statusFilter, setStatusFilter] = useState('all');
-  const [quickProject, setQuickProject] = useState<Project | null>(null);
-  const samplesQuery = useSamples();
+  const [quickSelection, setQuickSelection] = useState<{id: string; scope: string} | null>(null);
+  const samplesQuery = useSamples(true);
   const [page, setPage] = useState(0);
   useEffect(() => setSearchQuery(urlQuery), [urlQuery]);
-  const [projectToDelete, setProjectToDelete] = useState<{ id: string; code: string } | null>(null);
-  const { data: projects, isLoading, error } = useProjects();
+  const [projectToDelete, setProjectToDelete] = useState<{ id: string; code: string; scope: string } | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteLock = useRef(false);
+  const { data: projects, isLoading, error } = useProjects(true);
   const deleteProject = useDeleteProject();
+  // Resolve from the current authorized register, never from a captured record.
+  const quickProject = !error && !isLoading && quickSelection?.scope === deleteScope
+    ? projects?.find(project => project.id === quickSelection.id) : undefined;
+  useEffect(() => { setQuickSelection(null); }, [deleteScope]);
+  useEffect(() => {
+    if (quickSelection && !isLoading && (error || !quickProject)) setQuickSelection(null);
+  }, [quickSelection, isLoading, error, quickProject]);
 
   const statusStyles: Record<string, string> = {
     active: 'status-pending',
@@ -72,15 +85,34 @@ export default function Projects() {
   const visibleProjects = filteredProjects.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   useEffect(() => setPage(0), [searchQuery, statusFilter]);
 
+  const selectedProject = projects?.find(project => project.id === projectToDelete?.id);
+  const deletionBlocked = !projectToDelete ? null
+    : !isAdmin || projectToDelete.scope !== deleteScope ? 'Administrator access is required.'
+    : !selectedProject ? 'Project is no longer available. Refresh the register.'
+    : selectedProject.status === 'completed' || selectedProject.results_issued_date ? 'Completed or issued projects cannot be deleted.'
+    : samplesQuery.isLoading || samplesQuery.isError || !samplesQuery.data ? 'Sample records are unavailable. Refresh before deleting a project.'
+    : (progressByProject.get(selectedProject.id)?.total ?? 0) > 0 ? 'This project has associated samples and cannot be deleted.'
+    : null;
+
   const handleDeleteProject = async () => {
-    if (!projectToDelete) return;
-    
+    if (!projectToDelete || deletionBlocked || deleteLock.current) return;
+    deleteLock.current = true;
+    setDeleteError(null);
     try {
       await deleteProject.mutateAsync(projectToDelete.id);
       toast.success(`Project ${projectToDelete.code} deleted successfully`);
       setProjectToDelete(null);
     } catch (err: unknown) {
-      toast.error(errorMessage(err, 'Failed to delete project'));
+      // Preserve only fixed, intentional workflow messages. A rejected
+      // transport Error may contain a private backend payload.
+      const known = err instanceof Error && [
+        'This project has associated records and cannot be deleted.',
+        'Project was not deleted. Check access and current status.',
+      ].includes(err.message);
+      setDeleteError(known && err instanceof Error ? err.message : providerErrorMessage(err,
+        'Project deletion could not be confirmed. Refresh the project register before retrying.'));
+    } finally {
+      deleteLock.current = false;
     }
   };
 
@@ -130,6 +162,7 @@ export default function Projects() {
                   <TableHead>Project</TableHead>
                   <TableHead>Client / location</TableHead>
                   <TableHead>Receipt date</TableHead>
+                  <TableHead>Turnaround</TableHead>
                   <TableHead>Visible samples completed / released</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="w-[100px] text-right">Actions</TableHead>
@@ -138,7 +171,7 @@ export default function Projects() {
               <TableBody>
                 {filteredProjects.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                    <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
                       {(searchQuery || statusFilter !== 'all') ? 'No projects match your filters.' : 'No projects found.'}
                     </TableCell>
                   </TableRow>
@@ -151,6 +184,7 @@ export default function Projects() {
                       </TableCell>
                       <TableCell><span>{project.client?.name || 'N/A'}</span><span className="workspace-secondary">{project.location || '—'}</span></TableCell>
                       <TableCell className="whitespace-nowrap">{project.sample_receipt_date ? formatLabDate(project.sample_receipt_date) : '—'}</TableCell>
+                      <TableCell><TurnaroundIndicator project={project} today={today}/></TableCell>
                       <TableCell>
                         {samplesQuery.isError ? <span className="text-xs text-destructive">Unavailable</span> : samplesQuery.isLoading || !samplesQuery.data ? <Skeleton className="h-3 w-20" /> :
                           <CountProgress value={progressByProject.get(project.id)?.completed ?? 0} total={progressByProject.get(project.id)?.total ?? 0}/>}
@@ -170,15 +204,15 @@ export default function Projects() {
                               <ExternalLink className="w-4 h-4" />
                             </Link>
                           </Button>
-                          <Button variant="ghost" size="icon" aria-label={`Quick view ${project.code}`} onClick={() => setQuickProject(project)}><ChevronRight className="w-4 h-4" /></Button>
-                          <Button 
-                            variant="ghost" 
+                          <Button variant="ghost" size="icon" aria-label={`Quick view ${project.code}`} onClick={() => setQuickSelection({id:project.id,scope:deleteScope})}><ChevronRight className="w-4 h-4" /></Button>
+                          {isAdmin && <Button
+                            variant="ghost"
                             size="icon"
                             aria-label={`Delete project ${project.code}`} className="text-destructive hover:text-destructive hover:bg-destructive/10"
-                            onClick={() => setProjectToDelete({ id: project.id, code: project.code })}
+                            onClick={() => { setDeleteError(null); setProjectToDelete({ id: project.id, code: project.code, scope: deleteScope }); }}
                           >
                             <Trash2 className="w-4 h-4" />
-                          </Button>
+                          </Button>}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -200,12 +234,13 @@ export default function Projects() {
         </div>
       </div>
 
-      <Dialog open={!!quickProject} onOpenChange={open => !open && setQuickProject(null)}>
+      <Dialog open={!!quickProject} onOpenChange={open => !open && setQuickSelection(null)}>
         {quickProject && <DialogContent><DialogHeader><DialogTitle>{quickProject.title}</DialogTitle><DialogDescription>{quickProject.code} · {quickProject.status}</DialogDescription></DialogHeader>
           <dl className="grid grid-cols-2 gap-4 text-sm">
             <div><dt className="text-muted-foreground">Client</dt><dd>{quickProject.client?.name || '—'}</dd></div>
             <div><dt className="text-muted-foreground">Location</dt><dd>{quickProject.location || '—'}</dd></div>
             <div><dt className="text-muted-foreground">Date received</dt><dd>{quickProject.sample_receipt_date ? formatLabDate(quickProject.sample_receipt_date) : '—'}</dd></div>
+            <div><dt className="text-muted-foreground">Turnaround</dt><dd><TurnaroundIndicator project={quickProject} today={today}/></dd></div>
             <div><dt className="text-muted-foreground">Samples completed / released</dt><dd>{samplesQuery.isError || !samplesQuery.data ? 'Unavailable' : <CountProgress value={progressByProject.get(quickProject.id)?.completed ?? 0} total={progressByProject.get(quickProject.id)?.total ?? 0}/>}</dd></div>
           </dl>
           <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" asChild><Link to={`/samples?project=${quickProject.id}`}>View samples</Link></Button>
@@ -214,21 +249,21 @@ export default function Projects() {
       </Dialog>
 
       {/* Delete Confirmation Dialog */}
-      <AlertDialog open={!!projectToDelete} onOpenChange={(open) => !open && setProjectToDelete(null)}>
+      <AlertDialog open={!!projectToDelete && isAdmin && projectToDelete.scope === deleteScope} onOpenChange={(open) => { if (!open && !deleteLock.current) setProjectToDelete(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Project</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete project <strong>{projectToDelete?.code}</strong>? 
-              This will also delete all associated samples and results. This action cannot be undone.
+              {deletionBlocked || <>Permanently delete empty project <strong>{projectToDelete?.code}</strong>? Projects with associated records cannot be deleted. This action cannot be undone.</>}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {deleteError && <p role="alert" className="text-sm text-destructive">{deleteError}</p>}
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction 
-              onClick={handleDeleteProject}
+            <AlertDialogCancel disabled={deleteProject.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(event) => { event.preventDefault(); void handleDeleteProject(); }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={deleteProject.isPending}
+              disabled={deleteProject.isPending || !!deletionBlocked}
             >
               {deleteProject.isPending ? 'Deleting...' : 'Delete'}
             </AlertDialogAction>

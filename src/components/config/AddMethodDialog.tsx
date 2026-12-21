@@ -1,4 +1,4 @@
-import { errorMessage } from '@/lib/errorMessage';
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -68,7 +68,7 @@ export function AddMethodDialog({ open, onOpenChange }: AddMethodDialogProps) {
       toast.error(
         isDuplicateKeyError(error)
           ? `A method with code ${data.code} already exists in your laboratory`
-          : errorMessage(error, 'Failed to create method')
+          : providerErrorMessage(error, 'Unable to confirm method creation. Refresh the register before retrying.')
       );
     }
   };

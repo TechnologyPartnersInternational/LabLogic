@@ -67,7 +67,7 @@ BEGIN
       VALUES (org, 'test_calculation', 'Test calculation', 'test');
     INSERT INTO public.test_packages (id, name, lab_section, matrices, organization_id)
       VALUES ((lab.prefix || '-0000-4000-8000-0000000000c9')::uuid, 'Package ' || lab.code, 'wet_chemistry',
-              ARRAY['water']::public.matrix_type[], org);
+              ARRAY['water']::text[], org);
     INSERT INTO public.test_package_parameters (test_package_id, parameter_id, organization_id)
       VALUES ((lab.prefix || '-0000-4000-8000-0000000000c9')::uuid, (lab.prefix || '-0000-4000-8000-0000000000c5')::uuid, org);
   END LOOP;

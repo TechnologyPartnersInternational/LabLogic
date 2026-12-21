@@ -1,8 +1,11 @@
+import { isSampleFinished } from '@/lib/sampleProgress';
 import { formatLabDate } from '@/lib/labDates';
+import { TurnaroundIndicator,useTurnaroundToday } from '@/components/projects/TurnaroundIndicator';
 import { useState } from 'react';
 import { SampleMap } from '@/components/samples/SampleMap';
 import { useParams, Link } from 'react-router-dom';
-import { matrixLabels } from '@/constants/matrices';
+import { matrixLabel } from '@/constants/matrices';
+import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import { useProject, useProjectSamples } from '@/hooks/useProjects';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -30,6 +33,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { AddParametersDialog } from '@/components/samples/AddParametersDialog';
+import { RemoveUnusedTestsDialog } from '@/components/samples/RemoveUnusedTestsDialog';
 import { cn } from '@/lib/utils';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -58,10 +62,16 @@ const sampleStatusIcons: Record<string, React.ElementType> = {
 
 
 export default function ProjectDetail() {
+  const {labels:matrixLabels}=useMatrixRegistry();
   const [mapOpen, setMapOpen] = useState(false);
+  const today=useTurnaroundToday();
   const { id } = useParams<{ id: string }>();
-  const { data: project, isLoading: projectLoading, error } = useProject(id || '');
-  const { data: samples, isLoading: samplesLoading } = useProjectSamples(id || '');
+  const { data: project, isLoading: projectLoading, error } = useProject(id || '', true);
+  const samplesQuery = useProjectSamples(id || '');
+  const samples = samplesQuery.isError ? undefined : samplesQuery.data;
+  const samplesLoading = samplesQuery.isLoading;
+  const sampleCount = samples ? samples.length : null;
+  const finished = samples?.filter(s => isSampleFinished(s.status)).length;
 
   if (projectLoading) {
     return (
@@ -96,6 +106,12 @@ export default function ProjectDetail() {
             Back to Projects
           </Link>
         </Button>
+
+        {/* Keep the actual project identity visible after opening a register row or deep link. */}
+        <section aria-label="Selected project" className="min-w-0 space-y-1">
+          <h2 className="text-xl font-semibold text-foreground [overflow-wrap:anywhere]">{project.title}</h2>
+          <p className="text-sm font-mono text-muted-foreground [overflow-wrap:anywhere]">{project.code}</p>
+        </section>
 
         {/* Project Info Card */}
         <div className="lab-section-card">
@@ -141,6 +157,10 @@ export default function ProjectDetail() {
                 </div>
               )}
               
+              <div>
+                <p className="text-sm text-muted-foreground">Turnaround</p>
+                <TurnaroundIndicator project={project} today={today}/>
+              </div>
               {project.sample_receipt_date && (
                 <div>
                   <p className="text-sm text-muted-foreground">Sample Receipt Date</p>
@@ -154,11 +174,12 @@ export default function ProjectDetail() {
             
             <div className="space-y-4">
               <div>
-                <p className="text-sm text-muted-foreground">Total Samples</p>
+                <p className="text-sm text-muted-foreground">Visible samples</p>
                 <p className="font-medium flex items-center gap-2">
                   <Beaker className="w-4 h-4 text-muted-foreground" />
-                  {samples?.length || 0}
+                  {sampleCount ?? (samplesLoading ? 'Loading…' : 'Unavailable')}
                 </p>
+                {samples && <p className="text-xs text-muted-foreground">{finished}/{sampleCount} completed / released (recorded sample status)</p>}
               </div>
               
               {project.notes && (
@@ -178,7 +199,7 @@ export default function ProjectDetail() {
         <div className="lab-section-card">
           <div className="lab-section-header">
             <h2 className="font-semibold text-foreground">
-              Project Samples ({samples?.length || 0})
+              Project Samples ({sampleCount ?? '—'})
             </h2>
             {samples && samples.length > 0 && (
               <div className="flex flex-wrap gap-2">
@@ -190,11 +211,15 @@ export default function ProjectDetail() {
                   <Plus className="w-4 h-4 mr-1" />
                   Add Parameters
                 </Button>
-              </AddParametersDialog></div>
+              </AddParametersDialog>
+              {project.status === 'active' && <RemoveUnusedTestsDialog projectId={id!} samples={samples}/>}
+              </div>
             )}
           </div>
           
-          {samplesLoading ? (
+          {samplesQuery.isError ? (
+            <p role="alert" className="p-4 text-destructive">Sample status unavailable. <button type="button" className="underline" onClick={() => void samplesQuery.refetch()}>Retry</button></p>
+          ) : samplesLoading ? (
             <div className="p-4 space-y-2">
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-10 w-full" />
@@ -230,7 +255,7 @@ export default function ProjectDetail() {
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline">
-                          {matrixLabels[sample.matrix] || sample.matrix}
+                          {matrixLabels[sample.matrix] || matrixLabel(sample.matrix)}
                         </Badge>
                       </TableCell>
                       <TableCell className="text-muted-foreground">

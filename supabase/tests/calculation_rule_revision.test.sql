@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(12);
+SELECT plan(13);
 INSERT INTO auth.users(id,email) VALUES ('f5500000-0000-4000-8000-000000000001','rule-admin@synthetic.test'),('f5500000-0000-4000-8000-000000000002','rule-qa@synthetic.test');
 INSERT INTO public.organizations(id,name,slug) VALUES ('f5500000-0000-4000-8000-000000000003','Synthetic rule lab','synthetic-rule-lab'),('f5500000-0000-4000-8000-000000000004','Other rule lab','other-rule-lab');
 UPDATE public.profiles SET organization_id='f5500000-0000-4000-8000-000000000003' WHERE id IN ('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000002');
@@ -10,15 +10,16 @@ SELECT ok(NOT has_function_privilege('anon','public.update_calculation_rule_for_
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f5500000-0000-4000-8000-000000000001","role":"authenticated"}';
 SELECT throws_ok($$SELECT public.update_calculation_rule_for_actor('f5500000-0000-4000-8000-000000000002','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005','2020-01-01',true,'{}',false,'{}')$$,'42501',NULL,'Wrong actor denied');
-SELECT throws_ok($$SELECT public.update_calculation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000006','2020-01-01',true,'{}',false,'{}')$$,'40001',NULL,'Cross-lab target denied');
+SELECT throws_ok($$SELECT public.update_calculation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000006','2020-01-01',true,'{}',false,'{}')$$,'PT409',NULL,'Cross-lab target denied');
 SELECT throws_ok($$SELECT public.update_calculation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005','2020-01-01',true,'{}',true,'{"persist_authorized":"yes"}')$$,'22023',NULL,'Non-numeric settings denied');
 SELECT throws_ok($$SELECT public.update_calculation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005','2020-01-01',true,'{}',true,'{"persist_authorized":2}')$$,'22023',NULL,'Invalid persistence flag denied');
 SELECT throws_ok($$SELECT public.update_calculation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005','2020-01-01',true,'{}',true,'{"carbonate_max_ph":11}')$$,'22023',NULL,'Invalid carbonate scope denied');
 SELECT throws_ok($$SELECT public.update_calculation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005','2020-01-01',true,'{}',true,'{"ec_factor_seawater":0.65,"ec_min_seawater":100,"ec_max_seawater":100}')$$,'22023',NULL,'Degenerate EC interval denied');
 SELECT throws_ok($$SELECT public.update_calculation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005','2020-01-01',true,'{}',true,'{"ec_tolerance_freshwater":1}')$$,'22023',NULL,'Invalid EC tolerance denied');
 SELECT ok(public.update_calculation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005','2020-01-01',true,'{}',true,'{"persist_authorized":1}'),'Admin can save exact rule revision');
-SELECT throws_ok($$SELECT public.update_calculation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005','2020-01-01',true,'{}',false,'{}')$$,'40001',NULL,'Stale confirmation denied');
+SELECT throws_ok($$SELECT public.update_calculation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005','2020-01-01',true,'{}',false,'{}')$$,'PT409',NULL,'Stale confirmation denied');
 SELECT is((SELECT overrides FROM public.calculation_rule_configs WHERE id='f5500000-0000-4000-8000-000000000005'),'{"persist_authorized":1}'::jsonb,'Confirmed settings retained');
+SELECT is((SELECT count(*) FROM public.audit_logs WHERE entity_type='calculation_rule_configs' AND entity_id='f5500000-0000-4000-8000-000000000005' AND action='update' AND user_id=auth.uid() AND previous_value->'overrides'='{}'::jsonb AND new_value->'overrides'='{"persist_authorized":1}'::jsonb AND created_at IS NOT NULL),1::bigint,'Calculation rule audit retains exact settings and actor, with no event for rejected requests');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f5500000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT throws_ok($$SELECT public.update_calculation_rule_for_actor('f5500000-0000-4000-8000-000000000002','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005',(SELECT updated_at FROM public.calculation_rule_configs WHERE id='f5500000-0000-4000-8000-000000000005'),true,'{"persist_authorized":1}',false,'{}')$$,'42501',NULL,'QA cannot change calculation authorization');
 SELECT * FROM finish();

@@ -1,4 +1,4 @@
-export const archiveCollections=["organizations","clients","projects","samples","results","departments","parameters","parameter_configs","methods","test_packages","test_package_parameters","calculation_rule_configs","validation_rule_configs","validation_errors","compliance_documents","user_roles","result_calculation_provenance","profiles","lab_settings","approval_snapshots","audit_events","issued_certificates","certificate_amendments"] as const;
+export const archiveCollections=["organizations","clients","projects","samples","results","departments","parameters","parameter_configs","methods","lab_matrices","lab_starter_packs","test_packages","test_package_parameters","calculation_rule_configs","validation_rule_configs","validation_errors","compliance_documents","user_roles","result_calculation_provenance","profiles","lab_settings","approval_snapshots","audit_events","issued_certificates","certificate_amendments"] as const;
 export type ArchiveCollection=typeof archiveCollections[number];
 type Obj=Record<string,unknown>;
 const object=(x:unknown):x is Obj=>!!x&&typeof x==='object'&&!Array.isArray(x);
@@ -25,6 +25,16 @@ export function validateArchivePage(text:string,e:{actor:string;lab:string;colle
  }else if(e.collection==='certificate_amendments'){
    if(typeof record.project_id!=='string'||!count(record.version)||record.version<2||
       row.key!==record.project_id+'/'+String(record.version).padStart(4,'0'))throw new Error('Certificate amendment archive key changed');
+ }else if(e.collection==='lab_matrices'){
+   if(typeof record.code!=='string'||!/^[a-z][a-z0-9_]{1,63}$/.test(record.code)||
+      row.key!==record.code||record.code==='all'||record.code==='custom'||
+      typeof record.label!=='string'||record.label.trim().length<2||record.label.trim().length>100)
+     throw new Error('Matrix registry archive key changed');
+ }else if(e.collection==='lab_starter_packs'){
+   if(typeof record.pack_id!=='string'||!/^[a-z][a-z0-9_]{1,63}$/.test(record.pack_id)||
+      row.key!==record.pack_id||typeof record.installed_at!=='string'||
+      !Number.isFinite(Date.parse(record.installed_at)))
+     throw new Error('Installed starter pack archive key changed');
  }else if(e.collection==='approval_snapshots'){
    // Server function sets UTC; retain exact fractional-second precision.
    if(typeof record.result_id!=='string'||typeof record.approved_at!=='string'||
@@ -38,3 +48,4 @@ export function validateArchivePage(text:string,e:{actor:string;lab:string;colle
  x.next_cursor!==null||seen!==x.total_count))throw new Error('Collection incomplete; restart export');
  return {total:x.total_count,count:x.records.length,next:x.has_more?previous:null};
 }
+

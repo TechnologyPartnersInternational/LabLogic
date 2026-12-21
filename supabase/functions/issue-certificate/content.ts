@@ -1,4 +1,8 @@
-// Server-side renderer. No user-supplied PDF, HTML, images or remote fonts.
+// Server-side renderer. No user-supplied PDF, HTML, compressed images or remote fonts.
+import { recordedConditions } from "./conditions.ts";
+import { formatScientificPdfText } from "../_shared/pdfScientificText.ts";
+import { formatLabDate, formatLabTimestamp } from "../_shared/labDates.ts";
+import { countCertificateSampleRecords } from "./sampleIdentity.ts";
 
 type Obj = Record<string, unknown>;
 function obj(value: unknown): Obj {
@@ -8,6 +12,20 @@ function obj(value: unknown): Obj {
 function required(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) throw new Error("Missing certificate field");
   return value;
+}
+function approvedTimestamp(value: unknown): string {
+  const display = formatLabTimestamp(required(value));
+  if (display === "Invalid recorded timestamp") throw new Error("Invalid recorded approval timestamp");
+  return display;
+}
+// Analysis dates come only from the immutable approval snapshot. Do not
+// substitute an entry, approval, issue or project-level date for missing evidence.
+function analysisDate(value: unknown): string {
+  if (value === null) return "Not recorded";
+  const date = required(value);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || formatLabDate(date) === "Invalid recorded date")
+    throw new Error("Invalid recorded analysis date");
+  return date;
 }
 function optional(value: unknown): string {
   return value == null || value === "" ? "Not recorded" : required(value);
@@ -69,38 +87,89 @@ export function reportValue(value: unknown, metadata: unknown): string {
   if (q || !finite(entered) || !numeric.test(canonical) || !Number.isFinite(Number(canonical))) throw new Error("Invalid converted value");
   return canonical;
 }
-// Standard font has limited glyphs. Fail closed on unsupported text instead
-// of silently corrupting sample labels or analyte names. Explicit scientific
-// typographic equivalents are supported.
-function printable(s: string): string {
-  const text = s.replace(/[₀₁₂₃₄₅₆₇₈₉]/g, c => String("₀₁₂₃₄₅₆₇₈₉".indexOf(c)))
-    .replace(/[µμ]/g,"u").replace(/×/g,"x").replace(/°/g," deg ").replace(/[\r\n\t]/g," ");
-  if (/[^\x20-\x7e]/.test(text)) throw new Error("Certificate contains text unsupported by the current PDF font");
-  return text;
+export interface CertificateRecord {
+  groupKey: string;
+  groupLabel: string;
+  sampleLines: string[];
+  resultLines: string[];
+  unit: string;
+  metadataLines: string[];
 }
-export function certificateLines(source: unknown): string[] {
+
+/** Structure validated manifest data before layout. Group keys use the exact
+ * recorded values, not display text, and result evidence is never merged. */
+export function certificateSections(source: unknown): {header:string[];records:CertificateRecord[]} {
   const m = obj(source);
   if (m.schema_version !== 1 || typeof m.version !== "number" || !Number.isInteger(m.version) || m.version<1 || m.version>1000 || typeof m.include_calculated !== "boolean" ||
       !Array.isArray(m.results) || !m.results.length) throw new Error("Invalid certificate manifest");
-  const extended=m.report_metadata_version===1;
+  const conditions=m.report_metadata_version===2;
+  const extended=m.report_metadata_version===1 || conditions;
   if (m.report_metadata_version !== undefined && !extended) throw new Error("Invalid reporting metadata version");
   if (extended) {
     countText(m.sample_count,false);
-    const samples = new Set(m.results.map(item => required(obj(item).sample_id)));
-    if (samples.size !== m.sample_count) throw new Error("Certificate sample count mismatch");
+    const sampleCount = conditions ? countCertificateSampleRecords(m.results) : new Set(m.results.map(item => required(obj(item).sample_id))).size;
+    if (sampleCount !== m.sample_count) throw new Error("Certificate sample count mismatch");
+  }
+  const cancelled: string[] = [];
+  if (m.cancelled_samples!==undefined) {
+    if(!Array.isArray(m.cancelled_samples)||!conditions) throw new Error("Invalid cancelled sample evidence");
+    const active=new Set(m.results.map(item=>required(obj(item).sample_record_id)));
+    const seen=new Set<string>();
+    for(const value of m.cancelled_samples) {
+      const item=obj(value), id=required(item.sample_record_id);
+      if(active.has(id)||seen.has(id)) throw new Error("Duplicate or active cancelled sample");
+      seen.add(id);
+      cancelled.push("Cancelled sample: "+required(item.sample_id)+" (excluded from analytical results).");
+    }
+  }
+  const scoped=m.report_kind!==undefined;
+  if (scoped && (m.version!==1 || !conditions || (m.report_kind!=="interim" && m.report_kind!=="partial") ||
+      !Array.isArray(m.omitted_samples) || !m.omitted_samples.length)) throw new Error("Invalid scoped report");
+  const reportTitle=scoped ? (m.report_kind==="interim" ? "INTERIM REPORT" : "PARTIAL REPORT") : "Certificate of analysis";
+  const omitted:string[]=[];
+  if (scoped) {
+    const active=new Set(m.results.map(item=>required(obj(item).sample_record_id)));
+    for (const row of m.omitted_samples as unknown[]) {
+      const s=obj(row), id=required(s.sample_record_id);
+      if(active.has(id)) throw new Error("Duplicate or included omitted sample");
+      active.add(id);
+      omitted.push("Not included: "+required(s.sample_id)+" | Recorded status: "+required(s.status));
+    }
+  }
+  const prior:string[]=[];
+  if(m.prior_scoped_reports!==undefined) {
+    if(scoped||!Array.isArray(m.prior_scoped_reports)) throw new Error("Invalid prior report evidence");
+    for(const n of m.prior_scoped_reports) {
+      const number=required(n);
+      if(!/^(IR|PR)-[A-F0-9]{32}$/.test(number)) throw new Error("Invalid prior report reference");
+      prior.push("Related earlier scoped report: "+number);
+    }
   }
   const amended=m.version>1;
   if (amended && (m.amends_version!==m.version-1 || m.original_certificate_number!==m.certificate_number ||
       typeof m.amendment_reason!=="string" || !m.amendment_reason.trim() || m.amendment_reason.length>500 ||
       typeof m.amendment_date!=="string" || !/^\d{4}-\d{2}-\d{2}$/.test(m.amendment_date))) throw new Error("Invalid amendment evidence");
+  const analytical=m.amendment_kind==="analytical";
+  if(m.amendment_kind!==undefined&&(!amended||!analytical||
+    typeof m.analytical_amendment_request_id!=="string"||typeof m.analytical_source_pdf_sha256!=="string"||
+    !/^[a-f0-9]{64}$/.test(m.analytical_source_pdf_sha256))) throw new Error("Invalid analytical amendment evidence");
   const lines = [
-    required(m.lab_name), "Laboratory address: " + optional(m.lab_address),
-    "Certificate of analysis: " + required(m.certificate_number) + " | Version " + m.version,
+    required(m.lab_name), "Laboratory address: " + recordedText(m.lab_address),
+    ...(Object.prototype.hasOwnProperty.call(m,'lab_phone') ? ["Laboratory phone: " + recordedText(m.lab_phone)] : []),
+    ...(Object.prototype.hasOwnProperty.call(m,'lab_email') ? ["Laboratory email: " + recordedText(m.lab_email)] : []),
+    ...(Object.prototype.hasOwnProperty.call(m,'lab_accreditation') ? ["Recorded accreditation: " + recordedText(m.lab_accreditation)] : []),
+    ...(Object.prototype.hasOwnProperty.call(m,'lab_manager_name') ? ["Recorded laboratory manager (contact): " + recordedText(m.lab_manager_name)] : []),
+    ...(Object.prototype.hasOwnProperty.call(m,'lab_qa_contact_name') ? ["Recorded QA contact: " + recordedText(m.lab_qa_contact_name)] : []),
+    reportTitle + ": " + required(m.certificate_number) + " | Version " + m.version,
+    ...(scoped?["NOT A FINAL CERTIFICATE - project remains incomplete or only a selected scope is reported.",
+      "Final project certificate reference (when issued): "+required(m.final_certificate_number),
+      "Only the independently approved samples listed below are reported.",...omitted]:prior),
     ...(amended ? ["AMENDED CERTIFICATE - supersedes version " + m.amends_version,
       "Original certificate: " + required(m.original_certificate_number) + " | Version 1",
       "Amendment date: " + required(m.amendment_date),
-      "Reason (reporting scope only): " + required(m.amendment_reason)] : []),
-    "Recorded release date: " + required(m.release_date),
+      (analytical ? "Reason (analytical correction): " : "Reason (reporting scope only): ") + required(m.amendment_reason)] : []),
+    ...(scoped ? ["Scoped report issue date: "+required(m.release_date)] :
+      ["Recorded release date: "+required(m.release_date),"Certificate issue date: "+required(m.release_date)]),
     "Client: " + required(m.client_name), "Client address: " + optional(m.client_address),
     "Project: " + required(m.project_code) + " / " + required(m.project_title),
     "Location: " + optional(m.location), "Collection: " + optional(m.collection_date) + " | Receipt: " + optional(m.receipt_date),
@@ -109,13 +178,15 @@ export function certificateLines(source: unknown): string[] {
       "Number of samples: " + countText(m.sample_count,false),
       "Sampled by: " + recordedText(m.sampler_name) + " | Company: " + recordedText(m.sampler_company)
     ] : []),
-    "Recorded release by: " + required(m.released_by),
+    ...(scoped?[]:["Recorded release by: "+required(m.released_by)]),
     "Authenticated QA issuance authorization: " + required(m.issuer_name),
     "Authorization is an authenticated application record, not a cryptographic signature.",
     m.include_calculated ? "Approved calculated results included and labelled." :
       "Approved calculated results excluded by issuer (" + numberText(m.excluded_calculated_count) + ").",
+    ...cancelled,
     "Results relate to the identified samples only.", ""
   ];
+  const records: CertificateRecord[] = [];
   const ids = new Set<string>();
   for (const item of m.results) {
     const r = obj(item), md = obj(r.metadata), v = obj(r.analytical_value);
@@ -123,10 +194,12 @@ export function certificateLines(source: unknown): string[] {
     if (ids.has(id)) throw new Error("Duplicate result");
     ids.add(id);
     if (typeof v.is_calculated !== "boolean" || (!m.include_calculated && v.is_calculated)) throw new Error("Invalid result basis for certificate scope");
+    if (conditions && (!Object.prototype.hasOwnProperty.call(r,"sample_condition") || !Object.prototype.hasOwnProperty.call(r,"preservation_type")))
+      throw new Error("Missing recorded sample condition evidence");
     const mdl = required(md.mdl_text), loq = required(md.loq_text);
     if (!numeric.test(mdl) || !numeric.test(loq) || !finite(mdl) || !finite(loq)) throw new Error("Invalid analytical limits");
     if (Number(mdl)<0 || Number(loq)<Number(mdl)) throw new Error("Invalid analytical limits");
-    lines.push(
+    const sampleLines = [
       "Sample: " + required(r.sample_id) + " | Field ID: " + optional(r.field_id),
       "Matrix: " + required(r.matrix) + " | Depth: " + optional(r.depth),
       "Collection: " + optional(r.collection_date) + " | Location: " + optional(r.location),
@@ -134,11 +207,37 @@ export function certificateLines(source: unknown): string[] {
         "Sampling type: " + recordedText(r.sampling_type) + " | Time: " + recordedText(r.collection_time),
         "Containers: " + recordedContainers(r.container_types) + " | Count: " + (r.container_count == null ? "Not recorded" : countText(r.container_count,true))
       ] : []),
+      ...(conditions ? ["Sample condition: " + recordedConditions(r.sample_condition),
+        "Preservation: " + recordedText(r.preservation_type)] : [])
+    ];
+    const resultLines = [
       required(md.parameter_name) + " (" + required(md.parameter_abbr) + ") - " + (v.is_calculated ? "calculated" : "measured"),
-      "Result: " + reportValue(v,md) + " " + required(v.canonical_unit),
+      "Result: " + reportValue(v,md) + " " + required(v.canonical_unit)
+    ];
+    const metadataLines = [
+      ...(r.analytical_correction!==undefined ? ["Analytical correction: "+required(obj(r.analytical_correction).reason)] : []),
+      ...(Object.prototype.hasOwnProperty.call(v,"analysis_date") ? [
+        "Recorded analysis date: " + analysisDate(v.analysis_date)
+      ] : []),
       "MDL: " + mdl + " | LOQ: " + loq + " | Method: " + required(md.method_code),
-      "Approved by: " + required(r.approver_name) + " | " + required(r.approved_at), ""
-    );
+      "Approved by: " + required(r.approver_name) + " | " + approvedTimestamp(r.approved_at)
+    ];
+    records.push({
+      groupKey: JSON.stringify([r.matrix,r.location ?? null]),
+      groupLabel: formatScientificPdfText("Matrix: " + required(r.matrix) + " | Location: " + optional(r.location)),
+      sampleLines: sampleLines.map(formatScientificPdfText),
+      resultLines: resultLines.map(formatScientificPdfText),
+      unit: formatScientificPdfText(required(v.canonical_unit)),
+      metadataLines: metadataLines.map(formatScientificPdfText),
+    });
   }
-  return lines.map(printable);
+  return {header:lines.map(formatScientificPdfText),records};
+}
+
+/** Stable linear evidence representation, independent of presentation order. */
+export function certificateLines(source: unknown): string[] {
+  const {header,records}=certificateSections(source);
+  return [...header,...records.flatMap(record=>[
+    ...record.sampleLines,...record.resultLines,...record.metadataLines,""
+  ])];
 }

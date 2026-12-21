@@ -9,7 +9,7 @@ export function canAccessRoute(path: string, roles: AccessRoles): boolean {
   if (normalized === '/setup' || normalized.startsWith('/config/') || normalized.startsWith('/admin/')) return roles.isAdmin;
   if (['/review', '/reports', '/completed'].includes(normalized)) return roles.isAdmin || roles.isLabSupervisor || roles.isQaOfficer;
   if (normalized === '/validations' || normalized === '/audit') return roles.isAdmin || roles.isQaOfficer;
-  return ['/', '/projects', '/samples', '/results', '/settings/profile'].includes(normalized)
+  return ['/', '/analytics', '/projects', '/samples', '/results', '/settings/profile'].includes(normalized)
     || /^\/(projects|results)\/[^/]+$/.test(normalized);
 }
 export function canReleaseFromReports(roles: AccessRoles): boolean {

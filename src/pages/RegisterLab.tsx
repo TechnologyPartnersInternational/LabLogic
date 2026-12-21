@@ -1,5 +1,7 @@
-import { errorMessage } from '@/lib/errorMessage';
-import { useState, useEffect } from "react";
+import { newPasswordError } from '@/lib/newPasswordPolicy';
+import { providerErrorMessage } from '@/lib/errorMessage';
+import { completeRegistration, RegistrationError, validLabSlug } from '@/lib/registrationFlow';
+import { useState, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
@@ -29,16 +31,13 @@ import {
 } from "lucide-react";
 import { z } from "zod";
 import { toast } from "sonner";
-import { labTemplates } from "@/data/labTemplates";
+import { workspaceLabTemplates } from "@/data/labTemplates";
 import { decodeDepartmentGroups } from "@/lib/departmentIntegrity";
 import '../components/landing/people.css';
 import appLogo from "@/assets/lablogic-logo-transparent.png";
 import { checkUpload, fileExtension, UPLOAD_RULES } from "@/lib/uploadLimits";
 
 const emailSchema = z.string().trim().email("Invalid email address");
-const passwordSchema = z
-  .string()
-  .min(8, "Password must be at least 8 characters");
 
 function generateSlug(name: string): string {
   return name
@@ -70,13 +69,16 @@ export default function RegisterLab() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [confirmationPending, setConfirmationPending] = useState(false);
+  const [registered, setRegistered] = useState(false);
+  const submitting = useRef(false);
 
   // Existing tenant members should never remain on the register flow
   useEffect(() => {
-    if (!loading && user && profile?.organization_id) {
+    if (!loading && user && profile?.organization_id && !isSubmitting && !registered) {
       navigate('/', { replace: true });
     }
-  }, [loading, user, profile?.organization_id, navigate]);
+  }, [loading, user, profile?.organization_id, navigate, isSubmitting, registered]);
 
   // Auto-skip step 1 if user becomes available later (e.g. after refresh)
   useEffect(() => {
@@ -97,7 +99,7 @@ export default function RegisterLab() {
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
 
   // Step 3
-  const [selectedSuite, setSelectedSuite] = useState<string | null>(null);
+  const [selectedSuites, setSelectedSuites] = useState<string[]>([]);
 
   const handleLabNameChange = (val: string) => {
     setLabName(val);
@@ -131,10 +133,9 @@ export default function RegisterLab() {
       setError("Invalid email address");
       return false;
     }
-    try {
-      passwordSchema.parse(password);
-    } catch {
-      setError("Password must be at least 8 characters");
+    const passwordError = newPasswordError(password);
+    if (passwordError) {
+      setError(passwordError);
       return false;
     }
     return true;
@@ -146,90 +147,87 @@ export default function RegisterLab() {
       setError("Lab name must be at least 2 characters");
       return false;
     }
-    if (!slug || slug.length < 2) {
-      setError("Invalid lab slug");
+    if (!validLabSlug(slug)) {
+      setError("Enter 2–48 letters, numbers or hyphens, without a leading or trailing hyphen.");
       return false;
     }
     return true;
   };
 
   const handleSubmit = async () => {
-    if (!selectedSuite) {
+    if (submitting.current || loading || registered || (confirmationPending && !user)) return;
+    if (!selectedSuites.length) {
       setError("Please select a laboratory suite");
       return;
     }
+    if (!validateStep2() || (!user && !validateStep1())) return;
+    if (user && confirmationPending && user.email?.trim().toLowerCase() !== email.trim().toLowerCase()) {
+      setError("Sign in with the email used to start this registration.");
+      return;
+    }
+    submitting.current = true;
     setError(null);
     setIsSubmitting(true);
-
     try {
-      let userId = user?.id;
-
-      // 1. Sign up user only if not already logged in
-      if (!userId) {
-        const { data: authData, error: authError } = await supabase.auth.signUp(
-          {
-            email,
-            password,
-            options: { data: { full_name: fullName } },
-          },
-        );
-        if (authError) throw authError;
-        if (!authData.user) throw new Error("Failed to create account");
-        userId = authData.user.id;
+      const templates = workspaceLabTemplates.filter(t => selectedSuites.includes(t.id));
+      if (templates.length !== selectedSuites.length) throw new RegistrationError("Select available starter packs.");
+      const grouped = new Map<string, (typeof templates)[number]['departments'][number]>();
+      for (const template of templates) for (const department of template.departments) {
+        const previous=grouped.get(department.slug);
+        const groups=[...(previous?.analyteGroups ?? []),...department.analyteGroups];
+        grouped.set(department.slug,{...department,analyteGroups:[...new Map(groups.map(group=>[group.key,group])).values()]});
       }
-
-      // 2. Register organization via RPC
-      const template = labTemplates.find((t) => t.id === selectedSuite);
-      const { data: orgId, error: rpcErr } = await supabase.rpc(
-        "register_organization",
-        {
-          _user_id: userId,
-          _org_name: labName.trim(),
-          _org_slug: slug,
-          _industry_suite: selectedSuite,
-          _accreditation: template?.standard || undefined,
+      const departments = [...grouped.values()]
+        .map(d => ({name:d.name,slug:d.slug,icon:d.icon,analyte_groups:decodeDepartmentGroups(d.analyteGroups)}));
+      const outcome = await completeRegistration({
+        actor:user?.id,email,password,fullName,labName,slug,
+      }, {
+        slugTaken:async (value) => {
+          const {data,error:lookupError}=await supabase.rpc('get_org_by_slug',{_slug:value});
+          if(lookupError || !data) throw new RegistrationError("Could not check the laboratory web name. Check your connection and retry.");
+          return data.length>0;
         },
-      );
-      if (rpcErr) throw rpcErr;
-
-      if (logoFile && orgId && !(await uploadLabLogo(orgId, logoFile))) {
-        toast.warning("Your laboratory was created, but the logo could not be uploaded.");
+        signUp:async (address,secret,name) => {
+          const {data,error:signupError}=await supabase.auth.signUp({
+            email:address,password:secret,
+            options:{data:{full_name:name},emailRedirectTo:window.location.origin+'/register-lab'},
+          });
+          if(signupError)throw signupError;
+          return {userId:data.user?.id??null,sessionUserId:data.session?.user.id??null};
+        },
+        currentUser:async()=>{
+          const {data,error:authError}=await supabase.auth.getUser();
+          if(authError)throw authError;
+          return data.user?.id??null;
+        },
+        register:async(actor,name,value)=>{
+          const {data,error:rpcError}=await supabase.rpc('register_laboratory_workspace',{
+            _user_id:actor,_org_name:name,_org_slug:value,_packs:selectedSuites,_departments:departments,
+          });
+          if(rpcError)throw rpcError;
+          return data;
+        },
+      });
+      setPassword("");
+      if(outcome.kind==='confirm'){
+        setConfirmationPending(true);
+        return;
       }
-
-      // 3. Seed departments from the template
-      if (template && orgId) {
-        const deptRows = template.departments.map((dept, i) => ({
-          name: dept.name,
-          slug: dept.slug,
-          icon: dept.icon,
-          analyte_groups: decodeDepartmentGroups(dept.analyteGroups),
-          sort_order: i + 1,
-          organization_id: orgId,
-          created_by: userId,
-        }));
-        const { error: deptErr } = await supabase.from("departments").insert(deptRows);
-        if (deptErr) {
-          toast.warning("Your laboratory was created, but its departments could not be set up.");
-        }
-
-        // Seed lab_type setting
-        const { error: settingErr } = await supabase.from("lab_settings").insert({
-          setting_key: "lab_type",
-          setting_value: selectedSuite,
-          organization_id: orgId,
-        });
-        if (settingErr) {
-          toast.warning("Your laboratory was created, but its laboratory type could not be saved.");
+      setRegistered(true);
+      // Branding is optional and outside the atomic registration transaction.
+      if(logoFile){
+        try {
+          if(!(await uploadLabLogo(outcome.organizationId,logoFile))) throw new Error('Logo upload incomplete');
+        } catch {
+          toast.warning("Your laboratory was created, but the logo could not be uploaded. Add it later in Profile Settings.");
         }
       }
-
       toast.success("Laboratory registered successfully!");
-      // Small delay to let auth session establish
-      setTimeout(() => navigate("/"), 500);
     } catch (err: unknown) {
-      console.error("Registration error:", err);
-      setError(errorMessage(err, "Registration failed"));
+      setError(err instanceof RegistrationError ? err.message : providerErrorMessage(err,
+        "Laboratory registration was not confirmed. If your account was created, sign in again to check your workspace before retrying."));
     } finally {
+      submitting.current = false;
       setIsSubmitting(false);
     }
   };
@@ -252,7 +250,7 @@ export default function RegisterLab() {
                 Signed in as{" "}
                 <strong className="text-foreground">{user.email}</strong>
               </span>
-              <Button variant="outline" size="sm" onClick={() => signOut()}>
+              <Button variant="outline" size="sm" disabled={isSubmitting} onClick={() => signOut()}>
                 Sign Out
               </Button>
             </div>
@@ -290,14 +288,14 @@ export default function RegisterLab() {
                 ? "Your Details"
                 : step === 2
                   ? "Lab Details"
-                  : "Select Lab Suite"}
+                  : "Choose Starter Packs"}
             </CardTitle>
             <CardDescription>
               {step === 1
                 ? "Create your administrator account"
                 : step === 2
                   ? "Set up your laboratory identity"
-                  : "Choose your industry specialization"}
+                  : "Select one or more industries. You can install additional packs later."}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -308,19 +306,28 @@ export default function RegisterLab() {
               </Alert>
             )}
 
+            {registered ? (
+              <div className="space-y-4">
+                <p role="status">Your laboratory and selected starter departments have been created. Open your workspace to continue.</p>
+                <Button asChild className="w-full" disabled={isSubmitting}><a href="/">Open laboratory</a></Button>
+              </div>
+            ) : <>
+            {confirmationPending && !user && <Alert className="mb-4"><AlertDescription>Check your email to confirm your account, then return to registration. If you already have an account, sign in. No laboratory has been created yet. You can resume with that account.</AlertDescription><Link to="/auth" className="underline text-sm">Sign in</Link></Alert>}
             {step === 1 && (
               <div className="space-y-4">
                 <div className="space-y-2">
-                  <Label>Full Name</Label>
+                  <Label htmlFor="register-full-name">Full Name</Label>
                   <Input
+                    id="register-full-name"
                     placeholder="Dr. Jane Smith"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label>Work Email</Label>
+                  <Label htmlFor="register-email">Work Email</Label>
                   <Input
+                    id="register-email"
                     type="email"
                     placeholder="jane@lab.com"
                     value={email}
@@ -328,10 +335,11 @@ export default function RegisterLab() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label>Password</Label>
+                  <Label htmlFor="register-password">Password</Label>
                   <div className="relative">
                     <Input
-                      type={showPassword ? "text" : "password"}
+                      id="register-password"
+                    type={showPassword ? "text" : "password"}
                       placeholder="••••••••"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
@@ -350,7 +358,7 @@ export default function RegisterLab() {
                     </button>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Min. 8 characters
+                    At least 8 characters; avoid common passwords
                   </p>
                 </div>
                 <Button
@@ -365,19 +373,21 @@ export default function RegisterLab() {
             {step === 2 && (
               <div className="space-y-4">
                 <div className="space-y-2">
-                  <Label>Laboratory Name</Label>
+                  <Label htmlFor="register-lab-name">Laboratory Name</Label>
                   <Input
+                    id="register-lab-name"
                     placeholder="Acme Environmental Labs"
                     value={labName}
                     onChange={(e) => handleLabNameChange(e.target.value)}
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label>URL Slug</Label>
+                  <Label htmlFor="register-slug">URL Slug</Label>
                   <div className="flex items-center gap-1 text-sm text-muted-foreground">
                     <span>/join/</span>
                     <Input
-                      value={slug}
+                      id="register-slug"
+                    value={slug}
                       onChange={(e) =>
                         setSlug(
                           e.target.value
@@ -438,14 +448,16 @@ export default function RegisterLab() {
 
             {step === 3 && (
               <div className="space-y-4">
-                <div className="grid gap-3">
-                  {labTemplates.map((t) => (
+                <div className="grid gap-3 max-h-[55vh] overflow-y-auto pr-1">
+                  {workspaceLabTemplates.map((t) => (
                     <button
                       key={t.id}
                       type="button"
-                      onClick={() => setSelectedSuite(t.id)}
+                      disabled={isSubmitting}
+                      aria-pressed={selectedSuites.includes(t.id)}
+                      onClick={() => setSelectedSuites(prev => prev.includes(t.id) ? prev.filter(id => id !== t.id) : [...prev,t.id])}
                       className={`w-full text-left p-4 rounded-lg border-2 transition-colors ${
-                        selectedSuite === t.id
+                        selectedSuites.includes(t.id)
                           ? "border-primary bg-primary/5"
                           : "border-border hover:border-primary/40"
                       }`}
@@ -453,7 +465,7 @@ export default function RegisterLab() {
                       <div className="flex items-center justify-between mb-1">
                         <span className="font-medium text-sm">{t.name}</span>
                         <Badge variant="secondary" className="text-xs">
-                          {t.standard}
+                          {selectedSuites.includes(t.id) ? "Selected" : "Select"}
                         </Badge>
                       </div>
                       <p className="text-xs text-muted-foreground">
@@ -477,6 +489,7 @@ export default function RegisterLab() {
                   <Button
                     variant="outline"
                     onClick={() => setStep(2)}
+                    disabled={isSubmitting}
                     className="flex-1"
                   >
                     <ArrowLeft className="w-4 h-4 mr-2" /> Back
@@ -484,7 +497,7 @@ export default function RegisterLab() {
                   <Button
                     className="flex-1"
                     onClick={handleSubmit}
-                    disabled={isSubmitting || !selectedSuite}
+                    disabled={loading || isSubmitting || !selectedSuites.length || (confirmationPending && !user)}
                   >
                     {isSubmitting ? (
                       <>
@@ -507,6 +520,7 @@ export default function RegisterLab() {
                 </Link>
               </p>
             )}
+            </>}
           </CardContent>
         </Card>
       </div>

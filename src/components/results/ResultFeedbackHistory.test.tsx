@@ -23,6 +23,17 @@ describe('result-scoped feedback history',()=>{
   expect(screen.getByText('14 Dec 2026, 02:00:00 WAT')).toHaveAttribute('datetime',event.created_at);
   expect(state.rpc).toHaveBeenCalledWith('result_feedback_history_for_actor',{_expected_actor:'analyst',_expected_lab:'lab',_project_id:'project',_result_id:'result',_expected_updated_at:revision});
  });
+ it('distinguishes QA review deficiencies from analytical returns without changing the recorded event',async()=>{
+  state.actor='supervisor';state.role='lab_supervisor';
+  const technical={...event,id:'f0000000-0000-4000-8000-000000000002',created_at:'2026-12-14T02:00:00Z',
+    actor_id:'qa',actor_name:'Synthetic QA',from_status:'reviewed',to_status:'pending_review',reason:'Verify method record'};
+  state.rpc.mockResolvedValue({data:[technical,event],error:null});mount();
+  fireEvent.click(screen.getByRole('button',{name:'Load feedback history'}));
+  expect(await screen.findByText('Verify method record')).toBeInTheDocument();
+  expect(screen.getByText(/Returned for supervisory review/)).toBeInTheDocument();
+  expect(screen.getByText(/Returned by reviewer/)).toBeInTheDocument();
+  expect(screen.getByText('Retained reason')).toBeInTheDocument();
+ });
  it('discards history cache when assignments change and never displays a rejected access response',async()=>{
   state.rpc.mockResolvedValueOnce({data:[event],error:null}).mockResolvedValueOnce({data:null,error:{code:'42501'}});
   const view=mount();

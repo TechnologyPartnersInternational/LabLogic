@@ -1,4 +1,8 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
+import { useCommercialScope } from '@/hooks/useCommercialScope';
+import { Link } from 'react-router-dom';
+import { matrixLabel } from '@/constants/matrices';
+import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import {
   Dialog,
   DialogContent,
@@ -34,7 +38,15 @@ interface AddParametersDialogProps {
 }
 
 export function AddParametersDialog({ projectId, samples, children }: AddParametersDialogProps) {
+  const {labels:matrixLabels}=useMatrixRegistry();
   const [open, setOpen] = useState(false);
+  const scope = useCommercialScope();
+  const currentScope = JSON.stringify([projectId, scope.key]);
+  const [openedScope, setOpenedScope] = useState('');
+  const current = scope.enabled && openedScope === currentScope;
+  const [needsRefresh, setNeedsRefresh] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const busy = useRef(false);
   const [selectedSamples, setSelectedSamples] = useState<string[]>([]);
   const [selectedParams, setSelectedParams] = useState<string[]>([]);
   const [step, setStep] = useState<'samples' | 'parameters'>('samples');
@@ -67,18 +79,18 @@ export function AddParametersDialog({ projectId, samples, children }: AddParamet
   // Filter configs by selected matrices
   const availableConfigs = useMemo(() => {
     if (selectedMatrices.size === 0) return [];
-    return (parameterConfigs || []).filter((c) => selectedMatrices.has(c.matrix));
+    return (parameterConfigs || []).filter((c) => selectedMatrices.has(c.matrix) && c.parameter && c.method);
   }, [parameterConfigs, selectedMatrices]);
 
   // Group configs by analyte group
   const groupedConfigs = useMemo(() => {
     return availableConfigs.reduce((acc, config) => {
-      const group = `${config.matrix} — ${config.parameter?.analyte_group || 'Other'}`;
+      const group = `${matrixLabels[config.matrix] ?? matrixLabel(config.matrix)} — ${config.parameter?.analyte_group || 'Other'}`;
       if (!acc[group]) acc[group] = [];
       acc[group].push(config);
       return acc;
     }, {} as Record<string, ParameterConfigWithRelations[]>);
-  }, [availableConfigs]);
+  }, [availableConfigs, matrixLabels]);
 
   // Count how many new results would be created (excluding duplicates)
   const newResultsCount = useMemo(() => {
@@ -129,10 +141,11 @@ export function AddParametersDialog({ projectId, samples, children }: AddParamet
   };
 
   const handleSubmit = async () => {
-    if (!verifiedSelection) {
+    if (busy.current || createResults.isPending || refreshing || needsRefresh || !current || !verifiedSelection) {
       toast.error('Verify the current test assignments and configurations before adding parameters.');
       return;
     }
+    busy.current = true;
     try {
       const resultsData: Array<{
         sample_id: string;
@@ -165,17 +178,39 @@ export function AddParametersDialog({ projectId, samples, children }: AddParamet
         return;
       }
 
-      await createResults.mutateAsync(resultsData);
-      toast.success(`Added ${resultsData.length} new parameter assignment(s) across ${selectedSamples.length} sample(s)`);
-      handleClose();
-    } catch (error) {
-      console.error('Error adding parameters:', error);
-      toast.error('Failed to add parameters');
+      const saved = await createResults.mutateAsync(resultsData);
+      toast.success(`Added ${saved.length} new parameter assignment(s) across ${new Set(saved.map(row => row.sample_id)).size} sample(s)`);
+      handleClose(true);
+    } catch {
+      setNeedsRefresh(true);
+      toast.error('Assignment outcome not confirmed. Refresh assignments before retrying.');
+    } finally {
+      busy.current = false;
     }
   };
 
-  const handleClose = () => {
+  const refreshAssignments = async () => {
+    if (!current || busy.current || refreshing) return;
+    setRefreshing(true);
+    try {
+      const [configs, results] = await Promise.all([configsQuery.refetch(), resultsQuery.refetch()]);
+      if (configs.isSuccess && results.isSuccess && configs.data && results.data) {
+        setNeedsRefresh(false);
+      } else {
+        toast.error('Assignments could not be refreshed. Try again.');
+      }
+    } catch {
+      toast.error('Assignments could not be refreshed. Try again.');
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleClose = (confirmed = false) => {
+    if (!confirmed && (busy.current || refreshing)) return;
     setOpen(false);
+    setOpenedScope('');
+    setNeedsRefresh(false);
     setSelectedSamples([]);
     setSelectedParams([]);
     setStep('samples');
@@ -196,7 +231,10 @@ export function AddParametersDialog({ projectId, samples, children }: AddParamet
   }, [selectedSamples, selectedParams, existingPairs, samples, parameterConfigs]);
 
   return (
-    <Dialog open={open} onOpenChange={(v) => (v ? setOpen(true) : handleClose())}>
+    <Dialog open={open} onOpenChange={(v) => {
+      if (v) { setOpenedScope(currentScope); setOpen(true); }
+      else handleClose();
+    }}>
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent className="max-w-2xl max-h-[85vh] overflow-hidden flex flex-col">
         <DialogHeader>
@@ -210,6 +248,13 @@ export function AddParametersDialog({ projectId, samples, children }: AddParamet
               : 'Select the parameters to assign to the chosen samples. Already-assigned parameters will be skipped automatically.'}
           </DialogDescription>
         </DialogHeader>
+        {!current && <p role="alert" className="text-sm text-destructive">Laboratory session or project changed. Close and reopen this dialog.</p>}
+        {needsRefresh && <div role="alert" className="space-y-2 text-sm text-destructive">
+          <p>The assignment request may have completed. Refresh to check existing assignments before retrying. Your selection is retained.</p>
+          <Button variant="outline" disabled={!current || refreshing || createResults.isPending} onClick={() => void refreshAssignments()}>
+            {refreshing ? 'Refreshing assignments…' : 'Refresh assignments'}
+          </Button>
+        </div>}
 
         {step === 'samples' ? (
           <div className="flex-1 overflow-hidden flex flex-col gap-4">
@@ -267,10 +312,10 @@ export function AddParametersDialog({ projectId, samples, children }: AddParamet
               )}
             </div>
 
-            {Object.keys(groupedConfigs).length === 0 ? (
+            {configsQuery.isError ? <div role="alert" className="text-sm text-destructive space-y-2"><p>Unable to load laboratory test configurations.</p><Button variant="outline" onClick={() => configsQuery.refetch()}>Retry loading tests</Button></div> : !configsQuery.isSuccess || configsQuery.isFetching ? <p role="status" className="text-sm text-muted-foreground">Loading test configurations…</p> : Object.keys(groupedConfigs).length === 0 ? (
               <div className="flex items-center gap-2 p-4 text-sm text-muted-foreground border rounded-lg">
                 <AlertCircle className="h-4 w-4" />
-                No parameter configurations found for the selected matrix(es).
+                No complete test configurations found for the selected matrices. <Link to="/config/parameters" target="_blank" rel="noopener" className="underline">Open Parameter Library</Link><Button variant="outline" size="sm" onClick={() => configsQuery.refetch()}>Refresh tests</Button>
               </div>
             ) : (
               <ScrollArea className="flex-1 max-h-[350px] border rounded-lg">
@@ -306,7 +351,7 @@ export function AddParametersDialog({ projectId, samples, children }: AddParamet
                                 htmlFor={`add-param-${config.id}`}
                                 className="text-xs cursor-pointer text-muted-foreground"
                               >
-                                {config.parameter?.abbreviation || config.parameter?.name}
+                                {config.parameter?.name} ({config.parameter?.abbreviation}) · {config.method?.code} · {config.canonical_unit}
                               </Label>
                             </div>
                           ))}
@@ -333,20 +378,20 @@ export function AddParametersDialog({ projectId, samples, children }: AddParamet
               Back
             </Button>
           )}
-          <Button variant="outline" onClick={handleClose}>
+          <Button variant="outline" disabled={createResults.isPending || refreshing} onClick={() => handleClose()}>
             Cancel
           </Button>
           {step === 'samples' ? (
             <Button
               onClick={() => setStep('parameters')}
-              disabled={selectedSamples.length === 0}
+              disabled={!current || selectedSamples.length === 0}
             >
               Next: Select Parameters
             </Button>
           ) : (
             <Button
               onClick={handleSubmit}
-              disabled={!verifiedSelection || selectedParams.length === 0 || newResultsCount === 0 || createResults.isPending}
+              disabled={!current || needsRefresh || refreshing || !verifiedSelection || selectedParams.length === 0 || newResultsCount === 0 || createResults.isPending}
             >
               {createResults.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
               Add {newResultsCount} Parameter(s)

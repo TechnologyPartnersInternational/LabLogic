@@ -20,7 +20,10 @@ export interface LabTemplate {
   departments: DepartmentTemplate[];
 }
 
-export const labTemplates: LabTemplate[] = [
+import industry from './industryStarterPacks.json';
+
+function buildLabTemplates(sharedStarterDepartments: boolean): LabTemplate[] {
+return [
   {
     id: 'environmental',
     name: 'Environmental Laboratory',
@@ -59,97 +62,29 @@ export const labTemplates: LabTemplate[] = [
       },
     ],
   },
-  {
-    id: 'petrochemical',
-    name: 'Petrochemical / Industrial Laboratory',
-    description: 'Testing for fuel quality, lubricant performance, and process water monitoring.',
-    standard: 'ASTM / IP Standards',
-    departments: [
-      {
-        name: 'Fuel Testing',
-        slug: 'fuel-testing',
-        icon: 'fuel',
-        analyteGroups: [
-          { key: 'octane_cetane', label: 'Octane / Cetane' },
-          { key: 'sulfur', label: 'Sulfur Content' },
-          { key: 'distillation', label: 'Distillation' },
-          { key: 'flash_point', label: 'Flash Point' },
-        ],
-      },
-      {
-        name: 'Lubricants',
-        slug: 'lubricants',
-        icon: 'droplets',
-        analyteGroups: [
-          { key: 'viscosity', label: 'Viscosity' },
-          { key: 'wear_metals', label: 'Wear Metals' },
-          { key: 'tan_tbn', label: 'Total Acid / Base Number' },
-          { key: 'oxidation', label: 'Oxidation Stability' },
-        ],
-      },
-      {
-        name: 'Water & Effluent',
-        slug: 'water-effluent',
-        icon: 'droplet',
-        analyteGroups: [
-          { key: 'process_water', label: 'Process Water' },
-          { key: 'cooling_water', label: 'Cooling Water' },
-          { key: 'discharge', label: 'Discharge Monitoring' },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'food_beverage',
-    name: 'Food & Beverage Laboratory',
-    description: 'Testing for food safety, nutritional composition, contaminants, and microbial quality.',
-    standard: 'ISO 22000 / Codex Alimentarius',
-    departments: [
-      {
-        name: 'Proximate Analysis',
-        slug: 'proximate-analysis',
-        icon: 'wheat',
-        analyteGroups: [
-          { key: 'moisture', label: 'Moisture' },
-          { key: 'ash', label: 'Ash' },
-          { key: 'protein', label: 'Protein' },
-          { key: 'fat', label: 'Fat' },
-          { key: 'fiber', label: 'Fiber' },
-          { key: 'carbohydrates', label: 'Carbohydrates' },
-        ],
-      },
-      {
-        name: 'Chemical Analysis',
-        slug: 'chemical-analysis',
-        icon: 'flask-conical',
-        analyteGroups: [
-          { key: 'additives', label: 'Additives' },
-          { key: 'preservatives', label: 'Preservatives' },
-          { key: 'contaminants', label: 'Contaminants' },
-          { key: 'pesticide_residues', label: 'Pesticide Residues' },
-        ],
-      },
-      {
-        name: 'Microbiology',
-        slug: 'food-microbiology',
-        icon: 'microscope',
-        analyteGroups: [
-          { key: 'pathogens', label: 'Pathogens (Salmonella, Listeria, E. coli)' },
-          { key: 'indicators', label: 'Indicator Organisms' },
-          { key: 'yeast_mold', label: 'Yeast & Mold' },
-        ],
-      },
-      {
-        name: 'Sensory & Physical',
-        slug: 'sensory-physical',
-        icon: 'eye',
-        analyteGroups: [
-          { key: 'texture', label: 'Texture' },
-          { key: 'color', label: 'Color' },
-          { key: 'viscosity', label: 'Viscosity' },
-          { key: 'particle_size', label: 'Particle Size' },
-        ],
-      },
-    ],
-  },
+  ...industry.packs.map(pack => ({
+    id: pack.id,
+    name: pack.name + ' Laboratory',
+    description: pack.description,
+    standard: 'Laboratory-approved methods',
+    departments: ([
+      ['wet_chemistry', 'Physical & Chemical Testing', 'beaker'],
+      ['instrumentation', 'Instrumental Analysis', 'activity'],
+      ['microbiology', 'Microbiology', 'microscope'],
+    ] as const).flatMap(([section, name, icon]) => {
+      const groups = [...new Set(pack.profiles.filter(p => p.labSection === section).map(p => p.analyteGroup))];
+      return groups.length ? [{
+        name: sharedStarterDepartments ? ({wet_chemistry:'Wet Chemistry',instrumentation:'Instrumentation',microbiology:'Microbiology'} as const)[section] : name + ' — ' + pack.name,
+        slug: (sharedStarterDepartments ? '' : pack.id.replace(/_/g, '-') + '-') + section.replace(/_/g, '-'),
+        icon,
+        analyteGroups: groups.map(label => ({ key: label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/_$/, ''), label })),
+      }] : [];
+    }),
+  })),
 ];
+
+}
+// The department-only template selector retains its custom industry departments.
+export const labTemplates=buildLabTemplates(false);
+// Starter catalogue parameters are owned by the stable standard sections.
+export const workspaceLabTemplates=buildLabTemplates(true);

@@ -1,12 +1,19 @@
+import {DraftHandoverHistory} from './DraftHandoverHistory';
 import { MetricStrip } from '@/components/workspace/Workspace';
 import { matchesDepartment } from '@/lib/accessPolicy';
 import { analyticalGridIssue, analyticalReadScope } from '@/lib/analyticalReadScope';
-import { canEditAnalystNote } from '@/lib/analystNoteAccess';
+import { canEditAnalystNote, canEditMeasuredDraft } from '@/lib/analystNoteAccess';
+import { entryConfigRevision } from '@/lib/entryConfigRevision';
+import { draftSaveErrorMessage, UNCONFIRMED_DRAFT_SAVE } from '@/lib/draftSaveError';
+import { DraftSaveRecovery } from './DraftSaveRecovery';
+import type { DraftSaveAttempt } from '@/lib/draftSaveRecovery';
 import { AnalystNoteEditor } from './AnalystNoteEditor';
 import { useState, useMemo, useRef, useLayoutEffect } from 'react';
 import type { EntryActivity } from '@/lib/entryExitGuard';
 import { parseResultEntry } from '@/lib/resultEntryParser';
 import { cn } from '@/lib/utils';
+import { requiresSavedDraftReason, validSavedDraftReason } from '@/lib/savedDraftChange';
+import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -49,8 +56,11 @@ export function ResultsEntryGrid(props:ResultsEntryGridProps) {
 }
 function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectId, onActivityChange }: ResultsEntryGridProps) {
   const [entryErrors, setEntryErrors] = useState<string[]>([]);
+  const [recovery,setRecovery]=useState<DraftSaveAttempt[]|null>(null);
+  const [changeReason,setChangeReason]=useState('');
   const [editedCells, setEditedCells] = useState<Record<string, Record<string, string>>>({});
   const [analystResponses, setAnalystResponses] = useState<Record<string, string>>({});
+  const [metadataEdits,setMetadataEdits]=useState<Record<string,Partial<Record<'analysis_date'|'batch_id'|'instrument_id',string|null>>>>({});
   
   const { user, roles } = useAuth();
   const samplesQuery = useSamplesByProject(projectId);
@@ -72,7 +82,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
     return ()=>{active.current=false;onActivityChange({dirty:false,saving:false});};
   },[onActivityChange]);
   // Capture the version when the edit begins; a background refetch cannot silently rebase edits.
-  const editVersions = useRef(new Map<string, string>());
+  const editVersions = useRef(new Map<string, {resultVersion:string;configVersion:string}>());
   
   // Scientific validation on all project results
   const { validations, warningCount: sciWarningCount, readiness: validationReadiness } = useScientificValidation(allResults || [], undefined, samples, editedCells);
@@ -98,7 +108,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
         ? matchesDepartment({ department_id: resultDepartmentId, lab_section: resultLabSection }, departmentId, labSection)
         : resultLabSection === labSection;
         
-      return matchesSection && analyteGroups.includes(resultAnalyteGroup || '');
+      return matchesSection && analyteGroups.includes(resultAnalyteGroup || 'Other');
     });
     
     // Build map: sample_id -> parameter_config_id -> result
@@ -128,7 +138,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
         ? matchesDepartment({ department_id: resultDepartmentId, lab_section: resultLabSection }, departmentId, labSection)
         : resultLabSection === labSection;
         
-      if (matchesSection && analyteGroups.includes(resultAnalyteGroup || '')) {
+      if (matchesSection && analyteGroups.includes(resultAnalyteGroup || 'Other')) {
         configIds.add(result.parameter_config_id);
       }
     });
@@ -145,8 +155,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
   
   const handleCellChange = (sampleId: string, configId: string, value: string) => {
     const result = relevantResultsMap.get(sampleId)?.get(configId);
-    if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result) || saving || saveLock.current) return;
-    if (!editVersions.current.has(result.id)) editVersions.current.set(result.id, result.updated_at);
+    if (!result || !measuredEditable(result) || saving || saveLock.current || dataUnavailable || !captureEdit(result)) return;
     setEditedCells(prev => ({
       ...prev,
       [sampleId]: {
@@ -193,15 +202,30 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
   // Check if result is editable (only draft status can be edited by analysts)
   const isEditable = (sampleId: string, configId: string) => {
     const result = relevantResultsMap.get(sampleId)?.get(configId);
-    return result?.status === 'draft' && !result.is_calculated && !isReservedCalculationTarget(result);
+    return measuredEditable(result);
   };
 
-  const noteEditable = (result:Result|undefined) => canEditAnalystNote(result,user?.id,roles)&&!!result&&!isReservedCalculationTarget(result);
+  const measuredEditable = (result:Result|undefined) => !recovery && !!result && canEditMeasuredDraft(result,user?.id,roles) && !isReservedCalculationTarget(result);
+  function captureEdit(result:Result) {
+    const config=parameterConfigs?.find(c=>c.id===result.parameter_config_id);
+    if(!config?.parameter || !result.updated_at)return false;
+    if(!editVersions.current.has(result.id))editVersions.current.set(result.id,{
+      resultVersion:result.updated_at,configVersion:entryConfigRevision(config),
+    });
+    return true;
+  }
+  function currentEdit(result:Result) {
+    const original=editVersions.current.get(result.id);
+    const config=parameterConfigs?.find(c=>c.id===result.parameter_config_id);
+    return original && config?.parameter && original.resultVersion===result.updated_at &&
+      original.configVersion===entryConfigRevision(config) ? original.resultVersion : null;
+  }
+
+  const noteEditable = (result:Result|undefined) => !recovery && canEditAnalystNote(result,user?.id,roles)&&!!result&&!isReservedCalculationTarget(result);
 
   const handleAnalystResponseChange = (resultId: string, value: string) => {
     const result = allResults?.find(r => r.id === resultId);
-    if (!result || !noteEditable(result) || saving || saveLock.current) return;
-    if (!editVersions.current.has(resultId)) editVersions.current.set(resultId, result.updated_at);
+    if (!result || !noteEditable(result) || saving || saveLock.current || dataUnavailable || !captureEdit(result)) return;
     setAnalystResponses(prev => ({
       ...prev,
       [resultId]: value,
@@ -212,8 +236,19 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
     return analystResponses[resultId] ?? '';
   };
 
+  const metadataFields = [['analysis_date','Analysis date'],['batch_id','Batch ID'],['instrument_id','Instrument ID']] as const;
+  function editMetadata(result:Result,field:typeof metadataFields[number][0],value:string){
+    if(!noteEditable(result)||saving||saveLock.current||dataUnavailable||!captureEdit(result))return;
+    setMetadataEdits(prev=>({...prev,[result.id]:{...prev[result.id],[field]:value||null}}));
+  }
+  function metadataError(result:Result){
+    const date=metadataEdits[result.id]?.analysis_date;
+    const sample=samples?.find(s=>s.id===result.sample_id);
+    if(date&&(!sample?.collection_date||date<sample.collection_date))return 'Analysis date cannot precede sample collection.';
+    return null;
+  }
   const handleSaveAll = async () => {
-    if (!active.current || saveLock.current || saving || !user || dataUnavailable || !samples || !allResults || !parameterConfigs) return;
+    if (!active.current || saveLock.current || saving || recovery || !user || dataUnavailable || !samples || !allResults || !parameterConfigs) return;
     const updates: Parameters<typeof updateResults.mutateAsync>[0] = [];
     const errors: string[] = [];
     const addedResultIds = new Set<string>();
@@ -223,25 +258,43 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
         const result = getResult(sampleId, configId);
         const config = configs.get(configId);
         const label = (samples?.find(s => s.id === sampleId)?.sample_id || sampleId) + ' / ' + (config?.parameter?.abbreviation || configId);
-        if (!result || result.status !== 'draft' || result.is_calculated || isReservedCalculationTarget(result) || !config?.parameter) { errors.push(label + ': result is no longer editable or configuration is missing'); continue; }
+        if (!result || !measuredEditable(result) || !config?.parameter) { errors.push(label + ': result is no longer editable or configuration is missing'); continue; }
+        const expectedUpdatedAt=currentEdit(result);
+        if(!expectedUpdatedAt){errors.push(label + ': result or parameter configuration changed since editing began. Review the current record and discard/re-enter the unsaved edit.');continue;}
         const parsed = parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
         if (!parsed.ok) { errors.push(label + ': ' + ('error' in parsed ? parsed.error : 'Invalid value')); continue; }
-        if (analystResponses[result.id]?.trim() && !noteEditable(result)) { errors.push(label + ': comment is no longer editable'); continue; }
+        if ((analystResponses[result.id]?.trim()||metadataEdits[result.id]) && !noteEditable(result)) { errors.push(label + ': analysis details or comment are no longer editable'); continue; }
+        const detailError=metadataError(result);
+        if(detailError){errors.push(label+': '+detailError);continue;}
+        const measurement={
+          entered_value:parsed.text,entered_unit:parsed.text===null?null:config.canonical_unit,
+          canonical_unit:parsed.text===null?null:config.canonical_unit,canonical_value:parsed.value,
+          qualifier:parsed.qualifier,is_below_mdl:parsed.belowMdl,
+        };
+        const requiresReason=requiresSavedDraftReason(result,measurement);
+        if(requiresReason&&!validSavedDraftReason(changeReason)){errors.push(label+': explain the change to the saved value.');continue;}
         updates.push({
-          id:result.id, expectedUpdatedAt:editVersions.current.get(result.id) || '', entered_value:parsed.text,
+          ...(requiresReason?{draft_edit_reason:changeReason.trim()}:{}),
+          id:result.id, expectedUpdatedAt, entered_value:parsed.text,
           entered_unit:parsed.text === null ? null : config.canonical_unit,
           canonical_unit:parsed.text === null ? null : config.canonical_unit,
           canonical_value:parsed.value, qualifier:parsed.qualifier, is_below_mdl:parsed.belowMdl,
-          analyst_notes:analystResponses[result.id]?.trim() ? analystResponses[result.id] : undefined
+          analyst_notes:analystResponses[result.id]?.trim() ? analystResponses[result.id] : undefined,
+          ...metadataEdits[result.id]
         });
         addedResultIds.add(result.id);
       }
     }
-    for (const [id,response] of Object.entries(analystResponses)) {
-      if (addedResultIds.has(id) || !response.trim()) continue;
+    for (const id of new Set([...Object.keys(analystResponses),...Object.keys(metadataEdits)])) {
+      const response=analystResponses[id];
+      if (addedResultIds.has(id) || (!response?.trim()&&!metadataEdits[id])) continue;
       const result = [...relevantResultsMap.values()].flatMap(m => [...m.values()]).find(r => r.id === id);
-      if (!result || !noteEditable(result)) { errors.push('A comment refers to a result that is no longer editable by you.'); continue; }
-      updates.push({id,expectedUpdatedAt:editVersions.current.get(id) || '',analyst_notes:response});
+      if (!result || !noteEditable(result)) { errors.push('Analysis details or a comment refer to a result that is no longer editable by you.'); continue; }
+      const expectedUpdatedAt=currentEdit(result);
+      if(!expectedUpdatedAt){errors.push('Analysis details or a comment refer to a changed result or parameter configuration. Review the current record before re-entering the details.');continue;}
+      const detailError=metadataError(result);
+      if(detailError){errors.push(detailError);continue;}
+      updates.push({id,expectedUpdatedAt,...(response?.trim()?{analyst_notes:response}:{}),...metadataEdits[id]});
     }
     if (errors.length) { setEntryErrors(errors); toast.error('Correct the listed results before saving. Nothing was submitted.'); return; }
     setEntryErrors([]);
@@ -259,29 +312,56 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
       toast.success(`${updates.length} result(s) saved`);
       setEditedCells({});
       setAnalystResponses({});
+      setMetadataEdits({});
+      setChangeReason('');
       editVersions.current.clear();
     } catch (error) {
-      if(active.current)toast.error(error instanceof Error ? error.message : 'Save not confirmed. Verify stored values before retrying; your edits have been retained.');
+      if(active.current){
+        const message=draftSaveErrorMessage(error);
+        if(message===UNCONFIRMED_DRAFT_SAVE)setRecovery(updates.map(patch=>{
+          const row=allResults.find(r=>r.id===patch.id);
+          const sample=samples.find(s=>s.id===row?.sample_id);
+          const config=row&&configs.get(row.parameter_config_id);
+          return {label:[sample?.sample_id,config?.parameter?.abbreviation,config?.method?.code].filter(Boolean).join(' / ')||'Selected result',patch};
+        }));
+        toast.error(message);
+      }
     } finally {
       saveLock.current=false;
       if(active.current)setSavingNow(false);
     }
   };
 
+  const savedEditCount=Object.entries(editedCells).reduce((count,[sampleId,edits])=>count+Object.entries(edits).filter(([configId,raw])=>{
+    const result=getResult(sampleId,configId);
+    const config=parameterConfigs?.find(c=>c.id===configId);
+    if(!result||!config?.parameter)return false;
+    const parsed=parseResultEntry(raw,{type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
+    return parsed.ok&&requiresSavedDraftReason(result,{entered_value:parsed.text,entered_unit:parsed.text===null?null:config.canonical_unit,
+      canonical_unit:parsed.text===null?null:config.canonical_unit,canonical_value:parsed.value,qualifier:parsed.qualifier,is_below_mdl:parsed.belowMdl});
+  }).length,0);
   const hasChanges = Object.keys(editedCells).some(sampleId => 
     Object.keys(editedCells[sampleId]).length > 0
-  ) || Object.values(analystResponses).some(r => r.trim() !== '');
+  ) || Object.values(analystResponses).some(r => r.trim() !== '') || Object.keys(metadataEdits).length>0;
   useLayoutEffect(()=>{
     onActivityChange({dirty:hasChanges,saving});
   },[hasChanges,saving,onActivityChange]);
   function discardChanges(){
-    if(saving||saveLock.current||!hasChanges||!window.confirm('Discard all unsaved values and comments in this grid?'))return;
+    if(saving||saveLock.current||!hasChanges||!window.confirm('Discard all unsaved values, comments and analysis details in this grid?'))return;
     setEditedCells({});
     setAnalystResponses({});
+    setMetadataEdits({});
+    setChangeReason('');
     setEntryErrors([]);
+    setRecovery(null);
     editVersions.current.clear();
   }
   const isLoading = projectId && (samplesLoading || resultsLoading || configsQuery.isLoading);
+  const recoveryPanel=recovery&&<DraftSaveRecovery attempts={recovery} refresh={async()=>{
+    const response=await resultsQuery.refetch();
+    if(!active.current||!response.isSuccess||!response.data)throw new Error('Read unavailable');
+    return response.data;
+  }} onResume={()=>setRecovery(null)}/>;
 
   // Count stats
   const belowMdlCount = useMemo(() => {
@@ -341,6 +421,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
       <div role="alert" className="rounded-md border border-destructive p-4 space-y-3">
         <p className="text-sm text-destructive">{gridIssue || 'The complete visible analytical dataset could not be verified. Entry and scientific previews are unavailable.'}</p>
         <p className="text-xs text-muted-foreground">{hasChanges?'Unsaved edits have been retained.':'No unsaved edits in this grid.'}</p>
+        {recoveryPanel}
         {hasChanges&&<Button variant="outline" disabled={saving} onClick={discardChanges}>Discard changes</Button>}
         <Button variant="outline" onClick={() => { void samplesQuery.refetch(); void resultsQuery.refetch(); void configsQuery.refetch(); }}>Retry</Button>
       </div>
@@ -353,6 +434,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
 
   return (
     <div className="workspace-grid">
+      {recoveryPanel}
       {projectId && !isLoading && !dataUnavailable && <div className="p-3">
         <MetricStrip label="Saved results in selected group" metrics={[
           { label: 'Results entered', value: visibleResults.length ? `${Math.round(entered / visibleResults.length * 100)}%` : '—', detail: `${entered} of ${visibleResults.length} saved results` },
@@ -438,7 +520,16 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                         <ChemicalFormula formula={col.abbreviation} />
                         <span className="text-[10px] text-muted-foreground">{col.config.canonical_unit}</span>
                         <span className="text-[10px] text-muted-foreground">{col.config.matrix} · {col.config.method?.code || 'Method unavailable'}</span>
-                        <span className="text-[10px] text-muted-foreground">MDL {col.config.mdl ?? '—'}</span>
+                        {col.config.parameter?.result_type === 'presence_absence' ? (
+                          <span className="text-[10px] text-muted-foreground">Qualitative · Present or Absent</span>
+                        ) : col.config.parameter?.result_type === 'cfu' || col.config.parameter?.result_type === 'mpn' ? (
+                          <>
+                            <span className="text-[10px] text-muted-foreground">{col.config.parameter.result_type === 'cfu' ? 'Colony count (CFU)' : 'Most probable number (MPN)'}</span>
+                            <span className="text-[10px] text-muted-foreground">MDL {col.config.mdl ?? '—'} · LOQ {col.config.loq ?? '—'}</span>
+                          </>
+                        ) : col.config.parameter?.result_type === 'text' ? (
+                          <span className="text-[10px] text-muted-foreground">Text result</span>
+                        ) : <span className="text-[10px] text-muted-foreground">MDL {col.config.mdl ?? '—'} · LOQ {col.config.loq ?? '—'}</span>}
                       </div>
                     </th>
                   ))}
@@ -505,7 +596,16 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                           }
                           
                           const value = getCellValue(sample.id, config.id);
-                          const belowMdl = isBelowMdl(sample.id, config.id);
+                          // Preview the current edit, not the last saved qualifier. A valid edit
+                          // must not inherit an unrelated old MDL/LOQ status.
+                          const rawEdit = editedCells[sample.id]?.[config.id];
+                          const preview = rawEdit === undefined || !config.parameter ? undefined :
+                            parseResultEntry(rawEdit, {type:config.parameter.result_type,mdl:config.mdl,loq:config.loq,min:config.min_value,max:config.max_value});
+                          const belowMdl = preview ? preview.ok && preview.belowMdl : isBelowMdl(sample.id, config.id);
+                          const belowLoq = preview ? preview.ok && preview.belowLoq : result.qualifier === 'below_loq';
+                          const previewError = preview && !preview.ok ? preview.error : undefined;
+                          const previewErrorId = `entry-error-${result.id}`;
+                          const qualifierId = `entry-qualifier-${result.id}`;
                           const rejected = isRejected(sample.id, config.id);
                           const fullResult = getResult(sample.id, config.id);
                           
@@ -525,18 +625,24 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                           const cellInput = (
                             <Input
                               aria-label={`${sample.sample_id} / ${config.parameter?.abbreviation || 'Parameter'}`}
+                              aria-invalid={previewError ? true : undefined}
+                              aria-describedby={previewError ? previewErrorId : belowMdl || belowLoq ? qualifierId : undefined}
                               value={value}
                               onChange={(e) => handleCellChange(sample.id, config.id, e.target.value)}
                               disabled={!canEdit || saving}
                               className={cn(
                                 'h-8 text-right scientific-value',
+                                previewError && 'border-destructive',
                                 belowMdl && !rejected && 'bg-info/10 text-info border-info/30',
                                 returnReason && 'bg-warning/10 border-warning/50 ring-1 ring-warning/30',
                                 rejected && !returnReason && 'border-destructive/30',
                                 isPendingOrReviewed && 'bg-muted/50 text-muted-foreground cursor-not-allowed',
                                 isApproved && 'bg-success/10 text-success border-success/30 cursor-not-allowed',
                               )}
-                              placeholder={canEdit ? `< ${config.mdl}` : ''}
+                              placeholder={!canEdit ? '' : config.parameter?.result_type === 'presence_absence'
+                                ? 'Present / Absent' : config.parameter?.result_type === 'cfu' || config.parameter?.result_type === 'mpn'
+                                ? 'Count / ND / TNTC' : config.parameter?.result_type === 'text'
+                                ? 'Text result' : `< ${config.mdl}`}
                             />
                           );
                           
@@ -595,6 +701,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                                 ) : (
                                   cellInput
                                 )}
+                                <DraftHandoverHistory value={result.draft_handover_history}/>
                                 {!returnReason&&(noteEditable(result)||!!result.analyst_notes)&&<Popover>
                                   <PopoverTrigger asChild><Button variant="ghost" size="sm" className="h-6"
                                     aria-label={`Comment for ${sample.sample_id} / ${config.parameter?.abbreviation||'Parameter'}`}>
@@ -607,7 +714,24 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                                       onChange={value=>handleAnalystResponseChange(result.id,value)} onSave={()=>void handleSaveAll()}/>
                                   </PopoverContent>
                                 </Popover>}
-                                {result.qualifier === 'below_loq' && <span className="text-[10px] text-center text-warning">Below LOQ</span>}
+                                {(noteEditable(result)||metadataFields.some(([field])=>!!result[field]))&&<Popover>
+                                  <PopoverTrigger asChild><Button variant="ghost" size="sm" className="h-6"
+                                    aria-label={`Analysis details for ${sample.sample_id} / ${config.parameter?.abbreviation||'Parameter'}`}>Analysis details</Button></PopoverTrigger>
+                                  <PopoverContent className="w-[min(26rem,90vw)] space-y-2">
+                                    <p className="text-sm font-medium">Analysis details — {sample.sample_id}</p>
+                                    {metadataFields.map(([field,label])=><label key={field} className="block text-sm">
+                                      {label}
+                                      <Input aria-label={label} type={field==='analysis_date'?'date':'text'}
+                                        value={(metadataEdits[result.id]?.[field]!==undefined?metadataEdits[result.id][field]:result[field])??''}
+                                        disabled={!noteEditable(result)||saving}
+                                        onChange={e=>editMetadata(result,field,e.target.value)}/>
+                                    </label>)}
+                                    <p className="text-xs text-muted-foreground">Optional recorded details. Save All commits them with the result; blank means not recorded.</p>
+                                  </PopoverContent>
+                                </Popover>}
+                                {previewError && <span id={previewErrorId} className="text-xs text-destructive">{previewError}</span>}
+                                {belowMdl && <span id={qualifierId} className="text-[10px] text-center text-info">Below MDL</span>}
+                                {belowLoq && <span id={qualifierId} className="text-[10px] text-center text-warning">Below LOQ</span>}
                                 {value && <span className="text-[10px] text-center text-muted-foreground">{result.is_calculated ? 'Stored calculated' : fullResult && isReservedCalculationTarget(fullResult) ? 'Unverified calculation — review required' : 'Measured'}</span>}
                                 {fullResult && isReservedCalculationTarget(fullResult) && !isHardnessTarget(fullResult) && <span className="text-[10px] text-center text-warning">Preview only — no authorized persistence</span>}
                                 {calcMatch && <span className="text-[10px] text-center text-primary">
@@ -627,11 +751,16 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
         )}
       </div>
 
+      {savedEditCount>0&&<div className="space-y-2 border rounded-md p-3">
+        <label htmlFor="saved-draft-change-reason" className="text-sm font-medium">Reason for changing saved results</label>
+        <p className="text-xs text-muted-foreground">This reason is required and will be recorded separately for each of the {savedEditCount} changed saved measurements. First entries do not need a reason.</p>
+        <Textarea id="saved-draft-change-reason" value={changeReason} onChange={e=>setChangeReason(e.target.value)} maxLength={2000} disabled={saving||!!recovery} required/>
+      </div>}
       <div className="workspace-entry-footer">
         <span role="status" className={cn("text-xs font-medium", hasChanges ? "text-warning" : "text-muted-foreground")}>{saving ? 'Saving changes…' : hasChanges ? 'Unsaved changes' : 'All changes saved'}</span>
         <div className="flex items-center flex-wrap gap-2">
           {hasChanges && <Button variant="outline" size="sm" disabled={saving} onClick={discardChanges}>Discard changes</Button>}
-          <Button size="sm" onClick={handleSaveAll} disabled={!hasChanges || !!isLoading || dataUnavailable || saving}>
+          <Button size="sm" onClick={handleSaveAll} disabled={!hasChanges || !!isLoading || dataUnavailable || saving || !!recovery || (savedEditCount>0&&!validSavedDraftReason(changeReason))}>
             {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin"/> : <Save className="w-4 h-4 mr-2"/>}Save All
           </Button>
         </div>
@@ -644,7 +773,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
           <div>
             <p className="text-sm font-medium">Validation Summary</p>
             <p className="text-sm text-muted-foreground">
-              {belowMdlCount} results below MDL • {validationReadiness !== 'ready' ? 'Scientific checks not verified' : ''} {sciWarningCount > 0 ? `${sciWarningCount} scientific warnings${hasChanges ? ' (unsaved preview)' : ''}` : ''} • {hasChanges ? 'Unsaved changes' : 'All changes saved'}
+              {belowMdlCount} saved results below MDL • {validationReadiness !== 'ready' ? 'Scientific checks not verified' : ''} {sciWarningCount > 0 ? `${sciWarningCount} scientific warnings${hasChanges ? ' (unsaved preview)' : ''}` : ''} • {hasChanges ? 'Unsaved changes' : 'All changes saved'}
             </p>
           </div>
         </div>

@@ -1,3 +1,4 @@
+import { AnalyticalAmendmentReview } from '@/components/review/AnalyticalAmendmentReview';
 import { WorkspaceHeading, MetricStrip, RegisterHeader } from '@/components/workspace/Workspace';
 import { Input } from '@/components/ui/input';
 import { Table, TableHeader, TableHead, TableBody, TableCell, TableRow } from '@/components/ui/table';
@@ -12,7 +13,7 @@ import { attachReviewEvidence, sampleReviewAdvisories, type ReviewEvidence } fro
 import { useValidationRuleConfigs } from '@/hooks/useValidationRuleConfigs';
 import { useCalculationRuleConfigs } from '@/hooks/useCalculationRuleConfigs';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
-import { canSelectReview, reviewCompleteness, selectedVersions } from '@/lib/reviewBatch';
+import { approvalSnapshot, canSelectReview, reviewCompleteness, selectedVersions } from '@/lib/reviewBatch';
 import { useProjects } from '@/hooks/useProjects';
 import { useSamplesByProject } from '@/hooks/useSamples';
 
@@ -63,6 +64,11 @@ interface ResultWithDetails {
   is_below_mdl: boolean | null;
   status: ResultStatus;
   analyst_notes: string | null;
+  submission_warning_explanation?: unknown;
+  draft_handover_history?: unknown;
+  analysis_date?: string | null;
+  batch_id?: string | null;
+  instrument_id?: string | null;
   rejection_reason: string | null;
   entered_by: string | null;
   reviewed_by: string | null;
@@ -106,12 +112,15 @@ function SessionReviewQueue() {
   const [activeTab, setActiveTab] = useState<'pending_review' | 'reviewed'>('pending_review');
   const [selected, setSelected] = useState<Map<string,string>>(new Map());
   const [showApproveDialog, setShowApproveDialog] = useState(false);
+  const [confirmedState, setConfirmedState] = useState<ReturnType<typeof approvalSnapshot> | null>(null);
   const [comments, setComments] = useState<Map<string, string>>(new Map());
   const [commentVersions,setCommentVersions]=useState<Map<string,string>>(new Map());
   const [showRejectDialog, setShowRejectDialog] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
+  const [rejectRoute,setRejectRoute]=useState<'analyst'|'supervisor'>('analyst');
   const [correctionTarget, setCorrectionTarget] = useState<ResultWithDetails | null>(null);
   const [correctionReason, setCorrectionReason] = useState('');
+  const [confirmedCorrection,setConfirmedCorrection]=useState<{id:string;updatedAt:string;approvedAt:string;reason:string}|null>(null);
 
   const { data: projects, isLoading: projectsLoading, isError: projectsError } = useProjects();
   const [projectSearch, setProjectSearch] = useState('');
@@ -137,12 +146,12 @@ function SessionReviewQueue() {
     queryFn: async () => {
       if (!scope.orgId) throw new Error('Laboratory access required');
       const projectSamples = await readReportPages((from,to) => supabase.from('samples').select('id',{count:'exact'})
-        .eq('organization_id',scope.orgId!).eq('project_id',selectedProjectId).order('id').range(from,to));
+        .eq('organization_id',scope.orgId!).eq('project_id',selectedProjectId).neq('status','cancelled').order('id').range(from,to));
       const ids=projectSamples.map(s=>s.id);
       const rows:ResultWithDetails[]=[];
       for(let i=0;i<ids.length;i+=50) {
         const chunk=await readReportPages((from,to)=>supabase.from('results')
-          .select('id,sample_id,entered_value,entered_unit,qualifier,canonical_value,canonical_unit,is_below_mdl,status,analyst_notes,rejection_reason,entered_by,reviewed_by,updated_at,approved_at,is_calculated,calculation_provenance_id,parameter_config:parameter_configs(id,mdl,loq,matrix,canonical_unit,parameter:parameters(id,name,abbreviation,analyte_group,lab_section,department_id))',{count:'exact'})
+          .select('id,sample_id,entered_value,entered_unit,qualifier,canonical_value,canonical_unit,is_below_mdl,status,analyst_notes,submission_warning_explanation,draft_handover_history,analysis_date,batch_id,instrument_id,rejection_reason,entered_by,reviewed_by,updated_at,approved_at,is_calculated,calculation_provenance_id,parameter_config:parameter_configs(id,mdl,loq,matrix,canonical_unit,parameter:parameters(id,name,abbreviation,analyte_group,lab_section,department_id))',{count:'exact'})
           .eq('organization_id',scope.orgId!).in('sample_id',ids.slice(i,i+50)).order('id').range(from,to));
         rows.push(...chunk as unknown as ResultWithDetails[]);
       }
@@ -194,7 +203,7 @@ function SessionReviewQueue() {
   const eligibleIds=new Set(eligible.map(r=>r.id));
   const chosen=selectedVersions(eligible,selected);
   const completeness=unavailable?null:reviewCompleteness(samples??[],allRows,targetStatus);
-  const resetSelection=()=>{setSelected(new Map());setComments(new Map());setCommentVersions(new Map());setShowApproveDialog(false);setShowRejectDialog(false);};
+  const resetSelection=()=>{setSelected(new Map());setComments(new Map());setCommentVersions(new Map());setShowApproveDialog(false);setConfirmedState(null);setShowRejectDialog(false);};
   const toggleSelection=(id:string)=>{
     const row=eligible.find(r=>r.id===id);
     if(!row)return;
@@ -223,6 +232,7 @@ function SessionReviewQueue() {
     setDepartment('');
     setCorrectionTarget(null);
     setCorrectionReason('');
+    setConfirmedCorrection(null);
     resetSelection();
   };
 
@@ -274,15 +284,43 @@ function SessionReviewQueue() {
       if(staleComments)throw new Error('Review changed feedback before deciding.');
       if(action==='approve'&&commentCount)throw new Error('Resolve selected comments before approval.');
       if(action==='reject'&&!rejectReason.trim())throw new Error('Provide rejection reason.');
+      if(action==='approve') {
+        // Re-read before acting, including unselected rows that determine the
+        // completeness statement. The server also checks the confirmed
+        // sample/result snapshot while holding the project child-write lock.
+        try {
+          const [freshRows,freshSamples]=await Promise.all([
+            query.refetch({throwOnError:true}),
+            sampleQuery.refetch({throwOnError:true}),
+          ]);
+          if(!active.current || !confirmedState || !freshRows.isSuccess || !freshSamples.isSuccess ||
+            !freshRows.data || !freshSamples.data ||
+            approvalSnapshot(freshSamples.data,freshRows.data,selected,targetStatus).fingerprint!==confirmedState.fingerprint) {
+            throw new Error('Approval snapshot changed');
+          }
+        } catch {
+          throw new Error('Approval confirmation expired');
+        }
+      }
       const items=chosen.map(r=>({id:r.id,expectedUpdatedAt:r.updated_at,
         ...(action==='reject'?{reason:formatRejectionReason(rejectReason,comments.get(r.id))}: {})}));
-      const {data,error}=await supabase.rpc('transition_review_results_for_actor',{_expected_actor:user.id,_expected_lab:scope.orgId,_project_id:selectedProjectId,_stage:targetStatus,_action:action,_items:items});
+      const args={_expected_actor:user.id,_expected_lab:scope.orgId,_project_id:selectedProjectId,_stage:targetStatus,_items:items};
+      if(action==='approve'&&!confirmedState)throw new Error('Approval confirmation expired');
+      const {data,error}=action==='approve'
+        ? await supabase.rpc('approve_confirmed_review_for_actor',{...args,_snapshot:confirmedState!.serverSnapshot})
+        : await supabase.rpc('transition_review_results_for_actor',{...args,_action:targetStatus==='reviewed'&&rejectRoute==='supervisor'?'return_supervisor':'reject'});
+      if(error?.code==='PT409'&&action==='approve')throw new Error('Approval confirmation expired');
       if(error)throw error;
       if(data!==items.length)throw new Error('Incomplete acknowledgement');
       return data;
     },
     onSuccess:(count,action)=>{if(!active.current)return;toast.success(`${count} results ${action==='reject'?'returned for revision':targetStatus==='pending_review'?'reviewed':'approved'}`);resetSelection();setRejectReason('');},
-    onError:()=>{if(active.current)toast.error('Review batch failed or acknowledgement was lost. Refresh and verify before retrying.');},
+    onError:(error)=>{if(active.current){
+      if(error instanceof Error && error.message==='Approval confirmation expired'){
+        setShowApproveDialog(false);setConfirmedState(null);
+        toast.error('Review data changed or could not be refreshed. Review the current results and confirm approval again.');
+      }else toast.error('Review batch failed or acknowledgement was lost. Refresh and verify before retrying.');
+    }},
     onSettled:()=>{running.current=false;for(const key of ['review-queue','results','samples','sample','dashboard-exact-counts','sample-progress','project-samples-progress','releasable-projects','project-report','all-validations','duplicate-qc'])queryClient.invalidateQueries({queryKey:[key]});},
   });
   const project = projects?.find(p => p.id === selectedProjectId);
@@ -296,9 +334,12 @@ function SessionReviewQueue() {
     currentCorrection.approved_at === correctionTarget.approved_at &&
     !!correctionTarget.approved_at && !!correctionReason.trim() && correctionReason.trim().length <= 2000 &&
     !refreshing && !transition.isPending;
+  const correctionConfirmed = !!confirmedCorrection && !!correctionTarget &&
+    confirmedCorrection.id===correctionTarget.id && confirmedCorrection.updatedAt===correctionTarget.updated_at &&
+    confirmedCorrection.approvedAt===correctionTarget.approved_at && confirmedCorrection.reason===correctionReason.trim();
   const correction = useMutation({
     mutationFn: async () => {
-      if (!active.current || !correctionReady || !correctionTarget?.approved_at || !user || !scope.orgId) throw new Error('Refresh and select an eligible approval.');
+      if (!active.current || !correctionReady || !correctionConfirmed || !correctionTarget?.approved_at || !user || !scope.orgId) throw new Error('Refresh and select an eligible approval.');
       const { error } = await supabase.rpc('reopen_approval_for_actor', {
         _expected_actor:user.id,_expected_lab:scope.orgId,
         _project_id: selectedProjectId, _result_id: correctionTarget.id,
@@ -309,10 +350,10 @@ function SessionReviewQueue() {
     },
     onSuccess: () => {
       if(!active.current)return;
-      setCorrectionTarget(null); setCorrectionReason(''); resetSelection();
+      setCorrectionTarget(null); setCorrectionReason(''); setConfirmedCorrection(null); resetSelection();
       toast.success('Returned to the original analyst for correction and independent re-approval.');
     },
-    onError: () => {if(active.current)toast.error('Correction was blocked or acknowledgement was lost. Refresh and verify before retrying.');},
+    onError: () => {if(active.current){setConfirmedCorrection(null);toast.error('Correction was blocked or acknowledgement was lost. Refresh and verify before retrying.');}},
     onSettled: () => {
       running.current=false;
       for (const key of ['review-queue','results','samples','sample','dashboard-exact-counts','sample-progress','project-samples-progress','releasable-projects','project-report','all-validations','duplicate-qc','notifications'])
@@ -321,14 +362,26 @@ function SessionReviewQueue() {
   });
   const isPending=transition.isPending||correction.isPending;
   const actionDisabled=isPending||refreshing||unavailable||!chosen?.length||chosen.length>5000||staleComments;
-  const handleApproveAll=()=>{if(!actionDisabled&&!commentCount)setShowApproveDialog(true);};
+  const handleApproveAll=()=>{
+    if(actionDisabled||commentCount)return;
+    try {
+      setConfirmedState(approvalSnapshot(samples??[],allRows,selected,targetStatus));
+      setShowApproveDialog(true);
+    } catch {
+      toast.error('Complete review data could not be verified. Refresh before approving.');
+    }
+  };
   const runTransition=(action:'approve'|'reject')=>{
     if(!active.current||running.current||actionDisabled||(action==='approve'?commentCount>0:!rejectReason.trim()))return;
     running.current=true;transition.mutate(action);
   };
   const handleRejectAll=()=>runTransition('reject');
+  const requestCorrection=()=>{
+    if(!correctionReady||isPending||!correctionTarget?.approved_at)return;
+    setConfirmedCorrection({id:correctionTarget.id,updatedAt:correctionTarget.updated_at,approvedAt:correctionTarget.approved_at,reason:correctionReason.trim()});
+  };
   const runCorrection=()=>{
-    if(!active.current||running.current||isPending||!correctionReady)return;
+    if(!active.current||running.current||isPending||!correctionReady||!correctionConfirmed)return;
     running.current=true;correction.mutate();
   };
 
@@ -409,7 +462,7 @@ function SessionReviewQueue() {
               )}
               <Button
                 variant="destructive"
-                onClick={() => setShowRejectDialog(true)}
+                onClick={() => {setRejectRoute('analyst');setShowRejectDialog(true);}}
                 disabled={actionDisabled}
               >
                 <XCircle className="w-4 h-4 mr-2" />
@@ -471,6 +524,9 @@ function SessionReviewQueue() {
           />
         )}
 
+        {project?.status==='completed'&&user?.id&&profile?.organization_id&&(isLabSupervisor||isQaOfficer)&&
+          <AnalyticalAmendmentReview key={JSON.stringify([user.id,profile.organization_id,selectedProjectId])}
+           actor={user.id} lab={profile.organization_id} projectId={selectedProjectId}/>}
         {canCorrect && <section className="lab-section-card p-4 space-y-3">
           <h3 className="font-semibold">Correct an approved result before release</h3>
           <p className="text-sm text-muted-foreground">QA may return an eligible measured or verified calculated result to its original analyst. A reopened calculation is cleared and must be calculated again; manual replacement is prohibited. The prior approval is retained; the result must be reviewed and approved again. Released projects cannot be reopened. Persisted dependent calculations will be invalidated and must be recalculated; unverified legacy dependencies may block correction.</p>
@@ -489,22 +545,37 @@ function SessionReviewQueue() {
               disabled={isPending} onChange={e => setCorrectionReason(e.target.value)} />
             {!currentCorrection || currentCorrection.updated_at !== correctionTarget.updated_at || currentCorrection.approved_at !== correctionTarget.approved_at
               ? <p role="alert" className="text-sm text-destructive">Approval changed. Select it again after refreshing.</p> : null}
-            <Button variant="destructive" disabled={isPending || !correctionReady} onClick={runCorrection}>
+            <Button variant="destructive" disabled={isPending || !correctionReady} onClick={requestCorrection}>
               Return approval for correction
             </Button>
           </>}
           {!correctionCandidates.length && <p className="text-sm text-muted-foreground">No eligible approved results.</p>}
         </section>}
 
+        <AlertDialog open={!!confirmedCorrection} onOpenChange={open=>{if(!open&&!running.current)setConfirmedCorrection(null);}}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Confirm return for correction</AlertDialogTitle>
+              <AlertDialogDescription>Return {samples?.find(s=>s.id===correctionTarget?.sample_id)?.sample_id} — {correctionTarget?.parameter_config.parameter.name} to its original analyst? The original approval will be retained; dependent calculations may be invalidated and independent re-approval is required.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <p className="whitespace-pre-wrap break-words text-sm">Reason: {confirmedCorrection?.reason}</p>
+            {(!correctionReady||!correctionConfirmed)&&<p role="alert" className="text-sm text-destructive">Approval or reason changed. Cancel and select the current approval again.</p>}
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={isPending}>Cancel</AlertDialogCancel>
+              <AlertDialogAction className="bg-destructive text-destructive-foreground" disabled={isPending||!correctionReady||!correctionConfirmed} onClick={event=>{event.preventDefault();runCorrection();}}>Confirm return</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
         <AlertDialog open={showApproveDialog} onOpenChange={setShowApproveDialog}>
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Confirm selected results</AlertDialogTitle>
-              <AlertDialogDescription>Authorize {chosen?.length??0} selected results. Project readiness for this stage: {completeness?.complete??0} complete samples, {completeness?.incomplete??0} incomplete samples. This is not project release.</AlertDialogDescription>
+              <AlertDialogDescription>Authorize {confirmedState?.count??0} selected results. Project readiness for this stage: {confirmedState?.complete??0} complete samples, {confirmedState?.incomplete??0} incomplete samples. This is not project release.</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction disabled={actionDisabled||commentCount>0} onClick={()=>runTransition('approve')}>Confirm approval</AlertDialogAction>
+              <AlertDialogAction disabled={actionDisabled||commentCount>0||!confirmedState} onClick={()=>runTransition('approve')}>Confirm approval</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
@@ -517,7 +588,7 @@ function SessionReviewQueue() {
                 Reject Selected Results
               </AlertDialogTitle>
               <AlertDialogDescription>
-                This will send {chosen?.length??0} selected results back to the analyst for revision.
+                This will return {chosen?.length??0} selected results {targetStatus==='reviewed'&&rejectRoute==='supervisor'?'to the assigned supervisor for renewed review, without editing values.':'to the analyst for correction and renewed review.'}
                 {commentCount > 0 && (
                   <span className="block mt-2 text-warning">
                     Your {commentCount} individual comments will be included with each affected result.
@@ -527,6 +598,11 @@ function SessionReviewQueue() {
             </AlertDialogHeader>
 
             <div className="space-y-4">
+              {targetStatus==='reviewed'&&<fieldset className="space-y-2">
+                <legend className="text-sm font-medium">Reason category and return stage</legend>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="reject-route" checked={rejectRoute==='analyst'} onChange={()=>setRejectRoute('analyst')}/> Analytical error - analyst correction</label>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="reject-route" checked={rejectRoute==='supervisor'} onChange={()=>setRejectRoute('supervisor')}/> Review deficiency - supervisor review</label>
+              </fieldset>}
               <div>
                 <label className="text-sm font-medium">General Rejection Reason:</label>
                 <Textarea

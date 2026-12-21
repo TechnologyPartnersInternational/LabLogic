@@ -5,6 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
 import { readReportPages } from '@/lib/reportIntegrity';
 import { useCommercialScope, requireCommercialIdentity } from '@/hooks/useCommercialScope';
+import { useSamplesByProject } from '@/hooks/useSamples';
 import { projectDateIssue } from '@/lib/projectIntegrity';
 
 type ProjectInsert = Database['public']['Tables']['projects']['Insert'];
@@ -20,6 +21,7 @@ export interface Project {
   client_id: string;
   sample_collection_date: string | null;
   sample_receipt_date: string | null;
+  tat?: string | null;
   analysis_start_date: string | null;
   analysis_end_date: string | null;
   results_issued_date: string | null;
@@ -34,11 +36,13 @@ export interface Project {
   };
 }
 
-export function useProjects() {
+export function useProjects(refreshStatus = false) {
   const { user, profile, roles, loading } = useAuth();
   const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
     queryKey: ['projects', ...scope.key],
+    refetchInterval: refreshStatus ? 60_000 : false,
+    refetchIntervalInBackground: false,
     enabled: scope.enabled,
     queryFn: async () => {
       if (!scope.orgId) throw new Error('Laboratory access required');
@@ -52,11 +56,13 @@ export function useProjects() {
   });
 }
 
-export function useProject(id: string) {
+export function useProject(id: string, refreshStatus = false) {
   const { user, profile, roles, loading } = useAuth();
   const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useQuery({
     queryKey: ['project', id, ...scope.key],
+    refetchInterval: refreshStatus ? 60_000 : false,
+    refetchIntervalInBackground: false,
     queryFn: async () => {
       if (!scope.orgId) throw new Error('Laboratory access required');
       const { data, error } = await supabase
@@ -75,20 +81,9 @@ export function useProject(id: string) {
   });
 }
 
+// Identical project sample reads share one cache and invalidation path.
 export function useProjectSamples(projectId: string) {
-  const { user, profile, roles, loading } = useAuth();
-  const scope = analyticalReadScope(user?.id, profile, roles, loading);
-  return useQuery({
-    queryKey: ['project-samples', projectId, ...scope.key],
-    queryFn: async () => {
-      if (!scope.orgId) throw new Error('Laboratory access required');
-      const orgId = scope.orgId;
-      return readReportPages((from, to) => supabase.from('samples').select('*', { count: 'exact' })
-        .eq('organization_id', orgId).eq('project_id', projectId)
-        .order('sample_id').order('id').range(from, to));
-    },
-    enabled: !!projectId && scope.enabled,
-  });
+  return useSamplesByProject(projectId, true);
 }
 
 export function useCreateProject() {

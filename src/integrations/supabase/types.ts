@@ -505,7 +505,7 @@ export type Database = {
           decimal_places: number
           id: string
           loq: number
-          matrix: Database["public"]["Enums"]["matrix_type"]
+          matrix: string
           max_value: number | null
           mdl: number
           method_id: string
@@ -523,7 +523,7 @@ export type Database = {
           decimal_places?: number
           id?: string
           loq: number
-          matrix: Database["public"]["Enums"]["matrix_type"]
+          matrix: string
           max_value?: number | null
           mdl: number
           method_id: string
@@ -540,7 +540,7 @@ export type Database = {
           decimal_places?: number
           id?: string
           loq?: number
-          matrix?: Database["public"]["Enums"]["matrix_type"]
+          matrix?: string
           max_value?: number | null
           mdl?: number
           method_id?: string
@@ -678,6 +678,8 @@ export type Database = {
         Row: {
           avatar_url: string | null
           created_at: string
+          deactivated_at: string | null
+          deactivated_by: string | null
           email: string
           full_name: string | null
           has_completed_tour: boolean
@@ -689,6 +691,8 @@ export type Database = {
         Insert: {
           avatar_url?: string | null
           created_at?: string
+          deactivated_at?: string | null
+          deactivated_by?: string | null
           email: string
           full_name?: string | null
           has_completed_tour?: boolean
@@ -699,6 +703,8 @@ export type Database = {
         Update: {
           avatar_url?: string | null
           created_at?: string
+          deactivated_at?: string | null
+          deactivated_by?: string | null
           email?: string
           full_name?: string | null
           has_completed_tour?: boolean
@@ -881,6 +887,33 @@ export type Database = {
           },
         ]
       }
+      report_refresh_signals: {
+        Row: {
+          organization_id: string
+          project_id: string
+          revision: string
+        }
+        ComputedFields: never
+        Insert: {
+          organization_id: string
+          project_id: string
+          revision?: string
+        }
+        Update: {
+          organization_id?: string
+          project_id?: string
+          revision?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "report_refresh_signals_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: true
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       results: {
         Row: {
           analysis_date: string | null
@@ -893,6 +926,10 @@ export type Database = {
           canonical_unit: string | null
           canonical_value: number | null
           created_at: string
+          draft_edit_reason: string | null
+          draft_edit_number: number
+          draft_handover_history: Json
+          submission_warning_explanation: Json | null
           entered_at: string | null
           entered_by: string | null
           entered_unit: string | null
@@ -929,6 +966,10 @@ export type Database = {
           canonical_unit?: string | null
           canonical_value?: number | null
           created_at?: string
+          draft_edit_reason?: string | null
+          draft_edit_number?: number
+          draft_handover_history?: Json
+          submission_warning_explanation?: Json | null
           entered_at?: string | null
           entered_by?: string | null
           entered_unit?: string | null
@@ -964,6 +1005,10 @@ export type Database = {
           canonical_unit?: string | null
           canonical_value?: number | null
           created_at?: string
+          draft_edit_reason?: string | null
+          draft_edit_number?: number
+          draft_handover_history?: Json
+          submission_warning_explanation?: Json | null
           entered_at?: string | null
           entered_by?: string | null
           entered_unit?: string | null
@@ -1054,7 +1099,7 @@ export type Database = {
           field_id: string | null
           id: string
           location: string | null
-          matrix: Database["public"]["Enums"]["matrix_type"]
+          matrix: string
           organization_id: string | null
           preservation_type: string | null
           project_id: string
@@ -1081,7 +1126,7 @@ export type Database = {
           field_id?: string | null
           id?: string
           location?: string | null
-          matrix: Database["public"]["Enums"]["matrix_type"]
+          matrix: string
           organization_id?: string | null
           preservation_type?: string | null
           project_id: string
@@ -1107,7 +1152,7 @@ export type Database = {
           field_id?: string | null
           id?: string
           location?: string | null
-          matrix?: Database["public"]["Enums"]["matrix_type"]
+          matrix?: string
           organization_id?: string | null
           preservation_type?: string | null
           project_id?: string
@@ -1145,6 +1190,159 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      lab_matrices: {
+        Row: {
+          organization_id: string
+          code: string
+          label: string
+        }
+        ComputedFields: never
+        Insert: {
+          organization_id: string
+          code: string
+          label: string
+        }
+        Update: {
+          organization_id?: string
+          code?: string
+          label?: string
+        }
+        Relationships: []
+      }
+      lab_starter_packs: {
+        Row: {
+          organization_id: string
+          pack_id: string
+          installed_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          organization_id: string
+          pack_id: string
+          installed_at?: string
+        }
+        Update: {
+          organization_id?: string
+          pack_id?: string
+          installed_at?: string
+        }
+        Relationships: []
+      }
+      starter_packs: {
+        Row: {
+          id: string
+          name: string
+          description: string
+        }
+        ComputedFields: never
+        Insert: {
+          id: string
+          name: string
+          description: string
+        }
+        Update: {
+          id?: string
+          name?: string
+          description?: string
+        }
+        Relationships: []
+      }
+      starter_pack_matrices: {
+        Row: {
+          pack_id: string
+          code: string
+          label: string
+        }
+        ComputedFields: never
+        Insert: {
+          pack_id: string
+          code: string
+          label: string
+        }
+        Update: {
+          pack_id?: string
+          code?: string
+          label?: string
+        }
+        Relationships: []
+      }
+      industry_starter_profiles: {
+        Row: {
+          pack_id: string
+          matrix: string
+          parameter_name: string
+          abbreviation: string
+          lab_section: Database["public"]["Enums"]["lab_section"]
+          analyte_group: string
+          result_type: Database["public"]["Enums"]["result_type"]
+          method_code: string
+          method_name: string
+          method_organization: string
+          method_description: string
+          reporting_unit: string
+          reporting_basis: string
+        }
+        ComputedFields: never
+        Insert: {
+          pack_id: string
+          matrix: string
+          parameter_name: string
+          abbreviation: string
+          lab_section: Database["public"]["Enums"]["lab_section"]
+          analyte_group: string
+          result_type: Database["public"]["Enums"]["result_type"]
+          method_code: string
+          method_name: string
+          method_organization: string
+          method_description: string
+          reporting_unit: string
+          reporting_basis: string
+        }
+        Update: {
+          pack_id?: string
+          matrix?: string
+          parameter_name?: string
+          abbreviation?: string
+          lab_section?: Database["public"]["Enums"]["lab_section"]
+          analyte_group?: string
+          result_type?: Database["public"]["Enums"]["result_type"]
+          method_code?: string
+          method_name?: string
+          method_organization?: string
+          method_description?: string
+          reporting_unit?: string
+          reporting_basis?: string
+        }
+        Relationships: []
+      }
+      starter_matrix_profiles: {
+        Row: {
+          matrix: string
+          parameter_name: string
+          lab_section: Database["public"]["Enums"]["lab_section"]
+          method_code: string
+          reporting_unit: string
+          reporting_basis: string
+        }
+        ComputedFields: never
+        Insert: {
+          matrix: string
+          parameter_name: string
+          lab_section: Database["public"]["Enums"]["lab_section"]
+          method_code: string
+          reporting_unit: string
+          reporting_basis: string
+        }
+        Update: {
+          matrix?: string
+          parameter_name?: string
+          lab_section?: Database["public"]["Enums"]["lab_section"]
+          method_code?: string
+          reporting_unit?: string
+          reporting_basis?: string
+        }
+        Relationships: []
       }
       test_package_parameters: {
         Row: {
@@ -1197,7 +1395,7 @@ export type Database = {
           description: string | null
           id: string
           lab_section: Database["public"]["Enums"]["lab_section"]
-          matrices: Database["public"]["Enums"]["matrix_type"][]
+          matrices: string[]
           name: string
           organization_id: string | null
         }
@@ -1208,7 +1406,7 @@ export type Database = {
           description?: string | null
           id?: string
           lab_section: Database["public"]["Enums"]["lab_section"]
-          matrices: Database["public"]["Enums"]["matrix_type"][]
+          matrices: string[]
           name: string
           organization_id?: string | null
         }
@@ -1218,7 +1416,7 @@ export type Database = {
           description?: string | null
           id?: string
           lab_section?: Database["public"]["Enums"]["lab_section"]
-          matrices?: Database["public"]["Enums"]["matrix_type"][]
+          matrices?: string[]
           name?: string
           organization_id?: string | null
         }
@@ -1429,6 +1627,22 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      initialize_validation_rules_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string }
+        Returns: number
+      }
+      update_notification_inbox_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _action: string }
+        Returns: number
+      }
+      save_lab_setting_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _key: string; _value: string }
+        Returns: string
+      }
+      deactivate_laboratory_staff: {
+        Args: { _expected_actor: string; _expected_lab: string; _staff_id: string; _reason: string }
+        Returns: string
+      }
       department_analysis_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _department_id: string }
         Returns: Json
@@ -1461,6 +1675,87 @@ export type Database = {
         Args: { _expected_actor: string; _expected_lab: string; _sample_id: string }
         Returns: { parameter_config_id: string; parameter_name: string; unit: string | null; native_value: number | null; duplicate_value: number | null; rpd_percent: number | null; assessment: string }[]
       }
+      restore_starter_catalogue: {
+        Args: { _expected_actor: string; _expected_lab: string }
+        Returns: Json
+      }
+      create_lab_matrix: {
+        Args: { _expected_actor: string; _expected_lab: string; _code: string; _label: string }
+        Returns: string
+      }
+      configure_existing_lab_workspace: {
+        Args: { _expected_actor: string; _expected_lab: string; _pack: string; _departments: Json; _settings: Json }
+        Returns: Json
+      }
+      install_lab_starter_packs: {
+        Args: { _expected_actor: string; _expected_lab: string; _packs: string[] }
+        Returns: Json
+      }
+      get_lab_matrix_catalogue: {
+        Args: { _expected_actor: string; _expected_lab: string }
+        Returns: Json
+      }
+      register_laboratory_workspace: {
+        Args: { _user_id: string; _org_name: string; _org_slug: string; _packs: string[]; _departments: Json }
+        Returns: string
+      }
+      register_organization_with_packs: {
+        Args: { _user_id: string; _org_name: string; _org_slug: string; _packs: string[] }
+        Returns: string
+      }
+      create_test_package_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _name: string; _department_id: string; _matrix: string; _config_ids: string[] }
+        Returns: string
+      }
+      resolve_test_package_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _package_id: string; _matrix: string }
+        Returns: string[]
+      }
+      configure_parameter_matrices: {
+        Args: { _expected_actor: string; _expected_lab: string; _parameter_id: string; _configs: Json }
+        Returns: number
+      }
+      configure_starter_matrix_tests: {
+        Args: {
+          _expected_actor: string
+          _expected_lab: string
+          _matrix: string
+          _configs: Json
+        }
+        Returns: number
+      }
+      create_parameter_with_matrices: {
+        Args: { _expected_actor: string; _expected_lab: string; _parameter: Json; _configs: Json }
+        Returns: string
+      }
+      get_sample_cancellation_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string }
+        Returns: Json
+      }
+      apply_sample_cancellation_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_request: string | null; _expected_token: string; _action: string; _reason: string }
+        Returns: string
+      }
+      get_sample_custody_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string }
+        Returns: Json
+      }
+      set_sample_custody_policy_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_policy: string | null; _retention_days: number; _retention_anchor: string; _reason: string }
+        Returns: string
+      }
+      record_sample_custody_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_event: string | null; _expected_policy: string | null; _details: Json }
+        Returns: string
+      }
+      correct_sample_registration_labels: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _sample_id: string; _expected_updated_at: string; _field_id: string; _location: string; _depth: string }
+        Returns: string
+      }
+      remove_unused_sample_test: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _result_id: string; _expected_updated_at: string }
+        Returns: string
+      }
       register_samples_with_tests: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _samples: Json; _config_ids: string[] }
         Returns: number
@@ -1481,6 +1776,18 @@ export type Database = {
           _user_id: string
         }
         Returns: string
+      }
+      get_invitation_context: {
+        Args: { _token: string; _slug?: string }
+        Returns: {
+          id: string
+          email: string
+          roles: Json
+          expires_at: string
+          organization_id: string
+          name: string
+          slug: string
+        }[]
       }
       get_invitation_by_token: {
         Args: { _token: string }
@@ -1567,9 +1874,25 @@ export type Database = {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _result_ids: string[] }
         Returns: { result_id: string; result_updated_at: string; analyst_name: string | null; flag_count: number; flags: Json; proof: Json }[]
       }
+      approve_confirmed_review_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _stage: Database['public']['Enums']['result_status']; _items: Json; _snapshot: Json }
+        Returns: number
+      }
       transition_review_results_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _stage: Database['public']['Enums']['result_status']; _action: string; _items: Json }
         Returns: number
+      }
+      draft_handover_candidates_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _department_id: string; _result_id: string; _expected_revision: string }
+        Returns: { id: string; name: string }[]
+      }
+      transfer_draft_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _department_id: string; _result_id: string; _expected_revision: string; _recipient: string; _reason: string }
+        Returns: Json
+      }
+      read_draft_submission_warnings_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _department_id: string; _result_ids: string[] }
+        Returns: Json
       }
       submit_draft_results_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _department_id: string; _items: Json }
@@ -1595,6 +1918,18 @@ export type Database = {
       get_issued_certificate_version: { Args: { _project_id: string; _version?: number | null }; Returns: string | null }
       update_validation_rule_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _id: string; _expected_updated_at: string; _expected_enabled: boolean; _expected_thresholds: Json; _enabled: boolean; _thresholds: Json }; Returns: boolean }
       update_calculation_rule_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _id: string; _expected_updated_at: string; _expected_enabled: boolean; _expected_overrides: Json; _enabled: boolean; _overrides: Json }; Returns: boolean }
+      get_analytical_amendment_review_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string }; Returns: Json }
+      transition_analytical_amendment_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _request_id:string; _result_id:string; _revision:number; _event_no:number; _token:string; _action:string; _reason:string }; Returns: number }
+      get_analytical_amendment_work_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _department_id:string }; Returns: Json }
+      record_analytical_amendment_candidate_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _department_id:string; _request_id:string; _result_id:string; _source_version:number; _source_pdf_sha256:string; _expected_revision:number; _value:string; _reason:string }; Returns: number }
+      get_analytical_amendment_distribution_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _request_id:string }; Returns: Json }
+      record_analytical_amendment_recipient_set_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _request_id:string; _version:number; _source_hash:string; _amended_hash:string; _reference:string; _recipients:Json; _confirmed:boolean }; Returns: number }
+      record_analytical_amendment_notice_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _request_id:string; _version:number; _amended_hash:string; _recipient_no:number; _dispatch_reference:string; _dispatched_at:string; _confirmed:boolean }; Returns: number }
+      get_analytical_amendment_register_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string }; Returns: Json }
+      request_analytical_amendment_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _request_id:string; _source_version:number; _source_pdf_sha256:string; _result_ids:string[]; _reason:string }; Returns: string }
+      cancel_analytical_amendment_for_actor: { Args: { _expected_actor:string; _expected_lab:string; _project_id:string; _request_id:string; _reason:string }; Returns: string }
+      get_scoped_report_register_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _project_id: string }; Returns: Json }
+      get_scoped_report_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _report_id: string }; Returns: string | null }
       get_issued_certificate_for_actor: { Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _version?: number | null }; Returns: string | null }
       export_released_project_records: { Args: { _project_id: string }; Returns: string }
       export_laboratory_records: { Args: Record<PropertyKey, never>; Returns: string }
@@ -1606,6 +1941,10 @@ export type Database = {
       read_audit_page: {
         Args: { _expected_actor: string; _expected_lab: string; _entity_type?: string | null; _entity_id?: string | null; _before_created_at?: string | null; _before_id?: string | null }
         Returns: { id: string; organization_id: string; created_at: string; entity_type: string; entity_id: string; action: string; user_id: string | null; actor_source: string; actor_name: string | null; reason: string | null; previous_text: string | null; new_text: string | null }[]
+      }
+      get_project_release_readiness_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string }
+        Returns: Json
       }
       release_project_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _release_notes?: string }
@@ -1649,6 +1988,7 @@ export type Database = {
         | "borehole_water"
         | "vegetation"
         | "fish"
+        | "seawater"
       result_status:
         | "draft"
         | "pending_review"
@@ -1657,7 +1997,7 @@ export type Database = {
         | "rejected"
         | "revision_required"
       result_type: "numeric" | "presence_absence" | "mpn" | "cfu" | "text"
-      sample_status: "received" | "in_progress" | "completed" | "released"
+      sample_status: "received" | "in_progress" | "completed" | "released" | "cancelled"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -1807,6 +2147,7 @@ export const Constants = {
         "borehole_water",
         "vegetation",
         "fish",
+        "seawater",
       ],
       result_status: [
         "draft",
@@ -1817,7 +2158,7 @@ export const Constants = {
         "revision_required",
       ],
       result_type: ["numeric", "presence_absence", "mpn", "cfu", "text"],
-      sample_status: ["received", "in_progress", "completed", "released"],
+      sample_status: ["received", "in_progress", "completed", "released", "cancelled"],
     },
   },
 } as const

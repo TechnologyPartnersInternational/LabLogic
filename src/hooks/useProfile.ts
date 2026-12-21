@@ -1,3 +1,4 @@
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
@@ -75,7 +76,7 @@ export function useProfile() {
       toast.success('Profile updated successfully');
     },
     onError: (error) => {
-      toast.error('Failed to update profile: ' + error.message);
+      toast.error(providerErrorMessage(error, 'Profile could not be updated. Check your session and try again.'));
     },
   });
 
@@ -105,7 +106,7 @@ export function useProfile() {
       
       return publicUrl;
     } catch (error) {
-      toast.error('Failed to upload avatar: ' + (error as Error).message);
+      toast.error(providerErrorMessage(error, 'Avatar could not be uploaded. Check the file and your connection.'));
       return null;
     } finally {
       setUploading(false);
@@ -126,7 +127,7 @@ export function useProfile() {
       
       await updateProfile.mutateAsync({ avatar_url: null });
     } catch (error) {
-      toast.error('Failed to remove avatar: ' + (error as Error).message);
+      toast.error(providerErrorMessage(error, 'Avatar could not be removed. Refresh your profile and try again.'));
     } finally {
       setUploading(false);
     }

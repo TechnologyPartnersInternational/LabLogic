@@ -2,8 +2,13 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
+import { analyticalReadScope } from '@/lib/analyticalReadScope';
+import { isCertificateLogo } from '../../supabase/functions/_shared/certificateLogo';
+
+import { DEFAULT_PROJECT_NUMBER_FORMAT, isProjectNumberFormat } from '@/lib/projectNumbering';
 
 export interface LabSettings {
+  project_number_format?: string;
   lab_name: string;
   lab_short_name: string;
   lab_address: string;
@@ -12,100 +17,75 @@ export interface LabSettings {
   lab_accreditation: string;
   lab_tagline: string;
   lab_type: string;
+  lab_manager_name?: string;
+  lab_qa_contact_name?: string;
+  lab_certificate_logo_rgb?: string;
 }
 
 const defaultSettings: LabSettings = {
-  lab_name: '',
-  lab_short_name: '',
-  lab_address: '',
-  lab_phone: '',
-  lab_email: '',
-  lab_accreditation: '',
-  lab_tagline: '',
-  lab_type: '',
+  project_number_format: DEFAULT_PROJECT_NUMBER_FORMAT,
+  lab_name: '', lab_short_name: '', lab_address: '', lab_phone: '',
+  lab_email: '', lab_accreditation: '', lab_tagline: '', lab_type: '',
+  lab_manager_name: '', lab_qa_contact_name: '', lab_certificate_logo_rgb: undefined,
 };
 
 export function useLabSettings() {
-  const { user, profile } = useAuth();
-  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
+  const orgId = scope.orgId;
   return useQuery({
-    queryKey: ['lab-settings', orgId, user?.id],
-    enabled: !!orgId && !!user?.id,
+    queryKey: ['lab-settings', ...scope.key],
+    enabled: scope.enabled,
     queryFn: async (): Promise<LabSettings> => {
       if (!orgId || !user?.id) throw new Error('Laboratory session required');
-      const { data, error } = await supabase
-        .from('lab_settings')
-        .select('setting_key, setting_value')
-        .eq('organization_id', orgId)
-        .in('setting_key', Object.keys(defaultSettings));
-
-      if (error) throw error;
-
+      const [rows, org] = await Promise.all([
+        supabase.from('lab_settings').select('setting_key, setting_value')
+          .eq('organization_id', orgId).in('setting_key', Object.keys(defaultSettings)),
+        supabase.from('organizations').select('id,name,accreditation').eq('id', orgId).single(),
+      ]);
+      if (rows.error || !rows.data || org.error || org.data?.id !== orgId || !org.data.name.trim())
+        throw new Error('Laboratory settings unavailable');
       const settings = { ...defaultSettings };
-      data?.forEach((row) => {
-        if (Object.prototype.hasOwnProperty.call(settings, row.setting_key)) {
-          (settings as Record<string, string>)[row.setting_key] = row.setting_value;
-        }
+      rows.data.forEach(row => {
+        if (Object.prototype.hasOwnProperty.call(settings, row.setting_key))
+          (settings as unknown as Record<string, string>)[row.setting_key] = row.setting_value;
       });
-
+      // Never present a legacy shared-default name as a different laboratory.
+      settings.lab_name = org.data.name;
+      settings.lab_accreditation = org.data.accreditation ?? settings.lab_accreditation;
       return settings;
     },
-    staleTime: 5 * 60 * 1000, // Cache for 5 minutes
+    staleTime: 5 * 60 * 1000,
   });
 }
 
 export function useUpdateLabSetting() {
   const queryClient = useQueryClient();
-  const { user, profile } = useAuth();
-  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
-
+  const { user, profile, roles, loading, isAdmin } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
   return useMutation({
     mutationFn: async ({ key, value }: { key: string; value: string }) => {
-      if (!orgId || !user?.id) throw new Error('Laboratory session required');
-      const { error } = await supabase
-        .from('lab_settings')
-        .update({ setting_value: value })
-        .eq('organization_id', orgId)
-        .eq('setting_key', key)
-        .select('id')
-        .single();
-
-      if (error) throw error;
+      if (!scope.orgId || !user?.id || !isAdmin || !Object.prototype.hasOwnProperty.call(defaultSettings,key))
+        throw new Error('Current laboratory administrator required');
+      const saved=value.trim();
+      if ((key==='lab_certificate_logo_rgb' ? value!=='' && !isCertificateLogo(value) : value.length>2000)
+          || (key==='lab_name' && !saved) || (key==='project_number_format' && !isProjectNumberFormat(saved))) throw new Error('Invalid laboratory setting');
+      const { data, error } = await supabase.rpc('save_lab_setting_for_actor',{
+        _expected_actor:user.id,_expected_lab:scope.orgId,_key:key,_value:value,
+      });
+      if (error || data!==saved) throw new Error('Laboratory setting not confirmed');
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['lab-settings'] });
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['lab-settings'] }),
+        queryClient.invalidateQueries({ queryKey: ['organization'] }),
+      ]);
       toast.success('Setting updated successfully');
     },
-    onError: (error) => {
-      console.error('Error updating lab setting:', error);
-      toast.error('Failed to update setting');
+    onError: () => {
+      toast.error('Setting could not be confirmed. Refresh the laboratory settings before retrying.');
     },
   });
 }
 
-export function useUpsertLabSetting() {
-  const queryClient = useQueryClient();
-  const { user, profile } = useAuth();
-  const orgId = profile?.id === user?.id ? profile?.organization_id : null;
-
-  return useMutation({
-    mutationFn: async ({ key, value }: { key: string; value: string }) => {
-      if (!orgId || !user?.id) throw new Error('Laboratory session required');
-      const { error } = await supabase
-        .from('lab_settings')
-        .upsert(
-          { setting_key: key, setting_value: value, organization_id: orgId },
-          { onConflict: 'organization_id,setting_key' }
-        );
-
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['lab-settings'] });
-    },
-    onError: (error) => {
-      console.error('Error upserting lab setting:', error);
-      toast.error('Failed to save setting');
-    },
-  });
-}
+export const useUpsertLabSetting = useUpdateLabSetting;

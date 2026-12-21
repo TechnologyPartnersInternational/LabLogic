@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
 import { parseCalculationDraft } from '@/lib/calculationSettings';
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
@@ -128,6 +129,7 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
               {config.enabled ? 'Active' : 'Disabled'}
             </Badge>
             <Switch
+              aria-label={`Enable ${config.rule_name}`}
               checked={config.enabled}
               onCheckedChange={(enabled) => { void onUpdate(config, enabled, undefined); }}
               disabled={isUpdating || hasChanges}
@@ -200,7 +202,7 @@ function RuleCard({ config, onUpdate, isUpdating }: RuleCardProps) {
 }
 
 function CalculationsConfigContent() {
-  const { data: configs, isLoading, error } = useCalculationRuleConfigs();
+  const { data: configs, isLoading, error, refetch } = useCalculationRuleConfigs();
   const [ruleFilter, setRuleFilter] = useState('all');
   const [ruleSearch, setRuleSearch] = useState('');
   const matchesRule = (config: CalculationRuleConfig) => (ruleFilter === 'all' || (ruleFilter === 'active') === config.enabled) &&
@@ -225,7 +227,8 @@ function CalculationsConfigContent() {
   if (error) {
     return (
       <div className="p-6">
-        <div className="text-destructive">Error loading calculation configs: {(error as Error).message}</div>
+        <div role="alert" className="text-destructive">{providerErrorMessage(error, 'Calculation settings could not be loaded. Check your connection and laboratory access, then retry.')}</div>
+        <Button variant="outline" className="mt-3" onClick={() => void refetch()}>Retry loading calculation settings</Button>
       </div>
     );
   }
@@ -274,7 +277,7 @@ function CalculationsConfigContent() {
                 </h2>
                 <div className="workspace-rule-grid">
                   {categoryConfigs.map((config) => (
-                    <div key={config.id} hidden={!matchesRule(config)}><RuleCard
+                    <div key={config.id} data-rule-id={config.rule_id} hidden={!matchesRule(config)}><RuleCard
                       key={JSON.stringify([config.id, config.updated_at, config.enabled, config.overrides])}
                       config={config}
                       onUpdate={handleUpdate}

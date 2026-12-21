@@ -66,17 +66,19 @@ function ReleaseProjectDialogContent({
       return true;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['projects'] });
-      queryClient.invalidateQueries({ queryKey: ['project', projectId] });
-      queryClient.invalidateQueries({ queryKey: ['samples'] });
-      queryClient.invalidateQueries({ queryKey: ['releasable-projects'] });
-      queryClient.invalidateQueries({ queryKey: ['completed-projects'] });
-      queryClient.invalidateQueries({ queryKey: ['project-report', projectId] });
+      // Release changes the recorded project and sample lifecycle in one transaction.
+      // Refresh every reader of that lifecycle, not just the Reports register.
+      for (const key of ['projects','samples','sample','sample-progress','project-samples-progress',
+        'dashboard-exact-counts','dashboard-workflow-control','releasable-projects','completed-projects']) {
+        void queryClient.invalidateQueries({queryKey:[key]});
+      }
+      void queryClient.invalidateQueries({queryKey:['project',projectId]});
+      void queryClient.invalidateQueries({queryKey:['project-report',projectId]});
       if(active.current){toast.success(`Project ${projectCode} has been released to client`);
         setOpen(false);setReleaseNotes('');}
     },
     onError: () => {
-      if(active.current)toast.error('Project release was not confirmed. Verify the current session and analytical approvals before retrying.');
+      if(active.current)toast.error('Project release was not confirmed. Verify the project dates, current session, named user profile and analytical approval evidence before retrying.');
     },
     onSettled:()=>{running.current=false;},
   });
@@ -130,7 +132,7 @@ function ReleaseProjectDialogContent({
                 ) : (
                   <Badge variant="destructive" className="gap-1">
                     <AlertTriangle className="w-3 h-3" />
-                    No ({reportData.summary.pendingResults} pending)
+                    No{reportData.summary.pendingResults > 0 ? ` (${reportData.summary.pendingResults} pending)` : ' — incomplete approval evidence'}
                   </Badge>
                 )}
               </div>
@@ -151,7 +153,7 @@ function ReleaseProjectDialogContent({
             {!reportData.summary.allApproved && (
               <div className="p-3 rounded-md bg-amber-500/10 border border-amber-500/30 text-sm text-amber-700 dark:text-amber-400">
                 <AlertTriangle className="w-4 h-4 inline mr-2" />
-                Every sample must have nonblank approved results before release.
+                Every sample must have complete, independently approved results with current approval evidence before release.
               </div>
             )}
 

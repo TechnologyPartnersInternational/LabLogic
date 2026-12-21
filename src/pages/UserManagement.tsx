@@ -1,8 +1,12 @@
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { WorkspaceHeading, MetricStrip, RegisterHeader } from '@/components/workspace/Workspace';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
+import { useCommercialScope, requireCommercialIdentity } from '@/hooks/useCommercialScope';
+import { readReportPages } from '@/lib/reportIntegrity';
+import { legacyLabSection, isLastAdminRole, availableRoleDepartments, canAssignStaffRole, isAvailableStaffAssignment } from '@/lib/staffRoleAssignments';
 import { useDepartments } from '@/hooks/useDepartments';
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -64,6 +68,7 @@ interface UserWithRoles {
   email: string;
   full_name: string | null;
   created_at: string;
+  deactivated_at?: string | null;
   roles: Array<{
     id: string;
     role: LabRole;
@@ -101,36 +106,47 @@ const simpleRoleOptions: { value: SimpleRole; label: string }[] = [
 const rolesRequiringDepartment: SimpleRole[] = ['analyst', 'lab_supervisor'];
 
 export default function UserManagement() {
-  const { user, session } = useAuth();
+  const { isAdmin, refreshProfile } = useAuth();
+  const scope = useCommercialScope();
   const queryClient = useQueryClient();
   const { data: departments } = useDepartments();
   const [staffSearch, setStaffSearch] = useState('');
   const [staffFilter, setStaffFilter] = useState('all');
   const [showAddRoleDialog, setShowAddRoleDialog] = useState(false);
+  const [deactivationTargetId, setDeactivationTargetId] = useState<string | null>(null);
+  const [deactivationReason, setDeactivationReason] = useState('');
   const [showInviteDialog, setShowInviteDialog] = useState(false);
-  const [selectedUser, setSelectedUser] = useState<UserWithRoles | null>(null);
+  const [inviteIdentity, setInviteIdentity] = useState<{ userId: string; orgId: string } | null>(null);
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [selectedRole, setSelectedRole] = useState<SimpleRole | ''>('');
   const [selectedDepartmentId, setSelectedDepartmentId] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRoles, setInviteRoles] = useState<Array<{ role: SimpleRole; department_id?: string }>>([]);
   const [tempRole, setTempRole] = useState<SimpleRole | ''>('');
   const [tempDepartmentId, setTempDepartmentId] = useState('');
+  const inviteScopeCurrent = !!inviteIdentity && scope.enabled && isAdmin &&
+    inviteIdentity.userId === scope.userId && inviteIdentity.orgId === scope.orgId;
+  const openInvitationDialog = () => {
+    if (!isAdmin || !scope.enabled || !scope.orgId || !scope.userId) return;
+    setInviteIdentity({ userId: scope.userId, orgId: scope.orgId });
+    setInviteEmail(''); setInviteRoles([]); setTempRole(''); setTempDepartmentId('');
+    setShowInviteDialog(true);
+  };
 
-  const { data: users, isLoading, isError: usersError } = useQuery({
-    queryKey: ['users-with-roles'],
+  const { data: users, isLoading, isFetching: usersFetching, isError: usersError } = useQuery({
+    queryKey: ['users-with-roles', ...scope.key],
+    enabled: isAdmin && scope.enabled,
     queryFn: async () => {
-      const { data: profiles, error: profilesError } = await supabase
-        .from('profiles')
-        .select('id, email, full_name, created_at')
-        .order('created_at', { ascending: false });
-
-      if (profilesError) throw profilesError;
-
-      const { data: allRoles, error: rolesError } = await supabase
-        .from('user_roles')
-        .select('id, user_id, role, lab_section, department_id');
-
-      if (rolesError) throw rolesError;
+      if (!scope.orgId) throw new Error('Laboratory access required');
+      const orgId = scope.orgId;
+      const [profiles, allRoles] = await Promise.all([
+        readReportPages((from, to) => supabase.from('profiles')
+          .select('id, email, full_name, created_at, deactivated_at', { count: 'exact' })
+          .eq('organization_id', orgId).order('created_at', { ascending: false }).order('id').range(from, to)),
+        readReportPages((from, to) => supabase.from('user_roles')
+          .select('id, user_id, role, lab_section, department_id', { count: 'exact' })
+          .eq('organization_id', orgId).order('id').range(from, to)),
+      ]);
 
       const usersWithRoles: UserWithRoles[] = profiles.map(profile => ({
         ...profile,
@@ -143,17 +159,27 @@ export default function UserManagement() {
     },
   });
 
-  const { data: pendingInvitations, isLoading: invitationsLoading, isError: invitationsError } = useQuery({
-    queryKey: ['pending-invitations'],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('pending_invitations')
-        .select('id, email, roles, expires_at, created_at')
-        .is('accepted_at', null)
-        .gt('expires_at', new Date().toISOString())
-        .order('created_at', { ascending: false });
+  const selectedUser = !usersError ? users?.find(u => u.id === selectedUserId && !u.deactivated_at) : undefined;
+  const canDeactivateStaff = (target: UserWithRoles) => isAdmin && !usersError &&
+    !!scope.userId && target.id !== scope.userId && !target.deactivated_at &&
+    (!target.roles.some(role => role.role === 'admin') ||
+      !!users?.some(other => other.id !== target.id && !other.deactivated_at && other.roles.some(role => role.role === 'admin')));
+  const deactivationTarget = users?.find(u => u.id === deactivationTargetId);
+  const assignmentOptions = selectedUser ? simpleRoleOptions.filter(opt => canAssignStaffRole(selectedUser.roles, opt.value, departments ?? [])) : [];
+  const assignmentDepartments = selectedUser && selectedRole ? availableRoleDepartments(selectedUser.roles, selectedRole, departments ?? []) : [];
+  const assignmentReady = !!selectedUser && !!selectedRole && !usersFetching && isAvailableStaffAssignment(selectedUser.roles, selectedRole, selectedDepartmentId || null, departments ?? []);
 
-      if (error) throw error;
+  const { data: pendingInvitations, isLoading: invitationsLoading, isError: invitationsError } = useQuery({
+    queryKey: ['pending-invitations', ...scope.key],
+    enabled: isAdmin && scope.enabled,
+    queryFn: async () => {
+      if (!scope.orgId) throw new Error('Laboratory access required');
+      const orgId = scope.orgId;
+      const now = new Date().toISOString();
+      const data = await readReportPages((from, to) => supabase.from('pending_invitations')
+        .select('id, email, roles, expires_at, created_at', { count: 'exact' })
+        .eq('organization_id', orgId).is('accepted_at', null).gt('expires_at', now)
+        .order('created_at', { ascending: false }).order('id').range(from, to));
       return data as PendingInvitation[];
     },
   });
@@ -195,9 +221,12 @@ export default function UserManagement() {
       role: LabRole; 
       departmentId: string | null;
     }) => {
-      // Also set lab_section for backward compat
+      if (!isAdmin) throw new Error('Administrator access required');
+      const { orgId, userId: actorId } = await requireCommercialIdentity(scope);
+      // Only standard departments have a valid legacy enum; custom departments use their UUID.
       const dept = departments?.find(d => d.id === departmentId);
-      const labSection = dept ? dept.slug.replace(/-/g, '_') : null;
+      if (departmentId && (!dept || !dept.is_active)) throw new Error('Select an active department.');
+      const labSection = legacyLabSection(dept?.slug);
       
       const { error } = await supabase
         .from('user_roles')
@@ -205,97 +234,125 @@ export default function UserManagement() {
           user_id: userId,
           role: role,
           department_id: departmentId,
-          lab_section: labSection === 'wet_chemistry' || labSection === 'instrumentation' || labSection === 'microbiology' ? labSection : null,
-          assigned_by: user?.id,
+          lab_section: labSection,
+          organization_id: orgId,
+          assigned_by: actorId,
         });
 
       if (error) throw error;
     },
-    onSuccess: () => {
+    onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['users-with-roles'] });
+      if (variables.userId === scope.userId) void refreshProfile();
       toast.success('Role assigned successfully');
       setShowAddRoleDialog(false);
       setSelectedRole('');
       setSelectedDepartmentId('');
     },
     onError: (error) => {
-      toast.error('Failed to assign role: ' + error.message);
+      toast.error(providerErrorMessage(error, 'Role could not be assigned. Check the current user and department assignments.'));
     },
   });
 
   const removeRoleMutation = useMutation({
-    mutationFn: async (roleId: string) => {
-      const { error } = await supabase
-        .from('user_roles')
-        .delete()
-        .eq('id', roleId);
-
+    mutationFn: async ({ roleId, targetUserId }: { roleId: string; targetUserId: string }) => {
+      if (!isAdmin) throw new Error('Administrator access required');
+      const { orgId } = await requireCommercialIdentity(scope);
+      if (isLastAdminRole(users ?? [], roleId)) throw new Error('The laboratory must retain an administrator.');
+      const { data, error } = await supabase.from('user_roles').delete()
+        .eq('organization_id', orgId).eq('user_id', targetUserId).eq('id', roleId).select('id');
       if (error) throw error;
+      if (data?.length !== 1) throw new Error('Role was not removed. Check your access and current assignments.');
     },
-    onSuccess: () => {
+    onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['users-with-roles'] });
+      if (variables.targetUserId === scope.userId) void refreshProfile();
       toast.success('Role removed');
     },
     onError: (error) => {
-      toast.error('Failed to remove role: ' + error.message);
+      toast.error(providerErrorMessage(error, 'Role could not be removed. The laboratory must retain an administrator; refresh assignments and retry.'));
+    },
+  });
+
+  const deactivateStaffMutation = useMutation({
+    mutationFn: async ({ staffId, reason }: { staffId: string; reason: string }) => {
+      const target = users?.find(u => u.id === staffId);
+      if (!target || !canDeactivateStaff(target) || usersFetching) throw new Error('Refresh current staff assignments.');
+      const { orgId, userId: actorId } = await requireCommercialIdentity(scope);
+      const { data, error } = await supabase.rpc('deactivate_laboratory_staff', {
+        _expected_actor: actorId, _expected_lab: orgId, _staff_id: staffId, _reason: reason.trim(),
+      });
+      if (error) throw error;
+      if (typeof data !== 'string' || !Number.isFinite(Date.parse(data))) throw new Error('Deactivation could not be confirmed.');
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['users-with-roles'] });
+      queryClient.invalidateQueries({ queryKey: ['audit-history'] });
+      toast.success('Staff access deactivated. Historical entries and approvals are retained.');
+      setDeactivationTargetId(null);
+      setDeactivationReason('');
+    },
+    onError: (error) => {
+      queryClient.invalidateQueries({ queryKey: ['users-with-roles'] });
+      toast.error(providerErrorMessage(error, 'Staff deactivation could not be confirmed. Refresh the staff register before retrying.'));
     },
   });
 
   const sendInvitationMutation = useMutation({
-    mutationFn: async ({ email, roles }: { email: string; roles: Array<{ role: string; lab_section?: string; department_id?: string }> }) => {
+    mutationFn: async ({ email, roles, expectedIdentity }: { email: string; roles: Array<{ role: string; lab_section?: string; department_id?: string }>; expectedIdentity: { userId: string; orgId: string } }) => {
+      if (!isAdmin) throw new Error('Administrator access required');
+      const { userId, orgId } = await requireCommercialIdentity(scope);
+      if (expectedIdentity.userId !== userId || expectedIdentity.orgId !== orgId)
+        throw new Error('Laboratory session changed. Reopen the invitation form.');
       const { data, error } = await supabase.functions.invoke('send-invitation', {
-        body: { email, roles },
+        body: { email, roles, expected_actor: expectedIdentity.userId, expected_lab: expectedIdentity.orgId },
       });
 
       if (error) throw error;
-      if (data?.error) throw new Error(data.error);
+      if (data?.success !== true || typeof data.invitation_id !== 'string' || !data.invitation_id || data.error)
+        throw new Error('Invitation delivery was not confirmed.');
       return data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pending-invitations'] });
-      toast.success('Invitation sent successfully');
+      toast.success('Invitation submitted for email delivery');
       setShowInviteDialog(false);
       setInviteEmail('');
       setInviteRoles([]);
     },
     onError: (error) => {
-      toast.error('Failed to send invitation: ' + error.message);
+      toast.error(providerErrorMessage(error, 'Invitation could not be sent. Check the address and role selections, then refresh the invitation list before retrying.'));
     },
   });
 
   const cancelInvitationMutation = useMutation({
     mutationFn: async (invitationId: string) => {
-      const { error } = await supabase
-        .from('pending_invitations')
-        .delete()
-        .eq('id', invitationId);
-
+      if (!isAdmin) throw new Error('Administrator access required');
+      const { orgId } = await requireCommercialIdentity(scope);
+      const { data, error } = await supabase.from('pending_invitations').delete()
+        .eq('organization_id', orgId).eq('id', invitationId).is('accepted_at', null).select('id');
       if (error) throw error;
+      if (data?.length !== 1) throw new Error('Invitation was not cancelled. It may already have been accepted.');
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pending-invitations'] });
       toast.success('Invitation cancelled');
     },
     onError: (error) => {
-      toast.error('Failed to cancel invitation: ' + error.message);
+      toast.error(providerErrorMessage(error, 'Invitation could not be cancelled. Refresh the list to check whether it has already been accepted.'));
     },
   });
 
   const handleAddRole = () => {
-    if (!selectedUser || !selectedRole) return;
-
-    if (requiresDepartment(selectedRole) && !selectedDepartmentId) {
-      toast.error('Please select a department for this role');
-      return;
-    }
-
-    const deptSlug = selectedDepartmentId ? getDepartmentSlug(selectedDepartmentId) : undefined;
+    if (!selectedUser || !selectedRole || !assignmentReady || addRoleMutation.isPending || removeRoleMutation.isPending || deactivateStaffMutation.isPending) return;
+    const departmentId = requiresDepartment(selectedRole) ? selectedDepartmentId : null;
+    const deptSlug = departmentId ? getDepartmentSlug(departmentId) : undefined;
     const labRole = mapToLabRole(selectedRole, deptSlug);
 
     addRoleMutation.mutate({
       userId: selectedUser.id,
       role: labRole,
-      departmentId: selectedDepartmentId || null,
+      departmentId,
     });
   };
 
@@ -318,7 +375,7 @@ export default function UserManagement() {
     }
 
     const newRole: { role: SimpleRole; department_id?: string } = { role: tempRole };
-    if (tempDepartmentId) {
+    if (requiresDepartment(tempRole) && tempDepartmentId) {
       newRole.department_id = tempDepartmentId;
     }
 
@@ -332,6 +389,10 @@ export default function UserManagement() {
   };
 
   const handleSendInvitation = () => {
+    if (!inviteScopeCurrent || !inviteIdentity) {
+      toast.error('Laboratory session changed. Reopen the invitation form.');
+      return;
+    }
     if (!inviteEmail) {
       toast.error('Email is required');
       return;
@@ -341,12 +402,17 @@ export default function UserManagement() {
       return;
     }
 
+    if (inviteRoles.some(r => requiresDepartment(r.role) && !departments?.some(d => d.id === r.department_id && d.is_active))) {
+      toast.error('A selected department is unavailable. Refresh and update the invitation roles.');
+      return;
+    }
+
     // Map to the format the edge function expects
     const mappedRoles = inviteRoles.map(r => {
       const deptSlug = r.department_id ? getDepartmentSlug(r.department_id) : undefined;
       const labRole = mapToLabRole(r.role, deptSlug);
       const dept = departments?.find(d => d.id === r.department_id);
-      const labSection = dept ? dept.slug.replace(/-/g, '_') : undefined;
+      const labSection = legacyLabSection(dept?.slug) ?? undefined;
       return {
         role: labRole,
         lab_section: labSection,
@@ -357,6 +423,7 @@ export default function UserManagement() {
     sendInvitationMutation.mutate({
       email: inviteEmail,
       roles: mappedRoles,
+      expectedIdentity: { ...inviteIdentity },
     });
   };
 
@@ -383,17 +450,19 @@ export default function UserManagement() {
     );
   }
 
-  const filteredUsers = (users ?? []).filter(u => (staffFilter === 'all' || (staffFilter === 'assigned') === (u.roles.length > 0))
+  const filteredUsers = (users ?? []).filter(u => (staffFilter === 'all' ||
+    (staffFilter === 'deactivated' ? !!u.deactivated_at : !u.deactivated_at && (staffFilter === 'assigned') === (u.roles.length > 0)))
     && [u.full_name, u.email, ...u.roles.map(r => getRoleBadgeLabel(r.role, r.department_id))].some(value => value?.toLowerCase().includes(staffSearch.toLowerCase())));
 
   return (
     <>
       <div className="lab-workspace">
-        <WorkspaceHeading title="User Management" description="Invite laboratory staff and manage role and department assignments." actions={<Button onClick={() => setShowInviteDialog(true)}><Mail className="w-4 h-4 mr-2"/>Invite User</Button>}/>
+        <WorkspaceHeading title="User Management" description="Invite laboratory staff and manage role and department assignments." actions={<Button onClick={openInvitationDialog}><Mail className="w-4 h-4 mr-2"/>Invite User</Button>}/>
         <MetricStrip label="Staff access" metrics={[
           {label:'All staff',value:usersError?'—':users?.length ?? 0,active:staffFilter==='all',onSelect:()=>setStaffFilter('all')},
-          {label:'Role assigned',value:usersError?'—':users?.filter(u=>u.roles.length>0).length ?? 0,active:staffFilter==='assigned',onSelect:()=>setStaffFilter('assigned')},
-          {label:'No role assigned',value:usersError?'—':users?.filter(u=>!u.roles.length).length ?? 0,active:staffFilter==='unassigned',onSelect:()=>setStaffFilter('unassigned')},
+          {label:'Role assigned',value:usersError?'—':users?.filter(u=>!u.deactivated_at && u.roles.length>0).length ?? 0,active:staffFilter==='assigned',onSelect:()=>setStaffFilter('assigned')},
+          {label:'No role assigned',value:usersError?'—':users?.filter(u=>!u.deactivated_at && !u.roles.length).length ?? 0,active:staffFilter==='unassigned',onSelect:()=>setStaffFilter('unassigned')},
+          {label:'Deactivated',value:usersError?'—':users?.filter(u=>!!u.deactivated_at).length ?? 0,active:staffFilter==='deactivated',onSelect:()=>setStaffFilter('deactivated')},
           {label:'Pending invitations',value:invitationsError || invitationsLoading?'—':pendingInvitations?.length ?? 0},
         ]}/>
         {usersError && <p role="alert" className="text-destructive">Staff records could not be loaded.</p>}
@@ -418,23 +487,29 @@ export default function UserManagement() {
                   <TableRow key={u.id}>
                     <TableCell className="font-medium">
                       {u.full_name || 'Not set'}<span className="workspace-secondary">{u.email}</span>
+                      {u.deactivated_at && <Badge variant="outline" className="mt-1">Deactivated</Badge>}
                     </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap gap-1">
-                        {u.roles.length > 0 ? (
+                        {u.deactivated_at ? <span className="text-muted-foreground text-sm">Access removed</span> : u.roles.length > 0 ? (
                           u.roles.map((role) => (
                             <Badge
                               key={role.id}
                               variant="secondary"
-                              className="gap-1 group cursor-pointer"
-                              onClick={() => {
-                                if (confirm('Remove this role?')) {
-                                  removeRoleMutation.mutate(role.id);
-                                }
-                              }}
+                              className="gap-1"
                             >
                               {getRoleBadgeLabel(role.role, role.department_id)}
-                              <Trash2 className="w-3 h-3 ml-1 opacity-0 group-hover:opacity-100 text-destructive" />
+                              <button type="button"
+                                className="inline-flex p-1 text-destructive disabled:opacity-40 disabled:cursor-not-allowed"
+                                aria-label={`Remove ${getRoleBadgeLabel(role.role, role.department_id)} from ${u.full_name || u.email}`}
+                                title={isLastAdminRole(users ?? [], role.id) ? 'Last administrator cannot be removed' : 'Remove this role'}
+                                disabled={usersFetching || isLastAdminRole(users ?? [], role.id) || removeRoleMutation.isPending || addRoleMutation.isPending || deactivateStaffMutation.isPending}
+                                onClick={() => {
+                                  if (confirm(`Remove ${getRoleBadgeLabel(role.role, role.department_id)} from ${u.full_name || u.email}?`))
+                                    removeRoleMutation.mutate({ roleId: role.id, targetUserId: u.id });
+                                }}>
+                                <Trash2 className="w-3 h-3" />
+                              </button>
                             </Badge>
                           ))
                         ) : (
@@ -446,17 +521,29 @@ export default function UserManagement() {
                       {format(new Date(u.created_at), 'MMM d, yyyy')}
                     </TableCell>
                     <TableCell className="text-right">
+                      {!u.deactivated_at && <div className="flex flex-wrap justify-end gap-2">
                       <Button
                         variant="outline"
                         size="sm"
+                        disabled={usersFetching || addRoleMutation.isPending || removeRoleMutation.isPending || deactivateStaffMutation.isPending}
                         onClick={() => {
-                          setSelectedUser(u);
+                          setSelectedUserId(u.id);
+                          setSelectedRole('');
+                          setSelectedDepartmentId('');
                           setShowAddRoleDialog(true);
                         }}
                       >
                         <UserPlus className="w-4 h-4 mr-1" />
                         Add Role
                       </Button>
+                      <Button variant="outline" size="sm"
+                        aria-label={`Deactivate ${u.full_name || u.email}`}
+                        disabled={!canDeactivateStaff(u) || usersFetching || addRoleMutation.isPending || removeRoleMutation.isPending || deactivateStaffMutation.isPending}
+                        title={u.id === scope.userId ? 'Ask another administrator to deactivate your account' : 'Deactivate staff access'}
+                        onClick={() => {setDeactivationTargetId(u.id);setDeactivationReason('');}}>
+                        Deactivate
+                      </Button>
+                      </div>}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -464,6 +551,29 @@ export default function UserManagement() {
               </TableBody>
             </Table>
         </div>
+
+        <Dialog open={!!deactivationTargetId} onOpenChange={open => {if (!open && !deactivateStaffMutation.isPending) {setDeactivationTargetId(null);setDeactivationReason('');}}}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Deactivate staff access</DialogTitle>
+              <DialogDescription>
+                {deactivationTarget?.full_name || deactivationTarget?.email || 'Selected staff member'} will lose laboratory access. Existing analytical entries, approvals and their identity are retained. This action cannot be reversed from User Management.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2">
+              <Label htmlFor="staff-deactivation-reason">Reason for deactivation</Label>
+              <Input id="staff-deactivation-reason" value={deactivationReason} maxLength={500}
+                onChange={e=>setDeactivationReason(e.target.value)} disabled={deactivateStaffMutation.isPending} />
+            </div>
+            <DialogFooter>
+              <Button variant="outline" disabled={deactivateStaffMutation.isPending} onClick={()=>{setDeactivationTargetId(null);setDeactivationReason('');}}>Cancel</Button>
+              <Button variant="destructive" disabled={!deactivationTarget || !canDeactivateStaff(deactivationTarget) || !deactivationReason.trim() || usersFetching || deactivateStaffMutation.isPending}
+                onClick={()=>{if(deactivationTarget) deactivateStaffMutation.mutate({staffId:deactivationTarget.id,reason:deactivationReason.trim()});}}>
+                Confirm deactivation
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {/* Pending Invitations */}
         {!invitationsError && pendingInvitations && pendingInvitations.length > 0 && (
@@ -509,6 +619,8 @@ export default function UserManagement() {
                         <Button
                           variant="ghost"
                           size="sm"
+                          aria-label={`Cancel invitation for ${invitation.email}`}
+                          disabled={cancelInvitationMutation.isPending}
                           onClick={() => {
                             if (confirm('Cancel this invitation?')) {
                               cancelInvitationMutation.mutate(invitation.id);
@@ -530,7 +642,7 @@ export default function UserManagement() {
         <details className="lab-section-card">
           <summary className="cursor-pointer px-4 py-3 font-semibold text-sm">Role descriptions</summary>
           <div className="p-4 border-t">
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
               <div className="p-4 rounded-lg bg-muted/50">
                 <div className="flex items-center gap-2 mb-2">
                   <FlaskConical className="w-5 h-5 text-primary" />
@@ -558,6 +670,10 @@ export default function UserManagement() {
                   Final QA approval of results; release is governed by separate release permissions.
                 </p>
               </div>
+              <div className="p-4 rounded-lg bg-muted/50">
+                <div className="flex items-center gap-2 mb-2"><Shield className="w-5 h-5 text-primary" /><h3 className="font-medium">Administrator</h3></div>
+                <p className="text-sm text-muted-foreground">Manage laboratory settings, staff, assignments and configuration. Analytical review and approval require the separately assigned authorized roles.</p>
+              </div>
             </div>
           </div>
         </details>
@@ -580,33 +696,35 @@ export default function UserManagement() {
             
             <div className="space-y-4">
               <div className="space-y-2">
-                <Label>Role</Label>
-                <Select value={selectedRole} onValueChange={(v) => setSelectedRole(v as SimpleRole)}>
-                  <SelectTrigger>
+                <Label htmlFor="staff-role-select">Role</Label>
+                <Select disabled={!selectedUser || usersFetching || addRoleMutation.isPending} value={selectedRole} onValueChange={(v) => { setSelectedRole(v as SimpleRole); setSelectedDepartmentId(''); }}>
+                  <SelectTrigger id="staff-role-select" aria-label="Role to assign">
                     <SelectValue placeholder="Select role" />
                   </SelectTrigger>
                   <SelectContent>
-                    {simpleRoleOptions.map(opt => (
+                    {assignmentOptions.map(opt => (
                       <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
 
+              {!selectedUser && <p role="alert" className="text-sm text-destructive">Staff record unavailable. Close this dialog and refresh the staff list.</p>}
+              {selectedUser && !assignmentOptions.length && <p role="status" className="text-sm text-muted-foreground">No additional roles are available for this staff member in the active departments.</p>}
               {selectedRole && requiresDepartment(selectedRole) && (
                 <div className="space-y-2">
-                  <Label>Department <span className="text-destructive">*</span></Label>
-                  <Select value={selectedDepartmentId} onValueChange={setSelectedDepartmentId}>
-                    <SelectTrigger>
+                  <Label htmlFor="staff-department-select">Department <span className="text-destructive">*</span></Label>
+                  <Select disabled={usersFetching || addRoleMutation.isPending} value={selectedDepartmentId} onValueChange={setSelectedDepartmentId}>
+                    <SelectTrigger id="staff-department-select" aria-label="Department to assign">
                       <SelectValue placeholder="Select department" />
                     </SelectTrigger>
                     <SelectContent>
-                      {!departments || departments.length === 0 ? (
+                      {!assignmentDepartments.length ? (
                         <div className="py-4 text-center text-sm text-muted-foreground">
-                          No departments configured yet.
+                          No unassigned active departments for this role.
                         </div>
                       ) : (
-                        departments.map(dept => (
+                        assignmentDepartments.map(dept => (
                           <SelectItem key={dept.id} value={dept.id}>{dept.name}</SelectItem>
                         ))
                       )}
@@ -627,7 +745,7 @@ export default function UserManagement() {
               </Button>
               <Button 
                 onClick={handleAddRole}
-                disabled={!selectedRole || addRoleMutation.isPending || (requiresDepartment(selectedRole) && !selectedDepartmentId)}
+                disabled={!assignmentReady || addRoleMutation.isPending || removeRoleMutation.isPending || deactivateStaffMutation.isPending}
               >
                 {addRoleMutation.isPending && (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
@@ -686,7 +804,7 @@ export default function UserManagement() {
               <div className="p-4 rounded-lg bg-muted/50 space-y-3">
                 <Label className="text-sm font-medium">Add Role</Label>
                 <div className="grid grid-cols-2 gap-2">
-                  <Select value={tempRole} onValueChange={(v) => setTempRole(v as SimpleRole)}>
+                  <Select value={tempRole} onValueChange={(v) => { setTempRole(v as SimpleRole); setTempDepartmentId(''); }}>
                     <SelectTrigger>
                       <SelectValue placeholder="Select role" />
                     </SelectTrigger>
@@ -703,7 +821,7 @@ export default function UserManagement() {
                         <SelectValue placeholder="Select department" />
                       </SelectTrigger>
                       <SelectContent>
-                        {departments?.map(dept => (
+                        {departments?.filter(dept => dept.is_active).map(dept => (
                           <SelectItem key={dept.id} value={dept.id}>{dept.name}</SelectItem>
                         ))}
                       </SelectContent>
@@ -738,7 +856,7 @@ export default function UserManagement() {
               </Button>
               <Button 
                 onClick={handleSendInvitation}
-                disabled={!inviteEmail || inviteRoles.length === 0 || sendInvitationMutation.isPending}
+                disabled={!inviteScopeCurrent || !inviteEmail || inviteRoles.length === 0 || sendInvitationMutation.isPending}
               >
                 {sendInvitationMutation.isPending ? (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
@@ -754,3 +872,4 @@ export default function UserManagement() {
     </>
   );
 }
+

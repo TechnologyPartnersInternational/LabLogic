@@ -5,6 +5,7 @@ import { analyticalReadScope } from '@/lib/analyticalReadScope';
 import { readReportPages } from '@/lib/reportIntegrity';
 import { indexRuleConfigs } from '@/lib/ruleConfigReadiness';
 import { toast } from 'sonner';
+import { providerErrorMessage } from '@/lib/errorMessage';
 
 export interface ValidationRuleConfig {
   id: string;
@@ -34,6 +35,39 @@ export function useValidationRuleConfigs() {
       return data as ValidationRuleConfig[];
     },
     enabled: scope.enabled,
+  });
+}
+
+/** Existing engine categories; no new scientific limits are introduced. */
+export const VALIDATION_RULE_IDS = [
+  'hydrocarbon_hierarchy', 'cod_bod_ratio', 'tds_conductivity', 'nitrogen_species',
+  'solids_balance', 'alkalinity_ph', 'hardness_balance', 'ionic_balance',
+] as const;
+
+export function useInitializeValidationRules() {
+  const queryClient = useQueryClient();
+  const { user, profile, roles, loading } = useAuth();
+  const scope = analyticalReadScope(user?.id, profile, roles, loading);
+  return useMutation({
+    mutationFn: async () => {
+      if (!user?.id || !scope.orgId || !roles.some(r => r.role === 'admin')) throw new Error('Laboratory administrator access required.');
+      const {data, error} = await supabase.rpc('initialize_validation_rules_for_actor', {
+        _expected_actor: user.id, _expected_lab: scope.orgId,
+      });
+      if (error || typeof data !== 'number' || !Number.isInteger(data) || data < 0 || data > VALIDATION_RULE_IDS.length) {
+        throw new Error('Initialization could not be confirmed. Refresh before retrying.');
+      }
+      return data;
+    },
+    onSuccess: (count) => {
+      queryClient.invalidateQueries({queryKey:['validation-rule-configs']});
+      queryClient.invalidateQueries({queryKey:['all-validations']});
+      toast.success(count ? `Initialized ${count} missing validation rules.` : 'Existing validation rules retained.');
+    },
+    onError: () => {
+      queryClient.invalidateQueries({queryKey:['validation-rule-configs']});
+      toast.error('Initialization could not be confirmed. Refresh before retrying.');
+    },
   });
 }
 
@@ -70,7 +104,7 @@ export function useUpdateValidationRuleConfig() {
     },
     onError: (error) => {
       queryClient.invalidateQueries({ queryKey: ['validation-rule-configs'] });
-      toast.error(error.message);
+      toast.error(providerErrorMessage(error, 'Validation settings were not saved. Refresh and verify the current rule before retrying.'));
     },
   });
 }

@@ -1,4 +1,4 @@
-import { errorMessage } from '@/lib/errorMessage';
+import { providerErrorMessage } from '@/lib/errorMessage';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
@@ -39,10 +39,11 @@ import { useCreateProject } from '@/hooks/useProjects';
 import { toast } from 'sonner';
 import { isDuplicateKeyError } from '@/lib/supabaseErrors';
 import { projectDateIssue } from '@/lib/projectIntegrity';
+import { hasClientNameMatch } from '@/lib/clientNameMatch';
 import { Loader2, Plus, Zap, ClipboardList } from 'lucide-react';
 
 const quickProjectSchema = z.object({
-  code: z.string().min(3, 'Project code must be at least 3 characters').max(50),
+  code: z.string().trim().max(50).refine(code=>code.length===0||code.length>=3,'Enter at least 3 characters or leave blank for automatic numbering'),
   title: z.string().min(3, 'Title must be at least 3 characters').max(200),
   client_id: z.string().uuid('Please select a client'),
   location: z.string().max(200).optional(),
@@ -103,7 +104,7 @@ export default function CreateProject() {
   const [mode, setMode] = useState<'quick' | 'full'>('quick');
   const [showNewClient, setShowNewClient] = useState(false);
   
-  const { data: clients = [], isLoading: clientsLoading } = useClients();
+  const { data: clients = [], isLoading: clientsLoading, isError: clientsError, refetch: refreshClients } = useClients();
   const createProject = useCreateProject();
   const createClient = useCreateClient();
 
@@ -161,11 +162,13 @@ export default function CreateProject() {
       toast.success('Project created successfully');
       navigate(`/projects/${project.id}`);
     } catch (error: unknown) {
-      toast.error(
-        isDuplicateKeyError(error)
-          ? `A project with code ${data.code} already exists in your laboratory`
-          : errorMessage(error, 'Failed to create project')
-      );
+      if (isDuplicateKeyError(error)) {
+        const message = 'That project code is unavailable. Choose a different code and try again.';
+        quickForm.setError('code', { type: 'server', message }, { shouldFocus: true });
+        toast.error(message);
+      } else {
+        toast.error(providerErrorMessage(error, 'Project creation could not be confirmed. Check the project code, client and dates. Refresh the project list before retrying.'));
+      }
     }
   };
 
@@ -193,13 +196,17 @@ export default function CreateProject() {
       toast.success('Project created successfully');
       navigate(`/projects/${project.id}`);
     } catch (error: unknown) {
-      toast.error(
-        isDuplicateKeyError(error)
-          ? `A project with code ${data.code} already exists in your laboratory`
-          : errorMessage(error, 'Failed to create project')
-      );
+      if (isDuplicateKeyError(error)) {
+        const message = 'That project code is unavailable. Choose a different code and try again.';
+        fullForm.setError('code', { type: 'server', message }, { shouldFocus: true });
+        toast.error(message);
+      } else {
+        toast.error(providerErrorMessage(error, 'Project creation could not be confirmed. Check the project code, client and dates. Refresh the project list before retrying.'));
+      }
     }
   };
+
+  const duplicateClientName = !clientsError && hasClientNameMatch(clientForm.watch('name'), clients);
 
   const onSubmitClient = async (data: NewClientFormData) => {
     try {
@@ -210,7 +217,26 @@ export default function CreateProject() {
         phone: data.phone || null,
         address: data.address || null,
       });
-      toast.success('Client created successfully');
+      // A duplicate may have been created since the form opened. Check again
+      // after the committed insert, excluding this newly created record.
+      let duplicate = !clientsError && hasClientNameMatch(data.name, clients);
+      let checked = false;
+      try {
+        const fresh = await refreshClients({ throwOnError: true });
+        if (!fresh.isError && fresh.data) {
+          checked = true;
+          duplicate = hasClientNameMatch(client.name, fresh.data.filter(other => other.id !== client.id));
+        }
+      } catch {
+        // The insert already succeeded. Never treat a failed advisory read as a failed save.
+      }
+      if (duplicate) {
+        toast.warning('Client saved. Another client with the same company name already exists in this laboratory.');
+      } else if (!checked) {
+        toast.warning('Client saved. Duplicate names could not be checked; refresh the client list before creating another.');
+      } else {
+        toast.success('Client created successfully');
+      }
       
       // Set the new client in both forms
       quickForm.setValue('client_id', client.id);
@@ -219,7 +245,7 @@ export default function CreateProject() {
       setShowNewClient(false);
       clientForm.reset();
     } catch (error: unknown) {
-      toast.error(errorMessage(error, 'Failed to create client'));
+      toast.error(providerErrorMessage(error, 'Client creation could not be confirmed. Refresh the client list and verify the contact details before retrying.'));
     }
   };
 
@@ -257,8 +283,9 @@ export default function CreateProject() {
                           <FormItem>
                             <FormLabel>Project Code</FormLabel>
                             <FormControl>
-                              <Input placeholder="e.g., TPI/2026/CLIENT/001" {...field} />
+                              <Input placeholder="Automatic on creation" {...field} />
                             </FormControl>
+                            <FormDescription>Leave blank for the next laboratory number, or enter a unique manual code.</FormDescription>
                             <FormMessage />
                           </FormItem>
                         )}
@@ -295,6 +322,7 @@ export default function CreateProject() {
                                 type="button" 
                                 variant="outline" 
                                 size="icon"
+                                aria-label="Add new client"
                                 onClick={() => setShowNewClient(true)}
                               >
                                 <Plus className="w-4 h-4" />
@@ -338,7 +366,7 @@ export default function CreateProject() {
                       <Button type="button" variant="outline" onClick={() => navigate('/projects')}>
                         Cancel
                       </Button>
-                      <Button type="submit" disabled={createProject.isPending}>
+                      <Button type="submit" disabled={createProject.isPending || quickForm.formState.isSubmitting}>
                         {createProject.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                         Create Project
                       </Button>
@@ -368,8 +396,9 @@ export default function CreateProject() {
                           <FormItem>
                             <FormLabel>Project Code</FormLabel>
                             <FormControl>
-                              <Input placeholder="e.g., TPI/2026/CLIENT/001" {...field} />
+                              <Input placeholder="Automatic on creation" {...field} />
                             </FormControl>
+                            <FormDescription>Leave blank for the next laboratory number, or enter a unique manual code.</FormDescription>
                             <FormMessage />
                           </FormItem>
                         )}
@@ -406,6 +435,7 @@ export default function CreateProject() {
                                 type="button" 
                                 variant="outline" 
                                 size="icon"
+                                aria-label="Add new client"
                                 onClick={() => setShowNewClient(true)}
                               >
                                 <Plus className="w-4 h-4" />
@@ -566,6 +596,7 @@ export default function CreateProject() {
                           render={({ field }) => (
                             <FormItem>
                               <FormLabel>Turn-Around-Time (TAT)</FormLabel>
+                              <FormDescription>Calendar estimate from the recorded receipt date. Overdue is flagged after the due day ends; an exact hourly or business-day SLA is not inferred.</FormDescription>
                               <Select onValueChange={field.onChange} value={field.value || ''}>
                                 <FormControl>
                                   <SelectTrigger>
@@ -678,7 +709,7 @@ export default function CreateProject() {
                       <Button type="button" variant="outline" onClick={() => navigate('/projects')}>
                         Cancel
                       </Button>
-                      <Button type="submit" disabled={createProject.isPending}>
+                      <Button type="submit" disabled={createProject.isPending || fullForm.formState.isSubmitting}>
                         {createProject.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                         Create Project
                       </Button>
@@ -710,6 +741,8 @@ export default function CreateProject() {
                     <FormControl>
                       <Input placeholder="e.g., Shell Nigeria Ltd" {...field} />
                     </FormControl>
+                    {duplicateClientName && <FormDescription role="status" className="text-amber-700 dark:text-amber-300">A client with this company name already exists. You may still save a separate client if intended.</FormDescription>}
+                    {clientsError && <FormDescription role="status" className="text-amber-700 dark:text-amber-300">Existing clients could not be loaded. Duplicate names cannot be checked.</FormDescription>}
                     <FormMessage />
                   </FormItem>
                 )}
@@ -779,7 +812,7 @@ export default function CreateProject() {
                 <Button type="button" variant="outline" onClick={() => setShowNewClient(false)}>
                   Cancel
                 </Button>
-                <Button type="submit" disabled={createClient.isPending}>
+                <Button type="submit" disabled={createClient.isPending || clientForm.formState.isSubmitting}>
                   {createClient.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                   Add Client
                 </Button>
@@ -792,3 +825,4 @@ export default function CreateProject() {
     </>
   );
 }
+

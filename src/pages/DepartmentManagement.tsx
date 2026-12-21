@@ -25,6 +25,7 @@ import {
   useAllDepartments, useCreateDepartment, useUpdateDepartment,
   type Department,
 } from '@/hooks/useDepartments';
+import { TestPackageCard } from '@/components/config/TestPackages';
 import { LabTemplateSelector } from '@/components/config/LabTemplateSelector';
 
 const iconOptions = [
@@ -49,6 +50,9 @@ const iconOptions = [
 const iconMap: Record<string, React.ElementType> = Object.fromEntries(
   iconOptions.map(o => [o.value, o.Icon])
 );
+
+// Standard slugs are stable catalogue identities, not editable display labels.
+const standardSlugs = new Set(['wet-chemistry', 'instrumentation', 'microbiology']);
 
 function generateSlug(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -105,7 +109,7 @@ export default function DepartmentManagement() {
           id: editingDept.id,
           name: formName.trim(),
           icon: formIcon,
-          slug: generateSlug(formName),
+          slug: standardSlugs.has(editingDept.slug) ? editingDept.slug : generateSlug(formName),
           analyte_groups: analyteGroups,
         });
         toast.success('Department updated');
@@ -151,7 +155,7 @@ export default function DepartmentManagement() {
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold text-foreground">Department Management</h1>
-          <p className="text-sm text-muted-foreground">Configure laboratory departments and analyte groups</p>
+          <p className="text-sm text-muted-foreground">Configure laboratory departments and analyte groups. Deactivate obsolete departments to retain existing assignments.</p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => setShowTemplate(true)} disabled={isLoading}>
@@ -237,7 +241,7 @@ export default function DepartmentManagement() {
                         <TableCell><Badge variant="outline" className={dept.is_active ? "status-approved" : "status-draft"}>{dept.is_active ? "Active" : "Inactive"}</Badge></TableCell>
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-1">
-                            <Button variant="ghost" size="icon" onClick={() => openEdit(dept)}>
+                            <Button variant="ghost" size="icon" aria-label={`Edit ${dept.name}`} onClick={() => openEdit(dept)}>
                               <Pencil className="w-4 h-4" />
                             </Button>
                             <Button variant="outline" size="sm" disabled={updateDept.isPending} onClick={() => void handleToggleActive(dept)}>
@@ -255,6 +259,7 @@ export default function DepartmentManagement() {
         </div>
       )}
 
+      <TestPackageCard />
       {/* Add/Edit Dialog */}
       <Dialog open={showForm} onOpenChange={setShowForm}>
         <DialogContent>
@@ -269,7 +274,7 @@ export default function DepartmentManagement() {
               <Label>Name</Label>
               <Input value={formName} onChange={e => setFormName(e.target.value)} placeholder="e.g. Wet Chemistry" />
               {formName && (
-                <p className="text-xs text-muted-foreground">Slug: <code>{generateSlug(formName)}</code></p>
+                <p className="text-xs text-muted-foreground">Slug: <code>{editingDept && standardSlugs.has(editingDept.slug) ? editingDept.slug : generateSlug(formName)}</code>{editingDept && standardSlugs.has(editingDept.slug) ? ' (stable catalogue identity)' : ''}</p>
               )}
             </div>
             <div className="space-y-2">

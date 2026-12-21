@@ -71,10 +71,9 @@ export function AppHeader({ onReplayTour }: { onReplayTour?: () => void }) {
     navigate(-1);
   };
 
-  const handleSignOut = async () => {
-    await signOut();
-    navigate('/auth');
-  };
+  // ProtectedRoute redirects after the actual session is cleared; a rejected
+  // or stale sign-out request must not navigate a still-signed-in account.
+  const handleSignOut = () => { void signOut(); };
 
   const getRoleLabel = () => {
     if (isAdmin) return 'Administrator';
@@ -92,14 +91,15 @@ export function AppHeader({ onReplayTour }: { onReplayTour?: () => void }) {
   };
 
   return (
-    <header className="h-16 border-b border-border bg-card flex items-center justify-between gap-2 px-3 sm:px-6">
-      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+    <header className="min-h-[4rem] sm:h-16 border-b border-border bg-card flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-2 sm:py-0 sm:px-6">
+      <div className="order-1 flex flex-1 items-center gap-2 sm:gap-3 min-w-0">
         {/* Back Button */}
         {canGoBack && (
           <Button 
             variant="ghost" 
             size="icon" 
             onClick={handleBack}
+            aria-label="Go back"
             className="h-8 w-8 text-muted-foreground hover:text-foreground"
           >
             <ChevronLeft className="w-5 h-5" />
@@ -115,10 +115,11 @@ export function AppHeader({ onReplayTour }: { onReplayTour?: () => void }) {
         </div>
       </div>
 
-      <div className="flex items-center gap-1 lg:gap-4 shrink-0">
-        {/* Global Search */}
+      <div className="order-3 sm:order-2 w-full sm:w-auto min-w-0">
         <GlobalSearchBar />
+      </div>
 
+      <div className="order-2 sm:order-3 flex items-center gap-1 lg:gap-4 shrink-0">
         {/* Notifications */}
         <div id="notifications-btn">
           <NotificationDropdown />
@@ -138,7 +139,7 @@ export function AppHeader({ onReplayTour }: { onReplayTour?: () => void }) {
         {/* User Menu */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button id="user-menu-btn" variant="ghost" className="flex items-center gap-2">
+            <Button id="user-menu-btn" variant="ghost" aria-label="My account" className="flex items-center gap-2 px-2">
               <Avatar className="w-8 h-8">
                 <AvatarImage src={profile?.avatar_url || undefined} />
                 <AvatarFallback className="bg-primary text-primary-foreground text-xs">

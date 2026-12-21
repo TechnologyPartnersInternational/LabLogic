@@ -8,6 +8,11 @@ import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle,DialogTrigger} from '@/components/ui/dialog';
 import {toast} from 'sonner';
 import {verifiedCertificateBytes} from '@/lib/certificateArtifact';
+import {providerErrorMessage} from '@/lib/errorMessage';
+
+// Only deliberate archive UI messages may be surfaced. Native provider, JSON,
+// URL and decoding exceptions can include record contents or backend details.
+class ArchiveDisplayError extends Error {}
 
 export function PagedArchiveDialog(){
  const {user,profile,isAdmin}=useAuth();
@@ -28,15 +33,15 @@ function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
  const binary=collection==='issued_certificates'||collection==='certificate_amendments'||compliance||logo;
  function reset(){setCursor(null);setTotal(null);setDownloaded(0);setPage(1);setDone(false);setError('');}
  async function verify(requireCurrentAdmin=false){
- if(!active.current)throw new Error('Archive session ended');
+ if(!active.current)throw new ArchiveDisplayError('Archive session ended');
  const u=await supabase.auth.getUser();
- if(u.error||u.data.user?.id!==actor)throw new Error('Session changed');
+ if(u.error||u.data.user?.id!==actor)throw new ArchiveDisplayError('Session changed');
  const p=await supabase.from('profiles').select('organization_id').eq('id',actor).single();
- if(p.error||p.data?.organization_id!==lab||!active.current)throw new Error('Laboratory or archive session changed');
+ if(p.error||p.data?.organization_id!==lab||!active.current)throw new ArchiveDisplayError('Laboratory or archive session changed');
  if(requireCurrentAdmin){
  const grant=await supabase.from('user_roles').select('role').eq('user_id',actor)
    .eq('organization_id',lab).eq('role','admin').limit(1).maybeSingle();
- if(grant.error||grant.data?.role!=='admin'||!active.current)throw new Error('Archive authorization changed');
+ if(grant.error||grant.data?.role!=='admin'||!active.current)throw new ArchiveDisplayError('Archive authorization changed');
  }
  }
  async function next(){
@@ -47,7 +52,7 @@ function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
  await verify();
  const size=binary?1:limit;
  const {data,error:rpcError}=await supabase.rpc('export_laboratory_archive_page',{_expected_actor:actor,_expected_lab:lab,_collection:collection,_after:cursor,_limit:size});
- if(rpcError||typeof data!=='string')throw new Error('Page unavailable. Verify access or reduce page size.');
+ if(rpcError||typeof data!=='string')throw new ArchiveDisplayError('Page unavailable. Verify access or reduce page size.');
  const checked=validateArchivePage(data,{actor,lab,collection,after:cursor,total,downloaded,limit:size});
  await verify();
  let content=data;
@@ -66,14 +71,14 @@ function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
  let blob:Blob|undefined;
  if(ref.status==='stored'){
  const object=await storage.download(ref.path);
- if(object.error||!object.data)throw new Error('Archive attachment unavailable. No page was downloaded.');
+ if(object.error||!object.data)throw new ArchiveDisplayError('Archive attachment unavailable. No page was downloaded.');
  blob=object.data;
  }
  content=compliance?await packCompliancePage(data,ref,blob):await packOrganizationLogoPage(data,ref,blob);
  // Recheck server authorization and the same metadata revision before delivery.
  await verify();
  const current=await supabase.rpc('export_laboratory_archive_page',{_expected_actor:actor,_expected_lab:lab,_collection:collection,_after:cursor,_limit:size});
- if(current.error||typeof current.data!=='string')throw new Error('Archive authorization or record changed.');
+ if(current.error||typeof current.data!=='string')throw new ArchiveDisplayError('Archive authorization or record changed.');
  validateArchivePage(current.data,{actor,lab,collection,after:cursor,total,downloaded,limit:size});
  assertCompliancePageUnchanged(data,current.data);
  await verify();
@@ -87,7 +92,7 @@ function ArchiveDownload({actor,lab}:{actor:string;lab:string}){
  finally{setTimeout(()=>revoke(url),1000);}
  setTotal(checked.total);setDownloaded(downloaded+checked.count);setCursor(checked.next);setPage(page+1);setDone(checked.next===null);
  toast.success(externalReference?'Metadata downloaded; external attachment not archived.':'Archive page downloaded. Store securely.');
- }catch(e){if(active.current)setError(e instanceof Error?e.message:'Archive page unavailable');}finally{running.current=false;if(active.current)setBusy(false);}
+ }catch(e){if(active.current)setError(e instanceof ArchiveDisplayError?e.message:providerErrorMessage(e,'Archive page could not be verified or downloaded. No page was delivered; check your access and refresh before retrying.'));}finally{running.current=false;if(active.current)setBusy(false);}
  }
  return <Dialog open={open} onOpenChange={v=>{if(!busy&&!running.current){setOpen(v);if(!v)reset();}}}>
  <DialogTrigger asChild><Button variant="outline">Export large collections (JSON pages)</Button></DialogTrigger>

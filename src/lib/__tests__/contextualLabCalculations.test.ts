@@ -181,3 +181,40 @@ describe('bounded hydroxide and high-pH carbonate estimates (#57)',()=>{
     expect(get(rows(9),'CALC_OH',approved('CALC_OH'),'soil')).toBeUndefined();
   });
 });
+
+
+describe('contradictory analyte identity fails closed (#32, #34)',()=>{
+  const conflict = row('Ca', 50, 'mg/L', 'Magnesium');
+  it.each([true,false])('invalidates both candidates whether the conflict comes first (%s)', first=>{
+    const rows = first?[conflict,...fresh]:[...fresh,conflict];
+    const inputs = prepareInputs(rows);
+    expect(inputs.invalid.has('Ca')).toBe(true);
+    expect(inputs.invalid.has('Mg')).toBe(true);
+    expect(inputs.values.Ca).toBeUndefined();
+    expect(inputs.values.Mg).toBeUndefined();
+    expect(inputs.raw.Ca).toBeUndefined();
+    expect(inputs.raw.Mg).toBeUndefined();
+    expect(get(rows,'CALC_TH')).toBeUndefined();
+    expect(get(rows,'CALC_CA_H')).toBeUndefined();
+    expect(get(rows,'CALC_MG_H')).toBeUndefined();
+    expect(get(rows,'CALC_TDS_EC',profile('freshwater',0.65,0,1000))?.value).toBe(325);
+  });
+  it('blocks ion-balance QA when a conflicting row exists',()=>{
+    const rows = ions.map(r=>r.abbreviation==='Cl'?row('Cl',120):r);
+    const validations=(data:ContextRow[])=>validateContextualResults(data.map((r,index)=>({...r,parameterId:String(index),analyteGroup:''})),undefined,{matrix:'surface_water'});
+    expect(validations(rows).some(v=>v.ruleId==='ION_001')).toBe(true);
+    expect(get([...rows,conflict],'CALC_ION_BAL')).toBeUndefined();
+    expect(validations([...rows,conflict]).some(v=>v.ruleId==='ION_001')).toBe(false);
+  });
+  it('blocks hardness QA when a conflicting hardness row exists',()=>{
+    const rows = [row('Total Hardness',300,'mg/L as CaCO3'), row('Ca Hardness',100,'mg/L as CaCO3'), row('Mg Hardness',50,'mg/L as CaCO3')];
+    const validations=(data:ContextRow[])=>validateContextualResults(data.map((r,index)=>({...r,parameterId:String(index),analyteGroup:''})),undefined,{matrix:'surface_water'});
+    expect(validations(rows).some(v=>v.ruleId==='H_001')).toBe(true);
+    expect(validations([...rows,row('Total Hardness',150,'mg/L as CaCO3','Mg Hardness')]).some(v=>v.ruleId==='H_001')).toBe(false);
+  });
+  it('does not invalidate a clean measured row from a conflicting derived or blank row',()=>{
+    for(const excluded of [{...conflict,source:'calculated' as const},{...conflict,value:null}]){
+      expect(get([...fresh,excluded],'CALC_TH')?.value).toBe(149.3);
+    }
+  });
+});

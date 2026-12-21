@@ -71,10 +71,11 @@ export function GlobalSearchBar() {
   return (
     <Popover open={showPopover} onOpenChange={setIsOpen}>
       <PopoverTrigger asChild>
-        <div id="global-search-bar" className="relative w-32 sm:w-48 lg:w-72">
+        <div id="global-search-bar" className="relative w-full sm:w-48 lg:w-72">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
             ref={inputRef}
+            aria-label="Search samples and projects"
             placeholder="Search samples, projects..."
             className="pl-9 bg-background border-border"
             value={query}
@@ -93,7 +94,7 @@ export function GlobalSearchBar() {
         </div>
       </PopoverTrigger>
       <PopoverContent 
-        className="w-80 p-0" 
+        className="w-80 max-w-[calc(100vw_-_1rem)] p-0" 
         align="start"
         onOpenAutoFocus={(e) => e.preventDefault()}
       >

@@ -1,5 +1,6 @@
 import { labToday } from '@/lib/labDates';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import { useForm, useFieldArray } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
@@ -35,6 +36,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { useProjects } from '@/hooks/useProjects';
 import { useRegisterSamples, useSampleCountByProject } from '@/hooks/useSamples';
 import { useAuth } from '@/hooks/useAuth';
+import { useCommercialScope } from '@/hooks/useCommercialScope';
 import { validateRegistrationSelection, planSampleIds } from '@/lib/sampleRegistration';
 import { useParameterConfigs } from '@/hooks/useParameterConfigs';
 import { useMatrixDepths } from '@/hooks/useMatrixDepths';
@@ -44,7 +46,9 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { SampleIdGenerator } from './SampleIdGenerator';
 import { ControlSampleButton } from './ControlSampleButton';
 import { isQcSampleType, registrationSampleType } from '@/lib/qcSampleTypes';
-import { matrices, matrixValues, MatrixType } from '@/constants/matrices';
+import { matrices as environmentalMatrices, matrixCodePattern, type MatrixType } from '@/constants/matrices';
+import { ApplyTestPackage } from '@/components/config/TestPackages';
+import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 
 const preservationTypes = [
   { value: 'none', label: 'None' },
@@ -79,7 +83,7 @@ const sampleSchema = z.object({
   field_id: z.string().min(1, 'Field ID is required'),
   sample_type: z.enum(['normal', 'qc']).default('normal'),
   qc_type: z.string().optional(),
-  matrix: z.enum(matrixValues),
+  matrix: z.string().regex(matrixCodePattern).refine(m=>m!=='water','Select a specific matrix'),
   location: z.string().optional(),
   depths: z.array(z.string()).default([]),
   custom_depth: z.string().optional(),
@@ -98,6 +102,7 @@ const formSchema = z.object({
 });
 
 type FormValues = z.infer<typeof formSchema>;
+type RegistrationAttempt = { scope: string; samples: Database['public']['Tables']['samples']['Insert'][]; configIds: string[] };
 
 interface RegisterSamplesDialogProps {
   children: React.ReactNode;
@@ -105,8 +110,18 @@ interface RegisterSamplesDialogProps {
 
 export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) {
   const [open, setOpen] = useState(false);
+  const scope = useCommercialScope();
+  const scopeKey = JSON.stringify(scope.key);
+  const [openedScope, setOpenedScope] = useState('');
+  const [recovery, setRecovery] = useState<RegistrationAttempt | null>(null);
+  const busy = useRef(false);
+  const current = scope.enabled && openedScope === scopeKey;
+  const registry=useMatrixRegistry();
+  const {matrices,defaultMatrix,labels:matrixLabels}=registry;
   const { data: projects } = useProjects();
-  const { data: parameterConfigs } = useParameterConfigs();
+  const configsQuery = useParameterConfigs();
+  const { data: parameterConfigs } = configsQuery;
+  const configsVerified = configsQuery.isSuccess && !configsQuery.isFetching;
   const { data: matrixDepths } = useMatrixDepths();
   const registerSamples = useRegisterSamples();
   const { isAdmin, isLabSupervisor } = useAuth();
@@ -127,14 +142,14 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
 
   // Reset form completely when dialog opens to give a clean slate
   useEffect(() => {
-    if (open) {
+    if (open && !recovery) {
       form.reset({
         project_id: '',
         samples: [],
         selected_parameters: [],
       });
     }
-  }, [open, form]);
+  }, [open, form, recovery]);
 
   // Watch project_id to get project code for Lab ID generation
   const watchedProjectId = form.watch('project_id');
@@ -152,31 +167,53 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
 
   const selectedMatrix = form.watch('samples.0.matrix');
   const selectedMatrices = new Set(form.watch('samples').map(sample => sample.matrix));
-  const availableConfigs = parameterConfigs?.filter(config => selectedMatrices.has(config.matrix)) || [];
+  const availableConfigs = parameterConfigs?.filter(config => selectedMatrices.has(config.matrix) && config.parameter && config.method) || [];
+  const missingMatrices = [...selectedMatrices].filter(matrix => !availableConfigs.some(c => c.matrix === matrix));
   // Keep each matrix's methods separate. Changes to the batch must not silently
   // apply a test configuration belonging to a different sample matrix.
   const groupedConfigs = availableConfigs.reduce((acc, config) => {
-    const group = `${config.matrix} — ${config.parameter?.analyte_group || 'Other'}`;
+    const group = `${matrixLabels[config.matrix] ?? config.matrix} — ${config.parameter?.analyte_group || 'Other'}`;
     if (!acc[group]) acc[group] = [];
     acc[group].push(config);
     return acc;
   }, {} as Record<string, typeof availableConfigs>);
 
+  const runRegistration = async (attempt: RegistrationAttempt) => {
+    if (!current || attempt.scope !== scopeKey || busy.current || registerSamples.isPending) return;
+    busy.current = true;
+    try {
+      const createdCount = await registerSamples.mutateAsync({ samples: attempt.samples, configIds: attempt.configIds });
+      toast.success(`${createdCount} sample(s) registered with their matrix-specific tests`);
+      setRecovery(null);
+      setOpen(false);
+      form.reset();
+    } catch {
+      // Retain the exact physical IDs and configuration, not a regenerated
+      // sequence after a refetch. The database rejects duplicate IDs atomically.
+      setRecovery(attempt);
+      toast.error('Registration outcome not confirmed. Check the sample register before retrying.');
+    } finally {
+      busy.current = false;
+    }
+  };
+
   const onSubmit = async (values: FormValues) => {
+    if (!current || recovery || busy.current || registerSamples.isPending) return;
+    if (!registry.ready || values.samples.some(s=>!matrices.some(m=>m.value===s.matrix))) {toast.error('Verify the current laboratory matrix registry before registering.');return;}
     if (values.samples.some(sample => sample.sample_type === 'qc' && !isQcSampleType(sample.qc_type))) {
       toast.error('Choose a valid QC sample type before registering.');
       return;
     }
-    if (!sampleCount.isSuccess || sampleCount.isFetching || !parameterConfigs) {
+    if (!sampleCount.isSuccess || sampleCount.isFetching || !configsVerified || !parameterConfigs) {
       toast.error('Verify the current sample IDs and configurations before registering.');
       return;
     }
-    const selectionError = validateRegistrationSelection(values.samples, values.selected_parameters, parameterConfigs);
+    const selectionError = validateRegistrationSelection(values.samples, values.selected_parameters, availableConfigs);
     if (selectionError) {
       toast.error(selectionError);
       return;
     }
-    try {
+    {
       // Create samples - split rows with multiple depths into multiple records
       const samplesData: Database['public']['Tables']['samples']['Insert'][] = [];
       const ids = planSampleIds(projectCode, labIdCounter, values.samples);
@@ -200,18 +237,13 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
         }
       });
 
-      const createdCount = await registerSamples.mutateAsync({ samples: samplesData, configIds: values.selected_parameters });
-      toast.success(`${createdCount} sample(s) registered with their matrix-specific tests`);
-      setOpen(false);
-      form.reset();
-    } catch {
-      toast.error('Registration failed. No partial samples were saved if the server rejected the transaction. Refresh and check the IDs and test selections before retrying.');
+      await runRegistration({ scope: scopeKey, samples: samplesData, configIds: [...values.selected_parameters] });
     }
   };
 
   const addSample = (fieldId?: string, isQc: boolean = false, qcType?: string) => {
     const lastSample = fields[fields.length - 1];
-    const currentMatrix = lastSample?.matrix || 'surface_water';
+    const currentMatrix = lastSample?.matrix || defaultMatrix;
     const newIndex = fields.length;
     
     append({
@@ -256,7 +288,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
 
   // Handle serial ID generation
   const handleGenerateSeries = (fieldIds: string[]) => {
-    const currentMatrix = fields[0]?.matrix || 'surface_water';
+    const currentMatrix = fields[0]?.matrix || defaultMatrix;
     const currentDate = fields[0]?.collection_date || labToday();
     const currentLocation = fields[0]?.location || '';
     const currentPreservations = fields[0]?.preservation_types || [];
@@ -318,7 +350,11 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
   if (!isAdmin && !isLabSupervisor) return null;
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(next) => {
+      if (busy.current || registerSamples.isPending) return;
+      if (next && !recovery) setOpenedScope(scopeKey);
+      setOpen(next);
+    }}>
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
@@ -328,7 +364,23 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
           </DialogDescription>
         </DialogHeader>
 
-        <Form {...form}>
+        {!current ? <div role="alert" className="space-y-3 text-sm text-destructive">
+          <p>Laboratory session changed. A previous registration may have completed. Reopen the dialog for the current laboratory.</p>
+          <Button type="button" variant="outline" disabled={registerSamples.isPending} onClick={() => { setRecovery(null); setOpen(false); }}>Discard previous dialog and reopen</Button>
+        </div> : recovery ? <div className="space-y-4">
+          <div role="alert" className="space-y-2 text-sm text-destructive">
+            <p>The registration request may have completed. Check these exact laboratory IDs in the sample register before retrying.</p>
+            <ul className="max-h-40 overflow-y-auto list-disc pl-5">
+              {recovery.samples.map(sample => <li key={sample.sample_id}>{sample.sample_id} — {sample.field_id}</li>)}
+            </ul>
+            <p>If none exists, retry the same registration. It will use the original IDs and tests, not new ones. If any exists, reconcile the register before starting a new batch.</p>
+          </div>
+          <DialogFooter className="flex-wrap gap-2">
+            <Button type="button" variant="outline" disabled={registerSamples.isPending} onClick={() => setOpen(false)}>Close and check register</Button>
+            <Button type="button" disabled={registerSamples.isPending} onClick={() => void runRegistration(recovery)}>Retry exact registration</Button>
+            <Button type="button" variant="outline" disabled={registerSamples.isPending} onClick={() => {setRecovery(null); form.reset({project_id:'',samples:[],selected_parameters:[]});}}>I checked the sample register; start a new registration</Button>
+          </DialogFooter>
+        </div> : <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
             {/* Project Selection */}
             <FormField
@@ -339,7 +391,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                   <FormLabel>Project</FormLabel>
                   <Select onValueChange={field.onChange} value={field.value}>
                     <FormControl>
-                      <SelectTrigger>
+                      <SelectTrigger aria-label="Registration project">
                         <SelectValue placeholder="Select a project" />
                       </SelectTrigger>
                     </FormControl>
@@ -450,9 +502,12 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                                 // Clear selections when matrix changes
                                 form.setValue(`samples.${index}.depths`, []);
                                 form.setValue(`samples.${index}.custom_depth`, '');
+                                form.setValue(`samples.${index}.preservation_types`, []);
+                                form.setValue(`samples.${index}.container_types`, []);
+                                form.setValue(`samples.${index}.container_conditions`, {});
                               }} value={field.value}>
                                 <FormControl>
-                                  <SelectTrigger>
+                                  <SelectTrigger aria-label={`Sample ${index + 1} matrix`}>
                                     <SelectValue />
                                   </SelectTrigger>
                                 </FormControl>
@@ -594,8 +649,8 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                           name={`samples.${index}.preservation_types`}
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel className="text-xs">Preservation</FormLabel>
-                              <div className="flex flex-wrap gap-2 pt-1">
+                              <FormLabel className="text-xs">Preservation / handling</FormLabel>
+                              {!environmentalMatrices.some(m=>m.value===form.watch(`samples.${index}.matrix`)) ? <Input value={field.value?.[0] ?? ''} onChange={e=>field.onChange(e.target.value ? [e.target.value] : [])} placeholder="Actual handling per laboratory SOP" /> : <div className="flex flex-wrap gap-2 pt-1">
                                 {preservationTypes.map((preservation) => {
                                   const isChecked = field.value?.includes(preservation.value) || false;
                                   return (
@@ -621,7 +676,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                                     </div>
                                   );
                                 })}
-                              </div>
+                              </div>}
                             </FormItem>
                           )}
                         />
@@ -632,7 +687,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                           render={({ field }) => (
                             <FormItem>
                               <FormLabel className="text-xs">Container Types</FormLabel>
-                              <div className="flex flex-wrap gap-2 pt-1">
+                              {!environmentalMatrices.some(m=>m.value===form.watch(`samples.${index}.matrix`)) ? <Input value={field.value?.[0] ?? ''} onChange={e=>field.onChange(e.target.value ? [e.target.value] : [])} placeholder="Actual container or specimen packaging" /> : <div className="flex flex-wrap gap-2 pt-1">
                                 {containerTypes.map((container) => {
                                   const isChecked = field.value?.includes(container.value) || false;
                                   return (
@@ -658,7 +713,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                                     </div>
                                   );
                                 })}
-                              </div>
+                              </div>}
                             </FormItem>
                           )}
                         />
@@ -737,6 +792,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
               )}
             </div>
 
+            {configsVerified && registry.ready && <ApplyTestPackage matrices={[...selectedMatrices]} configs={availableConfigs} selected={selectedParams} onApply={ids=>form.setValue('selected_parameters',ids,{shouldValidate:true,shouldDirty:true})} />}
             {/* Parameter Selection */}
             <div className="space-y-4">
               <div className="flex items-center gap-2">
@@ -746,13 +802,21 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                 </Label>
               </div>
 
-              {Object.keys(groupedConfigs).length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  {selectedMatrices.size
-                    ? 'No parameter configurations found for the selected matrices. Configure tests before registering.'
-                    : 'Add a sample first to see available parameters for its matrix.'}
-                </p>
-              ) : (
+              {configsQuery.isError ? (
+                <div role="alert" className="border rounded-lg p-3 text-sm text-destructive space-y-2"><p>Unable to load laboratory test configurations. Your sample details have not been lost.</p><Button type="button" variant="outline" onClick={() => configsQuery.refetch()}>Retry loading tests</Button></div>
+              ) : !configsVerified ? (
+                <p role="status" className="text-sm text-muted-foreground">Loading laboratory test configurations…</p>
+              ) : selectedMatrices.size === 0 ? (
+                <p className="text-sm text-muted-foreground">Add a sample first to see available parameters for its matrix.</p>
+              ) : null}
+              {configsVerified && missingMatrices.length > 0 && (
+                <div role="alert" className="border rounded-lg p-3 text-sm space-y-2">
+                  <p className="font-medium">No complete test configurations for {missingMatrices.map(m => matrixLabels[m] ?? m).join(', ')}.</p>
+                  <p className="text-muted-foreground">An administrator can install a starter pack and configure the missing matrices in the Parameter Library. Reference profiles require approved methods and reporting limits before assignment. Open it in a new tab to keep these samples.</p>
+                  <div className="flex flex-wrap gap-2"><Button asChild type="button" variant="outline"><Link to={missingMatrices.length === 1 ? `/config/parameters?matrix=${missingMatrices[0]}` : "/config/parameters"} target="_blank" rel="noopener">Open Parameter Library</Link></Button><Button type="button" variant="outline" onClick={() => configsQuery.refetch()}>Refresh tests</Button></div>
+                </div>
+              )}
+              {configsVerified && Object.keys(groupedConfigs).length > 0 && (
                 <div className="grid grid-cols-2 gap-4 max-h-64 overflow-y-auto border rounded-lg p-4">
                   {Object.entries(groupedConfigs).map(([group, configs]) => {
                     const groupIds = configs.map(c => c.id);
@@ -791,7 +855,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
                                 htmlFor={config.id}
                                 className="text-xs cursor-pointer text-muted-foreground"
                               >
-                                {config.parameter?.abbreviation || config.parameter?.name}
+                                {config.parameter?.name} ({config.parameter?.abbreviation}) · {config.method?.code} · {config.canonical_unit}
                               </Label>
                             </div>
                           ))}
@@ -815,12 +879,12 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
             </div>
 
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+              <Button type="button" variant="outline" disabled={registerSamples.isPending} onClick={() => { if (!busy.current) setOpen(false); }}>
                 Cancel
               </Button>
               <Button
                 type="submit"
-                disabled={registerSamples.isPending || !sampleCount.isSuccess || sampleCount.isFetching || !parameterConfigs || staleParams.length > 0}
+                disabled={!current || !registry.ready || registerSamples.isPending || !sampleCount.isSuccess || sampleCount.isFetching || !configsVerified || missingMatrices.length > 0 || selectedParams.length === 0 || staleParams.length > 0}
               >
                 {(registerSamples.isPending) && (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
@@ -829,7 +893,7 @@ export function RegisterSamplesDialog({ children }: RegisterSamplesDialogProps) 
               </Button>
             </DialogFooter>
           </form>
-        </Form>
+        </Form>}
       </DialogContent>
     </Dialog>
   );

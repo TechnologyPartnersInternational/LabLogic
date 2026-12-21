@@ -6,11 +6,18 @@ INSERT INTO auth.users(id,email) VALUES ('f2100000-0000-4000-8000-000000000003',
 UPDATE public.profiles SET organization_id='f2100000-0000-4000-8000-000000000001' WHERE id='f2100000-0000-4000-8000-000000000003';
 INSERT INTO public.user_roles(user_id,role,organization_id) VALUES ('f2100000-0000-4000-8000-000000000003','admin','f2100000-0000-4000-8000-000000000001');
 INSERT INTO public.clients(id,name,organization_id) VALUES ('f2100000-0000-4000-8000-000000000004','Synthetic client','f2100000-0000-4000-8000-000000000001'),('f2100000-0000-4000-8000-000000000005','Other synthetic client','f2100000-0000-4000-8000-000000000002');
+INSERT INTO public.projects(id,code,title,client_id,organization_id) VALUES ('f2100000-0000-4000-8000-000000000007','CTX-SAMPLES','Project with sample','f2100000-0000-4000-8000-000000000004','f2100000-0000-4000-8000-000000000001');
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id) VALUES ('f2100000-0000-4000-8000-000000000008','f2100000-0000-4000-8000-000000000007','CTX-S1','water',current_date,'f2100000-0000-4000-8000-000000000001');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f2100000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT throws_ok($q$INSERT INTO public.projects(code,title,client_id,organization_id) VALUES ('CTX-FOREIGN','Foreign client','f2100000-0000-4000-8000-000000000005','f2100000-0000-4000-8000-000000000001')$q$,'42501',NULL,'Cannot associate another laboratory client');
 SELECT throws_ok($q$INSERT INTO public.projects(code,title,client_id,organization_id,sample_collection_date,sample_receipt_date) VALUES ('CTX-BAD','Reversed dates','f2100000-0000-4000-8000-000000000004','f2100000-0000-4000-8000-000000000001','2026-01-02','2026-01-01')$q$,'23514',NULL,'Reject reversed receipt on creation');
 SELECT lives_ok($q$INSERT INTO public.projects(id,code,title,client_id,organization_id,sample_collection_date,sample_receipt_date) VALUES ('f2100000-0000-4000-8000-000000000006','CTX-GOOD','Good dates','f2100000-0000-4000-8000-000000000004','f2100000-0000-4000-8000-000000000001','2026-01-02','2026-01-02')$q$,'Same day valid, missing analysis dates permitted');
+SELECT lives_ok($q$INSERT INTO public.clients(id,name,contact_name,email,phone,address,organization_id,created_by) VALUES ('f2100000-0000-4000-8000-000000000009','Synthetic client','Synthetic contact','contact@synthetic.test','+234000000000','Synthetic address','f2100000-0000-4000-8000-000000000001','f2100000-0000-4000-8000-000000000003')$q$,'A same-name client is allowed as a distinct record with full contact fields');
+SELECT is((SELECT count(*) FROM public.clients WHERE name='Synthetic client'),2::bigint,'Duplicate client names remain separate records');
+SELECT ok((SELECT contact_name='Synthetic contact' AND email='contact@synthetic.test' AND phone='+234000000000' AND address='Synthetic address' AND created_by=auth.uid() FROM public.clients WHERE id='f2100000-0000-4000-8000-000000000009'),'All client contact fields and creator persist');
+SELECT throws_ok($q$INSERT INTO public.projects(code,title,client_id,organization_id) VALUES ('CTX-GOOD','Duplicate code','f2100000-0000-4000-8000-000000000004','f2100000-0000-4000-8000-000000000001')$q$,'23505',NULL,'Duplicate explicit project codes are rejected by the database');
+SELECT is((SELECT count(*) FROM public.projects WHERE code='CTX-GOOD'),1::bigint,'Duplicate creation cannot change the original project');
 SELECT throws_ok($q$UPDATE public.projects SET client_id='f2100000-0000-4000-8000-000000000005' WHERE id='f2100000-0000-4000-8000-000000000006'$q$,'42501',NULL,'Cannot relink existing project to foreign client');
 SELECT throws_ok($q$UPDATE public.projects SET analysis_start_date='2026-01-01' WHERE id='f2100000-0000-4000-8000-000000000006'$q$,'23514',NULL,'Reject analysis before receipt');
 SELECT throws_ok($q$UPDATE public.projects SET analysis_end_date='2026-01-01' WHERE id='f2100000-0000-4000-8000-000000000006'$q$,'23514',NULL,'Reject reversal across absent start date');
@@ -18,6 +25,22 @@ SELECT lives_ok($q$UPDATE public.projects SET analysis_start_date='2026-01-03',a
 SELECT throws_ok($q$UPDATE public.projects SET analysis_end_date='2026-01-02' WHERE id='f2100000-0000-4000-8000-000000000006'$q$,'23514',NULL,'Reject analysis end before analysis start');
 SELECT is((SELECT analysis_end_date FROM public.projects WHERE id='f2100000-0000-4000-8000-000000000006'),'2026-01-04'::date,'Rejected update leaves accepted date unchanged');
 SELECT isnt_empty($q$DELETE FROM public.projects WHERE id='f2100000-0000-4000-8000-000000000006' RETURNING id$q$,'Admin can delete empty unreleased project');
+SELECT throws_ok($q$DELETE FROM public.projects WHERE id='f2100000-0000-4000-8000-000000000007'$q$,'23503',NULL,'Project with sample cannot be deleted');
+SELECT is((SELECT count(*) FROM public.projects WHERE id='f2100000-0000-4000-8000-000000000007'),1::bigint,'Rejected deletion preserves project');
+SELECT is((SELECT count(*) FROM public.samples WHERE id='f2100000-0000-4000-8000-000000000008'),1::bigint,'Rejected deletion preserves sample');
+-- PRJ-04: collision with manual reference, automatic allocation, configurable
+-- format, non-reuse after deletion, and actor-bound configuration.
+SELECT lives_ok($q$INSERT INTO public.projects(code,title,client_id,organization_id) VALUES ('PRJ-'||extract(year FROM (statement_timestamp() AT TIME ZONE 'UTC'))::integer::text||'-0001','Reserved manually','f2100000-0000-4000-8000-000000000004','f2100000-0000-4000-8000-000000000001')$q$,'Manual reservation succeeds');
+SELECT lives_ok($q$INSERT INTO public.projects(id,code,title,client_id,organization_id) VALUES ('f2100000-0000-4000-8000-000000000010','','Automatic one','f2100000-0000-4000-8000-000000000004','f2100000-0000-4000-8000-000000000001')$q$,'Blank reference allocated');
+SELECT is((SELECT code FROM public.projects WHERE id='f2100000-0000-4000-8000-000000000010'),'PRJ-'||extract(year FROM (statement_timestamp() AT TIME ZONE 'UTC'))::integer::text||'-0002','Automatic reference skips manual collision');
+SELECT throws_ok($q$SELECT public.save_lab_setting_for_actor(auth.uid(),'f2100000-0000-4000-8000-000000000001','project_number_format','invalid')$q$,'23514',NULL,'Malformed numbering format refused');
+SELECT throws_ok($q$SELECT public.save_lab_setting_for_actor(auth.uid(),'f2100000-0000-4000-8000-000000000002','project_number_format','OTHER/{YYYY}/{SEQ:3}')$q$,'42501',NULL,'Cross-laboratory format update refused');
+SELECT is(public.save_lab_setting_for_actor(auth.uid(),'f2100000-0000-4000-8000-000000000001','project_number_format','ENV/{YYYY}/{SEQ:3}'),'ENV/{YYYY}/{SEQ:3}','Administrator can configure numbering');
+SELECT lives_ok($q$DELETE FROM public.projects WHERE id='f2100000-0000-4000-8000-000000000010'$q$,'Delete empty project without resetting number');
+SELECT lives_ok($q$INSERT INTO public.projects(id,code,title,client_id,organization_id) VALUES ('f2100000-0000-4000-8000-000000000011','','Automatic two','f2100000-0000-4000-8000-000000000004','f2100000-0000-4000-8000-000000000001')$q$,'Configured automatic reference allocated');
+SELECT is((SELECT code FROM public.projects WHERE id='f2100000-0000-4000-8000-000000000011'),'ENV/'||extract(year FROM (statement_timestamp() AT TIME ZONE 'UTC'))::integer::text||'/003','Format change preserves tenant/year counter');
+SELECT throws_ok($q$UPDATE public.projects SET code='' WHERE id='f2100000-0000-4000-8000-000000000011'$q$,'23514',NULL,'Cannot clear existing reference');
+SELECT throws_ok($q$SELECT * FROM public.project_number_counters$q$,'42501',NULL,'Authenticated user cannot directly access numbering counters');
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

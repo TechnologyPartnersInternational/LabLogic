@@ -1,3 +1,5 @@
+import { AnalyticalAmendmentWork } from '@/components/results/AnalyticalAmendmentWork';
+import {DraftHandoverButton} from '@/components/results/DraftHandoverButton';
 import { WorkspaceHeading } from '@/components/workspace/Workspace';
 import React, { useState, useMemo, useEffect, useLayoutEffect } from 'react';
 import { useLocation, useNavigate, useSearchParams, useParams } from 'react-router-dom';
@@ -53,7 +55,7 @@ function ResultsEntrySession() {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { isAdmin, isLabSupervisor, isQaOfficer, roles } = useAuth();
+  const { user, profile, isAdmin, isLabSupervisor, isQaOfficer, roles } = useAuth();
   
   const sampleIdFromUrl = searchParams.get('sample');
   const projectIdFromUrl = searchParams.get('project');
@@ -108,7 +110,8 @@ function ResultsEntrySession() {
       setSelectedProjectId(projectIdFromUrl);
     }
   }, [sampleIdFromUrl, projectIdFromUrl, selectedProjectId, projects, projectsError]);
-  const { data: samplesProgress } = useProjectSamplesProgress(selectedProjectId);
+  const progressQuery = useProjectSamplesProgress(selectedProjectId);
+  const samplesProgress = progressQuery.isError ? undefined : progressQuery.data;
   const { data: allResults } = useResultsByProject(selectedProjectId);
 
   // Dynamically extract analyte groups from actual results for this department
@@ -217,6 +220,7 @@ function ResultsEntrySession() {
             departmentId={activeDepartment.id}
             labLabel={activeDepartment.name}
           />}
+          {(isAdmin || isLabSupervisor) && <DraftHandoverButton projectId={selectedProjectId} departmentId={activeDepartment.id} labSection={labSection}/>}
           <SubmitForReviewButton
             projectId={selectedProjectId}
             labSection={labSection}
@@ -254,9 +258,16 @@ function ResultsEntrySession() {
           </TabsContent>
         </Tabs>
       </div>
-      {selectedProjectId && samplesProgress && samplesProgress.length > 0 && <details className="lab-section-card">
-        <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">Project-wide approval progress by department</summary>
-        <ProjectProgressSummary samplesProgress={samplesProgress} />
+      {!entryBusy&&user?.id&&profile?.organization_id&&projects?.some(p=>p.id===selectedProjectId&&p.status==='completed')&&
+        roles.some(r=>['wet_chemistry_analyst','instrumentation_analyst','microbiology_analyst'].includes(r.role))&&
+        <AnalyticalAmendmentWork key={JSON.stringify([user.id,profile.organization_id,selectedProjectId,activeDepartment.id])}
+          actor={user.id} lab={profile.organization_id} projectId={selectedProjectId} departmentId={activeDepartment.id}/>}
+      {selectedProjectId && <details className="lab-section-card">
+        <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">Sample status and visible approval progress</summary>
+        {progressQuery.isError ? <p role="alert" className="p-4 text-destructive">Progress unavailable. <button type="button" className="underline" onClick={() => void progressQuery.refetch()}>Retry</button></p>
+          : !samplesProgress ? <p role="status" className="p-4 text-muted-foreground">Loading progress…</p>
+          : !samplesProgress.length ? <p className="p-4 text-muted-foreground">No visible samples.</p>
+          : <ProjectProgressSummary samplesProgress={samplesProgress} />}
       </details>}
     </div>
   );

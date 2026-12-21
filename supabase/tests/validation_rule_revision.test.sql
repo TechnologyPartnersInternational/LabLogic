@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(10);
+SELECT plan(11);
 INSERT INTO auth.users(id,email) VALUES ('f5500000-0000-4000-8000-000000000001','rule-admin@synthetic.test'),('f5500000-0000-4000-8000-000000000002','rule-qa@synthetic.test');
 INSERT INTO public.organizations(id,name,slug) VALUES ('f5500000-0000-4000-8000-000000000003','Synthetic rule lab','synthetic-rule-lab'),('f5500000-0000-4000-8000-000000000004','Other rule lab','other-rule-lab');
 UPDATE public.profiles SET organization_id='f5500000-0000-4000-8000-000000000003' WHERE id IN ('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000002');
@@ -10,13 +10,14 @@ SELECT ok(NOT has_function_privilege('anon','public.update_validation_rule_for_a
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f5500000-0000-4000-8000-000000000001","role":"authenticated"}';
 SELECT throws_ok($$SELECT public.update_validation_rule_for_actor('f5500000-0000-4000-8000-000000000002','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005','2020-01-01',true,'{"ratio_min":0.5}',false,'{"ratio_min":0.5}')$$,'42501',NULL,'Wrong actor denied');
-SELECT throws_ok($$SELECT public.update_validation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000006','2020-01-01',true,'{"ratio_min":0.5}',false,'{"ratio_min":0.5}')$$,'40001',NULL,'Cross-lab target denied');
+SELECT throws_ok($$SELECT public.update_validation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000006','2020-01-01',true,'{"ratio_min":0.5}',false,'{"ratio_min":0.5}')$$,'PT409',NULL,'Cross-lab target denied');
 SELECT throws_ok($$SELECT public.update_validation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005','2020-01-01',true,'{"ratio_min":0.5}',true,'{"ratio_min":"yes"}')$$,'22023',NULL,'Non-numeric settings denied');
 SELECT throws_ok($$SELECT public.update_validation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005','2020-01-01',true,'{"ratio_min":0.5}',true,'{"ratio_min":-1}')$$,'22023',NULL,'Negative threshold denied');
 SELECT throws_ok($$SELECT public.update_validation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005','2020-01-01',true,'{"ratio_min":0.5}',true,'{"ratio_min":1,"unknown":2}')$$,'22023',NULL,'Unexpected threshold denied');
 SELECT ok(public.update_validation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005','2020-01-01',true,'{"ratio_min":0.5}',true,'{"ratio_min":1}'),'Admin can save exact rule revision');
-SELECT throws_ok($$SELECT public.update_validation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005','2020-01-01',true,'{"ratio_min":0.5}',false,'{"ratio_min":0.5}')$$,'40001',NULL,'Stale confirmation denied');
+SELECT throws_ok($$SELECT public.update_validation_rule_for_actor('f5500000-0000-4000-8000-000000000001','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005','2020-01-01',true,'{"ratio_min":0.5}',false,'{"ratio_min":0.5}')$$,'PT409',NULL,'Stale confirmation denied');
 SELECT is((SELECT thresholds FROM public.validation_rule_configs WHERE id='f5500000-0000-4000-8000-000000000005'),'{"ratio_min":1}'::jsonb,'Confirmed settings retained');
+SELECT is((SELECT count(*) FROM public.audit_logs WHERE entity_type='validation_rule_configs' AND entity_id='f5500000-0000-4000-8000-000000000005' AND action='update' AND user_id=auth.uid() AND previous_value->'thresholds'='{"ratio_min":0.5}'::jsonb AND new_value->'thresholds'='{"ratio_min":1}'::jsonb AND created_at IS NOT NULL),1::bigint,'Validation threshold audit retains exact settings and actor, with no event for rejected requests');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f5500000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT throws_ok($$SELECT public.update_validation_rule_for_actor('f5500000-0000-4000-8000-000000000002','f5500000-0000-4000-8000-000000000003','f5500000-0000-4000-8000-000000000005',(SELECT updated_at FROM public.validation_rule_configs WHERE id='f5500000-0000-4000-8000-000000000005'),true,'{"ratio_min":1}',false,'{"ratio_min":0.5}')$$,'42501',NULL,'QA cannot change validation authorization');
 SELECT * FROM finish();

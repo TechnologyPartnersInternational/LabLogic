@@ -4,8 +4,11 @@ import { useAuth } from '@/hooks/useAuth';
 import { canReleaseFromReports } from '@/lib/accessPolicy';
 
 import { useReleasableProjects } from '@/hooks/useReportData';
+import { partitionReleaseProjects } from '@/lib/releaseRegister';
+import { ScopedReportDialog } from '@/components/reports/ScopedReportDialog';
 import { COAExportDialog } from '@/components/reports/COAExportDialog';
 import { ReleaseProjectDialog } from '@/components/reports/ReleaseProjectDialog';
+import { ReportLiveRefresh } from '@/components/reports/SampleStatusSyncManager';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -48,29 +51,20 @@ export default function Reports() {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'ready' | 'pending'>('all');
   const { data, isLoading, isError, refetch } = useReleasableProjects();
-  const projects = isError ? undefined : data;
-
-  // Filter projects based on tab and search
-  const filteredProjects = projects?.filter(p => {
-    const matchesSearch = 
-      p.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.client?.name?.toLowerCase().includes(searchTerm.toLowerCase());
-
-    if (statusFilter === 'ready') {
-      return matchesSearch && p.isReadyForRelease && !p.isFullyReleased;
-    }
-    if (statusFilter === 'pending') {
-      return matchesSearch && !p.isReadyForRelease && !p.isFullyReleased;
-    }
-    return matchesSearch && !p.isFullyReleased;
-  });
-
-  const readyCount = projects?.filter(p => p.isReadyForRelease && !p.isFullyReleased).length || 0;
-  const pendingCount = projects?.filter(p => !p.isReadyForRelease && !p.isFullyReleased).length || 0;
+  const register = partitionReleaseProjects(isError ? undefined : data);
+  const selectedProjects = register?.[statusFilter];
+  const search = searchTerm.toLowerCase();
+  const filteredProjects = selectedProjects?.filter(p =>
+    p.code.toLowerCase().includes(search) ||
+    p.title.toLowerCase().includes(search) ||
+    p.client?.name?.toLowerCase().includes(search)
+  );
+  const readyCount = register?.ready.length ?? 0;
+  const pendingCount = register?.pending.length ?? 0;
 
   return (
     <>
+      <ReportLiveRefresh />
       <div className="lab-workspace">
         <WorkspaceHeading title="Reports & Release" description="Review project readiness and issue certificates through the existing release process."/>
         {!canRelease && <p className="text-sm text-muted-foreground">QA reporting view. Release and draft certificate export are restricted to existing release roles.</p>}
@@ -123,12 +117,16 @@ export default function Reports() {
                       ) : (
                         <Badge variant="secondary" className="gap-1">
                           <Clock className="w-3 h-3" />
-                          Pending
+                          {project.chronologyValid === false ? 'Check project dates' : project.totalResults > 0 && project.approvedResults === project.totalResults ? 'Approval evidence incomplete' : 'Pending'}
                         </Badge>
                       )}
+                      {project.chronologyValid === false && <p className="mt-1 text-xs text-muted-foreground">Check the collection, receipt and analysis dates. The issue date cannot precede analysis.</p>}
+                      {!project.isReadyForRelease && project.chronologyValid !== false && project.totalResults > 0 && project.approvedResults === project.totalResults &&
+                        <p className="mt-1 text-xs text-muted-foreground">QA should verify current approval records and use controlled reapproval where required.</p>}
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center justify-end gap-2">
+                        {(isQaOfficer || isAdmin) && <ScopedReportDialog projectId={project.id}/>}
                         {canRelease && <COAExportDialog
                           projectId={project.id}
                           projectCode={project.code}

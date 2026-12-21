@@ -2,7 +2,8 @@ import ExcelJS from 'exceljs';
 import { ProjectReportData } from '@/hooks/useReportData';
 import { LabSettings } from '@/hooks/useLabSettings';
 import appLogoUrl from '@/assets/lablogic-logo.png';
-import { assertCertificateMatrix } from './certificateIntegrity';
+import { workingCopyTables } from './workingCopyTables';
+import { certificateLogoPng } from './certificateLogoBrowser';
 
 interface SampleInfo {
   id: string;
@@ -18,6 +19,7 @@ interface ResultInfo {
   field_id: string | null;
   matrix: string;
   parameter_abbr: string;
+  parameter_name: string;
   report_value: string;
   canonical_unit: string | null;
   mdl: number;
@@ -52,7 +54,7 @@ export async function buildCOAWorkbook(
     labSettings?: LabSettings;
   }
 ): Promise<ExcelJS.Workbook> {
-  assertCertificateMatrix(reportData.samples, reportData.results);
+  const tables = workingCopyTables(reportData.samples, reportData.results);
   const labName = options.labSettings?.lab_name || 'Laboratory';
   
   const workbook = new ExcelJS.Workbook();
@@ -62,43 +64,83 @@ export async function buildCOAWorkbook(
   // Create Cover Sheet
   await createCoverSheet(workbook, reportData, options.labSettings);
 
-  // Create Results Sheets
-  if (options.groupByLabSection) {
-    const resultsBySection = new Map<string, typeof reportData.results>();
-    for (const result of reportData.results) {
-      const section = result.lab_section || 'Other';
-      if (!resultsBySection.has(section)) {
-        resultsBySection.set(section, []);
-      }
-      resultsBySection.get(section)!.push(result);
+  // Matrix-specific sheets preserve method/limit variations and stable sample identities.
+  let sheetIndex = 0;
+  for (const table of tables) {
+    const sections = new Map<string, typeof table.results>();
+    for (const result of table.results) {
+      const section = options.groupByLabSection ? result.lab_section : 'All Results';
+      if (!sections.has(section)) sections.set(section, []);
+      sections.get(section)!.push(result);
     }
-
-    for (const [section, sectionResults] of resultsBySection) {
-      const sectionName = section.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-      const tabName = `${sectionName} - ${reportData.project.title}`.substring(0, 31);
-      createResultsSheet(
-        workbook,
-        tabName,
-        sectionName,
-        reportData.project.title,
-        sectionResults as ResultInfo[],
-        reportData.samples,
-        options
-      );
+    for (const [section, sectionResults] of sections) {
+      const heading = table.matrix + ' - ' + section;
+      // A unique numeric prefix remains even after Excel's 31-character truncation.
+      const safeHeading = [...heading].map(ch => ':\\/?*[]'.includes(ch) ? ' ' : ch).join('');
+      const tabName = (++sheetIndex + ' ' + safeHeading).substring(0,31).trim().replace(/'+$/, '');
+      createResultsSheet(workbook, tabName, heading, reportData.project.title,
+        sectionResults, table.samples, options, reportData.summary.legacyWorkingCopy === true);
     }
-  } else {
-    createResultsSheet(
-      workbook,
-      `Results - ${reportData.project.title}`.substring(0, 31),
-      'All Results',
-      reportData.project.title,
-      reportData.results as ResultInfo[],
-      reportData.samples,
-      options
-    );
   }
 
+  createSampleInventory(workbook, reportData);
+  for (const sheet of workbook.worksheets) {
+    sheet.headerFooter.oddFooter = '&LWORKING COPY - NOT ISSUED&RPage &P of &N';
+  }
   return workbook;
+}
+
+// Keep the same sample identity and recorded location/date evidence as the PDF.
+// Cells receive strings, not formula or hyperlink objects.
+function createSampleInventory(workbook: ExcelJS.Workbook, data: ProjectReportData) {
+  const sheet = workbook.addWorksheet('Sample Register', {
+    properties: { tabColor: { argb: COLORS.darkBlue } },
+    pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+  });
+  sheet.columns = [22, 22, 22, 40, 16, 18].map(width => ({ width }));
+  sheet.mergeCells('A1:F1');
+  const title = sheet.getCell('A1');
+  title.value = data.summary.legacyWorkingCopy
+    ? 'UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED'
+    : 'ANALYTICAL WORKING COPY - NOT ISSUED';
+  title.font = { bold: true, size: 14, color: { argb: COLORS.darkBlue } };
+  title.alignment = { wrapText: true, vertical: 'middle' };
+  sheet.getRow(1).height = 30;
+  sheet.mergeCells('A2:F2');
+  const project = sheet.getCell('A2');
+  project.value = data.project.code + ' - ' + data.project.title;
+  project.alignment = { wrapText: true, vertical: 'top' };
+  sheet.getRow(2).height = wrappedHeight(String(project.value), 110, 12);
+  const header = sheet.getRow(3);
+  header.values = ['Sample ID', 'Field ID', 'Matrix', 'Location', 'Depth', 'Collected'];
+  header.eachCell(cell => {
+    cell.font = { bold: true, color: { argb: COLORS.white } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.darkBlue } };
+    cell.alignment = { wrapText: true, vertical: 'middle' };
+  });
+  header.height = 24;
+  for (const sample of data.samples) {
+    const row = sheet.addRow([sample.sample_id, sample.field_id ?? '', sample.matrix,
+      sample.location ?? '', sample.depth ?? '', sample.collection_date]);
+    let height = 18;
+    row.eachCell((cell, col) => {
+      cell.alignment = { wrapText: true, vertical: 'top' };
+      height = Math.max(height, wrappedHeight(String(cell.value ?? ''), sheet.getColumn(col).width ?? 15, 11));
+    });
+    row.height = height;
+  }
+  sheet.views = [{ state: 'frozen', ySplit: 3 }];
+  sheet.pageSetup.printTitlesRow = '1:3';
+  sheet.pageSetup.printArea = 'A1:F' + sheet.rowCount;
+}
+
+// Conservative explicit heights for wrapped cells, within Excel's row limit.
+// Preserve the complete underlying text even for unusually long values.
+function wrappedHeight(value: string, width: number, fontSize = 11): number {
+  const chars = Math.max(1, Math.floor(width * 0.8));
+  const lines = value.split(/\r\n|\r|\n/).reduce((n, line) =>
+    n + Math.max(1, Math.ceil(Array.from(line).length / chars)), 0);
+  return Math.min(409, Math.max(18, lines * (fontSize + 4) + 4));
 }
 
 async function createCoverSheet(workbook: ExcelJS.Workbook, reportData: ProjectReportData, labSettings?: LabSettings) {
@@ -116,8 +158,14 @@ async function createCoverSheet(workbook: ExcelJS.Workbook, reportData: ProjectR
     { width: 50 },
   ];
 
-  // Add logo - fetch and embed
-  try {
+  // Use the same configured laboratory raster as the issued PDF. Explicit
+  // removal must not fall back to unrelated branding. The prior application
+  // logo is retained only for unconfigured legacy working copies.
+  const configuredLogo=labSettings?.lab_certificate_logo_rgb;
+  if (configuredLogo) {
+    const imageId=workbook.addImage({base64:certificateLogoPng(configuredLogo),extension:'png'});
+    sheet.addImage(imageId,{tl:{col:0,row:0},ext:{width:160,height:80}});
+  } else if (configuredLogo===undefined) try {
     const response = await fetch(appLogoUrl);
     const blob = await response.blob();
     const arrayBuffer = await blob.arrayBuffer();
@@ -176,18 +224,30 @@ async function createCoverSheet(workbook: ExcelJS.Workbook, reportData: ProjectR
   // COA Title
   const titleRow = sheet.getRow(row);
   sheet.mergeCells(`A${row}:B${row}`);
-  titleRow.getCell(1).value = 'ANALYTICAL WORKING COPY - NOT ISSUED';
-  titleRow.getCell(1).font = { bold: true, size: 22, color: { argb: COLORS.darkBlue } };
+  titleRow.getCell(1).value = reportData.summary.legacyWorkingCopy
+    ? 'UNVERIFIED LEGACY WORKING COPY - NOT ISSUED' : 'ANALYTICAL WORKING COPY - NOT ISSUED';
+  titleRow.getCell(1).font = { bold: true, size: reportData.summary.legacyWorkingCopy ? 15 : 22, color: { argb: COLORS.darkBlue } };
   titleRow.getCell(1).alignment = { horizontal: 'center' };
   titleRow.height = 35;
   row++;
+
+  if (reportData.summary.legacyWorkingCopy) {
+    sheet.mergeCells(`A${row}:B${row}`);
+    const warning = sheet.getCell(`A${row}`);
+    warning.value = 'Approval-time metadata missing. Current catalogue used. Not an issued certificate.';
+    warning.alignment = { wrapText: true, horizontal: 'center' };
+    warning.font = { italic: true, size: 11 };
+    sheet.getRow(row).height = 30;
+    row++;
+  }
 
   // Project title subtitle
   const subtitleRow = sheet.getRow(row);
   sheet.mergeCells(`A${row}:B${row}`);
   subtitleRow.getCell(1).value = reportData.project.title;
   subtitleRow.getCell(1).font = { bold: true, size: 14, color: { argb: COLORS.mediumBlue } };
-  subtitleRow.getCell(1).alignment = { horizontal: 'center' };
+  subtitleRow.getCell(1).alignment = { horizontal: 'center', wrapText: true, vertical: 'top' };
+  subtitleRow.height = wrappedHeight(reportData.project.title, 80, 14);
   row += 2;
 
   // Divider
@@ -211,7 +271,9 @@ async function createCoverSheet(workbook: ExcelJS.Workbook, reportData: ProjectR
       const dataRow = sheet.getRow(row);
       dataRow.getCell(1).value = label;
       dataRow.getCell(1).font = { bold: true, size: 11, color: { argb: COLORS.darkBlue } };
-      dataRow.getCell(2).value = value || 'N/A';
+      dataRow.getCell(2).value = value == null || value === '' ? 'N/A' : value;
+      dataRow.getCell(2).alignment = { wrapText: true, vertical: 'top' };
+      dataRow.height = wrappedHeight(String(dataRow.getCell(2).value), 50);
       dataRow.getCell(2).font = { size: 11 };
       
       // Alternating row colors
@@ -227,6 +289,13 @@ async function createCoverSheet(workbook: ExcelJS.Workbook, reportData: ProjectR
     });
     row++;
   };
+
+  if (labSettings?.lab_manager_name || labSettings?.lab_qa_contact_name) {
+    addSection('RECORDED LABORATORY CONTACTS (NOT AUTHORIZATION)', [
+      ['Laboratory Manager:', labSettings.lab_manager_name ?? null],
+      ['QA Contact:', labSettings.lab_qa_contact_name ?? null],
+    ]);
+  }
 
   // Project Information
   addSection('PROJECT INFORMATION', [
@@ -253,7 +322,8 @@ async function createCoverSheet(workbook: ExcelJS.Workbook, reportData: ProjectR
     ['Recorded Release Date:', reportData.project.results_issued_date || 'Not recorded'],
     ['Recorded Release By:', reportData.project.released_by_name || 'Not recorded'],
     ['Total Samples Analyzed:', reportData.summary.totalSamples],
-    ['Total Parameters Reported:', reportData.summary.approvedResults],
+    ['Approved Results:', reportData.summary.approvedResults],
+    ['Distinct Parameter Labels:', new Set(reportData.results.map(r => r.parameter_abbr)).size],
   ]);
 
   row++;
@@ -286,21 +356,22 @@ function createResultsSheet(
   projectTitle: string,
   results: ResultInfo[],
   samples: SampleInfo[],
-  options: { includeMethodInfo: boolean; includeMDLs: boolean }
+  options: { includeMethodInfo: boolean; includeMDLs: boolean },
+  legacyWorkingCopy: boolean
 ) {
   const sheet = workbook.addWorksheet(sheetName, {
     properties: { tabColor: { argb: COLORS.mediumBlue } },
   });
 
   // Get unique parameters
-  const parameterSet = new Map<string, { unit: string; mdl: number; loq: number; method: string }>();
+  const parameterSet = new Map<string, { unit: string; mdl: number; loq: number; method: string; name: string; section: string }>();
   for (const r of results) {
     if (!parameterSet.has(r.parameter_abbr)) {
       parameterSet.set(r.parameter_abbr, {
         unit: r.canonical_unit || '',
         mdl: r.mdl,
         loq: r.loq,
-        method: r.method_code,
+        method: r.method_code, name: r.parameter_name, section: r.lab_section,
       });
     }
   }
@@ -308,16 +379,16 @@ function createResultsSheet(
   const paramMetadata = Array.from(parameterSet.values());
 
   // Get samples with results
-  const sampleIdsWithResults = new Set(results.map(r => r.sample_name));
-  const orderedSamples = samples.filter(s => sampleIdsWithResults.has(s.sample_id));
+  const sampleIdsWithResults = new Set(results.map(r => r.sample_id));
+  const orderedSamples = samples.filter(s => sampleIdsWithResults.has(s.id));
 
   // Build result lookup
   const resultMap = new Map<string, Map<string, ResultInfo>>();
   for (const r of results) {
-    if (!resultMap.has(r.sample_name)) {
-      resultMap.set(r.sample_name, new Map());
+    if (!resultMap.has(r.sample_id)) {
+      resultMap.set(r.sample_id, new Map());
     }
-    resultMap.get(r.sample_name)!.set(r.parameter_abbr, r);
+    resultMap.get(r.sample_id)!.set(r.parameter_abbr, r);
   }
 
   const fixedCols = 3; // Now Sample ID, Field ID, Depth
@@ -327,11 +398,11 @@ function createResultsSheet(
   // Title row
   sheet.mergeCells(row, 1, row, totalCols);
   const titleCell = sheet.getCell(row, 1);
-  titleCell.value = `WORKING COPY - ${sectionName} Results for ${projectTitle}`;
+  titleCell.value = `${legacyWorkingCopy ? 'UNVERIFIED LEGACY WORKING COPY - CURRENT CATALOGUE - NOT ISSUED' : 'WORKING COPY'} - ${sectionName} Results for ${projectTitle}`;
   titleCell.font = { bold: true, size: 16, color: { argb: COLORS.darkBlue } };
-  titleCell.alignment = { horizontal: 'center' };
+  titleCell.alignment = { horizontal: 'center', wrapText: true, vertical: 'top' };
   titleCell.border = { bottom: thickBorder };
-  sheet.getRow(row).height = 28;
+  sheet.getRow(row).height = wrappedHeight(String(titleCell.value), 45 + parameters.length * 12, 16);
   row += 2;
 
   // Header row (parameters)
@@ -353,61 +424,7 @@ function createResultsSheet(
   sheet.getRow(row).height = 22;
   row++;
 
-  // Units row - styled prominently
-  const unitsData = ['', '', 'Unit:', ...paramMetadata.map(p => p.unit || 'N/A')];
-  unitsData.forEach((val, colIdx) => {
-    const cell = sheet.getCell(row, colIdx + 1);
-    cell.value = val;
-    cell.font = { bold: colIdx >= fixedCols - 1, size: 10, color: { argb: colIdx >= fixedCols - 1 ? COLORS.mediumBlue : COLORS.gray } };
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.lightBlue } };
-    cell.alignment = { horizontal: 'center', vertical: 'middle' };
-    cell.border = { 
-      left: colIdx === 0 ? thickBorder : thinBorder, 
-      right: colIdx === unitsData.length - 1 ? thickBorder : thinBorder, 
-      bottom: thinBorder 
-    };
-  });
-  sheet.getRow(row).height = 18;
-  row++;
-
-  // MDL/LOQ rows
-  if (options.includeMDLs) {
-    const mdlData = ['', '', 'MDL:', ...paramMetadata.map(p => p.mdl.toString())];
-    mdlData.forEach((val, colIdx) => {
-      const cell = sheet.getCell(row, colIdx + 1);
-      cell.value = val;
-      cell.font = { italic: true, size: 10, color: { argb: COLORS.gray } };
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.lightGray } };
-      cell.border = { left: thinBorder, right: thinBorder, bottom: thinBorder };
-    });
-    row++;
-
-    const loqData = ['', '', 'LOQ:', ...paramMetadata.map(p => p.loq.toString())];
-    loqData.forEach((val, colIdx) => {
-      const cell = sheet.getCell(row, colIdx + 1);
-      cell.value = val;
-      cell.font = { italic: true, size: 10, color: { argb: COLORS.gray } };
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.lightBlue } };
-      cell.border = { left: thinBorder, right: thinBorder, bottom: thinBorder };
-    });
-    row++;
-  }
-
-  // Method row
-  if (options.includeMethodInfo) {
-    const methodData = ['', '', 'Method:', ...paramMetadata.map(p => p.method)];
-    methodData.forEach((val, colIdx) => {
-      const cell = sheet.getCell(row, colIdx + 1);
-      cell.value = val;
-      cell.font = { italic: true, size: 10, color: { argb: COLORS.gray } };
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.lightGray } };
-      cell.border = { left: thinBorder, right: thinBorder, bottom: thickBorder };
-    });
-    row++;
-  }
-
   // Data rows
-  const dataStartRow = row;
 
   // We need to keep track of contiguous groupings for merging
   type MergeGroup = { startRow: number; endRow: number; sampleId: string; fieldId: string };
@@ -415,7 +432,7 @@ function createResultsSheet(
   let currentGroup: MergeGroup | null = null;
 
   orderedSamples.forEach((sample, sampleIdx) => {
-    const sampleResults = resultMap.get(sample.sample_id);
+    const sampleResults = resultMap.get(sample.id);
     const isEvenRow = sampleIdx % 2 === 0;
     const bgColor = isEvenRow ? COLORS.white : COLORS.veryLightBlue;
 
@@ -513,6 +530,70 @@ function createResultsSheet(
 
   row++;
 
+  // Analytical metadata belongs beneath the result rows, not inside the header.
+  for (const [label, values] of [['Parameter',paramMetadata.map(p=>p.name)],['Department',paramMetadata.map(p=>p.section)]] as const) {
+    ['', '', label+':', ...values].forEach((value,colIdx)=>{
+      const cell=sheet.getCell(row,colIdx+1);
+      cell.value=value;
+      cell.font={size:10,color:{argb:COLORS.gray}};
+      cell.alignment={wrapText:true};
+    });
+    row++;
+  }
+  // Units row - styled prominently
+  const unitsData = ['', '', 'Unit:', ...paramMetadata.map(p => p.unit || 'N/A')];
+  unitsData.forEach((val, colIdx) => {
+    const cell = sheet.getCell(row, colIdx + 1);
+    cell.value = val;
+    cell.font = { bold: colIdx >= fixedCols - 1, size: 10, color: { argb: colIdx >= fixedCols - 1 ? COLORS.mediumBlue : COLORS.gray } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.lightBlue } };
+    cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    cell.border = { 
+      left: colIdx === 0 ? thickBorder : thinBorder, 
+      right: colIdx === unitsData.length - 1 ? thickBorder : thinBorder, 
+      bottom: thinBorder 
+    };
+  });
+  sheet.getRow(row).height = 18;
+  row++;
+
+  // MDL/LOQ rows
+  if (options.includeMDLs) {
+    const mdlData = ['', '', 'MDL:', ...paramMetadata.map(p => p.mdl.toString())];
+    mdlData.forEach((val, colIdx) => {
+      const cell = sheet.getCell(row, colIdx + 1);
+      cell.value = val;
+      cell.font = { italic: true, size: 10, color: { argb: COLORS.gray } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.lightGray } };
+      cell.border = { left: thinBorder, right: thinBorder, bottom: thinBorder };
+    });
+    row++;
+
+    const loqData = ['', '', 'LOQ:', ...paramMetadata.map(p => p.loq.toString())];
+    loqData.forEach((val, colIdx) => {
+      const cell = sheet.getCell(row, colIdx + 1);
+      cell.value = val;
+      cell.font = { italic: true, size: 10, color: { argb: COLORS.gray } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.lightBlue } };
+      cell.border = { left: thinBorder, right: thinBorder, bottom: thinBorder };
+    });
+    row++;
+  }
+
+  // Method row
+  if (options.includeMethodInfo) {
+    const methodData = ['', '', 'Method:', ...paramMetadata.map(p => p.method)];
+    methodData.forEach((val, colIdx) => {
+      const cell = sheet.getCell(row, colIdx + 1);
+      cell.value = val;
+      cell.font = { italic: true, size: 10, color: { argb: COLORS.gray } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.lightGray } };
+      cell.border = { left: thinBorder, right: thinBorder, bottom: thickBorder };
+    });
+    row++;
+  }
+
+  row++;
   // Footer
   sheet.mergeCells(row, 1, row, totalCols);
   const footerCell = sheet.getCell(row, 1);
@@ -524,13 +605,16 @@ function createResultsSheet(
   sheet.getColumn(1).width = 15; // Sample ID
   sheet.getColumn(2).width = 15; // Field ID
   sheet.getColumn(3).width = 15; // Depth
-  sheet.getColumn(4).width = 12; // Matrix
   for (let i = 0; i < parameters.length; i++) {
     sheet.getColumn(fixedCols + i + 1).width = 12;
   }
 
   // Freeze header rows
   sheet.views = [{ state: 'frozen', ySplit: headerRowNum, xSplit: fixedCols }];
+  sheet.pageSetup.paperSize = 9;
+  sheet.pageSetup.orientation = 'landscape';
+  sheet.pageSetup.printTitlesRow = '1:' + headerRowNum;
+  sheet.pageSetup.printTitlesColumn = 'A:C';
 }
 
 export async function downloadWorkbook(workbook: ExcelJS.Workbook, filename: string) {

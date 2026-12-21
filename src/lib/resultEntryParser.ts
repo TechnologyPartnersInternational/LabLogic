@@ -4,13 +4,28 @@ export type EntryConfig = { type: EntryType; mdl: number; loq: number; min?: num
 export type ParsedEntry = { ok: true; text: string | null; value: number | null; qualifier: string | null; belowMdl: boolean; belowLoq: boolean } | { ok: false; error: string };
 const numeric = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const sciCount = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*[x×]\s*10\s*\^\s*([+-]?\d+)$/i;
-function numberFrom(text: string, count: boolean): number | null {
+function numericLiteral(text: string, count: boolean): string {
   const s = count ? sciCount.exec(text) : null;
-  const n = numeric.test(text) ? Number(text) : s ? Number(s[1]) * Math.pow(10, Number(s[2])) : NaN;
+  return s ? `${s[1]}e${s[2]}` : text;
+}
+function numberFrom(text: string, count: boolean): number | null {
+  const literal = numericLiteral(text, count);
+  if (!numeric.test(literal) || Math.abs(Number(literal.split(/e/i)[1] ?? '0')) > 400) return null;
+  const n = Number(literal);
   // Reject underflow, overflow and unsafe magnitude rather than silently changing a measurement.
   if (!Number.isFinite(n) || Math.abs(n) > Number.MAX_SAFE_INTEGER) return null;
-  if (n === 0 && /[1-9]/.test((s ? s[1] : text.split(/e/i)[0]))) return null;
+  if (n === 0 && /[1-9]/.test(literal.split(/e/i)[0])) return null;
   return n;
+}
+// The existing canonical_value column is numeric(12,6). Check the exact
+// decimal spelling, not an already-rounded JavaScript number.
+function fitsMeasuredStorage(text: string, count: boolean, value: number): boolean {
+  const [mantissa, exponent = '0'] = numericLiteral(text, count).split(/e/i);
+  const digits = mantissa.replace(/^[+-]/, '').replace('.', '');
+  if (!/[1-9]/.test(digits)) return true;
+  const fractional = (mantissa.split('.')[1] ?? '').length;
+  const trailing = /0*$/.exec(digits)?.[0].length ?? 0;
+  return fractional - Number(exponent) - trailing <= 6 && Math.abs(value) <= 999999.999999;
 }
 export function parseResultEntry(raw: string, config: EntryConfig): ParsedEntry {
   const text = raw.trim();
@@ -34,6 +49,7 @@ export function parseResultEntry(raw: string, config: EntryConfig): ParsedEntry 
   if (value === null) return fail('Enter a complete number, ND or a numeric < or > limit; do not use commas or units.');
   if ((count || qualified) && value < 0) return fail('Counts and reporting limits cannot be negative.');
   if (qualified) return pass(null, qualified[1], qualified[1] === '<' && value <= config.mdl);
+  if (!fitsMeasuredStorage(text, count, value)) return fail('Result exceeds the current database precision or range; no rounding was applied.');
   if (config.min != null && value < config.min) return fail('Result is below the configured minimum.');
   if (config.max != null && value > config.max) return fail('Result exceeds the configured maximum.');
   const belowMdl = config.mdl > 0 && value < config.mdl;

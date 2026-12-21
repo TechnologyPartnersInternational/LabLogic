@@ -63,47 +63,36 @@ jobs:
       - name: Run database tests
         run: supabase test db
 
-      - name: Register a laboratory and sign in
+      - name: Verify hydroxide settings upgrade for existing laboratories
+        env:
+          CI: 'true'
+        run: bash scripts/ci-local-hydroxide-backfill.sh
+
+      - name: Register a laboratory and verify authentication boundaries (local synthetic data only)
+        run: bash scripts/ci-local-auth-registration.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Build browser rehearsal against isolated Supabase only
+        shell: bash
         run: |
           set -euo pipefail
-          eval "$(supabase status -o env)"
-          case "$API_URL" in
-            http://127.0.0.1:*|http://localhost:*) ;;
-            *) echo 'Refusing non-local database endpoint'; exit 1 ;;
-          esac
-          KEY="${ANON_KEY:-${PUBLISHABLE_KEY:-}}"
-          test -n "$KEY"
-          H=(-sS --fail-with-body -H "apikey: $KEY" -H "Content-Type: application/json")
+          status=$(supabase status -o json)
+          export VITE_SUPABASE_URL=$(jq -er '.API_URL' <<<"$status")
+          [[ "$VITE_SUPABASE_URL" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]]
+          export VITE_SUPABASE_PUBLISHABLE_KEY=$(jq -er '.ANON_KEY // .PUBLISHABLE_KEY' <<<"$status")
+          export VITE_SUPABASE_PROJECT_ID=ci-local
+          npm ci --fetch-retries=5 --fetch-retry-maxtimeout=60000
+          npm run build
 
-          SIGNUP=$(curl "${H[@]}" "$API_URL/auth/v1/signup" \
-            -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\",\"data\":{\"full_name\":\"CI Admin\"}}")
-          USER_ID=$(jq -r '.user.id // .id' <<<"$SIGNUP")
-          TOKEN=$(jq -r '.access_token' <<<"$SIGNUP")
-          AUTH=(-H "Authorization: Bearer $TOKEN")
+      - name: Verify real browser password recovery, expiry and sign-out (synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-password-recovery.py scripts/ci_local_webdriver.py && python3 scripts/ci-local-password-recovery.py
 
-          ORG_ID=$(curl "${H[@]}" "${AUTH[@]}" "$API_URL/rest/v1/rpc/register_organization" \
-            -d "{\"_user_id\":\"$USER_ID\",\"_org_name\":\"CI Laboratory\",\"_org_slug\":\"ci-laboratory\",\"_industry_suite\":\"environmental\"}" | jq -r '.')
-          echo "Registered organization $ORG_ID"
-
-          curl "${H[@]}" "${AUTH[@]}" "$API_URL/rest/v1/departments" \
-            -d "{\"name\":\"Wet Chemistry\",\"slug\":\"wet-chemistry\",\"organization_id\":\"$ORG_ID\",\"created_by\":\"$USER_ID\"}"
-          curl "${H[@]}" "${AUTH[@]}" "$API_URL/rest/v1/lab_settings" \
-            -d "{\"setting_key\":\"lab_type\",\"setting_value\":\"environmental\",\"organization_id\":\"$ORG_ID\"}"
-
-          LOGIN=$(curl "${H[@]}" "$API_URL/auth/v1/token?grant_type=password" \
-            -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\"}")
-          AUTH=(-H "Authorization: Bearer $(jq -r '.access_token' <<<"$LOGIN")")
-
-          PROFILE_ORG=$(curl "${H[@]}" "${AUTH[@]}" "$API_URL/rest/v1/profiles?select=organization_id&id=eq.$USER_ID" | jq -r '.[0].organization_id')
-          ROLE=$(curl "${H[@]}" "${AUTH[@]}" "$API_URL/rest/v1/user_roles?select=role&user_id=eq.$USER_ID" | jq -r '.[0].role')
-          DEPTS=$(curl "${H[@]}" "${AUTH[@]}" "$API_URL/rest/v1/departments?select=id&organization_id=eq.$ORG_ID" | jq 'length')
-          SLUG=$(curl "${H[@]}" "$API_URL/rest/v1/rpc/get_org_by_slug" -d '{"_slug":"ci-laboratory"}' | jq -r '.[0].id')
-
-          echo "profile org=$PROFILE_ORG role=$ROLE departments=$DEPTS slug lookup=$SLUG"
-          test "$PROFILE_ORG" = "$ORG_ID"
-          test "$ROLE" = "admin"
-          test "$DEPTS" = "1"
-          test "$SLUG" = "$ORG_ID"
+      - name: Verify actual browser laboratory registration and duplicate-slug recovery (synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-browser-registration.py && python3 scripts/ci-local-browser-registration.py
 
       - name: Check local restore control flow (no database access)
         run: bash scripts/ci-local-restore-control-test.sh
@@ -121,8 +110,53 @@ jobs:
           CI_CERTIFICATE_EDGE: '1'
         run: bash scripts/ci-local-restore.sh
 
+      - name: Verify actual browser retrieval of three immutable certificate versions (local synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-browser-certificate.py && python3 scripts/ci-local-browser-certificate.py
+
       - name: Rehearse synthetic local object-storage backup and replay
         run: bash scripts/ci-local-storage-restore.sh
+
+      - name: Exercise 4000-result browser review (local synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-review-scale.py && python3 scripts/ci-local-review-scale.py
+
+      - name: Verify actual browser approved result correction and independent reapproval (local synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-browser-correction.py && python3 scripts/ci-local-browser-correction.py
+
+      - name: Verify concurrent administrator retention (local synthetic data only)
+        run: bash scripts/ci-local-admin-retention.sh
+
+      - name: Verify concurrent review confirmation (local synthetic data only)
+        run: bash -n scripts/ci-local-review-confirmation.sh && bash scripts/ci-local-review-confirmation.sh
+
+      - name: Verify concurrent draft saves (local synthetic data only)
+        run: bash -n scripts/ci-local-draft-race.sh && bash scripts/ci-local-draft-race.sh
+
+      - name: Verify interrupted authenticated draft saves (local synthetic data only)
+        run: python3 scripts/ci-local-draft-interruption.py
+
+      - name: Verify concurrent explicit project codes (local synthetic data only)
+        run: bash -n scripts/ci-local-project-code-race.sh && bash scripts/ci-local-project-code-race.sh
+
+      - name: Verify concurrent laboratory registration and recovery (local synthetic data only)
+        run: bash -n scripts/ci-local-registration-race.sh && bash scripts/ci-local-registration-race.sh
+
+      - name: Verify concurrent calculated correction and release (local synthetic data only)
+        run: bash -n scripts/ci-local-release-correction-race.sh && bash scripts/ci-local-release-correction-race.sh
+
+      - name: Verify independent QA browser recorded flag acknowledgement (local synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-browser-flags.py && python3 scripts/ci-local-browser-flags.py
+
+      - name: Verify actual browser warning notice recipients and links (local synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-browser-warning-routing.py && python3 scripts/ci-local-browser-warning-routing.py
+
+      - name: Verify actual tenant-scoped reports realtime delivery (local synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-browser-report-realtime.py && python3 scripts/ci-local-browser-report-realtime.py
+
+      - name: Verify actual workflow notification receipts and links (local synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-browser-notifications.py && python3 scripts/ci-local-browser-notifications.py
+
+      - name: Verify actual browser staff revocation and deactivation (local synthetic data only)
+        run: python3 -m py_compile scripts/ci-local-browser-offboarding.py scripts/ci_local_webdriver.py && python3 scripts/ci-local-browser-offboarding.py
 
       - name: Stop local Supabase
         if: always()

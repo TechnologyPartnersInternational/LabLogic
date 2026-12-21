@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
-import { matrixLabels } from '@/constants/matrices';
+import { matrixLabel } from '@/constants/matrices';
+import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
@@ -11,6 +12,7 @@ import { useResultsBySample } from '@/hooks/useResults';
 import { Skeleton } from '@/components/ui/skeleton';
 
 export function PendingSamples() {
+  const {labels:matrixLabels}=useMatrixRegistry();
   const { data: samples = [], isLoading, isError } = useSamples();
 
   const pendingSamples = samples.filter(s => 
@@ -128,7 +130,7 @@ function PendingSampleRow({ sample, projectCode, statusStyles, matrixLabels }: P
         <span className="font-mono text-sm">{projectCode || 'Unknown'}</span>
       </td>
       <td>
-        <Badge variant="outline">{matrixLabels[sample.matrix] || sample.matrix}</Badge>
+        <Badge variant="outline">{matrixLabels[sample.matrix] || matrixLabel(sample.matrix)}</Badge>
       </td>
       <td>
         {resultsError ? (

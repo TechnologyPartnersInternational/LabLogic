@@ -1,9 +1,12 @@
+import {parseDraftWarningMap,type ExplainedSubmissionItem} from '@/lib/submissionWarnings';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { Database } from '@/integrations/supabase/types';
 import { useAuth } from '@/hooks/useAuth';
+import { useCommercialScope, requireCommercialIdentity } from '@/hooks/useCommercialScope';
 import { readReportPages } from '@/lib/reportIntegrity';
 import { analyticalReadScope } from '@/lib/analyticalReadScope';
+import { DraftSaveError, draftSaveErrorMessage, UNCONFIRMED_DRAFT_SAVE } from '@/lib/draftSaveError';
 
 type ResultInsert = Database['public']['Tables']['results']['Insert'];
 type ResultUpdate = Database['public']['Tables']['results']['Update'];
@@ -22,6 +25,12 @@ export interface Result {
   status: string;
   entered_by: string | null;
   entered_at: string | null;
+  draft_edit_reason?: string | null;
+  draft_edit_number?: number;
+  draft_handover_history?: unknown;
+  analysis_date?: string | null;
+  batch_id?: string | null;
+  instrument_id?: string | null;
   analyst_notes: string | null;
   rejection_reason: string | null;
   rejected_at: string | null;
@@ -82,7 +91,7 @@ export function useResultsByProject(projectId: string) {
       if (!scope.orgId || !projectId) throw new Error('Laboratory and project are required.');
       const samples = await readReportPages((from, to) => supabase
         .from('samples').select('id', { count: 'exact' })
-        .eq('organization_id', scope.orgId!).eq('project_id', projectId)
+        .eq('organization_id', scope.orgId!).eq('project_id', projectId).neq('status','cancelled')
         .order('id').range(from, to));
       const ids = samples.map(s => s.id);
       const results: Result[] = [];
@@ -128,34 +137,36 @@ export function useCreateResult() {
 
 export function useCreateResultsBatch() {
   const queryClient = useQueryClient();
-  const { profile, user } = useAuth();
+  const scope = useCommercialScope();
 
   return useMutation({
+    retry: false,
     mutationFn: async (results: ResultInsert[]) => {
-      if (!user) throw new Error('User not authenticated');
-
-      // Set entered_by and organization_id for each result
-      const resultsWithUserAndOrg = results.map(result => ({
-        ...result,
-        entered_by: user.id,
-        organization_id: profile?.organization_id
-      }));
-
-      const { data, error } = await supabase
-        .from('results')
-        .insert(resultsWithUserAndOrg)
-        .select();
-
+      const { userId, orgId } = await requireCommercialIdentity(scope);
+      const pair = (r: {sample_id: string; parameter_config_id: string}) =>
+        JSON.stringify([r.sample_id, r.parameter_config_id]);
+      const requested = new Set(results.map(pair));
+      if (!results.length || requested.size !== results.length) {
+        throw new Error('Choose distinct sample and parameter assignments.');
+      }
+      const { data, error } = await supabase.from('results')
+        .insert(results.map(result => ({
+          ...result, entered_by: userId, organization_id: orgId,
+        }))).select();
       if (error) throw error;
+      const received = new Set((data ?? []).map(pair));
+      if (!data || data.length !== requested.size || received.size !== requested.size ||
+          data.some(row => !row.id || row.organization_id !== orgId || row.entered_by !== userId) ||
+          [...requested].some(key => !received.has(key))) {
+        throw new Error('Assignment outcome could not be confirmed. Refresh before retrying.');
+      }
+      await requireCommercialIdentity(scope);
       return data;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['results'] });
-      queryClient.invalidateQueries({ queryKey: ['samples'] });
-      queryClient.invalidateQueries({ queryKey: ['sample'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard-exact-counts'] });
-      queryClient.invalidateQueries({ queryKey: ['all-validations'] });
-      queryClient.invalidateQueries({ queryKey: ['duplicate-qc'] });
+    onSettled: () => {
+      for (const key of ['results','samples','sample','dashboard-exact-counts','all-validations','duplicate-qc']) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
     },
   });
 }
@@ -222,7 +233,7 @@ export function useUpdateResultsBatch() {
 }
 
 type DraftResultUpdate = Pick<ResultUpdate, 'entered_value' | 'entered_unit' | 'canonical_value' |
-  'canonical_unit' | 'qualifier' | 'is_below_mdl' | 'analyst_notes'> & {
+  'canonical_unit' | 'qualifier' | 'is_below_mdl' | 'analyst_notes' | 'analysis_date' | 'batch_id' | 'instrument_id' | 'draft_edit_reason'> & {
   id: string;
   expectedUpdatedAt: string;
 };
@@ -232,25 +243,27 @@ export function useSaveDraftResults(projectId: string) {
   const queryClient = useQueryClient();
   const { user, profile } = useAuth();
   return useMutation({
+    retry: false,
     mutationFn: async (updates: DraftResultUpdate[]) => {
       if (!projectId || !user || profile?.id !== user.id || !profile.organization_id) {
-        throw new Error('Laboratory login required');
+        throw new DraftSaveError('Laboratory login required. Nothing was submitted.');
       }
-      if (updates.length === 0 || updates.length > 5000) throw new Error('Select 1 to 5000 results.');
+      if (updates.length === 0 || updates.length > 5000) throw new DraftSaveError('Select 1 to 5000 results. Nothing was submitted.');
       const payload = updates.map(({ id, expectedUpdatedAt, ...patch }) => {
-        if (!expectedUpdatedAt) throw new Error('Missing edit version. Reload and review the result.');
+        if (!expectedUpdatedAt) throw new DraftSaveError('Missing edit version. Review the result before retrying. Nothing was submitted.');
         return { id, expectedUpdatedAt, patch };
       });
-      const { data, error } = await supabase.rpc('save_draft_results_for_actor', {
-        _expected_actor: user.id, _expected_lab: profile.organization_id,
-        _project_id: projectId, _updates: payload,
-      });
-      if (error) {
-        if (error.code === '40001') throw new Error('A result changed or is no longer editable. Reload and review before saving again.');
-        throw error;
+      try {
+        const { data, error } = await supabase.rpc('save_draft_results_for_actor', {
+          _expected_actor: user.id, _expected_lab: profile.organization_id,
+          _project_id: projectId, _updates: payload,
+        });
+        if (error) throw error;
+        if (data !== updates.length) throw new DraftSaveError(UNCONFIRMED_DRAFT_SAVE);
+        return data;
+      } catch(error) {
+        throw new DraftSaveError(draftSaveErrorMessage(error));
       }
-      if (data !== updates.length) throw new Error('Save acknowledgement is incomplete. Verify stored values before retrying.');
-      return data;
     },
     // Await active read refreshes before dropping staged UI values. A failed
     // read is not a second mutation; the result-entry view reports unavailable data.
@@ -261,11 +274,18 @@ export function useSaveDraftResults(projectId: string) {
 }
 
 /** Version-bound, own-result submission. The RPC commits the entire selection or none. */
+export async function readDraftSubmissionWarnings(actor:string,lab:string,project:string,department:string,ids:string[]) {
+  const {data,error}=await supabase.rpc('read_draft_submission_warnings_for_actor',{
+    _expected_actor:actor,_expected_lab:lab,_project_id:project,_department_id:department,_result_ids:ids,
+  });
+  if(error)throw error;
+  return parseDraftWarningMap(data,ids);
+}
 export function useSubmitDraftResults(projectId:string,departmentId:string) {
   const queryClient=useQueryClient();
   const {user,profile,isAnalyst}=useAuth();
   return useMutation({
-    mutationFn:async (items:Array<{id:string;expectedUpdatedAt:string}>)=>{
+    mutationFn:async (items:ExplainedSubmissionItem[])=>{
       if (!projectId || !departmentId || !user || profile?.id!==user.id || !profile.organization_id || !isAnalyst)
         throw new Error('Assigned analyst login required');
       if (!items.length || items.length>5000 || items.some(item=>!item.expectedUpdatedAt))
@@ -283,3 +303,4 @@ export function useSubmitDraftResults(projectId:string,departmentId:string) {
     },
   });
 }
+
