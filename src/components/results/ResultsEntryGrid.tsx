@@ -11,6 +11,7 @@ import { AnalystNoteEditor } from './AnalystNoteEditor';
 import { useState, useMemo, useRef, useLayoutEffect } from 'react';
 import type { EntryActivity } from '@/lib/entryExitGuard';
 import { parseResultEntry } from '@/lib/resultEntryParser';
+import { currentReportingPreview } from '@/lib/reportValue';
 import { cn } from '@/lib/utils';
 import { requiresSavedDraftReason, validSavedDraftReason } from '@/lib/savedDraftChange';
 import { Textarea } from '@/components/ui/textarea';
@@ -604,6 +605,10 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                           const belowMdl = preview ? preview.ok && preview.belowMdl : isBelowMdl(sample.id, config.id);
                           const belowLoq = preview ? preview.ok && preview.belowLoq : result.qualifier === 'below_loq';
                           const previewError = preview && !preview.ok ? preview.error : undefined;
+                          const reportPreview = result.status !== 'draft' || previewError ? null : currentReportingPreview(preview?.ok ? {
+                            entered_value:preview.text, entered_unit:config.canonical_unit, canonical_value:preview.value,
+                            canonical_unit:config.canonical_unit, qualifier:preview.qualifier, is_below_mdl:preview.belowMdl,
+                          } : {...result, qualifier:result.qualifier??null},config);
                           const previewErrorId = `entry-error-${result.id}`;
                           const qualifierId = `entry-qualifier-${result.id}`;
                           const rejected = isRejected(sample.id, config.id);
@@ -729,6 +734,7 @@ function ResultsEntrySession({ labSection, departmentId, analyteGroups, projectI
                                     <p className="text-xs text-muted-foreground">Optional recorded details. Save All commits them with the result; blank means not recorded.</p>
                                   </PopoverContent>
                                 </Popover>}
+                                {reportPreview !== null && reportPreview !== value && <span className="text-[10px] text-center text-muted-foreground">Report preview: {reportPreview} {config.canonical_unit}</span>}
                                 {previewError && <span id={previewErrorId} className="text-xs text-destructive">{previewError}</span>}
                                 {belowMdl && <span id={qualifierId} className="text-[10px] text-center text-info">Below MDL</span>}
                                 {belowLoq && <span id={qualifierId} className="text-[10px] text-center text-warning">Below LOQ</span>}

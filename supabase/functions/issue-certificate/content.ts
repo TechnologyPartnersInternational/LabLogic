@@ -3,6 +3,7 @@ import { recordedConditions } from "./conditions.ts";
 import { formatScientificPdfText } from "../_shared/pdfScientificText.ts";
 import { formatLabDate, formatLabTimestamp } from "../_shared/labDates.ts";
 import { countCertificateSampleRecords } from "./sampleIdentity.ts";
+import { formatBelowMdlValue, formatQuantifiedValue } from "../_shared/reportingPrecision.ts";
 
 type Obj = Record<string, unknown>;
 function obj(value: unknown): Obj {
@@ -63,6 +64,7 @@ export function reportValue(value: unknown, metadata: unknown): string {
   if (unit !== unitKey(m.canonical_unit)) throw new Error("Recorded report unit mismatch");
   const same = unit === unitKey(v.entered_unit);
   const below = v.is_below_mdl === true;
+  const canonicalText = v.canonical_value_text == null ? null : required(v.canonical_value_text);
   const bound = /^([<>])\s*(.+)$/.exec(entered);
   if (bound) {
     if (!same || !finite(bound[2].trim()) || (q && q !== bound[1]) || (below && bound[1] === ">")) throw new Error("Invalid qualified value");
@@ -80,16 +82,16 @@ export function reportValue(value: unknown, metadata: unknown): string {
   }
   if (below || q === "below_mdl") {
     if (!same || !finite(entered) || q === "below_loq") throw new Error("Invalid below-MDL value");
-    return "<MDL";
+    return formatBelowMdlValue(entered, canonicalText, m);
   }
   if (q === "below_loq") {
     if (!same || !finite(entered)) throw new Error("Invalid below-LOQ value");
     return "<LOQ";
   }
-  if (same) return entered;
+  if (same) return !q && finite(entered) ? formatQuantifiedValue(entered, canonicalText, m) : entered;
   const canonical = required(v.canonical_value_text);
   if (q || !finite(entered) || !numeric.test(canonical) || !Number.isFinite(Number(canonical))) throw new Error("Invalid converted value");
-  return canonical;
+  return formatQuantifiedValue(canonical, canonical, m);
 }
 export interface CertificateRecord {
   groupKey: string;

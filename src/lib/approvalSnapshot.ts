@@ -1,3 +1,4 @@
+import { readReportingPrecision, readBelowMdlConvention } from '../../supabase/functions/_shared/reportingPrecision';
 type ApprovalIdentity = { id: string; sample_id: string; parameter_config_id: string; approved_at: string | null; approved_by: string | null };
 type Snapshot = { result_id: string; sample_id: string; organization_id: string; approved_at: string; approved_by: string; approver_name: string | null; metadata: unknown; analytical_value: unknown };
 
@@ -52,6 +53,7 @@ export function readApprovalSnapshot(snapshots: readonly Snapshot[], row: Approv
   return {
     metadata: {
       canonical_unit: requiredString(m.canonical_unit), mdl, loq,
+      decimal_places: readReportingPrecision(m.decimal_places), report_below_mdl_as: readBelowMdlConvention(m.report_below_mdl_as),
       parameter_name: requiredString(m.parameter_name), parameter_abbr: requiredString(m.parameter_abbr),
       lab_section: requiredString(m.lab_section), analyte_group: requiredString(m.analyte_group),
       method_code: requiredString(m.method_code),
