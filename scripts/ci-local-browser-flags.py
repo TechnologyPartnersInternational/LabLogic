@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """VAL-05/06: browser acknowledgement of stored flags, isolated synthetic CI only."""
+import io
 import json
+import zipfile
 import os
 from pathlib import Path
 import re
@@ -128,6 +130,7 @@ COMMIT;
         browser.expect_text('Synthetic second recorded warning')
         check(browser.command('POST', '/execute/sync', {'args': [], 'script': "return [...document.querySelectorAll('article')].find(a=>a.textContent.includes('BROWSER-FLAG-2'))?.textContent.includes('Open recorded flag');"}) is True, 'second flag remains open')
         verify_review_flag_evidence(browser, supervisor=False, review_meta=review_meta)
+        verify_analytics_qa(browser, sql, actor)
     # A separate supervisor-only session can inspect QA evidence but cannot
     # act at the QA stage. Never grant a combined role for this verification.
     supervisor_email = 'ci-browser-flags-supervisor@lablogic.test'
@@ -178,11 +181,99 @@ COMMIT;
         foreign.expect_text('Recorded validation flags')
         foreign.expect_text('No recorded flags on this page.')
         check('Synthetic first recorded warning' not in foreign.text() and REASON not in foreign.text(), 'other lab cannot read flags or reason')
+        foreign.go(ORIGIN + '/analytics')
+        foreign.expect_text('Analytics & Intelligence')
+        wait_for(lambda: analytics_export_ready(foreign), 'foreign analytics loaded')
+        check(not analytics_has_project(foreign, PROJECT), 'foreign admin cannot see analytics project')
+        check(analytics_commercial(foreign), 'admin has commercial tab in own lab')
     print('VAL-05/06: actual independent QA browser stored warning acknowledgement, required reason, retained revision/audit, second open flag and cross-lab denial verified. Automatic scientific warning generation and acceptance policy remain separate.', flush=True)
     verify_rule_configuration(sql,status,opener)
 
 
 
+
+
+def analytics_export_ready(browser):
+    return browser.command('POST','/execute/sync',{'args':[],'script':
+        "return [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Excel'&&!b.disabled);"}) is True
+
+
+def analytics_has_project(browser, project):
+    return browser.command('POST','/execute/sync',{'args':[project],'script':
+        "return [...document.querySelectorAll('select option')].some(o=>o.value===arguments[0]);"}) is True
+
+
+def analytics_commercial(browser):
+    return browser.command('POST','/execute/sync',{'args':[],'script':
+        "return [...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Commercial');"}) is True
+
+
+def capture_analytics_excel(browser):
+    # Capture the actual generated XLSX in this disposable browser, suppress
+    # the file save, and inspect its ZIP/XML bytes without logging records.
+    browser.command('POST','/execute/sync',{'args':[],'script':"""
+      window.__analyticsBytes=null;window.__analyticsDownloads=0;
+      const make=URL.createObjectURL.bind(URL);
+      URL.createObjectURL=function(blob){
+        if(blob.type==='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'){
+          blob.arrayBuffer().then(buf=>{window.__analyticsBytes=Array.from(new Uint8Array(buf));});
+        }
+        return make(blob);
+      };
+      const click=HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click=function(){
+        if(this.download==='lablogic-analytics.xlsx'){window.__analyticsDownloads++;return;}
+        return click.call(this);
+      };
+    """})
+
+
+def verify_analytics_qa(browser, sql, actor):
+    browser.go(ORIGIN+'/analytics')
+    browser.expect_text('Analytics & Intelligence')
+    wait_for(lambda: analytics_export_ready(browser), 'QA analytics loaded')
+    check(analytics_has_project(browser, PROJECT), 'QA sees own-lab analytics project')
+    check(not analytics_commercial(browser), 'QA-only cannot access commercial analytics')
+    selected=browser.command('POST','/execute/sync',{'args':[PROJECT],'script':
+        "const s=[...document.querySelectorAll('select')].find(e=>[...e.options].some(o=>o.value===arguments[0]));"
+        "if(!s)return false;s.value=arguments[0];s.dispatchEvent(new Event('change',{bubbles:true}));return true;"})
+    check(selected is True,'QA analytics project filter available')
+    capture_analytics_excel(browser)
+    browser.button('Excel')
+    exported=wait_for(lambda: browser.command('POST','/execute/sync',{'args':[],'script':
+        'return window.__analyticsDownloads===1&&window.__analyticsBytes?window.__analyticsBytes:null;'}),
+        'QA scoped XLSX generation')
+    with zipfile.ZipFile(io.BytesIO(bytes(exported))) as workbook:
+        xml=workbook.read('xl/sharedStrings.xml').decode()
+        check('Custom A' in xml and 'LabLogic analytics' in xml and 'Client activity' not in xml,
+              'actual filtered QA XLSX contains own-lab workload, not commercial view')
+    # Grant then revoke only the synthetic QA actor's additional admin role.
+    # Keep the QA role and all existing data unchanged.
+    sql("INSERT INTO public.user_roles(user_id,role,organization_id) VALUES(:'actor','admin',:'lab');", actor=actor)
+    try:
+        browser.go(ORIGIN+'/analytics')
+        browser.expect_text('Analytics & Intelligence')
+        wait_for(lambda: analytics_export_ready(browser) and analytics_commercial(browser), 'combined synthetic admin analytics loaded')
+        browser.button('Commercial')
+        browser.expect_text('Client activity')
+        capture_analytics_excel(browser)
+        sql("DELETE FROM public.user_roles WHERE user_id=:'actor'::uuid AND organization_id=:'lab'::uuid AND role='admin';", actor=actor)
+        clicked=browser.command('POST','/execute/sync',{'args':[],'script':"""
+          const buttons=[...document.querySelectorAll('button')];
+          const commercial=buttons.find(b=>b.textContent.trim()==='Commercial'&&b.getAttribute('aria-pressed')==='true');
+          const excel=buttons.find(b=>b.textContent.trim()==='Excel'&&!b.disabled);
+          if(!commercial||!excel)return false;excel.click();return true;
+        """})
+        if clicked:
+            wait_for(lambda: not analytics_commercial(browser) or 'Analytics export could not be created' in browser.text(),
+                     'revoked commercial access refused',seconds=45)
+        else:
+            wait_for(lambda: not analytics_commercial(browser),'revoked role removed from view',seconds=45)
+        check(browser.command('POST','/execute/sync',{'args':[],'script':
+            'return window.__analyticsDownloads===0&&window.__analyticsBytes===null;'}), 'no stale commercial XLSX after revocation')
+    finally:
+        sql("DELETE FROM public.user_roles WHERE user_id=:'actor'::uuid AND organization_id=:'lab'::uuid AND role='admin';", actor=actor)
+    print('Analytics: actual QA own-tenant export, denied commercial role, same-account admin revocation and foreign project isolation verified.',flush=True)
 
 def verify_review_flag_evidence(browser, supervisor, review_meta):
     """VAL-06: both independent review roles see the exact retained QA evidence."""
