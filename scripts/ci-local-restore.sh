@@ -113,7 +113,7 @@ if [ "$edge" = 1 ]; then
   bash scripts/ci-local-certificate-edge.sh
 fi
 read_evidence() {
-  local analytical validation pilot registry scoped qc
+  local analytical validation pilot registry scoped qc loq
   analytical=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-evidence.sql) || return 1
   test -n "$analytical" || return 1
   validation=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-validation.sql) || return 1
@@ -130,6 +130,9 @@ read_evidence() {
     scoped=$("${db[@]}" psql "${psql_args[@]}" -d "$1" -c "SELECT id,report_number,manifest,encode(pg_catalog.sha256(pdf_bytes),'hex') FROM public.scoped_project_reports WHERE id='f6300000-0000-4000-8000-000000000025'") || return 1
     test -n "$scoped" || return 1
     printf '%s\n' "$scoped"
+    loq=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-qualified-loq.sql) || return 1
+    test -n "$loq" || return 1
+    printf '%s\n' "$loq"
   fi
 }
 source_evidence=$(read_evidence "$source_db")
@@ -151,6 +154,7 @@ trap - EXIT
 if [ "$edge" = 1 ]; then
   echo 'Local logical restore: released synthetic project, approvals, provenance and actual original and amended edge-issued PDF bytes/manifests matched; scratch database removed.'
   echo 'Three-department certificate, exact issued PDF bytes, approved values, and separated role evidence matched.'
+  echo 'Qualified and conservative below-LOQ certificate, exact original values, approved policy and stored PDF bytes matched.'
 else
   echo 'Local logical restore: released synthetic project, current and historical analytical approvals, calculation provenance and exact stored synthetic certificate PDF bytes/manifest matched; scratch database removed.'
 fi
