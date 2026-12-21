@@ -19,11 +19,11 @@ export function QcPairDialog({ sample, allSamples }: { sample: Sample; allSample
   const canEdit = scope.enabled && (isAdmin || isLabSupervisor) && sample.status !== 'released';
   const canCompare = scope.enabled && (isAdmin || isLabSupervisor || isQaOfficer);
   if (!user || !scope.orgId || (!canEdit && !canCompare)) return null;
-  return <QcPairContent key={JSON.stringify([...scope.key,sample.id,sample.project_id,sample.matrix,sample.status,sample.qc_parent_sample_id,sample.qc_paired_at,canEdit,canCompare])}
-    sample={sample} allSamples={allSamples} actor={user.id} lab={scope.orgId} scopeKey={scope.key} canEdit={canEdit} canCompare={canCompare}/>;
+  return <QcPairContent key={JSON.stringify([...scope.key,sample.id,sample.project_id,sample.matrix,sample.status,sample.qc_parent_sample_id,sample.qc_paired_at,canEdit,canCompare,isQaOfficer])}
+    sample={sample} allSamples={allSamples} actor={user.id} lab={scope.orgId} scopeKey={scope.key} canEdit={canEdit} canCompare={canCompare} canRecordSpike={isQaOfficer}/>;
 }
 
-function QcPairContent({sample,allSamples,actor,lab,scopeKey,canEdit,canCompare}: {sample:Sample;allSamples:readonly Sample[];actor:string;lab:string;scopeKey:readonly (string|null)[];canEdit:boolean;canCompare:boolean}) {
+function QcPairContent({sample,allSamples,actor,lab,scopeKey,canEdit,canCompare,canRecordSpike}: {sample:Sample;allSamples:readonly Sample[];actor:string;lab:string;scopeKey:readonly (string|null)[];canEdit:boolean;canCompare:boolean;canRecordSpike:boolean}) {
   const active=useRef(false), running=useRef(false);
   useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
   const [open, setOpen] = useState(false);
@@ -97,7 +97,7 @@ function QcPairContent({sample,allSamples,actor,lab,scopeKey,canEdit,canCompare}
         <Textarea id={`qc-reason-${sample.id}`} value={reason} maxLength={1000} onChange={e => setReason(e.target.value)} disabled={change.isPending} />
         <Button type="button" onClick={() => {if(active.current&&!running.current){running.current=true;change.mutate();}}} disabled={change.isPending || !reason.trim() || selected === (original ?? NONE) || (selected !== NONE && !candidates.some(s => s.id === selected))}>Record relationship</Button>
       </div>}
-      {sample.sample_type === 'MS' ? (canCompare && open ? <SpikeQcEvidence sample={sample} actor={actor} lab={lab} scopeKey={scopeKey} open={open}/> : null) :
+      {sample.sample_type === 'MS' ? (canCompare && open ? <SpikeQcEvidence sample={sample} actor={actor} lab={lab} scopeKey={scopeKey} open={open} canRecord={canRecordSpike}/> : null) :
         sample.qc_parent_sample_id && canCompare ? <div className="space-y-2">
           <p className="text-sm font-medium">Duplicate RPD — independently approved results at the last check</p>
           <p className="text-xs text-muted-foreground">Comparison uses the approved configuration captured with the results. Missing limits remain not assessed. The displayed RPD is rounded, but comparison uses the unrounded ratio. This does not authorize release.</p>

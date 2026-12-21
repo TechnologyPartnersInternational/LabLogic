@@ -508,6 +508,8 @@ export type Database = {
           qc_trip_blank_max: number | null
           qc_equipment_blank_max: number | null
           qc_duplicate_max_rpd: number | null
+          qc_spike_min_recovery: number | null
+          qc_spike_max_recovery: number | null
           qc_limit_reference: string | null
           id: string
           loq: number
@@ -532,6 +534,8 @@ export type Database = {
           qc_trip_blank_max?: number | null
           qc_equipment_blank_max?: number | null
           qc_duplicate_max_rpd?: number | null
+          qc_spike_min_recovery?: number | null
+          qc_spike_max_recovery?: number | null
           qc_limit_reference?: string | null
           id?: string
           loq: number
@@ -555,6 +559,8 @@ export type Database = {
           qc_trip_blank_max?: number | null
           qc_equipment_blank_max?: number | null
           qc_duplicate_max_rpd?: number | null
+          qc_spike_min_recovery?: number | null
+          qc_spike_max_recovery?: number | null
           qc_limit_reference?: string | null
           id?: string
           loq?: number
@@ -1680,6 +1686,14 @@ export type Database = {
       get_duplicate_qc_comparison_at_pair: {
         Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_parent: string | null; _expected_paired_at: string | null }
         Returns: { parameter_config_id: string; parameter_name: string; unit: string | null; native_value: number | null; duplicate_value: number | null; rpd_percent: number | null; assessment: string }[]
+      }
+      get_recorded_spike_qc_assessment: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_parent: string | null; _expected_paired_at: string | null }
+        Returns: { parameter_config_id: string; parameter_name: string; unit: string | null; native_value: number | null; spike_value: number | null; batch_id: string | null; assessment: string; source_revisions: Json | null; limit_min: number | null; limit_max: number | null; limit_reference: string | null; recorded_id: string | null; added_concentration: string | null; recovery_percent: string | null; recorded_status: string | null; recorded_reason: string | null; recorded_by: string | null; recorded_at: string | null }[]
+      }
+      record_spike_qc_assessment: {
+        Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_parent: string; _expected_paired_at: string; _parameter_config_id: string; _source_revisions: Json; _expected_record_id: string | null; _added: string; _unit: string; _reason: string }
+        Returns: string
       }
       get_matrix_spike_qc_evidence: {
         Args: { _expected_actor: string; _expected_lab: string; _sample_id: string; _expected_parent: string | null; _expected_paired_at: string | null }

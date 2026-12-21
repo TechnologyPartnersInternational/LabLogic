@@ -45,6 +45,8 @@ const qcLimitFields = [
   ['qc_trip_blank_max','Trip blank maximum'],
   ['qc_equipment_blank_max','Equipment blank maximum'],
   ['qc_duplicate_max_rpd','Duplicate maximum RPD (%)'],
+  ['qc_spike_min_recovery','Spike minimum recovery (%)'],
+  ['qc_spike_max_recovery','Spike maximum recovery (%)'],
 ] as const;
 const optionalQcLimit = (maximum:number) => z.string().refine(raw => {
   if (raw === '') return true;
@@ -68,12 +70,17 @@ const configSchema = z.object({
   qc_trip_blank_max: optionalQcLimit(999999.999999),
   qc_equipment_blank_max: optionalQcLimit(999999.999999),
   qc_duplicate_max_rpd: optionalQcLimit(200),
+  qc_spike_min_recovery: optionalQcLimit(1000000),
+  qc_spike_max_recovery: optionalQcLimit(1000000),
   qc_limit_reference: z.string().trim().max(500),
   report_below_mdl_as: z.enum(['<MDL', 'ND', 'value']),
 }).superRefine((data, ctx) => {
   const hasQcLimits = qcLimitFields.some(([key]) => data[key] !== '');
   if (hasQcLimits !== !!data.qc_limit_reference) {
     ctx.addIssue({code:z.ZodIssueCode.custom,path:['qc_limit_reference'],message:'Supply the approved method/SOP reference when configuring QC limits; otherwise leave it blank.'});
+  }
+  if ((data.qc_spike_min_recovery === '') !== (data.qc_spike_max_recovery === '') || (data.qc_spike_min_recovery !== '' && Number(data.qc_spike_min_recovery) > Number(data.qc_spike_max_recovery))) {
+    ctx.addIssue({code:z.ZodIssueCode.custom,path:['qc_spike_max_recovery'],message:'Enter both approved recovery limits, with maximum at least the minimum, or leave both blank.'});
   }
   const result = validateParameterConfig(data);
   if ('errors' in result) for (const [field, message] of Object.entries(result.errors)) {
@@ -115,7 +122,7 @@ export function AddParameterConfigDialog({
     resolver: zodResolver(configSchema),
     defaultValues: {
       parameter_id: '', method_id: '', matrix: defaultMatrix, canonical_unit: '',
-      mdl: '', loq: '', min_value: '', max_value: '', decimal_places: '2', significant_figures: '', qc_field_blank_max: '', qc_trip_blank_max: '', qc_equipment_blank_max: '', qc_duplicate_max_rpd: '', qc_limit_reference: '', report_below_mdl_as: '<MDL',
+      mdl: '', loq: '', min_value: '', max_value: '', decimal_places: '2', significant_figures: '', qc_field_blank_max: '', qc_trip_blank_max: '', qc_equipment_blank_max: '', qc_duplicate_max_rpd: '', qc_spike_min_recovery: '', qc_spike_max_recovery: '', qc_limit_reference: '', report_below_mdl_as: '<MDL',
     },
   });
   const { reset } = form;
@@ -137,6 +144,8 @@ export function AddParameterConfigDialog({
       qc_trip_blank_max: configuration?.qc_trip_blank_max == null ? '' : String(configuration.qc_trip_blank_max),
       qc_equipment_blank_max: configuration?.qc_equipment_blank_max == null ? '' : String(configuration.qc_equipment_blank_max),
       qc_duplicate_max_rpd: configuration?.qc_duplicate_max_rpd == null ? '' : String(configuration.qc_duplicate_max_rpd),
+      qc_spike_min_recovery: configuration?.qc_spike_min_recovery == null ? '' : String(configuration.qc_spike_min_recovery),
+      qc_spike_max_recovery: configuration?.qc_spike_max_recovery == null ? '' : String(configuration.qc_spike_max_recovery),
       qc_limit_reference: configuration?.qc_limit_reference ?? '',
       report_below_mdl_as: configuration?.report_below_mdl_as === 'ND' ? 'ND' : configuration?.report_below_mdl_as === 'value' ? 'value' : '<MDL',
     });
@@ -156,6 +165,8 @@ export function AddParameterConfigDialog({
         qc_trip_blank_max: data.qc_trip_blank_max === '' ? null : Number(data.qc_trip_blank_max),
         qc_equipment_blank_max: data.qc_equipment_blank_max === '' ? null : Number(data.qc_equipment_blank_max),
         qc_duplicate_max_rpd: data.qc_duplicate_max_rpd === '' ? null : Number(data.qc_duplicate_max_rpd),
+        qc_spike_min_recovery: data.qc_spike_min_recovery === '' ? null : Number(data.qc_spike_min_recovery),
+        qc_spike_max_recovery: data.qc_spike_max_recovery === '' ? null : Number(data.qc_spike_max_recovery),
         qc_limit_reference: data.qc_limit_reference || null };
       if (configuration) {
         await updateConfig.mutateAsync({ id: configuration.id, ...values });
@@ -416,7 +427,7 @@ export function AddParameterConfigDialog({
 
             <fieldset className="space-y-3 rounded-md border p-3">
               <legend className="px-1 text-sm font-medium">QC acceptance limits (optional)</legend>
-              <p className="text-xs text-muted-foreground">Enter only laboratory-approved maxima. Blank limits use the canonical reporting unit; RPD is a percentage. Empty fields are not assessed. These comparisons do not by themselves authorize release.</p>
+              <p className="text-xs text-muted-foreground">Enter only laboratory-approved limits. Blank limits use the canonical reporting unit; RPD and spike recovery are percentages. Empty fields are not assessed. These comparisons do not by themselves authorize release.</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {qcLimitFields.map(([name,label]) => <FormField key={name} control={form.control} name={name}
                   render={({field}) => <FormItem><FormLabel>{label}</FormLabel><FormControl>
