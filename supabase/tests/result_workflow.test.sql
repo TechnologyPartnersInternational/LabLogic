@@ -28,6 +28,17 @@ UPDATE public.profiles SET organization_id='f6000000-0000-4000-8000-000000000021
 INSERT INTO public.user_roles(user_id,role,organization_id) VALUES ('f6000000-0000-4000-8000-000000000022','admin','f6000000-0000-4000-8000-000000000021');
 INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES ('f6000000-0000-4000-8000-000000000006','lab_supervisor','f6000000-0000-4000-8000-000000000008','f6000000-0000-4000-8000-000000000001');
 
+-- REV-15: the combined catalogue lookup must preserve missing-reference and
+-- nullable lookup behavior. The existing role, released-project, calculated
+-- method, cancellation, concurrency and matrix tests exercise real writes.
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT results_eq($q$SELECT open_project,reserved_method,supervisor_allowed FROM public.result_workflow_context_bound('f6000000-0000-4000-8000-000000000011',NULL,true)$q$,$q$VALUES(false,false,false)$q$,'Missing configuration cannot authorize workflow');
+SELECT results_eq($q$SELECT open_project,reserved_method,supervisor_allowed FROM public.result_workflow_context_bound(NULL,'f6000000-0000-4000-8000-000000000014',true)$q$,$q$VALUES(false,false,false)$q$,'Missing sample cannot authorize workflow');
+SELECT results_eq($q$SELECT open_project,reserved_method,supervisor_allowed FROM public.result_workflow_context_bound('f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000099',true)$q$,$q$VALUES(false,false,false)$q$,'Nonexistent configuration cannot authorize workflow');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+
 -- #35: context helper returns only same-laboratory workflow predicates.
 SELECT ok(NOT has_function_privilege('anon','public.result_workflow_context(uuid,uuid)','EXECUTE'),'Anonymous workflow context forbidden');
 SELECT ok(NOT has_function_privilege('anon','public.result_workflow_context_bound(uuid,uuid,boolean)','EXECUTE'),'Anonymous bound workflow context forbidden');
