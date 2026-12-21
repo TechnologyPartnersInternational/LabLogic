@@ -133,4 +133,12 @@ describe('below-MDL recorded measurement evidence (#25 RES-07)',()=>{
     expect(formatReportValue({...point,entered_value:'0.002'},{...policy,report_below_mdl_as:'ND'})).toBe('ND');
     expect(reportValue({...edge,entered_value:'0.002'},{...policy,report_below_mdl_as:'<MDL'})).toBe('<MDL');
   });
+  it('refuses a measured below-MDL display when the recorded point is at or above the approved detection limit',()=>{
+    for(const mdl of [0,0.0009,0.001,-1,NaN,'0.01']) {
+      expect(()=>formatReportValue(point,{...policy,mdl})).toThrow();
+      expect(()=>reportValue(edge,{...policy,mdl})).toThrow();
+    }
+    expect(formatReportValue(point,{...policy,mdl:0.001001})).toBe('0.001 (below MDL)');
+    expect(reportValue(edge,{...policy,mdl:0.001001})).toBe('0.001 (below MDL)');
+  });
 });

@@ -82,6 +82,11 @@ export function formatBelowMdlValue(original: string, canonicalText: string | nu
   if (convention === '<MDL') return '<MDL';
   if (!sourceMatches) throw new Error('Below-MDL reported value differs from the recorded measurement or approved conversion');
   if (canonicalText === null) throw new Error('Below-MDL recorded value is unavailable');
+  // A stored point must also be consistent with the approval-time MDL when
+  // present. Older working-copy metadata may lack a limit; do not invent one.
+  const point = Number(canonicalText), mdl = settings?.mdl;
+  if (!Number.isFinite(point) || (mdl != null && (typeof mdl !== 'number' || !Number.isFinite(mdl) || mdl < 0 || point >= mdl)))
+    throw new Error('Below-MDL measured point conflicts with the recorded detection limit');
   return formatQuantifiedValue(original, canonicalText, settings) + ' (below MDL)';
 }
 
