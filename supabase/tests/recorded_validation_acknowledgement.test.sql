@@ -99,7 +99,16 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004"
 SELECT ok(EXISTS(SELECT 1 FROM public.review_result_evidence_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010',ARRAY['f6000000-0000-4000-8000-000000000015'::uuid]) e
  CROSS JOIN LATERAL jsonb_array_elements(e.flags) AS item(entry)
  WHERE item.entry->>'id'='f6000000-0000-4000-8000-000000000016' AND item.entry->>'resolved_by_name'='Synthetic QA Approver'),'Assigned supervisor sees QA evidence without approver privileges');
+-- #34: late warning was not in the analyst's immutable submission explanation.
+-- The independent supervisor may record it, but final QA may not skip disposition.
+INSERT INTO public.validation_errors(id,result_id,error_code,message,severity,organization_id)
+ VALUES('f6000000-0000-4000-8000-000000000019','f6000000-0000-4000-8000-000000000015','LATE','Late recorded warning','warning','f6000000-0000-4000-8000-000000000001');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT throws_ok($q$UPDATE public.results SET status='approved' WHERE id='f6000000-0000-4000-8000-000000000015'$q$,'23514','Unexplained recorded warnings require QA disposition before approval','Direct API refuses final approval with unexplained late warning');
+SELECT throws_ok($q$SELECT public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','reviewed','approve',
+ jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'))))$q$,'23514','Unexplained recorded warnings require QA disposition before approval','Batch approval also refuses unexplained late warning');
+SELECT is((SELECT status::text FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'reviewed','Blocked approval retains reviewed status');
+SELECT is(public.acknowledge_recorded_validation_flag_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','f6000000-0000-4000-8000-000000000019',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015'),'Independent QA checked the late warning'),'f6000000-0000-4000-8000-000000000019'::uuid,'QA disposition recorded before approval');
 SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6000000-0000-4000-8000-000000000010','reviewed','approve',
  jsonb_build_array(jsonb_build_object('id','f6000000-0000-4000-8000-000000000015','expectedUpdatedAt',(SELECT updated_at FROM public.results WHERE id='f6000000-0000-4000-8000-000000000015')))),1,'Existing QA approval remains separate');
 SELECT is((SELECT count(*) FROM public.read_recorded_validation_flags_for_actor(auth.uid(),public.get_my_org_id(),NULL) WHERE can_acknowledge),0::bigint,'Approved result not actionable');
@@ -107,10 +116,10 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000002"
 SELECT lives_ok($q$SELECT public.release_project('f6000000-0000-4000-8000-000000000010')$q$,'Existing release remains separate from advisory acknowledgement policy');
 SELECT throws_ok($q$INSERT INTO public.validation_errors(result_id,error_code,message,severity,organization_id)
  VALUES('f6000000-0000-4000-8000-000000000015','AFTERRELEASE','Synthetic denied flag','warning','f6000000-0000-4000-8000-000000000001')$q$,'42501','Authorized laboratory result required for recorded flag','Admin cannot add a flag after release');
-SELECT is((SELECT count(*) FROM public.validation_errors),3::bigint,'Denied flag attempts did not create retained records');
+SELECT is((SELECT count(*) FROM public.validation_errors),4::bigint,'Denied flag attempts did not create retained records');
 -- The actual retained warning and accountable audit event must be exported in
 -- all applicable formats, not just shown in the live review dashboard.
-SELECT is(jsonb_array_length(public.export_released_project_records('f6000000-0000-4000-8000-000000000010')::jsonb->'validation_errors'),3,'Released project archive retains open, legacy and acknowledged flags');
+SELECT is(jsonb_array_length(public.export_released_project_records('f6000000-0000-4000-8000-000000000010')::jsonb->'validation_errors'),4,'Released project archive retains open, legacy and acknowledged flags');
 SELECT ok(EXISTS(SELECT 1 FROM jsonb_array_elements(public.export_released_project_records('f6000000-0000-4000-8000-000000000010')::jsonb->'validation_errors') v
  WHERE v->>'id'='f6000000-0000-4000-8000-000000000016' AND v->>'override_reason'='Check confirmed by QA'
  AND v->>'resolved_by_name'='Synthetic QA Approver' AND v->>'resolved_result_updated_at' IS NOT NULL),'Released archive retains accountable exact-revision resolution');

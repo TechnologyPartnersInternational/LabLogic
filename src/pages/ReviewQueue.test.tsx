@@ -327,6 +327,17 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   expect(state.rpc.mock.calls[0][0]).toBe('approve_confirmed_review_for_actor');
   await waitFor(()=>expect(screen.queryByRole('button',{name:'Confirm approval'})).not.toBeInTheDocument());
  });
+ it('explains a server-blocked late warning without retrying approval',async()=>{
+  state.rpc.mockResolvedValue({data:null,error:{code:'23514',message:'Unexplained recorded warnings require QA disposition before approval'}});
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
+  fireEvent.click(screen.getByRole('button',{name:'Final Approve Selected'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Confirm approval'}));
+  await waitFor(()=>expect(toast.error).toHaveBeenCalledWith('A recorded warning was not explained at submission. Acknowledge it with a reason in Validations or return the result for correction, then review and confirm again.'));
+  expect(state.rpc).toHaveBeenCalledTimes(1);
+  expect(state.rpc.mock.calls[0][0]).toBe('approve_confirmed_review_for_actor');
+  await waitFor(()=>expect(screen.queryByRole('button',{name:'Confirm approval'})).not.toBeInTheDocument());
+ });
  it('requires renewed confirmation when an unselected result changes after the completeness preview',async()=>{
   mount();await project();
   fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));

@@ -313,6 +313,7 @@ function SessionReviewQueue() {
         ? await supabase.rpc('approve_confirmed_review_for_actor',{...args,_snapshot:confirmedState!.serverSnapshot})
         : await supabase.rpc('transition_review_results_for_actor',{...args,_action:targetStatus==='reviewed'&&rejectRoute==='supervisor'?'return_supervisor':'reject'});
       if(error?.code==='PT409'&&action==='approve')throw new Error('Approval confirmation expired');
+      if(error?.code==='23514'&&error.message==='Unexplained recorded warnings require QA disposition before approval')throw new Error('QA warning disposition required');
       if(error)throw error;
       if(data!==items.length)throw new Error('Incomplete acknowledgement');
       return data;
@@ -322,6 +323,9 @@ function SessionReviewQueue() {
       if(error instanceof Error && error.message==='Approval confirmation expired'){
         setShowApproveDialog(false);setConfirmedState(null);
         toast.error('Review data changed or could not be refreshed. Review the current results and confirm approval again.');
+      }else if(error instanceof Error && error.message==='QA warning disposition required'){
+        setShowApproveDialog(false);setConfirmedState(null);
+        toast.error('A recorded warning was not explained at submission. Acknowledge it with a reason in Validations or return the result for correction, then review and confirm again.');
       }else toast.error('Review batch failed or acknowledgement was lost. Refresh and verify before retrying.');
     }},
     onSettled:()=>{running.current=false;for(const key of ['review-queue','results','samples','sample','dashboard-exact-counts','sample-progress','project-samples-progress','releasable-projects','project-report','all-validations','duplicate-qc'])queryClient.invalidateQueries({queryKey:[key]});},
