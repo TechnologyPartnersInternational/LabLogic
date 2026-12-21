@@ -210,7 +210,7 @@ describe('laboratory-wide archive analytical links',()=>{
       const labPayload={...complete,results:[row,source],approval_snapshots:retained};
       const projectPayload={...project,coverage:{full_laboratory_backup:false,issued_certificate:false},
         samples:[s],results:[row,source],approval_snapshots:retained,calculation_provenance:[proof],validation_errors:[validation],
-        audit_events:[],issued_certificate:null,certificate_amendments:[]};
+        qc_spike_assessments:[],audit_events:[],issued_certificate:null,certificate_amendments:[]};
       for(const [payload,projectId] of [[labPayload,undefined],[projectPayload,'p']] as const){
         const checked=verifyArchiveContents(JSON.stringify(payload),'actor','lab',projectId);
         if(valid)await expect(checked).resolves.toBeUndefined();
@@ -231,7 +231,7 @@ describe('laboratory-wide archive analytical links',()=>{
       const input={...sourceApproval,analytical_value};
       const payload={...complete,approval_snapshots:[approval,input],result_calculation_provenance:[{...proof,input_snapshots:[input]}]};
       await expect(verifyArchiveContents(JSON.stringify(payload),'actor','lab')).rejects.toThrow(/not measured evidence|historical calculation proof changed/);
-      const projectPayload={...project,coverage:{full_laboratory_backup:false,issued_certificate:false},samples:[s],results:[r,source],approval_snapshots:[approval,input],calculation_provenance:[{...proof,input_snapshots:[input]}],validation_errors:[validation],audit_events:[],issued_certificate:null,certificate_amendments:[]};
+      const projectPayload={...project,coverage:{full_laboratory_backup:false,issued_certificate:false},samples:[s],results:[r,source],approval_snapshots:[approval,input],calculation_provenance:[{...proof,input_snapshots:[input]}],validation_errors:[validation],qc_spike_assessments:[],audit_events:[],issued_certificate:null,certificate_amendments:[]};
       await expect(verifyArchiveContents(JSON.stringify(projectPayload),'actor','lab','p')).rejects.toThrow(/not measured evidence|historical calculation proof changed/);
     }
   });

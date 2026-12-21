@@ -87,7 +87,7 @@ BEGIN
     || CASE WHEN c.qc_limit_reference IS NULL THEN '{}'::jsonb
       ELSE jsonb_build_object('qc_limits',jsonb_strip_nulls(jsonb_build_object(
         'FB',c.qc_field_blank_max,'TB',c.qc_trip_blank_max,'EB',c.qc_equipment_blank_max,
-        'DUP',c.qc_duplicate_max_rpd,'MS_min',c.qc_spike_min_recovery,'MS_max',c.qc_spike_max_recovery,'reference',btrim(c.qc_limit_reference),'block_on_failure',c.qc_block_on_failure)))) END AS metadata
+        'DUP',c.qc_duplicate_max_rpd,'MS_min',c.qc_spike_min_recovery,'MS_max',c.qc_spike_max_recovery,'reference',btrim(c.qc_limit_reference),'block_on_failure',c.qc_block_on_failure))) END AS metadata
    FROM (SELECT DISTINCT parameter_config_id FROM approved) k
    JOIN public.parameter_configs c ON c.id=k.parameter_config_id AND c.organization_id=lab
    JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=lab

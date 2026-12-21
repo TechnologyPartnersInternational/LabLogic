@@ -140,8 +140,9 @@ describe('manual analytical entry transaction (#27)',()=>{
   it.each([
     ['presence_absence','Present / Absent','Present',null,'present','Qualitative · Present or Absent'],
     ['presence_absence','Present / Absent','Absent',null,'absent','Qualitative · Present or Absent'],
-    ['cfu','Count / ND / TNTC','7.50x10^1',75,null,'Colony count (CFU)'],
-    ['mpn','Count / ND / TNTC','TNTC',null,'TNTC','Most probable number (MPN)'],
+    ['cfu','Count / ND / TNTC / Nil','7.50x10^1',75,null,'Colony count (CFU)'],
+    ['cfu','Count / ND / TNTC / Nil','Nil',null,'Nil','Colony count (CFU)'],
+    ['mpn','Count / ND / TNTC / Nil','TNTC',null,'TNTC','Most probable number (MPN)'],
   ] as const)('uses the configured %s entry type and preserves the measured evidence (#25)',async(type,placeholder,raw,number,qualifier,hint)=>{
     state.resultType=type;state.value=null;state.canonical=null;
     render(component());
