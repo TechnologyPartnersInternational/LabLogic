@@ -57,6 +57,8 @@ interface ResultWithDetails {
     allowed_units?: string[] | null;
     significant_figures?: number | null;
     report_below_mdl_as?: string | null;
+    report_below_loq_as?: string | null;
+    loq_reporting_reference?: string | null;
     mdl: number;
     loq: number;
     canonical_unit: string;

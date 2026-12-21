@@ -91,3 +91,12 @@ describe('approval snapshot reporting', () => {
     ]) expect(() => readApprovalSnapshot([invalid], row, 'lab')).toThrow();
   });
 });
+
+describe('below-LOQ approval-time policy',()=>{
+  it('preserves the documented configuration and refuses an estimate without a method reference',()=>{
+    expect(readApprovalSnapshot([snapshot],row,'lab')?.metadata.report_below_loq_as).toBe('<LOQ');
+    const configured={...snapshot,metadata:{...snapshot.metadata,report_below_loq_as:'qualified_value',loq_reporting_reference:'Synthetic SOP revision 1'}};
+    expect(readApprovalSnapshot([configured],row,'lab')?.metadata).toMatchObject({report_below_loq_as:'qualified_value',loq_reporting_reference:'Synthetic SOP revision 1'});
+    expect(()=>readApprovalSnapshot([{...configured,metadata:{...configured.metadata,loq_reporting_reference:null}}],row,'lab')).toThrow();
+  });
+});

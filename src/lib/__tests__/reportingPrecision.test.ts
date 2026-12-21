@@ -69,3 +69,27 @@ describe('significant-figure reporting', () => {
     expect(row.entered_value).toBe('1200');
   });
 });
+
+describe('method-approved qualified estimates (#25 RES-07)',()=>{
+  const result:ReportValue={entered_value:'0.23456',entered_unit:'mg/L',canonical_value:0.23456,canonical_unit:'mg/L',qualifier:'below_loq',is_below_mdl:false};
+  const legacy={canonical_unit:'mg/L',mdl:0.1,loq:0.5,decimal_places:3};
+  const approved={...legacy,report_below_loq_as:'qualified_value',loq_reporting_reference:'Synthetic SOP revision 1'};
+  const edge={...result,canonical_value_text:'0.23456'};
+  it('defaults conservatively and shows an estimate only under the recorded method policy',()=>{
+    expect(formatReportValue(result,legacy)).toBe('<LOQ');
+    expect(reportValue(edge,legacy)).toBe('<LOQ');
+    expect(formatReportValue(result,approved)).toBe('0.235 (estimated, below LOQ)');
+    expect(reportValue(edge,approved)).toBe('0.235 (estimated, below LOQ)');
+    expect(formatReportValue({...result,entered_value:'234.56',entered_unit:'ug/L'},{...approved,allowed_units:['ug/L']})).toBe('0.235 (estimated, below LOQ)');
+    expect(reportValue({...edge,entered_value:'234.56',entered_unit:'ug/L'},{...approved,allowed_units:['ug/L']})).toBe('0.235 (estimated, below LOQ)');
+    expect(result.canonical_value).toBe(0.23456);
+  });
+  it('rejects missing method basis, invalid limits, conflicting point and absent numeric evidence',()=>{
+    for(const policy of [{...approved,loq_reporting_reference:null},{...approved,loq_reporting_reference:' '},{...approved,loq:0.2},{...approved,mdl:0.3},{...approved,report_below_loq_as:'unknown'}]){
+      expect(()=>formatReportValue(result,policy)).toThrow();
+      expect(()=>reportValue(edge,policy)).toThrow();
+    }
+    expect(()=>formatReportValue({...result,canonical_value:null},approved)).toThrow();
+    expect(()=>reportValue({...edge,canonical_value_text:null},approved)).toThrow();
+  });
+});

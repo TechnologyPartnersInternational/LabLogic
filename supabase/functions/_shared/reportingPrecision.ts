@@ -2,7 +2,7 @@
  * Decimal ties are rounded away from zero, using decimal digits rather than
  * binary floating point. Legacy records without settings retain their text.
  */
-export type ReportingSettings = { decimal_places?: unknown; significant_figures?: unknown; report_below_mdl_as?: unknown; allowed_units?:unknown };
+export type ReportingSettings = { decimal_places?: unknown; significant_figures?: unknown; report_below_mdl_as?: unknown; allowed_units?:unknown; report_below_loq_as?:unknown; loq_reporting_reference?:unknown; mdl?:unknown; loq?:unknown };
 export function readReportingPrecision(value: unknown): number | undefined {
   if (value == null) return undefined;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 10) {
@@ -82,4 +82,26 @@ export function formatBelowMdlValue(original: string, canonicalText: string | nu
   if (convention === '<MDL') return '<MDL';
   if (canonicalText === null) throw new Error('Below-MDL recorded value is unavailable');
   return formatQuantifiedValue(original, canonicalText, settings) + ' (below MDL)';
+}
+
+/** A qualified estimate is opt-in, with the laboratory's documented method basis.
+ * Historical records without this setting retain the original conservative display. */
+export function readBelowLoqPolicy(value: unknown, reference: unknown): {
+  report_below_loq_as: '<LOQ' | 'qualified_value'; loq_reporting_reference: string | null;
+} {
+  if ((value == null || value === '<LOQ') && reference == null)
+    return {report_below_loq_as:'<LOQ',loq_reporting_reference:null};
+  if (value === 'qualified_value' && typeof reference === 'string' && reference.trim() && reference.trim().length <= 500)
+    return {report_below_loq_as:'qualified_value',loq_reporting_reference:reference.trim()};
+  throw new Error('Invalid recorded below-LOQ reporting policy or method reference');
+}
+export function formatBelowLoqValue(canonicalText: string | null, settings?: ReportingSettings): string {
+  const policy=readBelowLoqPolicy(settings?.report_below_loq_as,settings?.loq_reporting_reference);
+  if(policy.report_below_loq_as === '<LOQ') return '<LOQ';
+  if(canonicalText === null || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(canonicalText))
+    throw new Error('Qualified estimate is missing its recorded canonical value');
+  const point=Number(canonicalText),mdl=settings?.mdl,loq=settings?.loq;
+  if(!Number.isFinite(point)||typeof mdl!=='number'||typeof loq!=='number'||!Number.isFinite(mdl)||!Number.isFinite(loq)||mdl<0||loq<=mdl||point<mdl||point>=loq)
+    throw new Error('Qualified estimate conflicts with recorded detection or quantification limits');
+  return formatQuantifiedValue(canonicalText,canonicalText,settings)+' (estimated, below LOQ)';
 }

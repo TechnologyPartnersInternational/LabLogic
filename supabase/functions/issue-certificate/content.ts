@@ -4,7 +4,7 @@ import { recordedConditions } from "./conditions.ts";
 import { formatScientificPdfText } from "../_shared/pdfScientificText.ts";
 import { formatLabDate, formatLabTimestamp } from "../_shared/labDates.ts";
 import { countCertificateSampleRecords } from "./sampleIdentity.ts";
-import { formatBelowMdlValue, formatQuantifiedValue } from "../_shared/reportingPrecision.ts";
+import { formatBelowMdlValue, formatBelowLoqValue, formatQuantifiedValue } from "../_shared/reportingPrecision.ts";
 
 type Obj = Record<string, unknown>;
 function obj(value: unknown): Obj {
@@ -88,7 +88,7 @@ export function reportValue(value: unknown, metadata: unknown): string {
   }
   if (q === "below_loq") {
     if ((!same&&!converted) || !finite(entered)) throw new Error("Invalid below-LOQ value");
-    return "<LOQ";
+    return formatBelowLoqValue(canonicalText,m);
   }
   if (same) return !q && finite(entered) ? formatQuantifiedValue(entered, canonicalText, m) : entered;
   const canonical = required(v.canonical_value_text);
