@@ -140,7 +140,7 @@ UPDATE public.profiles SET full_name=CASE id
  WHERE id IN ('f6100000-0000-4000-8000-000000000002','f6100000-0000-4000-8000-000000000005');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000003","role":"authenticated"}';
-SELECT lives_ok($q$UPDATE public.results SET entered_value='ND',canonical_value=NULL,qualifier='ND',is_below_mdl=true WHERE id='f6100000-0000-4000-8000-000000000017'$q$,'Store a distinct non-detect alongside Nil');
+SELECT lives_ok($q$UPDATE public.results SET entered_value='ND',canonical_value=NULL,qualifier='ND',is_below_mdl=true,draft_edit_reason='Synthetic ND correction after clearing',draft_edit_number=draft_edit_number+1 WHERE id='f6100000-0000-4000-8000-000000000017'$q$,'Store a distinct non-detect alongside Nil');
 SELECT is(public.submit_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010','f6100000-0000-4000-8000-000000000007',
  (SELECT jsonb_agg(jsonb_build_object('id',id,'expectedUpdatedAt',updated_at)) FROM public.results WHERE id IN (
  'f6100000-0000-4000-8000-000000000015','f6100000-0000-4000-8000-000000000017','f6100000-0000-4000-8000-000000000022','f6100000-0000-4000-8000-000000000023','f6100000-0000-4000-8000-000000000027'))),5,'Submit the actual measured and qualitative rows');
@@ -153,7 +153,7 @@ SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_or
  (SELECT jsonb_agg(jsonb_build_object('id',id,'expectedUpdatedAt',updated_at)) FROM public.results WHERE id IN (
  'f6100000-0000-4000-8000-000000000015','f6100000-0000-4000-8000-000000000017','f6100000-0000-4000-8000-000000000022','f6100000-0000-4000-8000-000000000023','f6100000-0000-4000-8000-000000000027'))),5,'Independent QA approves without numeric substitution');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000002","role":"authenticated"}';
-SELECT lives_ok($q$SELECT public.release_project('f6100000-0000-4000-8000-000000000010')$q$,'Release the completed mixed-result project');
+SELECT lives_ok($q$SELECT public.release_project_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010','Synthetic mixed-result release')$q$,'Release the completed mixed-result project');
 RESET ROLE;
 SET LOCAL "request.jwt.claims" TO '{}';
 SELECT ok((SELECT analytical_value->>'entered_value'='Nil' AND analytical_value->>'qualifier'='Nil'

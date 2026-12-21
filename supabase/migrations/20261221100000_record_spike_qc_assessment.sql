@@ -14,7 +14,7 @@ BEGIN
  SELECT s.* INTO child FROM public.samples s WHERE s.id=_sample_id AND s.organization_id=lab
    AND s.sample_type='MS' AND s.status<>'cancelled' AND s.qc_parent_sample_id IS NOT DISTINCT FROM _expected_parent
    AND s.qc_paired_at IS NOT DISTINCT FROM _expected_paired_at;
- IF NOT FOUND THEN RAISE EXCEPTION 'Matrix spike relationship revision changed; refresh and retry' USING ERRCODE='40001'; END IF;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Matrix spike relationship revision changed; refresh and retry' USING ERRCODE='PT409'; END IF;
  SELECT s.* INTO native FROM public.samples s WHERE s.id=child.qc_parent_sample_id AND s.organization_id=lab
    AND s.project_id=child.project_id AND s.matrix=child.matrix AND s.sample_type IN ('grab','composite') AND s.status<>'cancelled';
  IF NOT FOUND THEN RAISE EXCEPTION 'An explicit comparable native sample is required' USING ERRCODE='23514'; END IF;
