@@ -91,6 +91,22 @@ CREATE TABLE public.qc_spike_assessments (
  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE INDEX qc_spike_assessment_current_idx ON public.qc_spike_assessments(organization_id,sample_id,parameter_config_id,paired_at,recorded_at DESC,id DESC);
+-- A single initial record and a single successor per revision establish a non-forking
+-- append-only assessment chain without relying on wall-clock ordering.
+CREATE UNIQUE INDEX qc_spike_assessment_initial_idx ON public.qc_spike_assessments
+ (organization_id,sample_id,parameter_config_id,paired_at,source_revisions) WHERE supersedes_id IS NULL;
+CREATE UNIQUE INDEX qc_spike_assessment_successor_idx ON public.qc_spike_assessments
+ (supersedes_id) WHERE supersedes_id IS NOT NULL;
+CREATE FUNCTION public.reject_spike_assessment_mutation()
+RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=''
+AS $immutable$
+BEGIN
+ RAISE EXCEPTION 'Recorded QC assessments are append-only' USING ERRCODE='42501';
+END;
+$immutable$;
+REVOKE ALL ON FUNCTION public.reject_spike_assessment_mutation() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER reject_spike_assessment_mutation BEFORE UPDATE OR DELETE ON public.qc_spike_assessments
+ FOR EACH ROW EXECUTE FUNCTION public.reject_spike_assessment_mutation();
 ALTER TABLE public.qc_spike_assessments ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.qc_spike_assessments FROM PUBLIC,anon,authenticated,service_role;
 GRANT SELECT ON TABLE public.qc_spike_assessments TO authenticated;
@@ -139,6 +155,8 @@ BEGIN
    SELECT q.* FROM public.qc_spike_assessments q
    WHERE q.organization_id=lab AND q.sample_id=_sample_id AND q.native_sample_id=_expected_parent
      AND q.parameter_config_id=e.parameter_config_id AND q.paired_at=_expected_paired_at AND q.source_revisions=e.token
+     AND NOT EXISTS (SELECT 1 FROM public.qc_spike_assessments successor
+       WHERE successor.organization_id=lab AND successor.supersedes_id=q.id)
    ORDER BY q.recorded_at DESC,q.id DESC LIMIT 1
  ) h ON true
  ORDER BY e.parameter_name,e.parameter_config_id;
@@ -200,7 +218,9 @@ BEGIN
    ON a.result_id=r.id AND a.organization_id=lab AND a.sample_id=r.sample_id
    AND a.approved_at=r.approved_at AND a.approved_by=r.approved_by
    WHERE r.organization_id=lab AND r.sample_id IN (_sample_id,_expected_parent) AND r.parameter_config_id=_parameter_config_id
-     AND (a.analytical_value->>'entered_by'=actor::text OR a.analytical_value->>'reviewed_by'=actor::text)) THEN
+     AND (a.analytical_value->>'entered_by'=actor::text OR a.analytical_value->>'reviewed_by'=actor::text
+       OR coalesce(a.analytical_value->'draft_handover_history','[]'::jsonb)
+          @> jsonb_build_array(jsonb_build_object('from_actor',actor::text)))) THEN
    RAISE EXCEPTION 'Independent QA assessment required' USING ERRCODE='42501';
  END IF;
  numerator:=100*(evidence.spike_value-evidence.native_value);

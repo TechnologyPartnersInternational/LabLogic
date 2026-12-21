@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(48);
+SELECT plan(50);
 
 INSERT INTO auth.users(id,email) VALUES ('f2300000-0000-4000-8000-000000000002','admin@qc-samples.test');
 INSERT INTO public.organizations(id,name,slug) VALUES ('f2300000-0000-4000-8000-000000000001','QC Laboratory','qc-samples-lab');
@@ -103,5 +103,7 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f2300000-0000-4000-8000-000000000010"
 SELECT is((SELECT count(*) FROM public.qc_spike_assessments),0::bigint,'Analyst cannot read recorded QA assessments');
 SELECT throws_ok($test$ SELECT * FROM public.get_recorded_spike_qc_assessment('f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS')) $test$,'42501','Independent laboratory QA officer required','Analyst cannot use QA assessment RPC');
 RESET ROLE;
+SELECT throws_ok($test$ UPDATE public.qc_spike_assessments SET assessment='pass' $test$,'42501','Recorded QC assessments are append-only','Immutable assessment trigger refuses even privileged modification');
+SELECT throws_ok($test$ DELETE FROM public.qc_spike_assessments $test$,'42501','Recorded QC assessments are append-only','Immutable assessment trigger refuses direct deletion');
 SELECT * FROM finish();
 ROLLBACK;
