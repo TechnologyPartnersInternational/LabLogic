@@ -17,8 +17,8 @@ SELECT is((SELECT report_below_loq_as FROM public.parameter_configs WHERE id='e3
 SELECT throws_ok($test$ UPDATE public.parameter_configs SET report_below_loq_as='qualified_value' WHERE id='e3100000-0000-4000-8000-000000000003' $test$,'23514',NULL,'A qualified estimate needs an approved method reference');
 SELECT throws_ok($test$ UPDATE public.parameter_configs SET report_below_loq_as='qualified_value',loq_reporting_reference='Synthetic SOP',loq=mdl WHERE id='e3100000-0000-4000-8000-000000000003' $test$,'23514',NULL,'A qualified estimate requires a quantitation interval');
 SELECT lives_ok($test$ UPDATE public.parameter_configs SET report_below_loq_as='qualified_value',loq_reporting_reference='Synthetic SOP' WHERE id='e3100000-0000-4000-8000-000000000003' $test$,'Unused config permits documented estimate policy');
-SELECT throws_ok($test$ UPDATE public.parameter_configs SET mdl=NULL WHERE id='e3100000-0000-4000-8000-000000000003' $test$,'23514',NULL,'Qualified policy refuses missing MDL rather than accepting UNKNOWN check result');
-SELECT throws_ok($test$ UPDATE public.parameter_configs SET loq=NULL WHERE id='e3100000-0000-4000-8000-000000000003' $test$,'23514',NULL,'Qualified policy refuses missing LOQ rather than accepting UNKNOWN check result');
+SELECT throws_ok($test$ UPDATE public.parameter_configs SET mdl=NULL WHERE id='e3100000-0000-4000-8000-000000000003' $test$,'23502',NULL,'NOT NULL constraint refuses missing MDL before policy check');
+SELECT throws_ok($test$ UPDATE public.parameter_configs SET loq=NULL WHERE id='e3100000-0000-4000-8000-000000000003' $test$,'23502',NULL,'NOT NULL constraint refuses missing LOQ before policy check');
 SELECT lives_ok($$ UPDATE public.parameter_configs SET mdl=0.001,loq=0.01 WHERE id='e3100000-0000-4000-8000-000000000003' $$,'Unused config editable');
 SELECT throws_ok($$ UPDATE public.parameter_configs SET mdl=-1 WHERE id='e3100000-0000-4000-8000-000000000003' $$,'23514',NULL,'Negative MDL refused');
 SELECT throws_ok($$ UPDATE public.parameter_configs SET loq=0 WHERE id='e3100000-0000-4000-8000-000000000003' $$,'23514',NULL,'LOQ below MDL refused');
