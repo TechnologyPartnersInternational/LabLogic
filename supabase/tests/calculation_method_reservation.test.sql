@@ -64,7 +64,7 @@ SELECT throws_ok($q$UPDATE public.results SET entered_value='1',canonical_value=
 SELECT throws_ok($q$UPDATE public.results SET canonical_value=1 WHERE id='f3300000-0000-4000-8000-000000000035'$q$,'42501',NULL,'Preview-only canonical value cannot bypass entry gate');
 SELECT throws_ok($q$SELECT public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000035',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000035'))$q$,'23514',NULL,'Preview-only calculation cannot be persisted by RPC');
 SELECT throws_ok($q$SELECT public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000036',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000036'))$q$,'23514',NULL,'Conflicting hardness target name and abbreviation refused');
-SELECT is(public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020')),149.3::numeric,'Matching measured inputs and hardness target remain supported');
+SELECT is(public.persist_hardness_result('f3300000-0000-4000-8000-000000000008','f3300000-0000-4000-8000-000000000020',(SELECT updated_at FROM public.results WHERE id='f3300000-0000-4000-8000-000000000020')),149.296::numeric,'Matching measured inputs and hardness target remain supported');
 RESET ROLE;
 SET LOCAL "request.jwt.claims" TO '{}';
 INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES ('f3300000-0000-4000-8000-000000000037','CALC_OH','Hydroxide preview only','Laboratory','f3300000-0000-4000-8000-000000000001');

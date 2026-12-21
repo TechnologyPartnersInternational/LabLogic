@@ -54,13 +54,13 @@ WHERE (SELECT count(*) FROM lab)=1
  AND EXISTS (SELECT 1 FROM results WHERE id='f3300000-0000-4000-8000-000000000018' AND canonical_value=50 AND NOT is_calculated)
  AND EXISTS (SELECT 1 FROM results WHERE id='f3300000-0000-4000-8000-000000000019' AND canonical_value=12 AND NOT is_calculated)
  AND EXISTS (SELECT 1 FROM results r JOIN proofs q ON q.id=r.calculation_provenance_id AND q.result_id=r.id
- WHERE r.id='f3300000-0000-4000-8000-000000000020' AND r.is_calculated AND r.canonical_value=174.3 AND q.output_value=174.3)
+ WHERE r.id='f3300000-0000-4000-8000-000000000020' AND r.is_calculated AND r.canonical_value=174.266 AND q.output_value=174.266)
  AND EXISTS (SELECT 1 FROM results WHERE id='f3300000-0000-4000-8000-000000000022' AND canonical_value=150 AND NOT is_calculated AND calculation_provenance_id IS NULL)
  AND (SELECT count(*) FROM approvals)=6
  AND EXISTS (SELECT 1 FROM approvals WHERE result_id='f3300000-0000-4000-8000-000000000022' AND (analytical_value->>'canonical_value')::numeric=150 AND analytical_value->>'is_calculated'='false')
- AND EXISTS (SELECT 1 FROM approvals WHERE result_id='f3300000-0000-4000-8000-000000000020' AND (analytical_value->>'canonical_value')::numeric=149.3)
+ AND EXISTS (SELECT 1 FROM approvals WHERE result_id='f3300000-0000-4000-8000-000000000020' AND (analytical_value->>'canonical_value')::numeric=149.296)
  AND EXISTS (SELECT 1 FROM approvals a JOIN results r ON a.result_id=r.id AND a.approved_at=r.approved_at AND a.approved_by=r.approved_by
- WHERE r.id='f3300000-0000-4000-8000-000000000020' AND (a.analytical_value->>'canonical_value')::numeric=174.3)
+ WHERE r.id='f3300000-0000-4000-8000-000000000020' AND (a.analytical_value->>'canonical_value')::numeric=174.266)
  AND (SELECT count(*) FROM certificate)=1
  -- Stub-only control path has no amendment. The actual edge path must have one.
  AND (NOT EXISTS (SELECT 1 FROM certificate WHERE issuer_name='CI Certificate QA') OR (
@@ -74,13 +74,13 @@ WHERE (SELECT count(*) FROM lab)=1
    AND NOT EXISTS (SELECT 1 FROM amendment a CROSS JOIN LATERAL jsonb_array_elements(a.manifest->'results') v
      WHERE a.version=2 AND v->'analytical_value'->>'is_calculated'='true')
    AND EXISTS (SELECT 1 FROM amendment a CROSS JOIN LATERAL jsonb_array_elements(a.manifest->'results') v
-     WHERE a.version=3 AND v->>'result_id'='f3300000-0000-4000-8000-000000000020' AND (v->'analytical_value'->>'canonical_value_text')::numeric=174.3)
+     WHERE a.version=3 AND v->>'result_id'='f3300000-0000-4000-8000-000000000020' AND (v->'analytical_value'->>'canonical_value_text')::numeric=174.266)
    AND NOT EXISTS (SELECT 1 FROM amendment a CROSS JOIN LATERAL jsonb_array_elements(a.manifest->'results') v
-     WHERE a.version=3 AND v->'analytical_value'->>'canonical_value_text'='149.3')
+     WHERE a.version=3 AND v->'analytical_value'->>'canonical_value_text'='149.296')
  ))
  AND EXISTS (SELECT 1 FROM certificate c CROSS JOIN LATERAL jsonb_array_elements(c.manifest->'results') a
  WHERE a->>'result_id'='f3300000-0000-4000-8000-000000000020'
- AND (a->'analytical_value'->>'canonical_value_text')::numeric=174.3
+ AND (a->'analytical_value'->>'canonical_value_text')::numeric=174.266
  AND a->'analytical_value'->>'is_calculated'='true')
  AND EXISTS (SELECT 1 FROM certificate c CROSS JOIN LATERAL jsonb_array_elements(c.manifest->'results') a
  WHERE a->>'result_id'='f3300000-0000-4000-8000-000000000022'
@@ -88,10 +88,10 @@ WHERE (SELECT count(*) FROM lab)=1
  AND a->'analytical_value'->>'is_calculated'='false')
  AND NOT EXISTS (SELECT 1 FROM certificate c CROSS JOIN LATERAL jsonb_array_elements(c.manifest->'results') a
  WHERE a->>'result_id'='f3300000-0000-4000-8000-000000000020'
- AND (a->'analytical_value'->>'canonical_value_text')::numeric=149.3)
+ AND (a->'analytical_value'->>'canonical_value_text')::numeric=149.296)
  AND (SELECT count(*) FROM proofs)=2
- AND EXISTS (SELECT 1 FROM proofs WHERE output_value=149.3 AND jsonb_array_length(input_snapshots)=2)
- AND EXISTS (SELECT 1 FROM proofs WHERE output_value=174.3 AND jsonb_array_length(input_snapshots)=2)
+ AND EXISTS (SELECT 1 FROM proofs WHERE output_value=149.296 AND jsonb_array_length(input_snapshots)=2)
+ AND EXISTS (SELECT 1 FROM proofs WHERE output_value=174.266 AND jsonb_array_length(input_snapshots)=2)
  -- Historical calculation inputs must match their retained approval evidence
  -- exactly, not today's corrected values. JSONB comparison preserves numeric
  -- precision, and the cast preserves the original approval instant.
@@ -114,7 +114,7 @@ WHERE (SELECT count(*) FROM lab)=1
        SELECT 1 FROM jsonb_array_elements(q.input_snapshots) i
        WHERE i->>'result_id'='f3300000-0000-4000-8000-000000000018'
          AND (i->'analytical_value'->>'canonical_value')::numeric=
-           CASE WHEN q.output_value=149.3 THEN 40 WHEN q.output_value=174.3 THEN 50 END
+           CASE WHEN q.output_value=149.296 THEN 40 WHEN q.output_value=174.266 THEN 50 END
      )
      OR NOT EXISTS (
        SELECT 1 FROM jsonb_array_elements(q.input_snapshots) i

@@ -7,6 +7,7 @@ export type ReportValue = {
   canonical_unit: string | null;
   qualifier: string | null;
   is_below_mdl: boolean | null;
+  is_calculated?: boolean | null;
 };
 
 const unitKey = (unit: string | null) => (unit ?? '').normalize('NFKC').replace(/[µμ]/g, 'u').replace(/\s/g, '');
@@ -58,6 +59,14 @@ export function formatReportValue(result: ReportValue, settings?: ReportingSetti
   if (qualifier === 'below_loq') {
     if ((!sameUnit&&!converted) || !finiteNumber(text)) throw new Error('Below-LOQ result cannot be verified');
     return formatBelowLoqValue(canonicalText,settings,converted || (sameUnit && verifiedSameUnitPoint(text,result.canonical_unit!,canonicalText)));
+  }
+  // The database preserves exact calculated decimal text (up to nine fractional
+  // digits). The JSON numeric projection is only a consistency check; use the
+  // authoritative saved text for reporting rather than binary re-rounding.
+  if (result.is_calculated === true && sameUnit && !qualifier && numeric.test(text)) {
+    if (result.canonical_value === null || !Number.isFinite(Number(text)) || Number(text) !== result.canonical_value)
+      throw new Error('Stored calculation value and canonical evidence differ');
+    return formatQuantifiedValue(text, text, settings);
   }
   if (sameUnit) return !qualifier && finiteNumber(text) ? formatQuantifiedValue(text, canonicalText, settings) : text;
   if ((Array.isArray(settings?.allowed_units)&&!converted) || qualifier || !finiteNumber(text) || result.canonical_value === null || !Number.isFinite(result.canonical_value)) {

@@ -51,7 +51,7 @@ function SessionPersistence({projectId,results,samples,disabled,actor,lab}:Persi
   if (!candidates.length) return null;
   return <section className="rounded-lg border p-4 space-y-3">
     <h3 className="font-semibold">Store authorized laboratory calculation</h3>
-    <p className="text-sm text-muted-foreground">Uses independently approved, quantified measurements belonging to the same assigned analyst: hardness, solids checks and nitrogen balances. Nitrogen must be explicitly reported as mg/L as N. The server calculates and records the formula and source approvals. Calculated values never overwrite measured values. Rule persistence must be explicitly authorized in configuration.</p>
+    <p className="text-sm text-muted-foreground">Uses independently approved, quantified measurements belonging to the same assigned analyst: hardness, solids checks and nitrogen balances. Nitrogen must be explicitly reported as mg/L as N. The server calculates and records the formula and source approvals. Calculated values retain their unrounded result; the configured decimal places or significant figures control the report preview and certificate. They never overwrite measured values. Rule persistence must be explicitly authorized in configuration.</p>
     <label htmlFor="persist-hardness-target" className="text-sm font-medium">Calculation target</label>
     <select id="persist-hardness-target" className="block w-full rounded border bg-background p-2 text-sm" value={selection?.id??''}
       disabled={disabled||mutation.isPending} onChange={e=>{const row=candidates.find(r=>r.id===e.target.value);setSelection(row?{id:row.id,updatedAt:row.updated_at}:null);}}>
