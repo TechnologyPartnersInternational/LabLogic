@@ -348,7 +348,7 @@ UPDATE public.organizations SET logo_url=:'lab'||'/ci-archive.png' WHERE id=:'la
         expected_collections = {'organizations', 'clients', 'projects', 'samples', 'results', 'departments',
             'parameters', 'parameter_configs', 'methods', 'lab_matrices', 'lab_starter_packs', 'test_packages',
             'test_package_parameters', 'calculation_rule_configs', 'validation_rule_configs', 'validation_errors',
-            'compliance_documents', 'user_roles', 'result_calculation_provenance', 'profiles', 'lab_settings',
+            'compliance_documents', 'user_roles', 'result_calculation_provenance', 'qc_spike_assessments', 'profiles', 'lab_settings',
             'approval_snapshots', 'audit_events', 'issued_certificates', 'certificate_amendments'}
         check(set(collections) == expected_collections, 'all supported archive collections exposed')
         def sorted_records(records):
@@ -381,7 +381,7 @@ UPDATE public.organizations SET logo_url=:'lab'||'/ci-archive.png' WHERE id=:'la
             check(previous is None and sorted_records(rows) == sorted_records(expected_rows),
                   'paged records equal complete archive: ' + collection)
             browser.expect_text('collection complete')
-        print('DATA-08: all 25 supported collection routes exercised; metadata and ordinary paged records compared to tenant archive.', flush=True)
+        print('DATA-08: all 26 supported collection routes exercised; metadata and ordinary paged records compared to tenant archive.', flush=True)
     print('DATA-08 binary archive: exact referenced PDF and logo bytes, missing-object retry without cursor advance, and external metadata-only reference verified.', flush=True)
     check(json.loads(sql(evidence_query)) == expected, 'archive downloads did not mutate released records')
     print('DATA-08 browser: independent administrator downloaded exact tenant and released project records, historical evidence and all stored PDF versions; paged amendments complete. Hosted retention and full backup policy not asserted.', flush=True)

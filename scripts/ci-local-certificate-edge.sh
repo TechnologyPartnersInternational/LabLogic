@@ -216,7 +216,7 @@ grep -Fq 'Containers: Glass, Plastic | Count: 2' "$work/text.txt"
 grep -Fq 'Sample condition: glass: seal_broken; plastic: intact' "$work/text.txt"
 grep -Fq 'Preservation: Ice (4 C)' "$work/text.txt"
 grep -Fq 'Result: 174.3 mg/L as CaCO3' "$work/text.txt"
-grep -Fq 'Result: 150 mg/L as CaCO3' "$work/text.txt"
+grep -Fq 'Result: 150.0 mg/L as CaCO3' "$work/text.txt"
 grep -Fiq 'Total Hardness (TH) - calculated' "$work/text.txt"
 grep -Fiq 'Total Hardness (TH) - measured' "$work/text.txt"
 if grep -Fq '149.3 mg/L as CaCO3' "$work/text.txt"; then exit 1; fi
@@ -286,7 +286,7 @@ grep -Fq 'Sampled by: Synthetic Sampler | Company: Synthetic Sampling Co' "$work
 grep -Fq 'Containers: Glass, Plastic | Count: 2' "$work/amended.txt"
 grep -Fq 'Sample condition: glass: seal_broken; plastic: intact' "$work/amended.txt"
 grep -Fq 'Preservation: Ice (4 C)' "$work/amended.txt"
-grep -Fq 'Result: 150 mg/L as CaCO3' "$work/amended.txt"
+grep -Fq 'Result: 150.0 mg/L as CaCO3' "$work/amended.txt"
 grep -Eq "$original_limits" "$work/amended.txt"
 if grep -Fq 'HARD-M-CI-V2' "$work/amended.txt"; then exit 1; fi
 if grep -Fq '174.3 mg/L as CaCO3' "$work/amended.txt" || grep -Fq '149.3 mg/L as CaCO3' "$work/amended.txt"; then exit 1; fi
@@ -314,7 +314,7 @@ grep -Fq 'Sample condition: glass: seal_broken; plastic: intact' "$work/third.tx
 grep -Fq 'Preservation: Ice (4 C)' "$work/third.txt"
 grep -Fq 'AMENDED CERTIFICATE - supersedes version 2' "$work/third.txt"
 grep -Fq 'Result: 174.3 mg/L as CaCO3' "$work/third.txt"
-grep -Fq 'Result: 150 mg/L as CaCO3' "$work/third.txt"
+grep -Fq 'Result: 150.0 mg/L as CaCO3' "$work/third.txt"
 grep -Eq "$original_limits" "$work/third.txt"
 if grep -Fq 'HARD-M-CI-V2' "$work/third.txt"; then exit 1; fi
 if grep -Fq '149.3 mg/L as CaCO3' "$work/third.txt"; then exit 1; fi
@@ -626,7 +626,7 @@ SQL
   grep -Fq 'INTERIM REPORT' "$work/scoped.txt"
   grep -Fq 'NOT A FINAL CERTIFICATE' "$work/scoped.txt"
   grep -Fq 'Not included: NO-TESTS' "$work/scoped.txt"
-  grep -Fq 'Result: 1.2 mg/L' "$work/scoped.txt"
+  grep -Fq 'Result: 1.20 mg/L' "$work/scoped.txt"
   if grep -Fq 'Certificate issue date:' "$work/scoped.txt"; then exit 1; fi
   test "$( "${db[@]}" psql "${psql_args[@]}" -c "SELECT count(*) FROM public.projects WHERE id='$p' AND status='active' AND released_at IS NULL")" = 1
   echo 'Actual scoped interim PDF, exact stored fingerprint, duplicate refusal and unreleased project verified.'

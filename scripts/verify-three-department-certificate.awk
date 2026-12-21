@@ -1,9 +1,8 @@
 # Require each result block to preserve the parameter/value/method/approver association.
 BEGIN {
   if (approver=="") approver="Synthetic QA"
-  # SQL fixture records 40.0; HTTP entry records 40. Preserve each entered representation.
-  if (calcium_display=="") calcium_display="40.0"
-  expected["Calcium (Ca) - measured"]="Result: " calcium_display " mg/L"
+  # Both entry routes report the fixture's configured one decimal place.
+  expected["Calcium (Ca) - measured"]="Result: 40.0 mg/L"
   expected["Iron (Fe) - measured"]="Result: 0.5 mg/L"
   expected["Total coliform (TC) - measured"]="Result: 12 CFU/100mL"
 }
