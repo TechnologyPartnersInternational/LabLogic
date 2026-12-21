@@ -1,7 +1,8 @@
 import {useQuery} from '@tanstack/react-query';
 import {useAuth} from '@/hooks/useAuth';
 import {supabase} from '@/integrations/supabase/client';
-import {useCommercialScope,requireCommercialIdentity} from '@/hooks/useCommercialScope';
+import {useCommercialScope} from '@/hooks/useCommercialScope';
+import {requireAnalyticsIdentity} from '@/lib/analyticsIdentity';
 import {readReportIdBatches,readReportPages} from '@/lib/reportIntegrity';
 import type {SampleRow,ResultRow,ProjectRow,DepartmentRow} from '@/lib/analyticsMetrics';
 
@@ -15,7 +16,7 @@ export function useLaboratoryAnalytics(start:string,endExclusive:string,valid:bo
     enabled:scope.enabled&&valid,
     refetchOnMount:'always',
     queryFn:async({signal})=>{
-      const {orgId}=await requireCommercialIdentity(scope);
+      const {orgId}=await requireAnalyticsIdentity(scope);
       const samples:SampleRow[]=await readReportPages((from,to)=>supabase.from('samples')
         .select('id,sample_id,project_id,matrix,status,sample_type,created_at,qc_parent_sample_id',{count:'exact'})
         .eq('organization_id',orgId).gte('created_at',start).lt('created_at',endExclusive).order('id').range(from,to).abortSignal(signal));
@@ -30,7 +31,7 @@ export function useLaboratoryAnalytics(start:string,endExclusive:string,valid:bo
         readReportPages<DepartmentRow>((from,to)=>supabase.from('departments').select('id,name',{count:'exact'})
           .eq('organization_id',orgId).order('id').range(from,to).abortSignal(signal)),
       ]);
-      await requireCommercialIdentity(scope);
+      await requireAnalyticsIdentity(scope);
       if(signal.aborted) throw new DOMException('Analytics read cancelled','AbortError');
       return {samples,results,projects,departments};
     },

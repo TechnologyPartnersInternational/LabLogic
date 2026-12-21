@@ -1,11 +1,12 @@
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {Bar,BarChart,CartesianGrid,Legend,Line,LineChart,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts';
 import {Button} from '@/components/ui/button';
 import {WorkspaceHeading,MetricStrip} from '@/components/workspace/Workspace';
 import {useAuth} from '@/hooks/useAuth';
 import {useDashboardScope} from '@/hooks/useDashboardScope';
-import {useCommercialScope,requireCommercialIdentity} from '@/hooks/useCommercialScope';
+import {useCommercialScope} from '@/hooks/useCommercialScope';
+import {completeAnalyticsExport} from '@/lib/analyticsIdentity';
 import {useLaboratoryAnalytics} from '@/hooks/useLaboratoryAnalytics';
 import {analyticalSeries,dashboardRows,departmentOptions,counts,type Filters} from '@/lib/analyticsMetrics';
 import {toast} from 'sonner';
@@ -26,12 +27,12 @@ function Bars({title,rows}:{title:string;rows:{label:string;count:number}[]}){
 export default function Analytics(){const scope=useDashboardScope();return <AnalyticsWorkspace key={JSON.stringify(scope.key)}/>;}
 function AnalyticsWorkspace(){
   const scope=useDashboardScope(),identity=useCommercialScope(),{isAdmin,isQaOfficer,isLabSupervisor}=useAuth();
-  const active=useRef(false);useEffect(()=>{active.current=true;return ()=>{active.current=false;};},[]);
+  const active=useRef(false);useLayoutEffect(()=>{active.current=true;return ()=>{active.current=false;};},[]);
   const [start,setStart]=useState(firstDay),[end,setEnd]=useState(today),[filters,setFilters]=useState<Filters>(allFilters);
   const [section,setSection]=useState<Section>('Operations'),[seriesKey,setSeriesKey]=useState(''),[exporting,setExporting]=useState(false);
   const valid=!!start&&!!end&&start<=end&&!!nextDay(end)&&((Date.parse(end)-Date.parse(start))/86400000<=365);
   const query=useLaboratoryAnalytics(start?start+'T00:00:00Z':'',nextDay(end),valid);
-  const dataset=query.data;
+  const dataset=scope.enabled&&!query.isError&&!query.isFetching?query.data:undefined;
   const commercial=isAdmin;
   const allowedSections=sections.filter(s=>s!=='Commercial'||commercial);
   const data=useMemo(()=>dataset?dashboardRows(dataset.samples,dataset.results,dataset.projects,dataset.departments,filters):null,[dataset,filters]);
@@ -49,7 +50,7 @@ function AnalyticsWorkspace(){
     }
   },[data,currentSection,selectedSeries]);
   async function exportFile(kind:'excel'|'pdf'){
-    if(!data||query.isError||query.isFetching||exporting)return;
+    if(!scope.enabled||!data||query.isError||query.isFetching||exporting)return;
     setExporting(true);
     try{
       const metadata=['LabLogic analytics — '+currentSection,'UTC sample registration cohort: '+start+' to '+end,'Filtered, role-visible live records; not an issued certificate.'];
@@ -57,17 +58,19 @@ function AnalyticsWorkspace(){
         const {Workbook}=await import('exceljs');
         const book=new Workbook();const sheet=book.addWorksheet('Analytics');
         metadata.forEach(m=>sheet.addRow([m]));sheet.addRow([]);rows.forEach(row=>sheet.addRow(row));
-        const buffer=await book.xlsx.writeBuffer();await requireCommercialIdentity(identity);if(!active.current)return;const blob=new Blob([new Uint8Array(buffer)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});const url=URL.createObjectURL(blob);
-        const a=document.createElement('a');a.href=url;a.download='lablogic-analytics.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+        const buffer=await book.xlsx.writeBuffer();await completeAnalyticsExport(identity,()=>active.current,()=>{
+          const blob=new Blob([new Uint8Array(buffer)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});const url=URL.createObjectURL(blob);
+          const a=document.createElement('a');a.href=url;a.download='lablogic-analytics.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+        });
       }else{
         const {jsPDF}=await import('jspdf');const {default:autoTable}=await import('jspdf-autotable');const doc=new jsPDF({orientation:'landscape'});
-        doc.setFontSize(11);doc.text(metadata,10,12);autoTable(doc,{startY:32,head:[rows[0]??[]],body:rows.slice(1),styles:{fontSize:8,overflow:'linebreak'}});await requireCommercialIdentity(identity);if(!active.current)return;doc.save('lablogic-analytics.pdf');
+        doc.setFontSize(11);doc.text(metadata,10,12);autoTable(doc,{startY:32,head:[rows[0]??[]],body:rows.slice(1),styles:{fontSize:8,overflow:'linebreak'}});await completeAnalyticsExport(identity,()=>active.current,()=>doc.save('lablogic-analytics.pdf'));
       }
     }catch{if(active.current)toast.error('Analytics export could not be created.');}finally{if(active.current)setExporting(false);}
   }
   const changeDate=(setter:(v:string)=>void,value:string)=>{setter(value);setFilters(allFilters);setSeriesKey('');};
   return <div className="lab-workspace space-y-4">
-    <WorkspaceHeading title="Analytics & Intelligence" description="Explore laboratory activity and quality using your current access permissions." actions={<><Button variant="outline" disabled={!data||query.isFetching||query.isError||exporting||!valid} onClick={()=>void exportFile('excel')}>Excel</Button><Button variant="outline" disabled={!data||query.isFetching||query.isError||exporting||!valid} onClick={()=>void exportFile('pdf')}>PDF</Button></>}/>
+    <WorkspaceHeading title="Analytics & Intelligence" description="Explore laboratory activity and quality using your current access permissions." actions={<><Button variant="outline" disabled={!scope.enabled||!data||query.isFetching||query.isError||exporting||!valid} onClick={()=>void exportFile('excel')}>Excel</Button><Button variant="outline" disabled={!scope.enabled||!data||query.isFetching||query.isError||exporting||!valid} onClick={()=>void exportFile('pdf')}>PDF</Button></>}/>
     <div className="lab-section-card p-4 grid grid-cols-1 md:grid-cols-5 gap-3">
       <label className="text-sm">Registered from (UTC)<input className="block w-full rounded border bg-background p-2" type="date" value={start} onChange={e=>changeDate(setStart,e.target.value)}/></label>
       <label className="text-sm">Registered through (UTC)<input className="block w-full rounded border bg-background p-2" type="date" value={end} onChange={e=>changeDate(setEnd,e.target.value)}/></label>
@@ -76,7 +79,7 @@ function AnalyticsWorkspace(){
       <label className="text-sm">Department<select className="block w-full rounded border bg-background p-2" value={filters.department} onChange={e=>setFilters(f=>({...f,department:e.target.value}))}><option value="all">All visible</option>{departmentOptions(dataset?.results??[],dataset?.departments??[]).map(d=><option key={d.key} value={d.key}>{d.label}</option>)}</select></label>
     </div>
     <div className="flex flex-wrap gap-2" aria-label="Analytics views">{allowedSections.map(s=><Button key={s} variant={s===currentSection?'default':'outline'} aria-pressed={s===currentSection} onClick={()=>setSection(s)}>{s}</Button>)}</div>
-    {!valid?<p role="alert">Select a valid date range of no more than 366 days.</p>:!scope.enabled||query.isPending?<p role="status">Loading analytics…</p>:query.isError?<div role="alert">Analytics data unavailable. <Button variant="outline" onClick={()=>void query.refetch()}>Retry</Button></div>:!data?null:<>
+    {!valid?<p role="alert">Select a valid date range of no more than 366 days.</p>:!scope.enabled||query.isPending||query.isFetching?<p role="status">Loading analytics…</p>:query.isError?<div role="alert">Analytics data unavailable. <Button variant="outline" onClick={()=>void query.refetch()}>Retry</Button></div>:!data?null:<>
       {query.isFetching&&<p role="status" className="text-sm">Refreshing visible data…</p>}
       <p className="text-xs text-muted-foreground">Sample registration cohort. Cancelled samples excluded. Counts reflect records visible to your role, not necessarily the whole laboratory. Live reads are not audit snapshots.</p>
       {currentSection==='Operations'&&<>
