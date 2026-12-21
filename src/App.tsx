@@ -14,6 +14,7 @@ import { SetupGuard } from "@/components/auth/SetupGuard";
 import { PublicLayout } from "@/components/landing/PublicLayout";
 import { PageLoader } from "@/components/layout/PageLoader";
 const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Analytics = lazy(() => import("./pages/Analytics"));
 const LabSetupWizard = lazy(() => import("./pages/LabSetupWizard"));
 const Projects = lazy(() => import("./pages/Projects"));
 const ProjectDetail = lazy(() => import("./pages/ProjectDetail"));
@@ -71,6 +72,7 @@ const router = createBrowserRouter(createRoutesFromElements(
     {/* Protected routes */}
     <Route element={<ProtectedRoute><SetupGuard><MainLayout /></SetupGuard></ProtectedRoute>}>
       <Route path="/" element={<Dashboard />} />
+      <Route path="/analytics" element={<Analytics />} />
       <Route path="/projects" element={<Projects />} />
       <Route path="/projects/:id" element={<ProjectDetail />} />
       <Route path="/projects/new" element={<CreateProject />} />
