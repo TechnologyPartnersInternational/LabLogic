@@ -1,33 +1,40 @@
--- #34 VAL-07: an unexplained warning added after analyst submission cannot
--- silently enter the final approved record. Previously explained warnings
--- remain eligible for independent review/QA; info notices are not blockers.
--- This does not assert scientific QC acceptance or introduce numerical limits.
--- Existing parent-project locks serialize flag creation and result transitions.
+-- #34 VAL-07: block unexplained recorded warnings at independent QA approval.
+-- Parent-project locks serialize flag creation and result transitions. Validate
+-- the exact statement transition rows once, not once per result (REV-15).
+-- An exception rolls back the entire update, including any other trigger work.
 CREATE FUNCTION public.guard_qa_warning_disposition() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $guard$
-DECLARE explained jsonb;
+DECLARE lab uuid;
 BEGIN
- IF OLD.status IS DISTINCT FROM 'reviewed' OR NEW.status IS DISTINCT FROM 'approved' THEN
-   RETURN NEW;
- END IF;
+ IF NOT EXISTS (
+   SELECT 1 FROM warning_new n LEFT JOIN warning_old o ON o.id=n.id
+   WHERE n.status='approved' AND o.status IS DISTINCT FROM n.status
+ ) THEN RETURN NULL; END IF;
  IF auth.uid() IS NULL AND session_user IN ('postgres','supabase_admin')
    AND current_setting('role',true) IN ('none','postgres','supabase_admin') THEN
-   RETURN NEW;
+   RETURN NULL;
  END IF;
- IF auth.uid() IS NULL OR public.get_my_org_id() IS DISTINCT FROM OLD.organization_id THEN
+ lab:=public.get_my_org_id();
+ IF auth.uid() IS NULL OR lab IS NULL OR EXISTS (
+   SELECT 1 FROM warning_new n LEFT JOIN warning_old o ON o.id=n.id
+   WHERE n.status='approved' AND o.status IS DISTINCT FROM n.status
+     AND (o.id IS NULL OR o.organization_id IS DISTINCT FROM lab
+          OR n.organization_id IS DISTINCT FROM lab)
+ ) THEN
    RAISE EXCEPTION 'Authorized laboratory result required for warning disposition' USING ERRCODE='42501';
  END IF;
  IF current_setting('transaction_isolation') <> 'read committed' THEN
    RAISE EXCEPTION 'Approval requires read committed isolation' USING ERRCODE='25001';
  END IF;
- explained:=CASE WHEN jsonb_typeof(OLD.submission_warning_explanation->'flags')='array'
-   THEN OLD.submission_warning_explanation->'flags' ELSE '[]'::jsonb END;
  IF EXISTS (
-   SELECT 1 FROM public.validation_errors v
-   WHERE v.organization_id=OLD.organization_id AND v.result_id=OLD.id
+   SELECT 1 FROM warning_new n JOIN warning_old o ON o.id=n.id
+   JOIN public.validation_errors v ON v.organization_id=o.organization_id AND v.result_id=o.id
+   WHERE o.status='reviewed' AND n.status='approved'
      AND v.severity='warning' AND v.resolved IS NOT TRUE
      AND NOT EXISTS (
-       SELECT 1 FROM jsonb_array_elements(explained) AS x(flag)
+       SELECT 1 FROM jsonb_array_elements(CASE
+         WHEN jsonb_typeof(o.submission_warning_explanation->'flags')='array'
+         THEN o.submission_warning_explanation->'flags' ELSE '[]'::jsonb END) AS x(flag)
        WHERE x.flag->>'id'=v.id::text
          AND x.flag->>'code'=v.error_code
          AND x.flag->>'message'=v.message
@@ -35,9 +42,10 @@ BEGIN
  ) THEN
    RAISE EXCEPTION 'Unexplained recorded warnings require QA disposition before approval' USING ERRCODE='23514';
  END IF;
- RETURN NEW;
+ RETURN NULL;
 END;
 $guard$;
 REVOKE ALL ON FUNCTION public.guard_qa_warning_disposition() FROM PUBLIC,anon,authenticated,service_role;
-CREATE TRIGGER zzzzzzzz_guard_qa_warning_disposition BEFORE UPDATE ON public.results
- FOR EACH ROW EXECUTE FUNCTION public.guard_qa_warning_disposition();
+CREATE TRIGGER aaa_guard_qa_warning_disposition AFTER UPDATE ON public.results
+ REFERENCING OLD TABLE AS warning_old NEW TABLE AS warning_new
+ FOR EACH STATEMENT EXECUTE FUNCTION public.guard_qa_warning_disposition();
