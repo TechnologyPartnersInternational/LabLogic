@@ -33,34 +33,30 @@ DECLARE
  actor uuid := auth.uid();
  lab uuid;
  actor_name text;
+ qa_allowed boolean;
  expected_count bigint;
+ invalid_actor boolean;
  inserted_count bigint;
 BEGIN
  -- Offline fixtures and maintenance still cannot manufacture approval evidence.
  IF actor IS NULL THEN RETURN NULL; END IF;
- SELECT count(*) INTO expected_count
- FROM approval_new n LEFT JOIN approval_old o ON o.id=n.id
- WHERE n.status='approved' AND o.status IS DISTINCT FROM n.status;
- IF expected_count=0 THEN RETURN NULL; END IF;
+ IF NOT EXISTS (SELECT 1 FROM approval_new WHERE status='approved') THEN RETURN NULL; END IF;
  lab:=public.get_my_org_id();
- IF lab IS NULL OR NOT public.has_role(actor,'qa_officer'::public.lab_role)
- OR EXISTS (
-   SELECT 1 FROM approval_new n LEFT JOIN approval_old o ON o.id=n.id
-   WHERE n.status='approved' AND o.status IS DISTINCT FROM n.status
-     AND (o.id IS NULL OR n.organization_id IS DISTINCT FROM lab
-          OR n.approved_by IS DISTINCT FROM actor OR n.approved_at IS NULL)
- ) THEN
-   RAISE EXCEPTION 'Approval snapshot requires the actual laboratory QA approver'
-     USING ERRCODE='42501';
- END IF;
+ qa_allowed:=lab IS NOT NULL AND coalesce(public.has_role(actor,'qa_officer'::public.lab_role),false);
  SELECT nullif(btrim(p.full_name),'') INTO actor_name
  FROM public.profiles p WHERE p.id=actor AND p.organization_id=lab;
- -- Materialize the exact changed set and build immutable catalogue JSON once
- -- per configuration, not once per result. Preserve the existing actor checks,
- -- tenant joins, row-count check and per-result analytical evidence.
+ -- REV-15: one transition-table match, rather than three repeated joins.
+ -- FULL JOIN forces a hash/merge-capable plan and preserves missing-old
+ -- rejection; filter away old-only rows. A single materialized changed set
+ -- drives authorization, expected cardinality, catalogue and insertion.
  WITH approved AS MATERIALIZED (
-   SELECT n.* FROM approval_new n JOIN approval_old o ON o.id=n.id
+   SELECT n.*,o.id AS previous_id FROM approval_new n FULL JOIN approval_old o ON o.id=n.id
    WHERE n.status='approved' AND o.status IS DISTINCT FROM n.status
+ ), counts AS MATERIALIZED (
+   SELECT count(*) AS expected_count,
+     coalesce(bool_or(previous_id IS NULL OR organization_id IS DISTINCT FROM lab
+       OR approved_by IS DISTINCT FROM actor OR approved_at IS NULL),false) AS bad_actor
+   FROM approved
  ), catalogue AS MATERIALIZED (
    SELECT c.id AS config_id,
     jsonb_build_object(
@@ -83,7 +79,7 @@ BEGIN
    JOIN public.parameter_configs c ON c.id=k.parameter_config_id AND c.organization_id=lab
    JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=lab
    JOIN public.methods m ON m.id=c.method_id AND m.organization_id=lab
- )
+ ), inserted AS (
  INSERT INTO public.result_approval_snapshots
   (result_id,organization_id,sample_id,approved_at,approved_by,approver_name,metadata,analytical_value)
  SELECT n.id,lab,n.sample_id,n.approved_at,actor,actor_name,catalogue.metadata,
@@ -95,8 +91,18 @@ BEGIN
       'entered_at', n.entered_at, 'analysis_date', n.analysis_date, 'batch_id', n.batch_id, 'instrument_id', n.instrument_id, 'draft_edit_reason', n.draft_edit_reason, 'draft_edit_number', n.draft_edit_number, 'draft_handover_history', n.draft_handover_history, 'submission_warning_explanation', n.submission_warning_explanation, 'reviewed_by', n.reviewed_by,
       'reviewed_at', n.reviewed_at, 'revision_number', n.revision_number
     )
- FROM approved n JOIN catalogue ON catalogue.config_id=n.parameter_config_id;
- GET DIAGNOSTICS inserted_count=ROW_COUNT;
+ FROM approved n JOIN catalogue ON catalogue.config_id=n.parameter_config_id
+ CROSS JOIN counts
+ WHERE qa_allowed AND NOT counts.bad_actor
+ RETURNING 1
+ )
+ SELECT counts.expected_count,counts.bad_actor,(SELECT count(*) FROM inserted)
+ INTO expected_count,invalid_actor,inserted_count FROM counts;
+ IF expected_count=0 THEN RETURN NULL; END IF;
+ IF NOT qa_allowed OR invalid_actor THEN
+   RAISE EXCEPTION 'Approval snapshot requires the actual laboratory QA approver'
+     USING ERRCODE='42501';
+ END IF;
  -- A missing catalogue join must abort the entire approval, not silently
  -- produce partial snapshots. A duplicate key also aborts the statement.
  IF inserted_count<>expected_count THEN
