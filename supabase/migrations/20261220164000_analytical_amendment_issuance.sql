@@ -270,11 +270,16 @@ BEGIN
    IF NOT FOUND OR c.original_row IS DISTINCT FROM source_row_value THEN RAISE EXCEPTION 'Candidate source changed' USING ERRCODE='40001'; END IF;
    st:=public.analytical_amendment_review_state(req.id,c.result_id,c.revision);
    IF st->>'stage' IS DISTINCT FROM 'approved' OR _actor=c.recorded_by OR _actor::text=st->>'reviewed_by'
-   OR jsonb_array_length(st->'evidence'->'blockers')<>0 THEN
+   OR jsonb_array_length(st->'evidence'->'blockers')<>0
+    OR EXISTS(SELECT 1 FROM public.results r WHERE r.id=c.result_id AND r.organization_id=lab
+      AND (r.draft_handover_history @> jsonb_build_array(jsonb_build_object('from_actor',_actor::text))
+        OR r.draft_handover_history @> jsonb_build_array(jsonb_build_object('from_actor',st->>'reviewed_by')))) THEN
     RAISE EXCEPTION 'Independent authorized correction evidence required' USING ERRCODE='42501'; END IF;
    SELECT * INTO qa FROM public.analytical_amendment_events e WHERE e.request_id=req.id AND e.result_id=c.result_id
      AND e.revision=c.revision AND e.event_no=(st->>'event_no')::integer AND e.action='approved' AND e.evidence_token=st->>'token';
-   IF NOT FOUND OR qa.actor_id=c.recorded_by OR qa.actor_id::text=st->>'reviewed_by' THEN
+   IF NOT FOUND OR qa.actor_id=c.recorded_by OR qa.actor_id::text=st->>'reviewed_by'
+    OR EXISTS(SELECT 1 FROM public.results r WHERE r.id=c.result_id AND r.organization_id=lab
+      AND r.draft_handover_history @> jsonb_build_array(jsonb_build_object('from_actor',qa.actor_id::text))) THEN
     RAISE EXCEPTION 'Independent approval unavailable' USING ERRCODE='23514'; END IF;
    revised_row:=source_row_value || jsonb_build_object(
      'analytical_value',source_row_value->'analytical_value' || c.proposed_value || jsonb_build_object(

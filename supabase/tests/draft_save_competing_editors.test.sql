@@ -113,7 +113,50 @@ SELECT throws_ok($q$UPDATE public.results SET entered_value='Nil',canonical_valu
 SELECT throws_ok($q$UPDATE public.results SET entered_value='Nil',canonical_value=NULL WHERE id='f6100000-0000-4000-8000-000000000023'$q$,'23514','Enter Present or Absent','Unapproved qualitative convention refused');
 SELECT lives_ok($q$UPDATE public.results SET entered_value='Present',canonical_value=NULL,qualifier='present',is_below_mdl=false WHERE id='f6100000-0000-4000-8000-000000000023'$q$,'Presence result preserves exact text and qualifier');
 SELECT throws_ok($q$UPDATE public.results SET entered_value='Absent',canonical_value=0,qualifier='absent' WHERE id='f6100000-0000-4000-8000-000000000023'$q$,'23514','Recorded value, numeric representation or qualifier disagree; re-enter the result','Qualitative absence cannot be forged as a numeric zero');
-RESET ROLE;
 
+-- RES-07/08/09: prove qualitative count evidence survives independent review,
+-- approval, project release and the actual immutable-certificate source.
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.profiles SET full_name=CASE id
+ WHEN 'f6100000-0000-4000-8000-000000000002' THEN 'Synthetic release officer'
+ WHEN 'f6100000-0000-4000-8000-000000000005' THEN 'Synthetic QA'
+ ELSE full_name END
+ WHERE id IN ('f6100000-0000-4000-8000-000000000002','f6100000-0000-4000-8000-000000000005');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000003","role":"authenticated"}';
+SELECT lives_ok($q$UPDATE public.results SET entered_value='ND',canonical_value=NULL,qualifier='ND',is_below_mdl=true WHERE id='f6100000-0000-4000-8000-000000000017'$q$,'Store a distinct non-detect alongside Nil');
+SELECT is(public.submit_draft_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010','f6100000-0000-4000-8000-000000000007',
+ (SELECT jsonb_agg(jsonb_build_object('id',id,'expectedUpdatedAt',updated_at)) FROM public.results WHERE id IN (
+ 'f6100000-0000-4000-8000-000000000015','f6100000-0000-4000-8000-000000000017','f6100000-0000-4000-8000-000000000022','f6100000-0000-4000-8000-000000000023'))),4,'Submit the actual measured and qualitative rows');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010','pending_review','approve',
+ (SELECT jsonb_agg(jsonb_build_object('id',id,'expectedUpdatedAt',updated_at)) FROM public.results WHERE id IN (
+ 'f6100000-0000-4000-8000-000000000015','f6100000-0000-4000-8000-000000000017','f6100000-0000-4000-8000-000000000022','f6100000-0000-4000-8000-000000000023'))),4,'Independent supervisor reviews the actual rows');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000005","role":"authenticated"}';
+SELECT is(public.transition_review_results_for_actor(auth.uid(),public.get_my_org_id(),'f6100000-0000-4000-8000-000000000010','reviewed','approve',
+ (SELECT jsonb_agg(jsonb_build_object('id',id,'expectedUpdatedAt',updated_at)) FROM public.results WHERE id IN (
+ 'f6100000-0000-4000-8000-000000000015','f6100000-0000-4000-8000-000000000017','f6100000-0000-4000-8000-000000000022','f6100000-0000-4000-8000-000000000023'))),4,'Independent QA approves without numeric substitution');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f6100000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT lives_ok($q$SELECT public.release_project('f6100000-0000-4000-8000-000000000010')$q$,'Release the completed mixed-result project');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+SELECT ok((SELECT analytical_value->>'entered_value'='Nil' AND analytical_value->>'qualifier'='Nil'
+ AND analytical_value->'canonical_value'='null'::jsonb AND analytical_value->'is_below_mdl'='false'::jsonb
+ FROM public.result_approval_snapshots WHERE result_id='f6100000-0000-4000-8000-000000000022'),'Immutable approval snapshot preserves Nil without a point or ND flag');
+SELECT ok((SELECT analytical_value->>'entered_value'='ND' AND analytical_value->>'qualifier'='ND'
+ AND analytical_value->'canonical_value'='null'::jsonb AND analytical_value->'is_below_mdl'='true'::jsonb
+ FROM public.result_approval_snapshots WHERE result_id='f6100000-0000-4000-8000-000000000017'),'Immutable approval snapshot separately retains ND');
+CREATE TEMP TABLE scientific_count_manifest AS SELECT public.certificate_source(
+ 'f6100000-0000-4000-8000-000000000005','f6100000-0000-4000-8000-000000000010',true)::jsonb AS manifest;
+SELECT ok((SELECT v->'analytical_value'->>'entered_value'='Nil' AND v->'analytical_value'->>'qualifier'='Nil'
+ AND v->'analytical_value'->'canonical_value_text'='null'::jsonb
+ AND v->'analytical_value'->'canonical_value'='null'::jsonb AND v->'analytical_value'->'is_below_mdl'='false'::jsonb
+ FROM scientific_count_manifest m CROSS JOIN LATERAL jsonb_array_elements(m.manifest->'results') v
+ WHERE v->>'result_id'='f6100000-0000-4000-8000-000000000022'),'Certificate source preserves both null representations and the Nil qualifier');
+SELECT ok((SELECT v->'analytical_value'->>'entered_value'='ND' AND v->'analytical_value'->>'qualifier'='ND'
+ AND v->'analytical_value'->'canonical_value_text'='null'::jsonb AND v->'analytical_value'->'is_below_mdl'='true'::jsonb
+ FROM scientific_count_manifest m CROSS JOIN LATERAL jsonb_array_elements(m.manifest->'results') v
+ WHERE v->>'result_id'='f6100000-0000-4000-8000-000000000017'),'Certificate source retains distinct ND evidence');
 SELECT * FROM finish();
 ROLLBACK;
