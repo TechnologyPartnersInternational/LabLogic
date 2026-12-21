@@ -95,9 +95,10 @@ export function readBelowLoqPolicy(value: unknown, reference: unknown): {
     return {report_below_loq_as:'qualified_value',loq_reporting_reference:reference.trim()};
   throw new Error('Invalid recorded below-LOQ reporting policy or method reference');
 }
-export function formatBelowLoqValue(canonicalText: string | null, settings?: ReportingSettings): string {
+export function formatBelowLoqValue(canonicalText: string | null, settings?: ReportingSettings, sourceMatches = false): string {
   const policy=readBelowLoqPolicy(settings?.report_below_loq_as,settings?.loq_reporting_reference);
   if(policy.report_below_loq_as === '<LOQ') return '<LOQ';
+  if(!sourceMatches) throw new Error('Qualified estimate differs from the recorded measurement or approved conversion');
   if(canonicalText === null || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(canonicalText))
     throw new Error('Qualified estimate is missing its recorded canonical value');
   const point=Number(canonicalText),mdl=settings?.mdl,loq=settings?.loq;

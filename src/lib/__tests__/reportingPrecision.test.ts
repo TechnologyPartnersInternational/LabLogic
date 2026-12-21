@@ -92,4 +92,24 @@ describe('method-approved qualified estimates (#25 RES-07)',()=>{
     expect(()=>formatReportValue({...result,canonical_value:null},approved)).toThrow();
     expect(()=>reportValue({...edge,canonical_value_text:null},approved)).toThrow();
   });
+  it('rejects contradictory measured points in both renderers, including same-unit historical evidence',()=>{
+    for(const raw of ['0.34567','0.2345601','1e-400','234.56']){
+      expect(()=>formatReportValue({...result,entered_value:raw},approved)).toThrow();
+      expect(()=>reportValue({...edge,entered_value:raw},approved)).toThrow();
+    }
+    expect(formatReportValue({...result,entered_value:'0.234560'},approved)).toBe('0.235 (estimated, below LOQ)');
+    expect(reportValue({...edge,entered_value:'2.3456e-1'},approved)).toBe('0.235 (estimated, below LOQ)');
+    expect(formatReportValue({...result,entered_value:'0.34567'},legacy)).toBe('<LOQ>');
+    expect(reportValue({...edge,entered_value:'0.34567'},legacy)).toBe('<LOQ>');
+  });
+  it('verifies scientific count notation before reporting a method-qualified microbiology estimate',()=>{
+    const count:ReportValue={...result,entered_value:'7.50x10^1',entered_unit:'CFU/100 mL',canonical_unit:'CFU/100 mL',canonical_value:75};
+    const policy={...approved,canonical_unit:'CFU/100 mL',mdl:1,loq:100,decimal_places:0};
+    const countEdge={...count,canonical_value_text:'75'};
+    expect(formatReportValue(count,policy)).toBe('75 (estimated, below LOQ)');
+    expect(reportValue(countEdge,policy)).toBe('75 (estimated, below LOQ)');
+    expect(()=>formatReportValue({...count,entered_value:'8.50x10^1'},policy)).toThrow();
+    expect(()=>reportValue({...countEdge,entered_value:'8.50x10^1'},policy)).toThrow();
+
+  });
 });

@@ -1,4 +1,4 @@
-import { verifiedConvertedEntry } from '../../supabase/functions/_shared/entryUnits';
+import { verifiedConvertedEntry, verifiedSameUnitPoint } from '../../supabase/functions/_shared/entryUnits';
 import { formatBelowMdlValue, formatBelowLoqValue, formatQuantifiedValue, type ReportingSettings } from '../../supabase/functions/_shared/reportingPrecision';
 export type ReportValue = {
   entered_value: string | null;
@@ -57,7 +57,7 @@ export function formatReportValue(result: ReportValue, settings?: ReportingSetti
   }
   if (qualifier === 'below_loq') {
     if ((!sameUnit&&!converted) || !finiteNumber(text)) throw new Error('Below-LOQ result cannot be verified');
-    return formatBelowLoqValue(canonicalText,settings);
+    return formatBelowLoqValue(canonicalText,settings,converted || (sameUnit && verifiedSameUnitPoint(text,result.canonical_unit!,canonicalText)));
   }
   if (sameUnit) return !qualifier && finiteNumber(text) ? formatQuantifiedValue(text, canonicalText, settings) : text;
   if ((Array.isArray(settings?.allowed_units)&&!converted) || qualifier || !finiteNumber(text) || result.canonical_value === null || !Number.isFinite(result.canonical_value)) {
