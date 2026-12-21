@@ -41,7 +41,7 @@ function FeedbackSession({projectId,resultId,revision,actor,lab,roleKey}:Props&{
       {query.isFetching?<p role="status">Loading feedback history…</p>:query.isError?<p role="alert">Feedback history could not be verified. Reload the result or check your access.</p>:query.data&&<>
         {!query.data.rows.length&&<p>No recorded feedback events on this page.</p>}
         {query.data.rows.map(r=><div className="border-t pt-2 space-y-1" key={r.id}>
-          <p className="font-medium">{labels[r.event_kind]} · <time dateTime={r.created_at} title={r.created_at}>{formatLabTimestamp(r.created_at)}</time></p>
+          <p className="font-medium">{r.event_kind==='rejected'&&r.from_status==='reviewed'&&r.to_status==='pending_review'?'Returned for supervisory review':labels[r.event_kind]} · <time dateTime={r.created_at} title={r.created_at}>{formatLabTimestamp(r.created_at)}</time></p>
           <p className="text-muted-foreground break-all">{r.actor_name||'Name unavailable'} · {r.actor_id||r.actor_source}</p>
           {r.reason!==null&&<p className="whitespace-pre-wrap break-words">{r.reason}</p>}
           {(r.event_kind==='note_saved'||r.event_kind==='resubmitted')&&<p className="whitespace-pre-wrap break-words">{r.analyst_note||'No note recorded'}</p>}

@@ -332,6 +332,38 @@ SELECT count(*) FROM public.results r
  AND r.canonical_value=1.2;
 """, actors)
     check(evidence == "4000", "exact independent approval evidence for all measured results")
+    # Each row must retain precisely its own approval-time configuration and
+    # analytical evidence, including optional and null-valued fields.
+    snapshot_matches = sql("""
+SELECT count(*) FROM public.results r
+ JOIN public.result_approval_snapshots a ON a.result_id=r.id
+   AND a.organization_id=r.organization_id AND a.approved_at=r.approved_at
+   AND a.approved_by=r.approved_by AND a.sample_id=r.sample_id
+ JOIN public.parameter_configs c ON c.id=r.parameter_config_id AND c.organization_id=r.organization_id
+ JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=r.organization_id
+ JOIN public.methods m ON m.id=c.method_id AND m.organization_id=r.organization_id
+ JOIN public.profiles approver ON approver.id=r.approved_by AND approver.organization_id=r.organization_id
+ WHERE r.organization_id='f3504000-0000-4000-8000-000000000001' AND r.status='approved'
+ AND a.approver_name IS NOT DISTINCT FROM nullif(btrim(approver.full_name),'')
+ AND a.metadata = jsonb_build_object(
+    'parameter_config_id', c.id, 'parameter_id', p.id, 'method_id', m.id,
+    'config_updated_at', c.updated_at, 'matrix', c.matrix,
+    'canonical_unit', c.canonical_unit, 'mdl', c.mdl, 'loq', c.loq,
+    'decimal_places', c.decimal_places, 'report_below_mdl_as', c.report_below_mdl_as,
+    'parameter_name', p.name, 'parameter_abbr', p.abbreviation,
+    'lab_section', p.lab_section, 'analyte_group', p.analyte_group,
+    'method_code', m.code, 'method_name', m.name
+  )
+ AND a.analytical_value = jsonb_build_object(
+      'entered_value', r.entered_value, 'entered_unit', r.entered_unit,
+      'canonical_value', r.canonical_value, 'canonical_unit', r.canonical_unit,
+      'is_below_mdl', r.is_below_mdl, 'qualifier', r.qualifier,
+      'is_calculated', r.is_calculated, 'calculation_provenance_id', r.calculation_provenance_id, 'entered_by', r.entered_by,
+      'entered_at', r.entered_at, 'analysis_date', r.analysis_date, 'batch_id', r.batch_id, 'instrument_id', r.instrument_id, 'draft_edit_reason', r.draft_edit_reason, 'draft_edit_number', r.draft_edit_number, 'draft_handover_history', r.draft_handover_history, 'submission_warning_explanation', r.submission_warning_explanation, 'reviewed_by', r.reviewed_by,
+      'reviewed_at', r.reviewed_at, 'revision_number', r.revision_number
+    );
+""")
+    check(snapshot_matches == "4000", "exact catalogue and analytical JSON for every approved result")
     check(sql("SELECT count(*) FROM public.samples WHERE project_id='f3504000-0000-4000-8000-000000000004' AND status='completed';") == "100",
           "all sample completion states derived without reports page")
     # Each result must retain its own audit and inbox evidence after batching.

@@ -149,6 +149,10 @@ export function certificateSections(source: unknown): {header:string[];records:C
   if (amended && (m.amends_version!==m.version-1 || m.original_certificate_number!==m.certificate_number ||
       typeof m.amendment_reason!=="string" || !m.amendment_reason.trim() || m.amendment_reason.length>500 ||
       typeof m.amendment_date!=="string" || !/^\d{4}-\d{2}-\d{2}$/.test(m.amendment_date))) throw new Error("Invalid amendment evidence");
+  const analytical=m.amendment_kind==="analytical";
+  if(m.amendment_kind!==undefined&&(!amended||!analytical||
+    typeof m.analytical_amendment_request_id!=="string"||typeof m.analytical_source_pdf_sha256!=="string"||
+    !/^[a-f0-9]{64}$/.test(m.analytical_source_pdf_sha256))) throw new Error("Invalid analytical amendment evidence");
   const lines = [
     required(m.lab_name), "Laboratory address: " + recordedText(m.lab_address),
     ...(Object.prototype.hasOwnProperty.call(m,'lab_phone') ? ["Laboratory phone: " + recordedText(m.lab_phone)] : []),
@@ -163,7 +167,7 @@ export function certificateSections(source: unknown): {header:string[];records:C
     ...(amended ? ["AMENDED CERTIFICATE - supersedes version " + m.amends_version,
       "Original certificate: " + required(m.original_certificate_number) + " | Version 1",
       "Amendment date: " + required(m.amendment_date),
-      "Reason (reporting scope only): " + required(m.amendment_reason)] : []),
+      (analytical ? "Reason (analytical correction): " : "Reason (reporting scope only): ") + required(m.amendment_reason)] : []),
     ...(scoped ? ["Scoped report issue date: "+required(m.release_date)] :
       ["Recorded release date: "+required(m.release_date),"Certificate issue date: "+required(m.release_date)]),
     "Client: " + required(m.client_name), "Client address: " + optional(m.client_address),
@@ -211,6 +215,7 @@ export function certificateSections(source: unknown): {header:string[];records:C
       "Result: " + reportValue(v,md) + " " + required(v.canonical_unit)
     ];
     const metadataLines = [
+      ...(r.analytical_correction!==undefined ? ["Analytical correction: "+required(obj(r.analytical_correction).reason)] : []),
       ...(Object.prototype.hasOwnProperty.call(v,"analysis_date") ? [
         "Recorded analysis date: " + analysisDate(v.analysis_date)
       ] : []),

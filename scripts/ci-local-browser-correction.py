@@ -280,7 +280,14 @@ return !!d && [...d.querySelectorAll('h2')].some(h=>h.textContent.trim()==='CORR
         analyst.expect_text('Submit Results for Review')
         analyst.click("//*[@role='alertdialog']//button[normalize-space(.)='Submit for Review']", 'xpath')
         wait_for(lambda: result()['status'] == 'pending_review', 'analyst submits corrected revision')
-    for role, stage, button in [('supervisor', 'reviewed', 'Approve Selected for QA'), ('qa', 'approved', 'Final Approve Selected')]:
+    # REV-07: exercise a real QA review-deficiency return after the first
+    # supervisor review. It must not become an analyst correction or alter any
+    # analytical evidence. Separate browser sessions perform the fresh review.
+    deficiency = 'Synthetic QA review deficiency: verify method record'
+    for role, stage, button in [('supervisor', 'reviewed', 'Approve Selected for QA'),
+                                ('qa', 'pending_review', 'Reject Selected'),
+                                ('supervisor', 'reviewed', 'Approve Selected for QA'),
+                                ('qa', 'approved', 'Final Approve Selected')]:
         with Browser() as browser:
             sign_in(browser, role)
             review(browser)
@@ -289,8 +296,54 @@ return !!d && [...d.querySelectorAll('h2')].some(h=>h.textContent.trim()==='CORR
             browser.expect_text('Analysis date: ' + metadata_date)
             browser.expect_text('Batch ID: ' + metadata_batch)
             browser.expect_text('Instrument ID: ' + metadata_instrument)
+            if role == 'supervisor' and result().get('rejection_reason') == deficiency:
+                browser.expect_text('Last recorded return reason')
+                browser.expect_text(deficiency)
+                browser.button('Load feedback history')
+                browser.expect_text('Returned for supervisory review')
             browser.click(detail_trigger)
             browser.button('Select eligible (1)')
+            if stage == 'pending_review':
+                reviewed = result()
+                check(reviewed['status'] == 'reviewed' and reviewed['reviewed_by'] == actors['supervisor'],
+                      'technical review before QA deficiency return')
+                browser.button(button)
+                browser.expect_text('Reason category and return stage')
+                browser.click("//label[contains(normalize-space(.),'Review deficiency - supervisor review')]/input", 'xpath')
+                browser.expect_text('without editing values')
+                disabled = "return [...document.querySelectorAll('[role=alertdialog] button')].find(b=>b.textContent.trim()==='Reject Selected Results')?.disabled;"
+                check(browser.command('POST', '/execute/sync', {'args': [], 'script': disabled}) is True,
+                      'blank supervisory return reason refused')
+                browser.fill('textarea[aria-label="General rejection reason"]', deficiency)
+                wait_for(lambda: browser.command('POST', '/execute/sync', {'args': [], 'script': disabled}) is False,
+                         'reason enables supervisory return')
+                check(result() == reviewed, 'opening return dialog does not change result')
+                browser.button('Cancel')
+                check(result() == reviewed, 'cancelled supervisory return does not change result')
+                browser.button(button)
+                browser.click("//label[contains(normalize-space(.),'Review deficiency - supervisor review')]/input", 'xpath')
+                browser.fill('textarea[aria-label="General rejection reason"]', deficiency)
+                browser.button('Reject Selected Results')
+                wait_for(lambda: result()['status'] == 'pending_review', 'QA returns to technical review')
+                returned = result()
+                fields = ('entered_by', 'entered_value', 'canonical_value', 'entered_unit',
+                          'canonical_unit', 'analysis_date', 'batch_id', 'instrument_id',
+                          'revision_number', 'draft_edit_number', 'draft_edit_reason')
+                check(all(returned[k] == reviewed[k] for k in fields)
+                      and returned['reviewed_by'] is None and returned['reviewed_at'] is None
+                      and returned['approved_by'] is None and returned['approved_at'] is None
+                      and returned['rejected_by'] == actors['qa'] and returned['rejection_reason'] == deficiency
+                      and returned['updated_at'] != reviewed['updated_at'] and snapshots() == history,
+                      'supervisory return preserves measurements and old approval, clears review')
+                notices = json.loads(sql("""SELECT coalesce(jsonb_agg(jsonb_build_object(
+                    'recipient',user_id,'source',source_user_id,'link',link,'message',message)),'[]'::jsonb)
+                  FROM public.notifications WHERE organization_id=:'lab'::uuid AND entity_id=:'result'::uuid
+                    AND title='Result returned for supervisory review';"""))
+                check(len(notices) == 1 and notices[0]['recipient'] == actors['supervisor']
+                      and notices[0]['source'] == actors['qa'] and notices[0]['link'] == '/review'
+                      and deficiency in notices[0]['message'], 'exact supervisor-only deficiency notification')
+                print('REV-07: actual QA supervisory return, immutable measurement evidence and assigned recipient verified.', flush=True)
+                continue
             browser.button(button)
             browser.expect_text('Authorize 1 selected results.')
             browser.button('Confirm approval')
@@ -357,6 +410,102 @@ COMMIT;""", admin=actors['admin'], before_result=RESULT[:-1]).splitlines()[-1])
     verify_project_register(sql, sign_in, actors)
     verify_unused_test_removal(sql, sign_in, actors)
     verify_microbiology_entry(sql, sign_in, actors, status)
+    verify_three_department_review(sql, sign_in, actors)
+
+
+def verify_three_department_review(sql, sign_in, actors):
+    """ROLE-08/17: actual three-department project; only assigned supervision and independent QA can authorize."""
+    project = 'f3504900-0000-4000-8000-000000000001'
+    sample = 'f3504900-0000-4000-8000-000000000002'
+    title = 'CI Three Department Role Scope'
+    row_ids = {key: 'f3504900-0000-4000-8000-00000000000' + suffix
+               for key, suffix in [('SP1','3'), ('WOB','4'), ('MCFU','5')]}
+    ids = {'wet_id':row_ids['SP1'],'instrument_id':row_ids['WOB'],'micro_id':row_ids['MCFU']}
+    for key, email in [('instrument','ci-scale-custom-analyst@lablogic.test'),
+                       ('micro','ci-scale-microbiologist@lablogic.test')]:
+        ids[key] = sql("""SELECT p.id FROM public.profiles p JOIN auth.users u ON u.id=p.id
+            WHERE p.organization_id=:'lab'::uuid AND p.deactivated_at IS NULL AND u.email=:'email';""", email=email)
+        check(bool(re.fullmatch(r'[0-9a-f-]{36}', ids[key])), 'independent actor '+key)
+    check(len({actors['analyst'], ids['instrument'], ids['micro'], actors['supervisor'], actors['qa'], actors['admin']}) == 6,
+          'six independently authenticated actors')
+    sql("""
+BEGIN;
+INSERT INTO public.projects(id,code,title,client_id,organization_id)
+ VALUES(:'role_project','CI-ROLE-SCOPE',:'role_title','f3504000-0000-4000-8000-000000000003',:'lab');
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id)
+ VALUES(:'role_sample',:'role_project','ROLE-S1','surface_water',current_date,:'lab');
+INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl,analysis_date)
+ SELECT v.id::uuid,:'role_sample',c.id,v.actor::uuid,:'lab','draft',v.value,v.value::numeric,c.canonical_unit,c.canonical_unit,false,current_date
+ FROM (VALUES (:'wet_id',:'analyst','SP1','2.1'),(:'instrument_id',:'instrument','WOB','3.4'),(:'micro_id',:'micro','MCFU','20')) v(id,actor,abbr,value)
+ JOIN public.parameters p ON p.abbreviation=v.abbr AND p.organization_id=:'lab'::uuid
+ JOIN public.parameter_configs c ON c.parameter_id=p.id AND c.organization_id=p.organization_id AND c.matrix='surface_water';
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'analyst','role','authenticated')::text,true);
+UPDATE public.results SET status='pending_review' WHERE id=:'wet_id'::uuid;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'instrument','role','authenticated')::text,true);
+UPDATE public.results SET status='pending_review' WHERE id=:'instrument_id'::uuid;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'micro','role','authenticated')::text,true);
+UPDATE public.results SET status='pending_review' WHERE id=:'micro_id'::uuid;
+COMMIT;
+""", role_project=project, role_sample=sample, role_title=title, analyst=actors['analyst'], **ids)
+
+    def rows():
+        return json.loads(sql("""SELECT jsonb_object_agg(p.abbreviation,jsonb_build_object('row',to_jsonb(r),'name',p.name,'department',p.department_id))
+            FROM public.results r JOIN public.parameter_configs c ON c.id=r.parameter_config_id AND c.organization_id=r.organization_id
+            JOIN public.parameters p ON p.id=c.parameter_id AND p.organization_id=c.organization_id
+            WHERE r.sample_id=:'role_sample'::uuid AND r.organization_id=:'lab'::uuid;""",role_sample=sample))
+
+    initial = rows()
+    check(set(initial)==set(row_ids) and len({x['department'] for x in initial.values()})==3
+          and all(x['row']['status']=='pending_review' and x['row']['id']==row_ids[k] for k,x in initial.items()),
+          'exact three departments with one submitted analytical result each')
+    labels = {key:'Select ROLE-S1 / '+x['name'] for key,x in initial.items()}
+    def open_project(browser, role):
+        sign_in(browser, role)
+        browser.go(ORIGIN+'/review')
+        browser.expect_text(title)
+        browser.click("//tr[.//span[normalize-space(.)='"+title+"']]//button[normalize-space(.)='Open review']",'xpath')
+
+    with Browser() as admin:
+        open_project(admin,'admin')
+        admin.expect_text('Read-only review stage.')
+        wait_for(lambda: admin.command('POST','/execute/sync',{'args':[list(labels.values())],'script':"""
+const all=Array.from(document.querySelectorAll('input[type=checkbox][aria-label]'));
+const buttons=Array.from(document.querySelectorAll('button'));
+return arguments[0].every(label=>all.some(e=>e.getAttribute('aria-label')===label&&e.disabled))
+ && !buttons.some(b=>['Approve Selected for QA','Final Approve Selected','Reject Selected'].includes(b.textContent.trim()));
+"""}), 'administrator sees all submitted cells read-only')
+    check(rows()==initial,'administrator-only review does not alter any result')
+    with Browser() as supervisor:
+        open_project(supervisor,'supervisor')
+        supervisor.button('Select eligible (1)')
+        wait_for(lambda: supervisor.command('POST','/execute/sync',{'args':[labels['SP1'],[labels['WOB'],labels['MCFU']]],'script':"""
+const all=Array.from(document.querySelectorAll('input[type=checkbox][aria-label]'));
+const one=all.find(e=>e.getAttribute('aria-label')===arguments[0]);
+return !!one && one.checked && !one.disabled && arguments[1].every(label=>{
+ const e=all.find(e=>e.getAttribute('aria-label')===label);return !e || (e.disabled&&!e.checked);
+});
+"""}), 'assigned supervisor selects only wet chemistry result')
+        supervisor.button('Approve Selected for QA')
+        supervisor.expect_text('Authorize 1 selected results.')
+        supervisor.button('Confirm approval')
+        wait_for(lambda: rows()['SP1']['row']['status']=='reviewed','actual scoped supervisory transition')
+    reviewed = rows()
+    check(reviewed['SP1']['row']['reviewed_by']==actors['supervisor'] and all(reviewed[k]==initial[k] for k in ('WOB','MCFU')),
+          'technical review leaves both other departments byte-for-byte unchanged')
+    with Browser() as qa:
+        open_project(qa,'qa')
+        qa.button('Select eligible (1)')
+        qa.button('Final Approve Selected')
+        qa.expect_text('Authorize 1 selected results.')
+        qa.button('Confirm approval')
+        wait_for(lambda: rows()['SP1']['row']['status']=='approved','independent QA approves reviewed result')
+    final = rows()
+    r = final['SP1']['row']
+    check(r['entered_by']==actors['analyst'] and r['reviewed_by']==actors['supervisor'] and r['approved_by']==actors['qa']
+          and r['approved_at'] and r['canonical_value']==initial['SP1']['row']['canonical_value']
+          and all(final[k]==initial[k] for k in ('WOB','MCFU')), 'independent QA and unchanged unrelated department evidence')
+    print('ROLE-08/17: real three-department review; admin read-only, assigned supervisor and independent QA authorize only the reviewed result.',flush=True)
 
 
 def verify_status_views(sign_in, sample_state, ready, released=False):
@@ -422,6 +571,17 @@ return !!action && action.disabled===!arguments[2];
         analyst.expect_text(f'{finished}/1 visible samples completed / released')
         analyst.expect_text(f'{100 * finished}% of visible results approved')
         check(analyst.command('POST', '/execute/sync', {'args': [], 'script': "return document.querySelector('input[aria-label=\"CORR-S1 / SP1\"]').disabled;"}) == bool(finished), 'assigned analyst editability agrees with workflow')
+    if finished:
+        for role in ('admin', 'supervisor'):
+            with Browser() as viewer:
+                sign_in(viewer, role)
+                viewer.go(ORIGIN + '/results/scale-chemistry?project=' + PROJECT)
+                viewer.element('input[aria-label="CORR-S1 / SP1"]')
+                check(viewer.command('POST', '/execute/sync', {'args': [], 'script': """
+const e=document.querySelector('input[aria-label="CORR-S1 / SP1"]');
+return !!e && e.disabled && e.value==='1.5';
+"""}) is True, 'approved or released result is read-only for ' + role)
+        print('REV-13: assigned supervisor and administrator see the unchanged approved value but cannot edit it.', flush=True)
     print('REV-10/PRJ-08/REP-01: cross-view sample and release status verified for ' + sample_state, flush=True)
 
 
@@ -787,7 +947,7 @@ SELECT jsonb_object_agg(s.sample_id,to_jsonb(r))
             'args': [cell_feedback], 'script': 'return document.querySelector(arguments[0])?.getAttribute("aria-expanded") === "false";'}),
             'saved reviewer feedback popover closed')
         supervisor.button('Reject Selected')
-        supervisor.expect_text('This will send 1 selected results back')
+        supervisor.expect_text('This will return 1 selected results to the analyst for correction and renewed review.')
         supervisor.expect_text('Individual comments (1):')
         supervisor.expect_text(specific)
         supervisor.fill('textarea[aria-label="General rejection reason"]', general)

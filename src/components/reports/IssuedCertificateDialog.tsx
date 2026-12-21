@@ -6,6 +6,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { verifiedCertificateBytes } from '@/lib/certificateArtifact';
+import { AnalyticalAmendmentIntake } from './AnalyticalAmendmentIntake';
 
 // Only locally authored workflow refusals may be displayed verbatim.
 class CertificateDisplayError extends Error {}
@@ -25,6 +26,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
   const [status,setStatus]=useState('');
   const [baseVersion,setBaseVersion]=useState<number|null>(null);
   const [baseScope,setBaseScope]=useState<boolean|null>(null);
+  const [baseHash,setBaseHash]=useState<string|null>(null);
   const [versionText,setVersionText]=useState('');
   const [amendReason,setAmendReason]=useState('');
   const [amendConfirmed,setAmendConfirmed]=useState(false);
@@ -45,7 +47,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
     const actor=user.id;
     running.current=true;
     setBusy(true); setStatus('');
-    if(mode==='latest'){setBaseVersion(null);setBaseScope(null);setAmendConfirmed(false);}
+    if(mode==='latest'){setBaseVersion(null);setBaseScope(null);setBaseHash(null);setAmendConfirmed(false);}
     async function verifySession() {
       ensureActive();
       const {data,error}=await supabase.auth.getUser();
@@ -60,7 +62,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
       if(amend) {
         const result=await supabase.functions.invoke('issue-certificate',{body:{projectId,includeCalculated:choice,confirmAuthorization:true,expectedActor:actor,expectedLab:org,
           expectedVersion:baseVersion,amendmentReason:amendReason.trim()}});
-        if(result.error) {setBaseVersion(null);setBaseScope(null);setAmendConfirmed(false);throw new CertificateDisplayError('Amendment not confirmed. Retrieve the latest version before retrying.');}
+        if(result.error) {setBaseVersion(null);setBaseScope(null);setBaseHash(null);setAmendConfirmed(false);throw new CertificateDisplayError('Amendment not confirmed. Retrieve the latest version before retrying.');}
         await verifySession();
       }
       const retrieve=()=>supabase.rpc('get_issued_certificate_for_actor',{
@@ -85,7 +87,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
       }
       ensureActive();
       if(stored.error) throw new CertificateDisplayError('Certificate access unavailable');
-      if(!stored.data) {setStatus('No requested certificate version is stored for this project.');if(mode==='latest'){setBaseVersion(null);setBaseScope(null);}return;}
+      if(!stored.data) {setStatus('No requested certificate version is stored for this project.');if(mode==='latest'){setBaseVersion(null);setBaseScope(null);setBaseHash(null);}return;}
       const value:unknown=JSON.parse(stored.data);
       if(!value || typeof value!=='object' || Array.isArray(value)) throw new CertificateDisplayError('Invalid stored certificate');
       const {number,pdf_base64:base64,pdf_sha256:sha256,version:storedVersion,include_calculated:storedScope,
@@ -121,12 +123,12 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
         ' | Calculated results: '+(storedScope?'included':'excluded'));
       if(created)setConfirmed(false);
       if((mode==='latest'||amend) && typeof storedScope==='boolean') {
-        setBaseVersion(storedVersion);setBaseScope(storedScope);setChoice(null);setConfirmed(false);setAmendConfirmed(false);setAmendReason('');
+        setBaseVersion(storedVersion);setBaseScope(storedScope);setBaseHash(typeof sha256==='string'?sha256:null);setChoice(null);setConfirmed(false);setAmendConfirmed(false);setAmendReason('');
       }
-    } catch(err) {if(active.current){if(amend){setBaseVersion(null);setBaseScope(null);setAmendConfirmed(false);}toast.error(err instanceof CertificateDisplayError?err.message:'Certificate could not be verified or retrieved. Refresh and check the stored certificate and your access before retrying.');}}
+    } catch(err) {if(active.current){if(amend){setBaseVersion(null);setBaseScope(null);setBaseHash(null);setAmendConfirmed(false);}toast.error(err instanceof CertificateDisplayError?err.message:'Certificate could not be verified or retrieved. Refresh and check the stored certificate and your access before retrying.');}}
     finally {running.current=false;if(active.current)setBusy(false);}
   }
-  return <Dialog open={open} onOpenChange={v=>{if(running.current)return;setOpen(v);if(!v){setChoice(null);setConfirmed(false);setStatus('');setBaseVersion(null);setBaseScope(null);setVersionText('');setAmendReason('');setAmendConfirmed(false);}}}>
+  return <Dialog open={open} onOpenChange={v=>{if(running.current)return;setOpen(v);if(!v){setChoice(null);setConfirmed(false);setStatus('');setBaseVersion(null);setBaseScope(null);setBaseHash(null);setVersionText('');setAmendReason('');setAmendConfirmed(false);}}}>
     <DialogTrigger asChild><Button variant="outline" size="sm" disabled={!org}>Issued certificate</Button></DialogTrigger>
     <DialogContent className="max-h-[85vh] overflow-y-auto">
       <DialogHeader><DialogTitle>Permanent certificate record</DialogTitle>
@@ -154,6 +156,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
         <label className="flex gap-2 text-sm"><input type="checkbox" checked={amendConfirmed} onChange={e=>setAmendConfirmed(e.target.checked)}/> I authorize this reporting-scope amendment under the laboratory policy. Previous versions will remain retrievable.</label>
         <Button disabled={busy||baseVersion>=1000||choice===null||choice===baseScope||!amendReason.trim()||!amendConfirmed} onClick={()=>void execute('amend')}>Authorize amended certificate</Button>
       </fieldset>}
+      {isQaOfficer && user?.id && org && baseVersion!==null && baseHash!==null && <AnalyticalAmendmentIntake key={JSON.stringify([user.id,org,projectId,baseVersion,baseHash])} actor={user.id} lab={org} projectId={projectId} verifiedVersion={baseVersion} verifiedHash={baseHash}/>}
       {status && <p role="status" className="text-sm">{status}</p>}
     </DialogContent>
   </Dialog>;

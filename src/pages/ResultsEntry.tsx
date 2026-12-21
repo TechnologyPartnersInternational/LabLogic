@@ -1,3 +1,4 @@
+import { AnalyticalAmendmentWork } from '@/components/results/AnalyticalAmendmentWork';
 import {DraftHandoverButton} from '@/components/results/DraftHandoverButton';
 import { WorkspaceHeading } from '@/components/workspace/Workspace';
 import React, { useState, useMemo, useEffect, useLayoutEffect } from 'react';
@@ -54,7 +55,7 @@ function ResultsEntrySession() {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { isAdmin, isLabSupervisor, isQaOfficer, roles } = useAuth();
+  const { user, profile, isAdmin, isLabSupervisor, isQaOfficer, roles } = useAuth();
   
   const sampleIdFromUrl = searchParams.get('sample');
   const projectIdFromUrl = searchParams.get('project');
@@ -257,6 +258,10 @@ function ResultsEntrySession() {
           </TabsContent>
         </Tabs>
       </div>
+      {!entryBusy&&user?.id&&profile?.organization_id&&projects?.some(p=>p.id===selectedProjectId&&p.status==='completed')&&
+        roles.some(r=>['wet_chemistry_analyst','instrumentation_analyst','microbiology_analyst'].includes(r.role))&&
+        <AnalyticalAmendmentWork key={JSON.stringify([user.id,profile.organization_id,selectedProjectId,activeDepartment.id])}
+          actor={user.id} lab={profile.organization_id} projectId={selectedProjectId} departmentId={activeDepartment.id}/>}
       {selectedProjectId && <details className="lab-section-card">
         <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">Sample status and visible approval progress</summary>
         {progressQuery.isError ? <p role="alert" className="p-4 text-destructive">Progress unavailable. <button type="button" className="underline" onClick={() => void progressQuery.refetch()}>Retry</button></p>

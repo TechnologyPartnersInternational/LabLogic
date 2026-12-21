@@ -6,14 +6,14 @@ import ReviewQueue from './ReviewQueue';
 import {toast} from 'sonner';
 
 const state=vi.hoisted(()=>({
-  actor:'qa',role:'qa_officer',projectStatus:'active',issued:null as string|null,
+  actor:'qa',role:'qa_officer',additionalRoles:[] as string[],projectStatus:'active',issued:null as string|null,
   rows:[] as Record<string,unknown>[],samples:[] as {id:string;sample_id:string;matrix:string;status:string}[],rpc:vi.fn(),from:vi.fn(),evidenceRpc:vi.fn(),
 }));
 vi.mock('@/hooks/useDepartments',()=>({useDepartments:()=>({data:[{id:'wet',name:'Wet Chemistry'}]})}));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({
   user:{id:state.actor},profile:{id:state.actor,organization_id:'lab'},
-  roles:[{role:state.role,department_id:state.role==='lab_supervisor'?'wet':null,lab_section:null}],
-  loading:false,isQaOfficer:state.role==='qa_officer',isAdmin:false,isLabSupervisor:state.role==='lab_supervisor',
+  roles:[state.role,...state.additionalRoles].map(role=>({role,department_id:role==='lab_supervisor'?'wet':null,lab_section:null})),
+  loading:false,isQaOfficer:[state.role,...state.additionalRoles].includes('qa_officer'),isAdmin:[state.role,...state.additionalRoles].includes('admin'),isLabSupervisor:[state.role,...state.additionalRoles].includes('lab_supervisor'),
 })}));
 vi.mock('@/hooks/useProjects',()=>({useProjects:()=>({data:[{id:'project',code:'SYN',title:'Synthetic test',status:state.projectStatus,results_issued_date:state.issued}]})}));
 vi.mock('@/hooks/useSamples',()=>({useSamplesByProject:()=>({
@@ -58,7 +58,7 @@ async function project(){
 }
 describe('separate-role controlled correction and QA review (#37 #47)',()=>{
  beforeEach(()=>{
-  state.actor='qa';state.role='qa_officer';state.projectStatus='active';state.issued=null;
+  state.actor='qa';state.role='qa_officer';state.additionalRoles=[];state.projectStatus='active';state.issued=null;
   state.samples=[{id:'sample',sample_id:'SYN-1',matrix:'surface_water',status:'completed'}];
   state.rows=[row('measured','Measured hardness',150),row('calculated','Calculated hardness',174.3,true),row('pending','Other analyte',2,false,'reviewed')];
   state.evidenceRpc.mockReset();state.evidenceRpc.mockImplementation(async(_name:string,args:{_result_ids:string[]})=>({
@@ -228,6 +228,19 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
     _items:[{id:'pending',expectedUpdatedAt:updated,reason:'Repeat checks\n\nSpecific issue: Check transcription'},{id:'second',expectedUpdatedAt:updated,reason:'Repeat checks\n\nSpecific issue: Check dilution'}],
   }));
  });
+ it('routes a QA review deficiency to supervisory review with exact selected revision',async()=>{
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
+  fireEvent.click(screen.getByRole('button',{name:'Reject Selected'}));
+  fireEvent.click(await screen.findByRole('radio',{name:'Review deficiency - supervisor review'}));
+  fireEvent.change(screen.getByLabelText('General rejection reason'),{target:{value:'Verify the method record'}});
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('without editing values');
+  fireEvent.click(screen.getByRole('button',{name:'Reject Selected Results'}));
+  await waitFor(()=>expect(state.rpc).toHaveBeenCalledWith('transition_review_results_for_actor',{
+    _expected_actor:'qa',_expected_lab:'lab',_project_id:'project',_stage:'reviewed',_action:'return_supervisor',
+    _items:[{id:'pending',expectedUpdatedAt:updated,reason:'Verify the method record'}],
+  }));
+ });
  it('does not reject selected reviewed results if the confirmation is cancelled',async()=>{
   mount();await project();
   fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
@@ -251,6 +264,43 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Select eligible (1)'}));
   expect(screen.getByLabelText('Department')).toBeDisabled();
   expect(screen.getByLabelText('Select SYN-1 / Other analyte')).toBeChecked();
+ });
+ it('allows selection only for the assigned department in a three-department review',async()=>{
+  state.actor='supervisor';state.role='lab_supervisor';
+  const wet=row('wet','Wet analyte',2,false,'pending_review'),metal=row('metal','Metal',3,false,'pending_review'),micro=row('micro','Microbial count',4,false,'pending_review');
+  metal.parameter_config.parameter.department_id='instrumentation';metal.parameter_config.parameter.lab_section='instrumentation';
+  micro.parameter_config.parameter.department_id='microbiology';micro.parameter_config.parameter.lab_section='microbiology';
+  state.rows=[wet,metal,micro];
+  mount();await project();
+  fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
+  expect(screen.getByLabelText('Select SYN-1 / Wet analyte')).toBeChecked();
+  for(const label of ['Select SYN-1 / Metal','Select SYN-1 / Microbial count']){
+    const cell=screen.queryByLabelText(label);if(cell)expect(cell).toBeDisabled();
+  }
+  expect(state.rpc).not.toHaveBeenCalled();
+ });
+ it('does not give an administrator-only account analytical approval controls',async()=>{
+  state.actor='admin';state.role='admin';state.rows=[row('waiting','Waiting result',2,false,'pending_review')];
+  mount();await project();
+  expect(await screen.findByText(/Read-only review stage/)).toBeInTheDocument();
+  expect(screen.queryByRole('button',{name:'Approve Selected for QA'})).not.toBeInTheDocument();
+  expect(screen.queryByRole('button',{name:'Reject Selected'})).not.toBeInTheDocument();
+  expect(state.rpc).not.toHaveBeenCalled();
+ });
+ it('allows a combined supervisor and QA identity to approve only another reviewer’s result',async()=>{
+  state.actor='combined';state.role='lab_supervisor';state.additionalRoles=['qa_officer'];
+  const own=row('own','Own review',2,false,'reviewed');own.reviewed_by='combined';
+  const independent=row('independent','Independent review',3,false,'reviewed');
+  state.rows=[own,independent];
+  mount();await project();
+  const tab=await screen.findByRole('tab',{name:'Reviewed (QA Pending)'});
+  fireEvent.mouseDown(tab,{button:0,ctrlKey:false});fireEvent.click(tab);
+  fireEvent.click(await screen.findByRole('button',{name:'Select eligible (1)'}));
+  expect(screen.getByLabelText('Select SYN-1 / Independent review')).toBeChecked();
+  const ownCell=screen.queryByLabelText('Select SYN-1 / Own review');if(ownCell)expect(ownCell).toBeDisabled();
+  fireEvent.click(screen.getByRole('button',{name:'Final Approve Selected'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Confirm approval'}));
+  await waitFor(()=>expect(state.rpc.mock.calls[0]?.[1]).toMatchObject({_expected_actor:'combined',_stage:'reviewed',_items:[{id:'independent',expectedUpdatedAt:updated}]}));
  });
  it('allows an independent QA-only user to authorize reviewed results without supervisor rights',async()=>{
   mount();await project();

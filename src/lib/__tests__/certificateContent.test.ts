@@ -171,6 +171,25 @@ describe('permanent certificate content',()=>{
    expect(()=>certificateLines({...amended,results:source.results})).toThrow();
    expect(()=>certificateLines({...amended,original_certificate_number:'OTHER'})).toThrow();
  });
+ it('labels analytical amendments separately and retains original date and revised approval evidence in the PDF',()=>{
+   const corrected={...source.results[1],analytical_value:{...source.results[1].analytical_value,entered_value:'160',canonical_value_text:'160'},approved_at:'2026-12-14T13:00:00Z',approver_name:'Fresh QA',analytical_correction:{reason:'Verified transcription'}};
+   const amended={...source,version:2,amends_version:1,original_certificate_number:source.certificate_number,
+     amendment_kind:'analytical',analytical_amendment_request_id:'f6300000-0000-4000-8000-000000000027',analytical_source_pdf_sha256:'a'.repeat(64),
+     amendment_reason:'Correct analytical transcription',amendment_date:'2026-12-14',results:[source.results[0],corrected]};
+   const lines=certificateLines(amended).join('\n');
+   expect(lines).toContain('Reason (analytical correction): Correct analytical transcription');
+   expect(lines).toContain('Analytical correction: Verified transcription');
+   expect(lines).toContain('Result: 160 mg/L as CaCO3');
+   expect(lines).toContain('Approved by: Fresh QA');
+   expect(lines).toContain('Certificate issue date: 2026-12-12');
+   expect(lines).toContain('Amendment date: 2026-12-14');
+   expect(lines).not.toContain('Result: 150 mg/L as CaCO3');
+   expect(lines).not.toContain('reporting scope only');
+   expect(()=>certificateLines({...amended,analytical_source_pdf_sha256:'invalid'})).toThrow();
+   const pdf=atob(renderCertificateWith(amended,new jsPDF({unit:'mm',format:'a4',compress:false})));
+   expect(pdf).toContain('Result: 160 mg/L as CaCO3');
+   expect(pdf).not.toContain('Result: 150 mg/L as CaCO3');
+ });
  it('renders recorded sampling metadata, counts distinct samples, and leaves legacy manifests readable',()=>{
    const extended={...source,report_metadata_version:1,sample_count:1,sampler_name:'Synthetic Sampler',sampler_company:'Synthetic Sampling Co',
      results:source.results.map(r=>({...r,sampling_type:'grab',collection_time:'09:15:00',container_types:['Glass','Plastic'],container_count:2}))};
