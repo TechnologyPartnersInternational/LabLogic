@@ -1,4 +1,4 @@
-export const archiveCollections=["organizations","clients","projects","samples","results","departments","parameters","parameter_configs","methods","lab_matrices","lab_starter_packs","test_packages","test_package_parameters","calculation_rule_configs","validation_rule_configs","validation_errors","compliance_documents","user_roles","result_calculation_provenance","profiles","lab_settings","approval_snapshots","audit_events","issued_certificates","certificate_amendments"] as const;
+export const archiveCollections=["organizations","clients","projects","samples","results","departments","parameters","parameter_configs","methods","lab_matrices","lab_starter_packs","test_packages","test_package_parameters","calculation_rule_configs","validation_rule_configs","validation_errors","compliance_documents","user_roles","result_calculation_provenance","qc_spike_assessments","profiles","lab_settings","approval_snapshots","audit_events","issued_certificates","certificate_amendments"] as const;
 export type ArchiveCollection=typeof archiveCollections[number];
 type Obj=Record<string,unknown>;
 const object=(x:unknown):x is Obj=>!!x&&typeof x==='object'&&!Array.isArray(x);

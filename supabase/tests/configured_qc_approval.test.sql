@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(44);
+SELECT plan(49);
 
 INSERT INTO auth.users(id,email) VALUES ('f2300000-0000-4000-8000-000000000002','admin@qc-samples.test');
 INSERT INTO public.organizations(id,name,slug) VALUES ('f2300000-0000-4000-8000-000000000001','QC Laboratory','qc-samples-lab');
@@ -116,5 +116,14 @@ SET LOCAL ROLE authenticated;
 SELECT lives_ok($test$ SELECT public.record_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'),'f2300000-0000-4000-8000-000000000016',(SELECT source_revisions FROM public.get_recorded_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'))),(SELECT recorded_id FROM public.get_recorded_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'))),'8','mg/L','Synthetic preparation evidence') $test$,'Controlled dose correction appends history');
 RESET ROLE;
 SELECT is((SELECT count(*) FROM public.project_configured_qc_blockers('f2300000-0000-4000-8000-000000000004','f2300000-0000-4000-8000-000000000001') WHERE outcome='fail'),3::bigint,'Superseding failed spike is included with failing blank and duplicate');
+SET LOCAL TIME ZONE 'America/Chicago';
+SELECT is((SELECT count(*) FROM public.project_configured_qc_blockers('f2300000-0000-4000-8000-000000000004','f2300000-0000-4000-8000-000000000001') WHERE outcome='fail'),3::bigint,'Assessment revision matching is independent of session timezone');
+SET LOCAL ROLE authenticated;
+SELECT throws_ok($test$ SELECT public.export_laboratory_records() $test$,'42501','Laboratory administrator access required','QA-only actor cannot export bulk laboratory evidence');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f2300000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT is(jsonb_array_length(public.export_laboratory_records()::jsonb->'qc_spike_assessments'),2,'Tenant archive retains both immutable spike assessment revisions');
+SELECT is((public.export_laboratory_archive_page('f2300000-0000-4000-8000-000000000002','f2300000-0000-4000-8000-000000000001','qc_spike_assessments',NULL,1)::jsonb->>'total_count')::int,2,'Paged export counts both revisions');
+SELECT throws_ok($test$ SELECT public.export_laboratory_archive_page('f2300000-0000-4000-8000-000000000002','f2300000-0000-4000-8000-000000000099','qc_spike_assessments',NULL,1) $test$,'42501','Laboratory administrator access required','Wrong tenant cannot retrieve QC assessment export');
+RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

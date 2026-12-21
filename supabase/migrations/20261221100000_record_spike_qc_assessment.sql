@@ -118,7 +118,7 @@ CREATE FUNCTION public.get_recorded_spike_qc_assessment(
 ) RETURNS TABLE(parameter_config_id uuid,parameter_name text,unit text,native_value numeric,spike_value numeric,batch_id text,
  assessment text,source_revisions jsonb,limit_min numeric,limit_max numeric,limit_reference text,recorded_id uuid,
  added_concentration text,recovery_percent text,recorded_status text,recorded_reason text,recorded_by uuid,recorded_at timestamptz)
- LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=''
+ LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' SET timezone='UTC'
 AS $read$
 DECLARE actor uuid:=auth.uid(); lab uuid:=public.get_my_org_id();
 BEGIN
@@ -168,7 +168,7 @@ GRANT EXECUTE ON FUNCTION public.get_recorded_spike_qc_assessment(uuid,uuid,uuid
 CREATE FUNCTION public.record_spike_qc_assessment(
  _expected_actor uuid,_expected_lab uuid,_sample_id uuid,_expected_parent uuid,_expected_paired_at timestamptz,
  _parameter_config_id uuid,_source_revisions jsonb,_expected_record_id uuid,_added text,_unit text,_reason text
-) RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=''
+) RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' SET timezone='UTC'
 AS $write$
 DECLARE actor uuid:=auth.uid(); lab uuid:=public.get_my_org_id(); project uuid; evidence record;
  dose numeric; numerator numeric; recovery numeric; verdict text; inserted uuid;

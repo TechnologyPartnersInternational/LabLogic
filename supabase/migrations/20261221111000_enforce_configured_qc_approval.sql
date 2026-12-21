@@ -8,7 +8,7 @@
 -- or numerical threshold is invented.
 CREATE FUNCTION public.project_configured_qc_blockers(_project uuid,_lab uuid)
 RETURNS TABLE(config_id uuid,qc_sample uuid,native_sample uuid,analytical_batch text,outcome text)
-LANGUAGE sql STABLE SECURITY INVOKER SET search_path=''
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' SET timezone='UTC'
 AS $qc$
 WITH configured AS MATERIALIZED (
  SELECT DISTINCT s.id AS qc_id,s.qc_parent_sample_id AS parent_id,s.qc_paired_at AS paired_at,

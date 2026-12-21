@@ -32,6 +32,7 @@ describe('complete archive contents and certificate integrity',()=>{
     results:[{id:'r',organization_id:'lab',sample_id:'s'}],
     approval_snapshots:[{organization_id:'lab',sample_id:'s',result_id:'r',approved_at:'2026-12-14T12:00:00.123456+00:00',approved_by:'qa',metadata:{},analytical_value:{}}],
     calculation_provenance:[],validation_errors:[{id:'v',organization_id:'lab',result_id:'r'}],
+    qc_spike_assessments:[],
     audit_events:[{organization_id:'lab',entity_type:'projects',entity_id:'p'},{organization_id:'lab',entity_type:'validation_errors',entity_id:'v'}],
     issued_certificate:certificate,certificate_amendments:[{...certificate,version:2,amends_version:1}]};
   it('checks every original and amended PDF, preserves exact input JSON, and rejects corrupt artifacts',async()=>{
@@ -123,7 +124,7 @@ describe('complete archive contents and certificate integrity',()=>{
       'methods','test_packages','test_package_parameters','calculation_rule_configs','validation_rule_configs',
       'validation_errors','compliance_documents','user_roles','result_calculation_provenance','profiles','lab_settings',
     'lab_matrices','lab_starter_packs',
-      'approval_snapshots','audit_events','issued_certificates','certificate_amendments'].map(k=>[k,[]]));
+      'approval_snapshots','qc_spike_assessments','audit_events','issued_certificates','certificate_amendments'].map(k=>[k,[]]));
     const payload={...lab,...collections,organization:{id:'lab'},coverage:{full_database_backup:false},
       projects:[{id:'p',organization_id:'lab'}],issued_certificates:[certificate]};
     vi.stubGlobal('crypto',webcrypto);
@@ -141,7 +142,7 @@ describe('laboratory-wide archive analytical links',()=>{
     'methods','test_packages','test_package_parameters','calculation_rule_configs','validation_rule_configs',
     'validation_errors','compliance_documents','user_roles','result_calculation_provenance','profiles','lab_settings',
     'lab_matrices','lab_starter_packs',
-    'approval_snapshots','audit_events','issued_certificates','certificate_amendments'].map(k=>[k,[]]));
+    'approval_snapshots','qc_spike_assessments','audit_events','issued_certificates','certificate_amendments'].map(k=>[k,[]]));
   const p={id:'p',organization_id:'lab'},s={id:'s',organization_id:'lab',project_id:'p'},
     s2={...s,id:'s2'},r={id:'r',organization_id:'lab',sample_id:'s',calculation_provenance_id:'proof',is_calculated:true,canonical_value:149.3,entered_value:'149.3',canonical_unit:'mg/L',entered_unit:'mg/L'},
     source={id:'source',organization_id:'lab',sample_id:'s'},
@@ -252,3 +253,15 @@ describe('laboratory-wide archive analytical links',()=>{
 
 });
 
+
+
+describe('QC archive evidence',()=>{
+  it('rejects missing and foreign QC collections and orphaned sources',async()=>{
+    const collections=Object.fromEntries(['clients','projects','samples','results','departments','parameters','parameter_configs','methods','test_packages','test_package_parameters','calculation_rule_configs','validation_rule_configs','validation_errors','compliance_documents','user_roles','result_calculation_provenance','profiles','lab_settings','lab_matrices','lab_starter_packs','approval_snapshots','qc_spike_assessments','audit_events','issued_certificates','certificate_amendments'].map(k=>[k,[]]));
+    const payload={...collections,schema_version:1,archive_type:'laboratory_operational_records',organization_id:'lab',exported_by:'actor',organization:{id:'lab'},coverage:{full_database_backup:false}};
+    await expect(verifyArchiveContents(JSON.stringify(payload),'actor','lab')).resolves.toBeUndefined();
+    await expect(verifyArchiveContents(JSON.stringify({...payload,qc_spike_assessments:undefined}),'actor','lab')).rejects.toThrow('collection identity');
+    await expect(verifyArchiveContents(JSON.stringify({...payload,qc_spike_assessments:[{organization_id:'other'}]}),'actor','lab')).rejects.toThrow('collection identity');
+    await expect(verifyArchiveContents(JSON.stringify({...payload,qc_spike_assessments:[{id:'q',organization_id:'lab',sample_id:'missing',native_sample_id:'other'}]}),'actor','lab')).rejects.toThrow('QC assessment scope');
+  });
+});
