@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(49);
+SELECT plan(51);
 
 INSERT INTO auth.users(id,email) VALUES ('f2300000-0000-4000-8000-000000000002','admin@qc-samples.test');
 INSERT INTO public.organizations(id,name,slug) VALUES ('f2300000-0000-4000-8000-000000000001','QC Laboratory','qc-samples-lab');
@@ -14,7 +14,7 @@ SET LOCAL "request.jwt.claims" TO '{"sub":"f2300000-0000-4000-8000-000000000002"
 
 SELECT lives_ok($$
   INSERT INTO public.samples(project_id,sample_id,matrix,collection_date,organization_id,sample_type)
-  SELECT 'f2300000-0000-4000-8000-000000000004','QC-'||code,'water',current_date,
+  SELECT 'f2300000-0000-4000-8000-000000000004','QC-'||code,'soil',current_date,
     'f2300000-0000-4000-8000-000000000001',code
   FROM unnest(ARRAY['grab','composite','CS','FB','TB','EB','DUP','MS','MSD']) AS codes(code)
 $$,'Admin can register ordinary and all supported QC sample types');
@@ -22,7 +22,7 @@ SELECT is((SELECT count(*) FROM public.samples WHERE project_id='f2300000-0000-4
 SELECT is((SELECT sample_type FROM public.samples WHERE project_id='f2300000-0000-4000-8000-000000000004' AND sample_id='QC-DUP'),'DUP','Duplicate classification is retained');
 SELECT throws_ok($$
   INSERT INTO public.samples(project_id,sample_id,matrix,collection_date,organization_id,sample_type)
-  VALUES ('f2300000-0000-4000-8000-000000000004','QC-invalid','water',current_date,'f2300000-0000-4000-8000-000000000001','qc')
+  VALUES ('f2300000-0000-4000-8000-000000000004','QC-invalid','soil',current_date,'f2300000-0000-4000-8000-000000000001','qc')
 $$,'23514',NULL,'Unclassified QC sample is refused');
 SELECT is((SELECT count(*) FROM public.samples WHERE project_id='f2300000-0000-4000-8000-000000000004'),9::bigint,'Invalid classification does not create a sample');
 SELECT lives_ok($test$ SELECT public.set_qc_parent_sample('f2300000-0000-4000-8000-000000000002','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-DUP'),NULL,(SELECT id FROM public.samples WHERE sample_id='QC-grab'),'Synthetic recorded duplicate') $test$,'Admin records explicit duplicate pair');
@@ -54,14 +54,15 @@ INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES
 INSERT INTO public.methods(id,code,name,organization,organization_id) VALUES ('f2300000-0000-4000-8000-000000000014','SYN-QC','Synthetic QC method','Laboratory','f2300000-0000-4000-8000-000000000001');
 INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id) VALUES
  ('f2300000-0000-4000-8000-000000000015','Calcium','Ca','wet_chemistry','Synthetic QC','f2300000-0000-4000-8000-000000000013','f2300000-0000-4000-8000-000000000001');
-INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,qc_field_blank_max,qc_trip_blank_max,qc_duplicate_max_rpd,qc_spike_min_recovery,qc_spike_max_recovery,qc_limit_reference,qc_block_on_failure,organization_id) VALUES
- ('f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000015','water','f2300000-0000-4000-8000-000000000014','mg/L',0.1,0.5,1,0.7,0.79,9.5238,90,110,'Synthetic QC SOP v1',true,'f2300000-0000-4000-8000-000000000001');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,allowed_units,mdl,loq,decimal_places,qc_field_blank_max,qc_trip_blank_max,qc_duplicate_max_rpd,qc_spike_min_recovery,qc_spike_max_recovery,qc_limit_reference,qc_block_on_failure,organization_id) VALUES
+ ('f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000015','soil','f2300000-0000-4000-8000-000000000014','mg/kg',ARRAY['ug/kg'],0.1,0.5,1,0.7,0.79,9.5238,90,110,'Synthetic QC SOP v1',true,'f2300000-0000-4000-8000-000000000001');
+SELECT throws_ok($test$ UPDATE public.parameter_configs SET canonical_unit='ppm',allowed_units=NULL WHERE id='f2300000-0000-4000-8000-000000000016' $test$,'23514',NULL,'Unsupported ambiguous unit cannot be configured for mandatory spike blocking');
 INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl,batch_id)
- VALUES ('f2300000-0000-4000-8000-000000000017',(SELECT id FROM public.samples WHERE sample_id='QC-grab'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','40',40,'mg/L','mg/L',false,'SYN-QC-BATCH'),
- ('f2300000-0000-4000-8000-000000000018',(SELECT id FROM public.samples WHERE sample_id='QC-DUP'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','44',44,'mg/L','mg/L',false,'SYN-QC-BATCH'),
- ('f2300000-0000-4000-8000-000000000019',(SELECT id FROM public.samples WHERE sample_id='QC-FB'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','0.7',0.7,'mg/L','mg/L',false,'SYN-QC-BATCH'),
- ('f2300000-0000-4000-8000-000000000020',(SELECT id FROM public.samples WHERE sample_id='QC-TB'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','0.8',0.8,'mg/L','mg/L',false,'SYN-QC-BATCH'),
- ('f2300000-0000-4000-8000-000000000021',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','50',50,'mg/L','mg/L',false,'SYN-QC-BATCH');
+ VALUES ('f2300000-0000-4000-8000-000000000017',(SELECT id FROM public.samples WHERE sample_id='QC-grab'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','40',40,'mg/kg','mg/kg',false,'SYN-QC-BATCH'),
+ ('f2300000-0000-4000-8000-000000000018',(SELECT id FROM public.samples WHERE sample_id='QC-DUP'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','44',44,'mg/kg','mg/kg',false,'SYN-QC-BATCH'),
+ ('f2300000-0000-4000-8000-000000000019',(SELECT id FROM public.samples WHERE sample_id='QC-FB'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','0.7',0.7,'mg/kg','mg/kg',false,'SYN-QC-BATCH'),
+ ('f2300000-0000-4000-8000-000000000020',(SELECT id FROM public.samples WHERE sample_id='QC-TB'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','0.8',0.8,'mg/kg','mg/kg',false,'SYN-QC-BATCH'),
+ ('f2300000-0000-4000-8000-000000000021',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','50000',50,'ug/kg','mg/kg',false,'SYN-QC-BATCH');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f2300000-0000-4000-8000-000000000010","role":"authenticated"}';
 SELECT throws_ok($test$ SELECT * FROM public.get_duplicate_qc_comparison('f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-DUP')) $test$,'42501','Authorized laboratory QC reviewer required','Analyst-only caller cannot retrieve QA comparison');
@@ -86,12 +87,12 @@ SELECT is((SELECT count(*) FROM public.project_configured_qc_blockers('f2300000-
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f2300000-0000-4000-8000-000000000002","role":"authenticated"}';
 INSERT INTO public.samples(project_id,sample_id,matrix,collection_date,organization_id,sample_type)
- VALUES ('f2300000-0000-4000-8000-000000000004','QC-other','water',current_date,'f2300000-0000-4000-8000-000000000001','composite');
+ VALUES ('f2300000-0000-4000-8000-000000000004','QC-other','soil',current_date,'f2300000-0000-4000-8000-000000000001','composite');
 RESET ROLE;
 SET LOCAL "request.jwt.claims" TO '{}';
 INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl,batch_id)
- VALUES ('f2300000-0000-4000-8000-000000000022',(SELECT id FROM public.samples WHERE sample_id='QC-composite'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','40',40,'mg/L','mg/L',false,'SYN-QC-BATCH'),
- ('f2300000-0000-4000-8000-000000000023',(SELECT id FROM public.samples WHERE sample_id='QC-other'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','40',40,'mg/L','mg/L',false,'OTHER-BATCH');
+ VALUES ('f2300000-0000-4000-8000-000000000022',(SELECT id FROM public.samples WHERE sample_id='QC-composite'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','40',40,'mg/kg','mg/kg',false,'SYN-QC-BATCH'),
+ ('f2300000-0000-4000-8000-000000000023',(SELECT id FROM public.samples WHERE sample_id='QC-other'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','40',40,'mg/kg','mg/kg',false,'OTHER-BATCH');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f2300000-0000-4000-8000-000000000010","role":"authenticated"}';
 SELECT isnt_empty($test$ UPDATE public.results SET status='pending_review' WHERE id IN ('f2300000-0000-4000-8000-000000000022','f2300000-0000-4000-8000-000000000023') RETURNING id $test$,'Routine candidates submitted');
@@ -109,11 +110,12 @@ SELECT is((SELECT all_approved FROM public.project_release_evidence_for_scope('f
 SELECT is((SELECT count(*) FROM public.project_configured_qc_blockers('f2300000-0000-4000-8000-000000000004','f2300000-0000-4000-8000-000000000001') WHERE outcome='fail'),2::bigint,'Internal issuance path checks exact blockers without a client JWT');
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f2300000-0000-4000-8000-000000000012","role":"authenticated"}';
-SELECT lives_ok($test$ SELECT public.record_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'),'f2300000-0000-4000-8000-000000000016',(SELECT source_revisions FROM public.get_recorded_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'))),NULL,'10','mg/L','Synthetic preparation evidence') $test$,'Independent QA records documented dose and assessment');
+SELECT lives_ok($test$ SELECT public.record_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'),'f2300000-0000-4000-8000-000000000016',(SELECT source_revisions FROM public.get_recorded_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'))),NULL,'10','mg/kg','Synthetic preparation evidence') $test$,'Independent QA records documented dose and assessment');
 RESET ROLE;
-SELECT is((SELECT count(*) FROM public.project_configured_qc_blockers('f2300000-0000-4000-8000-000000000004','f2300000-0000-4000-8000-000000000001') WHERE outcome='not_assessed'),0::bigint,'Recorded passing spike satisfies the missing-evidence gate');
+SELECT is((SELECT count(*) FROM public.project_configured_qc_blockers('f2300000-0000-4000-8000-000000000004','f2300000-0000-4000-8000-000000000001') WHERE outcome='not_assessed'),0::bigint,'Recorded passing soil spike satisfies the missing-evidence gate');
+SELECT ok((SELECT recovery_percent=100 AND native_value=40 AND spike_value=50 AND unit='mg/kg' AND assessment='pass' FROM public.qc_spike_assessments WHERE organization_id='f2300000-0000-4000-8000-000000000001'),'Exact approved alternate-unit soil spike is assessed in canonical mg/kg');
 SET LOCAL ROLE authenticated;
-SELECT lives_ok($test$ SELECT public.record_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'),'f2300000-0000-4000-8000-000000000016',(SELECT source_revisions FROM public.get_recorded_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'))),(SELECT recorded_id FROM public.get_recorded_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'))),'8','mg/L','Synthetic preparation evidence') $test$,'Controlled dose correction appends history');
+SELECT lives_ok($test$ SELECT public.record_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'),'f2300000-0000-4000-8000-000000000016',(SELECT source_revisions FROM public.get_recorded_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'))),(SELECT recorded_id FROM public.get_recorded_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'))),'8','mg/kg','Synthetic preparation evidence') $test$,'Controlled dose correction appends history');
 RESET ROLE;
 SELECT is((SELECT count(*) FROM public.project_configured_qc_blockers('f2300000-0000-4000-8000-000000000004','f2300000-0000-4000-8000-000000000001') WHERE outcome='fail'),3::bigint,'Superseding failed spike is included with failing blank and duplicate');
 SET LOCAL TIME ZONE 'America/Chicago';

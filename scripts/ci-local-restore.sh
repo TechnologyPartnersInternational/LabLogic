@@ -115,20 +115,20 @@ fi
 read_evidence() {
   local analytical validation pilot registry scoped qc loq
   analytical=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-evidence.sql) || return 1
-  test -n "$analytical" || return 1
+  test -n "$analytical" || { echo "Missing required analytical restore evidence in database $1" >&2; return 1; }
   validation=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-validation.sql) || return 1
-  test -n "$validation" || return 1
+  test -n "$validation" || { echo "Missing required validation restore evidence in database $1" >&2; return 1; }
   registry=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-matrix-registry.sql) || return 1
-  test -n "$registry" || return 1
+  test -n "$registry" || { echo "Missing required registry restore evidence in database $1" >&2; return 1; }
   qc=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-qc.sql) || return 1
-  test -n "$qc" || return 1
+  test -n "$qc" || { echo "Missing required qc restore evidence in database $1" >&2; return 1; }
   printf '%s\n%s\n%s\n%s\n' "$analytical" "$validation" "$registry" "$qc"
   if [ "$edge" = 1 ]; then
     pilot=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-three-department.sql) || return 1
-    test -n "$pilot" || return 1
+    test -n "$pilot" || { echo "Missing required pilot restore evidence in database $1" >&2; return 1; }
     printf '%s\n' "$pilot"
     scoped=$("${db[@]}" psql "${psql_args[@]}" -d "$1" -c "SELECT id,report_number,manifest,encode(pg_catalog.sha256(pdf_bytes),'hex') FROM public.scoped_project_reports WHERE id='f6300000-0000-4000-8000-000000000025'") || return 1
-    test -n "$scoped" || return 1
+    test -n "$scoped" || { echo "Missing required scoped restore evidence in database $1" >&2; return 1; }
     printf '%s\n' "$scoped"
     loq=$("${db[@]}" psql "${psql_args[@]}" -d "$1" < scripts/ci-local-restore-qualified-loq.sql) || return 1
     test -n "$loq" || return 1
@@ -144,7 +144,7 @@ created=true
 "${db[@]}" pg_restore "${connection[@]}" --exit-on-error --no-owner --no-privileges --dbname="$restore_db" < "$tmp"
 restore_evidence=$(read_evidence "$restore_db")
 test -n "$restore_evidence"
-test "$source_evidence" = "$restore_evidence"
+test "$source_evidence" = "$restore_evidence" || { echo "Source and restored evidence differ; refusing restore verification" >&2; exit 1; }
 # On success, prove cleanup rather than relying on an unverified EXIT trap.
 "${db[@]}" dropdb "${connection[@]}" "$restore_db"
 created=false
