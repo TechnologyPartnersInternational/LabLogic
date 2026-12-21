@@ -121,8 +121,8 @@ function RecordedSpikeRow({row,sample,actor,lab,refresh}:{row:RecordedEvidence;s
       <p className="text-xs">{row.limit_min==null||row.limit_max==null?'No approved recovery range configured.':`Approved range: ${row.limit_min}–${row.limit_max}% (${row.limit_reference})`}</p>
       {row.recorded_id?<div className="text-xs space-y-1"><p>Recorded dose: {row.added_concentration} {row.unit}; recovery: {row.recovery_percent}% — {row.recorded_status}</p><p>Evidence: {row.recorded_reason}</p><p>Recorded: {row.recorded_at} · QA actor {row.recorded_by}</p></div>:<p className="text-xs">No recorded assessment for these exact approval revisions.</p>}
       {sample.status!=='released'&&sample.status!=='cancelled'&&<>
-        <label className="text-xs block">Final added concentration ({row.unit})<Input value={raw} maxLength={40} inputMode="decimal" onChange={e=>setRaw(e.target.value)} disabled={record.isPending}/></label>
-        <label className="text-xs block">Preparation / dose evidence and reason<Input value={reason} maxLength={1000} onChange={e=>setReason(e.target.value)} disabled={record.isPending}/></label>
+        <label className="text-xs block">Final added concentration ({row.unit})<Input value={raw} maxLength={40} inputMode="decimal" placeholder="Enter documented concentration" onChange={e=>setRaw(e.target.value)} disabled={record.isPending}/></label>
+        <label className="text-xs block">Preparation / dose evidence and reason<Input value={reason} maxLength={1000} placeholder="Record preparation evidence" onChange={e=>setReason(e.target.value)} disabled={record.isPending}/></label>
         {raw.trim() && (dose==null||dose<1e-100)&&<p role="alert" className="text-xs">Enter a supported positive numerical concentration in the displayed unit.</p>}
         <Button type="button" size="sm" disabled={!canWrite||record.isPending} onClick={()=>{if(active.current&&!running.current){running.current=true;record.mutate();}}}>Record QA assessment</Button>
       </>}

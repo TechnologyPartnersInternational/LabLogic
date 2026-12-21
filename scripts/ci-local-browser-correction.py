@@ -1345,9 +1345,9 @@ INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organi
 INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type)
  VALUES('f3504401-0000-4000-8000-000000000006','Synthetic QC analyte','BQC','wet_chemistry','Physico-Chemical',
  'f3504000-0000-4000-8000-000000000002',:'lab','numeric');
-INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id)
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,qc_spike_min_recovery,qc_spike_max_recovery,qc_limit_reference,organization_id)
  VALUES('f3504401-0000-4000-8000-000000000007','f3504401-0000-4000-8000-000000000006','surface_water',
- 'f3504000-0000-4000-8000-000000000005','mg/L',0.1,0.2,2,:'lab');
+ 'f3504000-0000-4000-8000-000000000005','mg/L',0.1,0.2,2,90,110,'Synthetic browser QC SOP',:'lab');
 INSERT INTO public.results(sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl,batch_id)
  SELECT s.id,'f3504401-0000-4000-8000-000000000007',:'analyst',:'lab','draft',v.amount::text,v.amount,'mg/L','mg/L',false,'BQC-BATCH'
  FROM public.samples s JOIN (VALUES ('BQC-NATIVE',40::numeric),('BQC-DUP',44::numeric),('BQC-MS',50::numeric),('BQC-FB',0.7::numeric)) v(code,amount)
@@ -1413,10 +1413,24 @@ COMMIT;
         qa.click("//div[@role='dialog']//button[normalize-space(.)='Close']", 'xpath')
         row_action(qa, 'BQC-MS', 'QC pair details')
         qa.expect_text('Native: 40 mg/L; spike: 50 mg/L; batch: BQC-BATCH')
+        qa.expect_text('Approved range: 90–110%')
+        qa.expect_text('No recorded assessment for these exact approval revisions')
         qa.fill('input[placeholder="Enter documented concentration"]', '0')
-        qa.expect_text('Enter a positive numerical concentration')
+        qa.expect_text('Enter a supported positive numerical concentration')
         qa.fill('input[placeholder="Enter documented concentration"]', '10')
-        qa.expect_text('Recovery: 100.00% — not assessed')
+        qa.fill('input[placeholder="Record preparation evidence"]', 'Synthetic prepared spike dose')
+        qa.button('Record QA assessment')
+        qa.expect_text('Recorded dose: 10 mg/L')
+        qa.expect_text('— pass')
+        qa.click("//div[@role='dialog']//button[normalize-space(.)='Close']", 'xpath')
+        page(qa)
+        row_action(qa, 'BQC-MS', 'QC pair details')
+        qa.expect_text('Recorded dose: 10 mg/L')
+        qa.fill('input[placeholder="Enter documented concentration"]', '8')
+        qa.fill('input[placeholder="Record preparation evidence"]', 'Synthetic corrected preparation record')
+        qa.button('Record QA assessment')
+        qa.expect_text('Recorded dose: 8 mg/L')
+        qa.expect_text('— fail')
         qa.click("//div[@role='dialog']//button[normalize-space(.)='Close']", 'xpath')
         row_action(qa, 'BQC-FB', 'Blank evidence')
         qa.expect_text('0.7')
@@ -1436,9 +1450,9 @@ COMMIT;""", qa=actors['qa'], qc_project=project, native=native)
         qa.click("//div[@role='dialog']//button[normalize-space(.)='Close']", 'xpath')
         row_action(qa, 'BQC-MS', 'QC pair details')
         qa.expect_text('Synthetic QC analyte')
-        check('Final added concentration' not in qa.text() and '100.00%' not in qa.text(), 'superseded spike evidence cannot be reused')
+        check('Final added concentration' not in qa.text() and 'Recorded dose:' not in qa.text(), 'superseded spike evidence cannot be reused')
     check(snapshots() == history, 'QC views and correction retain immutable approval history')
-    print('SMP-09/RES-24: independent QC classifications, browser pairing, QA-only RPD, blank and spike advisory evidence, no inferred limits, source invalidation and immutable approval history verified.', flush=True)
+    print('SMP-09/RES-24: independent QC classifications, browser pairing, QA-only RPD, blank evidence with no inferred limits, persisted spike pass/fail, source invalidation and immutable approval history verified.', flush=True)
 
 
 def verify_project_register(sql, sign_in, actors):

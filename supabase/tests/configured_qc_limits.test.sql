@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(42);
+SELECT plan(48);
 
 INSERT INTO auth.users(id,email) VALUES ('f2300000-0000-4000-8000-000000000002','admin@qc-samples.test');
 INSERT INTO public.organizations(id,name,slug) VALUES ('f2300000-0000-4000-8000-000000000001','QC Laboratory','qc-samples-lab');
@@ -94,6 +94,14 @@ SELECT is((SELECT count(*) FROM public.qc_spike_assessments),2::bigint,'Both ori
 
 SELECT lives_ok($test$ SELECT public.reopen_approved_result('f2300000-0000-4000-8000-000000000004','f2300000-0000-4000-8000-000000000017',(SELECT updated_at FROM public.results WHERE id='f2300000-0000-4000-8000-000000000017'),(SELECT approved_at FROM public.results WHERE id='f2300000-0000-4000-8000-000000000017'),'Synthetic QC correction') $test$,'Controlled native correction');
 SELECT is((SELECT rpd_percent FROM public.get_duplicate_qc_comparison('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-DUP'))),NULL::numeric,'Correction invalidates configured comparison');
+
+SELECT is((SELECT source_revisions FROM public.get_recorded_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'))),NULL::jsonb,'Correction invalidates the source revisions');
+SELECT is((SELECT recorded_id FROM public.get_recorded_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'))),NULL::uuid,'Correction hides the superseded comparison');
+SELECT is((SELECT count(*) FROM public.qc_spike_assessments),2::bigint,'Historical dose and assessment evidence retained after correction');
+SELECT throws_ok($test$ UPDATE public.qc_spike_assessments SET assessment='pass' $test$,'42501',NULL,'Direct update to historical QC assessment refused');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f2300000-0000-4000-8000-000000000010","role":"authenticated"}';
+SELECT is((SELECT count(*) FROM public.qc_spike_assessments),0::bigint,'Analyst cannot read recorded QA assessments');
+SELECT throws_ok($test$ SELECT * FROM public.get_recorded_spike_qc_assessment('f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS')) $test$,'42501','Independent laboratory QA officer required','Analyst cannot use QA assessment RPC');
 RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

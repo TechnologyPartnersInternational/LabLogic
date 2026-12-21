@@ -869,6 +869,88 @@ export type Database = {
         Update: { id?: string; result_id?: string; organization_id?: string; sample_id?: string; rule_id?: string; formula_version?: string; rule_config?: Json; target_metadata?: Json; input_snapshots?: Json; output_value?: number; output_unit?: string; calculated_by?: string; calculated_at?: string }
         Relationships: [{ foreignKeyName: "result_calculation_provenance_result_id_fkey"; columns: ["result_id"]; isOneToOne: false; referencedRelation: "results"; referencedColumns: ["id"] }]
       }
+      qc_spike_assessments: {
+        Row: {
+          id: string
+          organization_id: string
+          sample_id: string
+          native_sample_id: string
+          parameter_config_id: string
+          paired_at: string
+          source_revisions: Json
+          supersedes_id: string | null
+          added_text: string
+          added_concentration: number
+          unit: string
+          native_value: number
+          spike_value: number
+          batch_id: string
+          recovery_percent: number
+          limit_min: number | null
+          limit_max: number | null
+          limit_reference: string | null
+          assessment: string
+          reason: string
+          recorded_by: string
+          recorded_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          organization_id: string
+          sample_id: string
+          native_sample_id: string
+          parameter_config_id: string
+          paired_at: string
+          source_revisions: Json
+          supersedes_id?: string | null
+          added_text: string
+          added_concentration: number
+          unit: string
+          native_value: number
+          spike_value: number
+          batch_id: string
+          recovery_percent: number
+          limit_min?: number | null
+          limit_max?: number | null
+          limit_reference?: string | null
+          assessment: string
+          reason: string
+          recorded_by: string
+          recorded_at?: string
+        }
+        Update: {
+          id?: string
+          organization_id?: string
+          sample_id?: string
+          native_sample_id?: string
+          parameter_config_id?: string
+          paired_at?: string
+          source_revisions?: Json
+          supersedes_id?: string | null
+          added_text?: string
+          added_concentration?: number
+          unit?: string
+          native_value?: number
+          spike_value?: number
+          batch_id?: string
+          recovery_percent?: number
+          limit_min?: number | null
+          limit_max?: number | null
+          limit_reference?: string | null
+          assessment?: string
+          reason?: string
+          recorded_by?: string
+          recorded_at?: string
+        }
+        Relationships: [
+          { foreignKeyName: "qc_spike_assessments_organization_id_fkey"; columns: ["organization_id"]; isOneToOne: false; referencedRelation: "organizations"; referencedColumns: ["id"] },
+          { foreignKeyName: "qc_spike_assessments_sample_id_fkey"; columns: ["sample_id"]; isOneToOne: false; referencedRelation: "samples"; referencedColumns: ["id"] },
+          { foreignKeyName: "qc_spike_assessments_native_sample_id_fkey"; columns: ["native_sample_id"]; isOneToOne: false; referencedRelation: "samples"; referencedColumns: ["id"] },
+          { foreignKeyName: "qc_spike_assessments_parameter_config_id_fkey"; columns: ["parameter_config_id"]; isOneToOne: false; referencedRelation: "parameter_configs"; referencedColumns: ["id"] },
+          { foreignKeyName: "qc_spike_assessments_supersedes_id_fkey"; columns: ["supersedes_id"]; isOneToOne: false; referencedRelation: "qc_spike_assessments"; referencedColumns: ["id"] },
+        ]
+      }
       result_approval_snapshots: {
         Row: {
           result_id: string
