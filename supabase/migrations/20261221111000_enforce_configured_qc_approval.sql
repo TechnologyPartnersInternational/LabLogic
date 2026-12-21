@@ -1,86 +1,101 @@
 -- #34 VAL-07 / #23: opt-in method-specific QC blocking.
--- Analytical approval of QC specimens and their paired native evidence must
--- remain possible, otherwise duplicate/spike comparisons depend on their own
--- future approval. Known failing QC blocks other ordinary results in the same
--- project/configuration/analytical batch; the final project release additionally
--- refuses every opted-in registered QC comparison that is failed or unassessed.
--- No assumed QC frequency, no default threshold, no cross-project batch inference.
+-- QC source approvals establish evidence, not batch acceptance. Confirmed
+-- failures block unrelated ordinary results in the affected analytical batch.
+-- The common final/scoped release predicate also requires applicable QC to pass.
+-- This internal read uses explicit tenant/project constraints and immutable
+-- approval identities, not auth.uid(): edge issuance checks the actor separately.
+-- It is never granted to a client or service role. No mandatory QC frequency
+-- or numerical threshold is invented.
 CREATE FUNCTION public.project_configured_qc_blockers(_project uuid,_lab uuid)
 RETURNS TABLE(config_id uuid,qc_sample uuid,native_sample uuid,analytical_batch text,outcome text)
-LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=''
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path=''
 AS $qc$
-DECLARE q record; actor uuid:=auth.uid(); assessment_text text; verdict text; spike record; revisions jsonb;
-BEGIN
- FOR q IN
-   SELECT DISTINCT s.id AS sample_id,s.sample_type,s.qc_parent_sample_id AS parent_id,s.qc_paired_at AS paired_at,
-     r.parameter_config_id AS cfg,nullif(btrim(r.batch_id::text),'') AS batch
-   FROM public.samples s JOIN public.results r ON r.sample_id=s.id AND r.organization_id=_lab
-   JOIN public.parameter_configs c ON c.id=r.parameter_config_id AND c.organization_id=_lab AND c.matrix=s.matrix
-   WHERE s.project_id=_project AND s.organization_id=_lab AND s.status<>'cancelled'
-     AND c.qc_block_on_failure AND
-       CASE s.sample_type
-         WHEN 'FB' THEN c.qc_field_blank_max IS NOT NULL
-         WHEN 'TB' THEN c.qc_trip_blank_max IS NOT NULL
-         WHEN 'EB' THEN c.qc_equipment_blank_max IS NOT NULL
-         WHEN 'DUP' THEN c.qc_duplicate_max_rpd IS NOT NULL
-         WHEN 'MS' THEN c.qc_spike_min_recovery IS NOT NULL AND c.qc_spike_max_recovery IS NOT NULL
-         ELSE false END
- LOOP
-   IF actor IS NULL OR public.get_my_org_id() IS DISTINCT FROM _lab
-     OR NOT coalesce(public.is_admin(actor) OR public.has_role(actor,'lab_supervisor'::public.lab_role)
-       OR public.has_role(actor,'qa_officer'::public.lab_role),false) THEN
-     RAISE EXCEPTION 'Authorized laboratory QC reviewer required' USING ERRCODE='42501';
-   END IF;
-   verdict:='not_assessed';
-   assessment_text:=NULL;
-   IF q.batch IS NOT NULL THEN
-     IF q.sample_type IN ('FB','TB','EB') THEN
-       SELECT e.assessment INTO assessment_text
-       FROM public.get_blank_qc_evidence(actor,_lab,q.sample_id,q.sample_type) e
-       WHERE e.parameter_config_id=q.cfg AND e.batch_id=q.batch;
-       verdict:=CASE WHEN assessment_text LIKE 'Pass:%' THEN 'pass'
-                     WHEN assessment_text LIKE 'Fail:%' THEN 'fail' ELSE 'not_assessed' END;
-     ELSIF q.parent_id IS NOT NULL AND EXISTS (
-       SELECT 1 FROM public.samples s WHERE s.id=q.parent_id AND s.organization_id=_lab AND s.project_id=_project
-         AND s.sample_type IN ('grab','composite') AND s.status<>'cancelled'
-         AND s.matrix=(SELECT child.matrix FROM public.samples child WHERE child.id=q.sample_id AND child.organization_id=_lab)
-     ) THEN
-       IF q.sample_type='DUP' THEN
-         SELECT e.assessment INTO assessment_text
-         FROM public.get_duplicate_qc_comparison(actor,_lab,q.sample_id) e WHERE e.parameter_config_id=q.cfg;
-         verdict:=CASE WHEN assessment_text LIKE 'Pass:%' THEN 'pass'
-                       WHEN assessment_text LIKE 'Fail:%' THEN 'fail' ELSE 'not_assessed' END;
-       ELSIF q.sample_type='MS' AND q.paired_at IS NOT NULL THEN
-         SELECT e.* INTO spike
-         FROM public.get_matrix_spike_qc_evidence(actor,_lab,q.sample_id,q.parent_id,q.paired_at) e
-         WHERE e.parameter_config_id=q.cfg AND e.batch_id=q.batch
-           AND e.assessment='Comparable quantified evidence; added concentration required';
-         IF FOUND THEN
-           SELECT jsonb_agg(jsonb_build_array(r.id,r.approved_at,r.approved_by) ORDER BY r.sample_id,r.id)
-           INTO revisions FROM public.results r JOIN public.result_approval_snapshots a
-             ON a.result_id=r.id AND a.organization_id=_lab AND a.sample_id=r.sample_id
-             AND a.approved_at=r.approved_at AND a.approved_by=r.approved_by
-           WHERE r.organization_id=_lab AND r.sample_id IN (q.sample_id,q.parent_id)
-             AND r.parameter_config_id=q.cfg AND r.status='approved'
-           HAVING count(*)=2 AND count(DISTINCT r.sample_id)=2;
-           SELECT a.assessment INTO assessment_text FROM public.qc_spike_assessments a
-           WHERE a.organization_id=_lab AND a.sample_id=q.sample_id AND a.native_sample_id=q.parent_id
-             AND a.parameter_config_id=q.cfg AND a.paired_at=q.paired_at AND a.source_revisions=revisions
-             AND a.batch_id=q.batch AND NOT EXISTS (
-               SELECT 1 FROM public.qc_spike_assessments successor
-               WHERE successor.organization_id=_lab AND successor.supersedes_id=a.id)
-           ORDER BY a.recorded_at DESC,a.id DESC LIMIT 1;
-           verdict:=CASE WHEN assessment_text IN ('pass','fail') THEN assessment_text ELSE 'not_assessed' END;
-         END IF;
-       END IF;
-     END IF;
-   END IF;
-   IF verdict<>'pass' THEN
-     config_id:=q.cfg; qc_sample:=q.sample_id; native_sample:=q.parent_id; analytical_batch:=q.batch; outcome:=verdict;
-     RETURN NEXT;
-   END IF;
- END LOOP;
-END;
+WITH configured AS MATERIALIZED (
+ SELECT DISTINCT s.id AS qc_id,s.qc_parent_sample_id AS parent_id,s.qc_paired_at AS paired_at,
+   s.sample_type AS kind,s.matrix,c.id AS cfg,
+   CASE WHEN nullif(btrim(r.batch_id::text),'') IS NOT NULL THEN r.batch_id::text END AS batch,
+   CASE s.sample_type WHEN 'FB' THEN c.qc_field_blank_max WHEN 'TB' THEN c.qc_trip_blank_max
+     WHEN 'EB' THEN c.qc_equipment_blank_max WHEN 'DUP' THEN c.qc_duplicate_max_rpd END AS lim,
+   c.qc_spike_min_recovery AS spike_min,c.qc_spike_max_recovery AS spike_max,btrim(c.qc_limit_reference) AS ref
+ FROM public.samples s JOIN public.results r ON r.sample_id=s.id AND r.organization_id=_lab
+ JOIN public.parameter_configs c ON c.id=r.parameter_config_id AND c.organization_id=_lab AND c.matrix=s.matrix
+ WHERE s.project_id=_project AND s.organization_id=_lab AND s.status<>'cancelled'
+   AND c.qc_block_on_failure AND
+    CASE s.sample_type
+      WHEN 'FB' THEN c.qc_field_blank_max IS NOT NULL
+      WHEN 'TB' THEN c.qc_trip_blank_max IS NOT NULL
+      WHEN 'EB' THEN c.qc_equipment_blank_max IS NOT NULL
+      WHEN 'DUP' THEN c.qc_duplicate_max_rpd IS NOT NULL
+      WHEN 'MS' THEN c.qc_spike_min_recovery IS NOT NULL AND c.qc_spike_max_recovery IS NOT NULL
+      ELSE false END
+), readings AS MATERIALIZED (
+ SELECT r.id,r.sample_id,r.parameter_config_id AS cfg,r.batch_id::text AS batch,r.approved_at,r.approved_by,
+   s.sample_type,s.matrix,r.canonical_unit AS unit,a.metadata AS meta,
+   count(*) OVER (PARTITION BY r.sample_id,r.parameter_config_id) AS n,
+   CASE WHEN r.status='approved' AND r.approved_at IS NOT NULL AND r.approved_by IS NOT NULL
+      AND r.is_calculated IS FALSE AND r.qualifier IS NULL AND r.is_below_mdl IS FALSE
+      AND a.analytical_value->'is_calculated'='false'::jsonb AND a.analytical_value->'qualifier'='null'::jsonb
+      AND a.analytical_value->'is_below_mdl'='false'::jsonb
+      AND a.analytical_value->>'revision_number' IS NOT DISTINCT FROM r.revision_number::text
+      AND a.analytical_value->>'entered_value' IS NOT DISTINCT FROM r.entered_value
+      AND a.analytical_value->>'entered_unit' IS NOT DISTINCT FROM r.entered_unit
+      AND a.analytical_value->>'canonical_unit'=r.canonical_unit
+      AND a.analytical_value->'canonical_value'=to_jsonb(r.canonical_value)
+      AND a.metadata->>'canonical_unit'=r.canonical_unit AND nullif(btrim(r.canonical_unit),'') IS NOT NULL
+      AND a.metadata->>'matrix'=s.matrix::text AND a.metadata->>'parameter_config_id'=r.parameter_config_id::text
+      AND jsonb_typeof(a.metadata->'mdl')='number' AND jsonb_typeof(a.metadata->'loq')='number'
+      AND a.metadata->'qc_limits'->'block_on_failure'='true'::jsonb
+   THEN CASE WHEN (a.metadata->>'mdl')::numeric>=0
+        AND (a.metadata->>'loq')::numeric>=(a.metadata->>'mdl')::numeric
+        AND r.canonical_value>=greatest((a.metadata->>'mdl')::numeric,(a.metadata->>'loq')::numeric,0)
+        THEN r.canonical_value END END AS measured
+ FROM public.results r JOIN public.samples s ON s.id=r.sample_id AND s.organization_id=_lab
+ LEFT JOIN public.result_approval_snapshots a ON a.result_id=r.id AND a.organization_id=_lab AND a.sample_id=s.id
+   AND a.approved_at=r.approved_at AND a.approved_by=r.approved_by
+ WHERE r.organization_id=_lab AND s.project_id=_project AND s.status<>'cancelled'
+   AND EXISTS(SELECT 1 FROM configured q WHERE q.cfg=r.parameter_config_id AND r.sample_id IN (q.qc_id,q.parent_id))
+), paired AS (
+ SELECT q.*,d.measured AS dv,n.measured AS nv,d.unit,d.meta,
+   n.meta AS native_meta,n.unit AS native_unit,n.batch AS native_batch,n.matrix AS native_matrix,n.sample_type AS native_kind,
+   d.batch AS qc_batch,
+   CASE WHEN d.sample_id<n.sample_id THEN jsonb_build_array(
+      jsonb_build_array(d.id,d.approved_at,d.approved_by),jsonb_build_array(n.id,n.approved_at,n.approved_by))
+     WHEN n.sample_id<d.sample_id THEN jsonb_build_array(
+      jsonb_build_array(n.id,n.approved_at,n.approved_by),jsonb_build_array(d.id,d.approved_at,d.approved_by))
+     END AS token
+ FROM configured q LEFT JOIN readings d ON d.sample_id=q.qc_id AND d.cfg=q.cfg AND d.n=1
+ LEFT JOIN readings n ON n.sample_id=q.parent_id AND n.cfg=q.cfg AND n.n=1
+), verdicts AS (
+ SELECT q.*,CASE
+   WHEN q.batch IS NULL OR q.qc_batch IS DISTINCT FROM q.batch OR q.dv IS NULL OR nullif(q.ref,'') IS NULL
+      OR q.meta->'qc_limits'->>'reference' IS DISTINCT FROM q.ref THEN 'not_assessed'
+   WHEN q.kind IN ('FB','TB','EB') THEN
+     CASE WHEN q.meta->'qc_limits'->q.kind=to_jsonb(q.lim)
+       THEN CASE WHEN q.dv<=q.lim THEN 'pass' ELSE 'fail' END ELSE 'not_assessed' END
+   WHEN q.nv IS NULL OR q.native_kind NOT IN ('grab','composite') OR q.native_matrix IS DISTINCT FROM q.matrix
+      OR q.native_batch IS DISTINCT FROM q.batch OR q.native_unit IS DISTINCT FROM q.unit
+      OR q.native_meta IS DISTINCT FROM q.meta THEN 'not_assessed'
+   WHEN q.kind='DUP' THEN
+     CASE WHEN q.nv+q.dv>0 AND q.meta->'qc_limits'->'DUP'=to_jsonb(q.lim)
+       THEN CASE WHEN 200*abs(q.nv-q.dv)<=q.lim*(q.nv+q.dv) THEN 'pass' ELSE 'fail' END ELSE 'not_assessed' END
+   WHEN q.kind='MS' AND q.paired_at IS NOT NULL
+     AND q.meta->'qc_limits'->'MS_min'=to_jsonb(q.spike_min)
+     AND q.meta->'qc_limits'->'MS_max'=to_jsonb(q.spike_max) THEN
+       coalesce((SELECT CASE
+         WHEN 100*(q.dv-q.nv)>=q.spike_min*a.added_concentration
+          AND 100*(q.dv-q.nv)<=q.spike_max*a.added_concentration THEN 'pass' ELSE 'fail' END
+       FROM public.qc_spike_assessments a
+       WHERE a.organization_id=_lab AND a.sample_id=q.qc_id AND a.native_sample_id=q.parent_id
+         AND a.parameter_config_id=q.cfg AND a.paired_at=q.paired_at AND a.source_revisions=q.token
+         AND a.batch_id=q.batch AND a.unit=q.unit AND a.native_value=q.nv AND a.spike_value=q.dv
+         AND a.limit_min=q.spike_min AND a.limit_max=q.spike_max AND a.limit_reference=q.ref
+         AND a.assessment IN ('pass','fail') AND NOT EXISTS(
+           SELECT 1 FROM public.qc_spike_assessments successor WHERE successor.organization_id=_lab AND successor.supersedes_id=a.id)
+       ORDER BY a.recorded_at DESC,a.id DESC LIMIT 1),'not_assessed')
+   ELSE 'not_assessed' END AS verdict
+ FROM paired q
+)
+SELECT q.cfg,q.qc_id,q.parent_id,q.batch,q.verdict FROM verdicts q WHERE q.verdict<>'pass';
 $qc$;
 REVOKE ALL ON FUNCTION public.project_configured_qc_blockers(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 
@@ -104,7 +119,7 @@ BEGIN
    IF EXISTS (
      SELECT 1 FROM public.project_configured_qc_blockers(target.project_id,target.organization_id) b
      JOIN qc_approval_new n ON n.parameter_config_id=b.config_id AND n.organization_id=target.organization_id
-       AND nullif(btrim(n.batch_id::text),'')=b.analytical_batch
+       AND n.batch_id::text=b.analytical_batch
      JOIN qc_approval_old o ON o.id=n.id
      JOIN public.samples s ON s.id=n.sample_id AND s.organization_id=n.organization_id AND s.project_id=target.project_id
      WHERE b.outcome='fail' AND o.status='reviewed' AND n.status='approved'
@@ -121,13 +136,13 @@ CREATE TRIGGER zzzz_guard_configured_qc_approval AFTER UPDATE ON public.results
  REFERENCING OLD TABLE AS qc_approval_old NEW TABLE AS qc_approval_new
  FOR EACH STATEMENT EXECUTE FUNCTION public.guard_configured_qc_approval();
 
--- #24: cancelled samples never inflate active completion or release evidence.
--- An actual terminal cancellation ledger is required. Existing approved evidence gates remain unchanged.
-CREATE OR REPLACE FUNCTION public.project_release_evidence(_project_id uuid,_lab uuid)
+CREATE OR REPLACE FUNCTION public.project_release_evidence_for_scope(_project_id uuid,_lab uuid,_sample_ids uuid[])
 RETURNS TABLE(total_samples bigint,completed_samples bigint,released_samples bigint,total_results bigint,approved_results bigint,all_approved boolean)
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path=''
 AS $evidence$
-WITH sample_evidence AS (
+WITH qc_blockers AS MATERIALIZED (
+ SELECT * FROM public.project_configured_qc_blockers(_project_id,_lab)
+), sample_evidence AS (
  SELECT s.organization_id IS NOT DISTINCT FROM _lab AS own_sample,
         s.status='released' AS released,
         NOT (
@@ -176,10 +191,15 @@ WITH sample_evidence AS (
              )
            )
          )
+        ) AND NOT EXISTS (
+          SELECT 1 FROM qc_blockers b WHERE b.qc_sample=s.id OR b.native_sample=s.id OR EXISTS (
+            SELECT 1 FROM public.results r WHERE r.organization_id=_lab AND r.sample_id=s.id
+              AND r.parameter_config_id=b.config_id AND (b.analytical_batch IS NULL OR r.batch_id::text=b.analytical_batch)
+          )
         ) AS eligible,
         (SELECT count(*) FROM public.results r WHERE r.sample_id=s.id AND r.organization_id=_lab) AS n_results,
         (SELECT count(*) FROM public.results r WHERE r.sample_id=s.id AND r.organization_id=_lab AND r.status='approved') AS n_approved
- FROM public.samples s WHERE s.project_id=_project_id
+ FROM public.samples s WHERE s.project_id=_project_id AND (_sample_ids IS NULL OR s.id=ANY(_sample_ids))
  AND (s.status<>'cancelled' OR s.organization_id IS DISTINCT FROM _lab OR NOT EXISTS (
   SELECT 1 FROM public.sample_cancellation_requests q JOIN public.sample_cancellation_authorizations a
    ON a.request_id=q.id AND a.organization_id=q.organization_id AND a.action='cancelled'
@@ -191,8 +211,36 @@ SELECT count(*) FILTER (WHERE own_sample),
        coalesce(sum(n_results) FILTER (WHERE own_sample),0)::bigint,
        coalesce(sum(n_approved) FILTER (WHERE own_sample),0)::bigint,
        count(*)>0 AND coalesce(bool_and(eligible),false)
- AND NOT EXISTS (SELECT 1 FROM public.project_configured_qc_blockers(_project_id,_lab))
 FROM sample_evidence;
 $evidence$;
+REVOKE ALL ON FUNCTION public.project_release_evidence_for_scope(uuid,uuid,uuid[]) FROM PUBLIC,anon,authenticated,service_role;
+-- All final and scoped readiness now share exactly the same evidence predicate.
+CREATE OR REPLACE FUNCTION public.project_release_evidence(_project_id uuid,_lab uuid)
+RETURNS TABLE(total_samples bigint,completed_samples bigint,released_samples bigint,total_results bigint,approved_results bigint,all_approved boolean)
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $$
+ SELECT * FROM public.project_release_evidence_for_scope(_project_id,_lab,NULL)
+$$;
 REVOKE ALL ON FUNCTION public.project_release_evidence(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION public.scoped_report_token(_lab uuid,_project uuid) RETURNS text
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' SET timezone='UTC' AS $$
+DECLARE evidence jsonb;
+BEGIN
+ IF (SELECT count(*) FROM public.samples s WHERE s.project_id=_project)>500
+ OR (SELECT count(*) FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.project_id=_project)>10000 THEN
+   RAISE EXCEPTION 'Scoped report project exceeds interactive evidence limit' USING ERRCODE='54000';
+ END IF;
+ SELECT jsonb_build_object('project',to_jsonb(p),'samples',(SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id)
+   FROM public.samples s WHERE s.project_id=p.id),
+   'result_revisions',(SELECT jsonb_agg(jsonb_build_array(r.id,r.sample_id,r.organization_id,r.revision_number,r.status,r.updated_at,r.approved_at,r.approved_by) ORDER BY r.id)
+     FROM public.results r JOIN public.samples s ON s.id=r.sample_id WHERE s.project_id=p.id),
+   'qc_assessment_revisions',(SELECT jsonb_agg(jsonb_build_array(a.id,a.source_revisions,a.supersedes_id,a.paired_at) ORDER BY a.id)
+     FROM public.qc_spike_assessments a JOIN public.samples s ON s.id=a.sample_id AND s.organization_id=_lab
+     WHERE a.organization_id=_lab AND s.project_id=p.id))
+ INTO evidence FROM public.projects p WHERE p.id=_project AND p.organization_id=_lab;
+ IF evidence IS NULL THEN RAISE EXCEPTION 'Project unavailable' USING ERRCODE='42501'; END IF;
+ RETURN encode(pg_catalog.sha256(convert_to(evidence::text,'UTF8')),'hex');
+END;
+$$;
+REVOKE ALL ON FUNCTION public.scoped_report_token(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 

@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(37);
+SELECT plan(44);
 
 INSERT INTO auth.users(id,email) VALUES ('f2300000-0000-4000-8000-000000000002','admin@qc-samples.test');
 INSERT INTO public.organizations(id,name,slug) VALUES ('f2300000-0000-4000-8000-000000000001','QC Laboratory','qc-samples-lab');
@@ -83,9 +83,12 @@ RESET ROLE;
 SELECT is((SELECT count(*) FROM public.project_configured_qc_blockers('f2300000-0000-4000-8000-000000000004','f2300000-0000-4000-8000-000000000001') WHERE outcome='fail'),2::bigint,'Confirmed failing blank and duplicate are identified');
 SELECT is((SELECT count(*) FROM public.project_configured_qc_blockers('f2300000-0000-4000-8000-000000000004','f2300000-0000-4000-8000-000000000001') WHERE outcome='not_assessed'),1::bigint,'Missing spike dose is not inferred to pass');
 -- Add two routine candidates, with identical method but different analytical batches.
-SET LOCAL "request.jwt.claims" TO '{}';
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f2300000-0000-4000-8000-000000000002","role":"authenticated"}';
 INSERT INTO public.samples(project_id,sample_id,matrix,collection_date,organization_id,sample_type)
  VALUES ('f2300000-0000-4000-8000-000000000004','QC-other','water',current_date,'f2300000-0000-4000-8000-000000000001','composite');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
 INSERT INTO public.results(id,sample_id,parameter_config_id,entered_by,organization_id,status,entered_value,canonical_value,entered_unit,canonical_unit,is_below_mdl,batch_id)
  VALUES ('f2300000-0000-4000-8000-000000000022',(SELECT id FROM public.samples WHERE sample_id='QC-composite'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','40',40,'mg/L','mg/L',false,'SYN-QC-BATCH'),
  ('f2300000-0000-4000-8000-000000000023',(SELECT id FROM public.samples WHERE sample_id='QC-other'),'f2300000-0000-4000-8000-000000000016','f2300000-0000-4000-8000-000000000010','f2300000-0000-4000-8000-000000000001','draft','40',40,'mg/L','mg/L',false,'OTHER-BATCH');
@@ -99,5 +102,19 @@ SELECT throws_ok($test$ UPDATE public.results SET status='approved' WHERE id='f2
 SELECT isnt_empty($test$ UPDATE public.results SET status='approved' WHERE id='f2300000-0000-4000-8000-000000000023' RETURNING id $test$,'Same method in unrelated analytical batch can be approved');
 SELECT is((SELECT status::text FROM public.results WHERE id='f2300000-0000-4000-8000-000000000022'),'reviewed','Blocked result retains reviewed status');
 SELECT is((SELECT count(*) FROM public.result_approval_snapshots WHERE result_id='f2300000-0000-4000-8000-000000000022'),0::bigint,'Blocked approval has no snapshot');
+RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+SELECT is((SELECT all_approved FROM public.project_release_evidence_for_scope('f2300000-0000-4000-8000-000000000004','f2300000-0000-4000-8000-000000000001',ARRAY[(SELECT id FROM public.samples WHERE sample_id='QC-grab')])),false,'Independently approved native specimen cannot be issued in a partial report with failed associated QC');
+SELECT is((SELECT all_approved FROM public.project_release_evidence_for_scope('f2300000-0000-4000-8000-000000000004','f2300000-0000-4000-8000-000000000001',ARRAY[(SELECT id FROM public.samples WHERE sample_id='QC-other')])),true,'Unrelated approved analytical batch remains eligible for scoped report');
+SELECT is((SELECT count(*) FROM public.project_configured_qc_blockers('f2300000-0000-4000-8000-000000000004','f2300000-0000-4000-8000-000000000001') WHERE outcome='fail'),2::bigint,'Internal issuance path checks exact blockers without a client JWT');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"f2300000-0000-4000-8000-000000000012","role":"authenticated"}';
+SELECT lives_ok($test$ SELECT public.record_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'),'f2300000-0000-4000-8000-000000000016',(SELECT source_revisions FROM public.get_recorded_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'))),NULL,'10','mg/L','Synthetic preparation evidence') $test$,'Independent QA records documented dose and assessment');
+RESET ROLE;
+SELECT is((SELECT count(*) FROM public.project_configured_qc_blockers('f2300000-0000-4000-8000-000000000004','f2300000-0000-4000-8000-000000000001') WHERE outcome='not_assessed'),0::bigint,'Recorded passing spike satisfies the missing-evidence gate');
+SET LOCAL ROLE authenticated;
+SELECT lives_ok($test$ SELECT public.record_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'),'f2300000-0000-4000-8000-000000000016',(SELECT source_revisions FROM public.get_recorded_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'))),(SELECT recorded_id FROM public.get_recorded_spike_qc_assessment('f2300000-0000-4000-8000-000000000012','f2300000-0000-4000-8000-000000000001',(SELECT id FROM public.samples WHERE sample_id='QC-MS'),(SELECT id FROM public.samples WHERE sample_id='QC-grab'),(SELECT qc_paired_at FROM public.samples WHERE sample_id='QC-MS'))),'8','mg/L','Synthetic preparation evidence') $test$,'Controlled dose correction appends history');
+RESET ROLE;
+SELECT is((SELECT count(*) FROM public.project_configured_qc_blockers('f2300000-0000-4000-8000-000000000004','f2300000-0000-4000-8000-000000000001') WHERE outcome='fail'),3::bigint,'Superseding failed spike is included with failing blank and duplicate');
 SELECT * FROM finish();
 ROLLBACK;
