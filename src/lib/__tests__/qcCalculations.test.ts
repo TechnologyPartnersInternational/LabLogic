@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { isSpikeConcentrationUnit, verifiedConvertedEntry } from '../../../supabase/functions/_shared/entryUnits';
 import { assessBlank, assessDuplicate, assessMatrixSpike, parseSpikeAddedConcentration, QcReading } from '../qcCalculations';
 const r = (sampleId: string, value: number | null, extra: Partial<QcReading> = {}): QcReading => ({ sampleId, parameterConfigId: 'synthetic-config', unit: 'mg/L', value, quantified: true, ...extra });
 describe('QC arithmetic (#23)', () => {
@@ -39,4 +40,12 @@ it('accepts only explicit positive bounded decimal spike additions', () => {
   for (const raw of ['', '0', '-1', 'Infinity', 'NaN', '0x10', '1,000', '2 mg/L', '1e-999', '1e999', '9007199254740992']) {
     expect(parseSpikeAddedConcentration(raw)).toBeNull();
   }
+});
+
+it('permits explicit aqueous and solid spike reporting bases, not ambiguous or non-additive units', () => {
+  for (const unit of ['mg/L','µg/L as N','mg/kg','ug/kg dry weight','ng/m³','g/kg wet weight']) expect(isSpikeConcentrationUnit(unit)).toBe(true);
+  for (const unit of ['', 'ppm', 'ppb', '%', 'pH', '°C', 'mS/cm', 'CFU/100mL']) expect(isSpikeConcentrationUnit(unit)).toBe(false);
+  expect(verifiedConvertedEntry('50000','ug/kg','mg/kg','50')).toBe(true);
+  expect(verifiedConvertedEntry('50000','ug/kg dry weight','mg/kg wet weight','50')).toBe(false);
+  expect(verifiedConvertedEntry('50000','ug/L','mg/kg','50')).toBe(false);
 });

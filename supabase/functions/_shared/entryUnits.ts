@@ -4,6 +4,10 @@
 const mass: Record<string,number> = {ng:-9,ug:-6,'µg':-6,'μg':-6,mg:-3,g:0,kg:3};
 const conductance: Record<string,number> = {uS:-6,'µS':-6,'μS':-6,mS:-3,S:0};
 const massPattern = /^(ng|ug|µg|μg|mg|g|kg)\/(L|mL|kg|g|m3|m³)( .+)?$/;
+/** Matrix-spike recovery needs an explicit additive mass concentration or mass fraction. */
+export function isSpikeConcentrationUnit(unit: string): boolean {
+  return massPattern.test(unit);
+}
 const conductancePattern = /^(uS|µS|μS|mS|S)\/(cm|m)( .+)?$/;
 const numericPattern = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:e([+-]?\d+))?$/i;
 export function entryUnitExponent(from:string,to:string):number|null {

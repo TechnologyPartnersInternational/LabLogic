@@ -34,14 +34,24 @@ BEGIN
       AND jsonb_typeof(r.meta->'mdl')='number' AND jsonb_typeof(r.meta->'loq')='number'
       AND r.meta->>'matrix'=child.matrix::text AND r.meta->>'parameter_config_id'=r.cfg::text
       AND r.val->>'canonical_unit'=r.meta->>'canonical_unit'
-      AND r.val->>'entered_unit'=r.meta->>'canonical_unit'
-      AND (r.meta->>'canonical_unit') IN ('mg/L','µg/L','ug/L','mg/L as N','µg/L as N','ug/L as N')
+      -- Explicit mass concentration or mass fraction, with the exact same
+      -- denominator and chemical/dry/wet reporting basis. No ppm inference.
+      AND (r.meta->>'canonical_unit') ~ '^(ng|ug|µg|μg|mg|g|kg)/(L|mL|kg|g|m3|m³)( .+)?$'
+      AND (r.val->>'entered_unit'=r.meta->>'canonical_unit'
+        OR (jsonb_typeof(r.meta->'allowed_units')='array'
+          AND (r.meta->'allowed_units') ? (r.val->>'entered_unit')
+          AND public.measured_entry_unit_exponent(r.val->>'entered_unit',r.meta->>'canonical_unit') IS NOT NULL))
+      AND length(r.val->>'entered_value')<=256
       AND (r.val->>'entered_value') ~ '^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$'
+      AND abs(coalesce(substring(r.val->>'entered_value' from '[eE]([+-]?[0-9]+)$')::numeric,0))<=400
       AND left(upper(btrim(coalesce(r.meta->>'method_code',''))),5)<>'CALC_'
      THEN CASE WHEN (r.meta->>'mdl')::numeric>=0 AND (r.meta->>'loq')::numeric>=(r.meta->>'mdl')::numeric
       AND (r.val->>'canonical_value')::numeric>=greatest((r.meta->>'mdl')::numeric,(r.meta->>'loq')::numeric,0)
       AND (r.val->>'canonical_value')::numeric<=9007199254740991
+      -- Reverify the exact decimal conversion from the immutable original
+      -- measurement. Both readings and the documented dose use canonical units.
       AND (r.val->>'canonical_value')::numeric=(r.val->>'entered_value')::numeric
+        * ('1e'||public.measured_entry_unit_exponent(r.val->>'entered_unit',r.meta->>'canonical_unit')::text)::numeric
       THEN (r.val->>'canonical_value')::numeric END END AS measured
    FROM readings r WHERE r.n=1
  ), cfgs AS (SELECT DISTINCT r.cfg FROM readings r), pairs AS (

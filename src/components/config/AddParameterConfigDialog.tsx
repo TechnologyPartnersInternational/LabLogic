@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { entryUnitExponent } from '../../../supabase/functions/_shared/entryUnits';
+import { entryUnitExponent, isSpikeConcentrationUnit } from '../../../supabase/functions/_shared/entryUnits';
 import {
   Dialog,
   DialogContent,
@@ -88,6 +88,9 @@ const configSchema = z.object({
   }
   if ((data.qc_spike_min_recovery === '') !== (data.qc_spike_max_recovery === '') || (data.qc_spike_min_recovery !== '' && Number(data.qc_spike_min_recovery) > Number(data.qc_spike_max_recovery))) {
     ctx.addIssue({code:z.ZodIssueCode.custom,path:['qc_spike_max_recovery'],message:'Enter both approved recovery limits, with maximum at least the minimum, or leave both blank.'});
+  }
+  if (data.qc_block_on_failure && data.qc_spike_min_recovery !== '' && !isSpikeConcentrationUnit(data.canonical_unit.trim())) {
+    ctx.addIssue({code:z.ZodIssueCode.custom,path:['qc_block_on_failure'],message:'Blocking spike recovery requires an explicit mass concentration or mass fraction, such as mg/L or mg/kg. Use the approved reporting basis; ambiguous units such as ppm are not supported.'});
   }
   const units=Array.from(new Set(data.allowed_units.split('\n').map(u=>u.trim()).filter(Boolean)));
   if(units.length>20||units.some(u=>u.length>120||entryUnitExponent(u,data.canonical_unit.trim())===null)){

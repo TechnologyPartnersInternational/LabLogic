@@ -13,6 +13,10 @@ ALTER TABLE public.parameter_configs
  ADD COLUMN qc_limit_reference text,
  ADD COLUMN qc_block_on_failure boolean NOT NULL DEFAULT false,
  ADD CONSTRAINT qc_block_requires_approved_limits CHECK (NOT qc_block_on_failure OR qc_limit_reference IS NOT NULL),
+ -- Blocking spike recovery must be recordable in an explicit, additive mass concentration.
+ ADD CONSTRAINT qc_spike_blocking_unit_supported CHECK (
+   NOT qc_block_on_failure OR qc_spike_min_recovery IS NULL OR
+   (canonical_unit IS NOT NULL AND canonical_unit ~ '^(ng|ug|µg|μg|mg|g|kg)/(L|mL|kg|g|m3|m³)( .+)?$')),
  ADD CONSTRAINT qc_limit_reference_required CHECK (
    (qc_limit_reference IS NULL AND qc_field_blank_max IS NULL AND qc_trip_blank_max IS NULL AND qc_equipment_blank_max IS NULL AND qc_duplicate_max_rpd IS NULL AND qc_spike_min_recovery IS NULL)
    OR (qc_limit_reference IS NOT NULL AND length(btrim(qc_limit_reference)) BETWEEN 1 AND 500
