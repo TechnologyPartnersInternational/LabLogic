@@ -80,6 +80,7 @@ interface ResultWithDetails {
   parameter_config: {
     id: string;
     decimal_places?: number;
+    allowed_units?: string[] | null;
     significant_figures?: number | null;
     report_below_mdl_as?: string | null;
     mdl: number;
@@ -154,7 +155,7 @@ function SessionReviewQueue() {
       const rows:ResultWithDetails[]=[];
       for(let i=0;i<ids.length;i+=50) {
         const chunk=await readReportPages((from,to)=>supabase.from('results')
-          .select('id,sample_id,entered_value,entered_unit,qualifier,canonical_value,canonical_unit,is_below_mdl,status,analyst_notes,submission_warning_explanation,draft_handover_history,analysis_date,batch_id,instrument_id,rejection_reason,entered_by,reviewed_by,updated_at,approved_at,is_calculated,calculation_provenance_id,parameter_config:parameter_configs(id,mdl,loq,matrix,canonical_unit,decimal_places,significant_figures,report_below_mdl_as,parameter:parameters(id,name,abbreviation,analyte_group,lab_section,department_id))',{count:'exact'})
+          .select('id,sample_id,entered_value,entered_unit,qualifier,canonical_value,canonical_unit,is_below_mdl,status,analyst_notes,submission_warning_explanation,draft_handover_history,analysis_date,batch_id,instrument_id,rejection_reason,entered_by,reviewed_by,updated_at,approved_at,is_calculated,calculation_provenance_id,parameter_config:parameter_configs(id,mdl,loq,matrix,canonical_unit,decimal_places,significant_figures,allowed_units,report_below_mdl_as,parameter:parameters(id,name,abbreviation,analyte_group,lab_section,department_id))',{count:'exact'})
           .eq('organization_id',scope.orgId!).in('sample_id',ids.slice(i,i+50)).order('id').range(from,to));
         rows.push(...chunk as unknown as ResultWithDetails[]);
       }

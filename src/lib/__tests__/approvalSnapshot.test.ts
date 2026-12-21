@@ -52,6 +52,12 @@ describe('approval snapshot reporting', () => {
     expect(() => readApprovalSnapshot([{...s,metadata:{...s.metadata, decimal_places:11}}],row,'lab')).toThrow();
     expect(() => readApprovalSnapshot([{...s,metadata:{...s.metadata, report_below_mdl_as:'unknown'}}],row,'lab')).toThrow();
   });
+  it('preserves approval-time approved alternative units, not current catalogue settings', () => {
+    const s = {...snapshot, metadata:{...snapshot.metadata,allowed_units:['ug/L']}};
+    expect(readApprovalSnapshot([s], row, 'lab')?.metadata.allowed_units).toEqual(['ug/L']);
+    expect(readApprovalSnapshot([snapshot], row, 'lab')?.metadata.allowed_units).toBeUndefined();
+    expect(() => readApprovalSnapshot([{...s,metadata:{...s.metadata,allowed_units:[42]}}],row,'lab')).toThrow();
+  });
   it('identifies legacy data and never substitutes an older approval', () => {
     expect(readApprovalSnapshot([], row, 'lab')).toBeNull();
     const old = { ...snapshot, approved_at: 'old' };

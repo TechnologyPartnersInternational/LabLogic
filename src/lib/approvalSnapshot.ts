@@ -23,6 +23,12 @@ function finite(value: unknown) {
   return value;
 }
 
+function readAllowedUnits(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some(u => typeof u !== 'string' || !u.trim())) throw new Error('Invalid approval snapshot allowed units');
+  return [...value];
+}
+
 function nullableFinite(value: unknown): number | null {
   return value === null ? null : finite(value);
 }
@@ -53,6 +59,7 @@ export function readApprovalSnapshot(snapshots: readonly Snapshot[], row: Approv
   return {
     metadata: {
       canonical_unit: requiredString(m.canonical_unit), mdl, loq,
+      allowed_units: readAllowedUnits(m.allowed_units),
       decimal_places: readReportingPrecision(m.decimal_places), significant_figures: readSignificantFigures(m.significant_figures), report_below_mdl_as: readBelowMdlConvention(m.report_below_mdl_as),
       parameter_name: requiredString(m.parameter_name), parameter_abbr: requiredString(m.parameter_abbr),
       lab_section: requiredString(m.lab_section), analyte_group: requiredString(m.analyte_group),

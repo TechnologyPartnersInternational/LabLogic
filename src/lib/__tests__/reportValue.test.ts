@@ -49,6 +49,15 @@ describe('report value and unit integrity (#25, #39, #40)', () => {
     ];
     for (const patch of invalid) expect(() => formatReportValue({...r,...patch})).toThrow();
   });
+  it('uses an approved conversion for below-MDL and LOQ and rejects inconsistent converted evidence', () => {
+    const settings = {allowed_units:['ug/L'], decimal_places:3, report_below_mdl_as:'value' as const};
+    const converted = {...r, entered_value:'15', entered_unit:'ug/L'};
+    expect(formatReportValue(converted,settings)).toBe('0.015');
+    expect(formatReportValue({...converted,qualifier:'below_mdl',is_below_mdl:true},settings)).toContain('0.015');
+    expect(formatReportValue({...converted,qualifier:'below_loq'},settings)).toBe('<LOQ');
+    expect(() => formatReportValue({...converted,canonical_value:0.15},settings)).toThrow();
+    expect(() => formatReportValue(converted,{...settings,allowed_units:[]})).toThrow();
+  });
   it('does not relabel historical results with the current configured unit', () => {
     expect(assertReportUnit('µg/L','μg/L')).toBe('µg/L');
     expect(() => assertReportUnit('mg/L','ug/L')).toThrow();
