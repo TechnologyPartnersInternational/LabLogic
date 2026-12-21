@@ -54,6 +54,7 @@ interface ResultWithDetails {
   parameter_config: {
     id: string;
     decimal_places?: number;
+    significant_figures?: number | null;
     report_below_mdl_as?: string | null;
     mdl: number;
     loq: number;

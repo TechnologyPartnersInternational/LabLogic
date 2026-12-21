@@ -503,6 +503,7 @@ export type Database = {
           canonical_unit: string
           created_at: string
           decimal_places: number
+          significant_figures: number | null
           id: string
           loq: number
           matrix: string
@@ -521,6 +522,7 @@ export type Database = {
           canonical_unit: string
           created_at?: string
           decimal_places?: number
+          significant_figures?: number | null
           id?: string
           loq: number
           matrix: string
@@ -538,6 +540,7 @@ export type Database = {
           canonical_unit?: string
           created_at?: string
           decimal_places?: number
+          significant_figures?: number | null
           id?: string
           loq?: number
           matrix?: string

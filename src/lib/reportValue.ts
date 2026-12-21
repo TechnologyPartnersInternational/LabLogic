@@ -66,6 +66,6 @@ export function formatReportValue(result: ReportValue, settings?: ReportingSetti
 
 /** Preview of current configuration only; the saved value remains untouched. */
 export function currentReportingPreview(result: ReportValue, settings: ReportingSettings): string | null {
-  if (!result.entered_value?.trim() || settings.decimal_places == null) return null;
+  if (!result.entered_value?.trim() || (settings.decimal_places == null && settings.significant_figures == null)) return null;
   try { return formatReportValue(result, settings); } catch { return null; }
 }

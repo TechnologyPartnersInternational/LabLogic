@@ -47,6 +47,8 @@ describe('approval snapshot reporting', () => {
   it('retains approval-time decimal places and below-MDL policy', () => {
     const s = {...snapshot, metadata:{...snapshot.metadata, decimal_places:3, report_below_mdl_as:'ND'}};
     expect(readApprovalSnapshot([s], row, 'lab')?.metadata).toMatchObject({decimal_places:3, report_below_mdl_as:'ND'});
+    expect(readApprovalSnapshot([{...s,metadata:{...s.metadata, significant_figures:3}}],row,'lab')?.metadata.significant_figures).toBe(3);
+    expect(() => readApprovalSnapshot([{...s,metadata:{...s.metadata, significant_figures:0}}],row,'lab')).toThrow();
     expect(() => readApprovalSnapshot([{...s,metadata:{...s.metadata, decimal_places:11}}],row,'lab')).toThrow();
     expect(() => readApprovalSnapshot([{...s,metadata:{...s.metadata, report_below_mdl_as:'unknown'}}],row,'lab')).toThrow();
   });

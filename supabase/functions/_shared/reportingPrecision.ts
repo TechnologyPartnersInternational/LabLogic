@@ -2,7 +2,7 @@
  * Decimal ties are rounded away from zero, using decimal digits rather than
  * binary floating point. Legacy records without settings retain their text.
  */
-export type ReportingSettings = { decimal_places?: unknown; report_below_mdl_as?: unknown };
+export type ReportingSettings = { decimal_places?: unknown; significant_figures?: unknown; report_below_mdl_as?: unknown };
 export function readReportingPrecision(value: unknown): number | undefined {
   if (value == null) return undefined;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 10) {
@@ -34,8 +34,45 @@ export function formatConfiguredDecimal(raw: string, places: number): string {
   // Do not turn a quantified nonzero value into an unqualified reported zero.
   return rounded === 0n && magnitude !== 0n ? formatted + ' (rounded from ' + String(n) + ')' : formatted;
 }
+export function readSignificantFigures(value: unknown): number | undefined {
+  if (value == null) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 15) {
+    throw new Error('Invalid recorded significant figures');
+  }
+  return value;
+}
+
+/** Round decimal digits only for display; use exponent notation when an integer
+ * would hide the number of significant figures. Canonical units stay unchanged. */
+export function formatConfiguredSignificant(raw: string, figures: number): string {
+  if (readSignificantFigures(figures) === undefined) throw new Error('Missing significant figures');
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(raw);
+  const n = Number(raw);
+  if (raw.length > 256 || !match || !(match[2] || match[3]) || !Number.isFinite(n)) throw new Error('Invalid recorded decimal');
+  const fraction = match[3] ?? '';
+  const exponent = Number(match[4] ?? '0');
+  if (!Number.isSafeInteger(exponent) || Math.abs(exponent) > 400) throw new Error('Invalid recorded decimal exponent');
+  const digits = (match[2] + fraction).replace(/^0+/, '');
+  if (!digits) return figures === 1 ? '0' : '0.' + '0'.repeat(figures - 1);
+  if (n === 0) throw new Error('Recorded decimal underflow');
+  let power = exponent - fraction.length + digits.length - 1;
+  let rounded = digits.slice(0, figures).padEnd(figures, '0');
+  if (digits.length > figures && digits[figures] >= '5') {
+    rounded = (BigInt(rounded) + 1n).toString().padStart(figures, '0');
+    if (rounded.length > figures) { rounded = rounded.slice(0, figures); power++; }
+  }
+  const sign = match[1] === '-' ? '-' : '';
+  if (power >= figures || power < -6 || (power === figures - 1 && rounded.endsWith('0'))) {
+    return sign + rounded[0] + (figures > 1 ? '.' + rounded.slice(1) : '') + 'e' + String(power);
+  }
+  if (power < 0) return sign + '0.' + '0'.repeat(-power - 1) + rounded;
+  return sign + rounded.slice(0, power + 1) + (power + 1 < figures ? '.' + rounded.slice(power + 1) : '');
+}
+
 export function formatQuantifiedValue(original: string, canonicalText: string | null, settings?: ReportingSettings): string {
+  const figures = readSignificantFigures(settings?.significant_figures);
   const precision = readReportingPrecision(settings?.decimal_places);
+  if (figures !== undefined && canonicalText !== null) return formatConfiguredSignificant(canonicalText, figures);
   if (precision === undefined || canonicalText === null) return original;
   return formatConfiguredDecimal(canonicalText, precision);
 }

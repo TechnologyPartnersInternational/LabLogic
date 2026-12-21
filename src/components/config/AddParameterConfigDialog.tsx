@@ -50,6 +50,7 @@ const configSchema = z.object({
   min_value: z.string(),
   max_value: z.string(),
   decimal_places: z.string(),
+  significant_figures: z.string().refine(value => value === '' || /^(?:[1-9]|1[0-5])$/.test(value), 'Enter 1–15 significant figures, or leave blank for decimal places.'),
   report_below_mdl_as: z.enum(['<MDL', 'ND', 'value']),
 }).superRefine((data, ctx) => {
   const result = validateParameterConfig(data);
@@ -92,7 +93,7 @@ export function AddParameterConfigDialog({
     resolver: zodResolver(configSchema),
     defaultValues: {
       parameter_id: '', method_id: '', matrix: defaultMatrix, canonical_unit: '',
-      mdl: '', loq: '', min_value: '', max_value: '', decimal_places: '2', report_below_mdl_as: '<MDL',
+      mdl: '', loq: '', min_value: '', max_value: '', decimal_places: '2', significant_figures: '', report_below_mdl_as: '<MDL',
     },
   });
   const { reset } = form;
@@ -109,6 +110,7 @@ export function AddParameterConfigDialog({
       min_value: configuration?.min_value == null ? '' : String(configuration.min_value),
       max_value: configuration?.max_value == null ? '' : String(configuration.max_value),
       decimal_places: String(configuration?.decimal_places ?? (starter?.resultType === 'presence_absence' ? 0 : 2)),
+      significant_figures: configuration?.significant_figures == null ? '' : String(configuration.significant_figures),
       report_below_mdl_as: configuration?.report_below_mdl_as === 'ND' ? 'ND' : configuration?.report_below_mdl_as === 'value' ? 'value' : '<MDL',
     });
   }, [open, configuration, preselectedParameterId, initialMatrix, suggestedMethodId, suggestedUnit, starter?.resultType, reset]);
@@ -122,7 +124,7 @@ export function AddParameterConfigDialog({
         toast.error('Choose an available parameter, method and specific matrix.');
         return;
       }
-      const values = { ...parsed.values, report_below_mdl_as: data.report_below_mdl_as };
+      const values = { ...parsed.values, significant_figures: data.significant_figures === '' ? null : Number(data.significant_figures), report_below_mdl_as: data.report_below_mdl_as };
       if (configuration) {
         await updateConfig.mutateAsync({ id: configuration.id, ...values });
       } else {
@@ -311,6 +313,16 @@ export function AddParameterConfigDialog({
               />
             </div>
 
+            <FormField
+              control={form.control}
+              name="significant_figures"
+              render={({field}) => <FormItem>
+                <FormLabel>Significant Figures (Optional)</FormLabel>
+                <FormControl><Input type="number" min="1" max="15" step="1" placeholder="Use decimal places" {...field}/></FormControl>
+                <FormDescription>Leave blank to use decimal places. A configured significant-figure count takes precedence for reporting; saved measurements and limits remain unchanged.</FormDescription>
+                <FormMessage/>
+              </FormItem>}
+            />
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <FormField
                 control={form.control}
