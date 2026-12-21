@@ -52,6 +52,7 @@ export function AppSidebar() {
 
   const navigation: NavigationItem[] = [
     { name: 'Dashboard', href: '/', icon: LayoutDashboard },
+    { name: 'Analytics', href: '/analytics', icon: Activity },
     { name: 'Projects', href: '/projects', icon: FolderKanban },
     { name: 'Samples', href: '/samples', icon: ClipboardList },
     { name: 'Results Entry', href: resultsChildren.length > 0 ? resultsChildren[0].href : '/results', icon: FlaskConical, children: resultsChildren.length > 0 ? resultsChildren : undefined },
