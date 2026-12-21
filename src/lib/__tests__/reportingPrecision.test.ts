@@ -99,8 +99,8 @@ describe('method-approved qualified estimates (#25 RES-07)',()=>{
     }
     expect(formatReportValue({...result,entered_value:'0.234560'},approved)).toBe('0.235 (estimated, below LOQ)');
     expect(reportValue({...edge,entered_value:'2.3456e-1'},approved)).toBe('0.235 (estimated, below LOQ)');
-    expect(formatReportValue({...result,entered_value:'0.34567'},legacy)).toBe('<LOQ>');
-    expect(reportValue({...edge,entered_value:'0.34567'},legacy)).toBe('<LOQ>');
+    expect(formatReportValue({...result,entered_value:'0.34567'},legacy)).toBe('<LOQ');
+    expect(reportValue({...edge,entered_value:'0.34567'},legacy)).toBe('<LOQ');
   });
   it('verifies scientific count notation before reporting a method-qualified microbiology estimate',()=>{
     const count:ReportValue={...result,entered_value:'7.50x10^1',entered_unit:'CFU/100 mL',canonical_unit:'CFU/100 mL',canonical_value:75};
