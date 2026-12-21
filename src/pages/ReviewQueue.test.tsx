@@ -7,7 +7,7 @@ import {toast} from 'sonner';
 
 const state=vi.hoisted(()=>({
   actor:'qa',role:'qa_officer',additionalRoles:[] as string[],projectStatus:'active',issued:null as string|null,
-  rows:[] as Record<string,unknown>[],samples:[] as {id:string;sample_id:string;matrix:string;status:string}[],rpc:vi.fn(),from:vi.fn(),evidenceRpc:vi.fn(),
+  rows:[] as Record<string,unknown>[],samples:[] as {id:string;sample_id:string;matrix:string;status:string}[],rpc:vi.fn(),from:vi.fn(),evidenceRpc:vi.fn(),selects:[] as {table:string;columns:string}[],
 }));
 vi.mock('@/hooks/useDepartments',()=>({useDepartments:()=>({data:[{id:'wet',name:'Wet Chemistry'}]})}));
 vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({
@@ -66,10 +66,11 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
   }));
   vi.clearAllMocks();
   state.rpc.mockReset();state.rpc.mockImplementation(async(name:string)=>({data:['transition_review_results_for_actor','approve_confirmed_review_for_actor'].includes(name)?1:null,error:null}));
+  state.selects=[];
   state.from.mockReset();state.from.mockImplementation((table:string)=>{
     let ids:string[]|undefined;
     let excludedStatus:string|undefined;
-    const chain={select:()=>chain,eq:()=>chain,neq:(column:string,value:string)=>{if(column==='status')excludedStatus=value;return chain;},in:(_column:string,values:string[])=>{ids=values;return chain;},order:()=>chain,
+    const chain={select:(columns:string)=>{state.selects.push({table,columns});return chain;},eq:()=>chain,neq:(column:string,value:string)=>{if(column==='status')excludedStatus=value;return chain;},in:(_column:string,values:string[])=>{ids=values;return chain;},order:()=>chain,
       range:async(from:number,to:number)=>{const data=table==='samples'?state.samples.filter(s=>s.status!==excludedStatus).map(s=>({id:s.id})):state.rows.filter(r=>!ids||ids.includes(String(r.sample_id)));return {data:data.slice(from,to+1),count:data.length,error:null};}};
     return chain;
   });
@@ -98,6 +99,15 @@ describe('separate-role controlled correction and QA review (#37 #47)',()=>{
    _reason:'Recalculate against independently approved source',
   }));
   expect(state.rpc).toHaveBeenCalledTimes(1);
+ });
+ it('loads documented below-LOQ policy and previews the qualified estimate without changing the value (#25)',async()=>{
+  const measured=row('estimate','Synthetic estimate',0.23456,false,'reviewed');
+  state.rows=[{...measured,qualifier:'below_loq',parameter_config:{...measured.parameter_config,mdl:0.1,loq:0.5,decimal_places:3,report_below_loq_as:'qualified_value',loq_reporting_reference:'Synthetic SOP v1'}}];
+  mount();await project();
+  expect(await screen.findByText('Report preview: 0.235 (estimated, below LOQ) mg/L as CaCO3')).toBeInTheDocument();
+  expect(state.selects.find(q=>q.table==='results')?.columns).toContain('report_below_loq_as,loq_reporting_reference');
+  expect(state.rows[0].canonical_value).toBe(0.23456);
+  expect(state.rpc).not.toHaveBeenCalled();
  });
  it('shows separate measured and calculated results, reviewer evidence and exact units for QA only',async()=>{
   state.rows.push(row('derived','Derived hardness',174.3,true,'reviewed'));

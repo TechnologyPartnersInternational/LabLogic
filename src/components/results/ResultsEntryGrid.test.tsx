@@ -8,12 +8,12 @@ const state=vi.hoisted(()=>({
   owner:'analyst',value:'3' as string|null,canonical:3 as number|null,
   role:'wet_chemistry_analyst',department:'dept',version:'v1',configVersion:'c1',
   qualifier:null as string|null,belowMdl:false,
-  unavailable:false,group:'Physico-Chemical',status:'draft',resultType:'numeric',allowedUnits:[] as string[],
+  unavailable:false,group:'Physico-Chemical',status:'draft',resultType:'numeric',allowedUnits:[] as string[],reportBelowLoq:'<LOQ',loqReference:null as string|null,
 }));
 const sample={id:'sample',sample_id:'S-01',field_id:'F-01',matrix:'surface_water',depth:'2 m',location:null,collection_date:'2026-12-01'};
 const config=()=>({
   id:'config',updated_at:state.configVersion,parameter_id:'p',matrix:'surface_water',method_id:'m',
-  canonical_unit:'mg/L',allowed_units:state.allowedUnits,mdl:0.1,loq:0.5,min_value:0,max_value:100,decimal_places:2,report_below_mdl_as:'ND',
+  canonical_unit:'mg/L',allowed_units:state.allowedUnits,mdl:0.1,loq:0.5,min_value:0,max_value:100,decimal_places:2,report_below_mdl_as:'ND',report_below_loq_as:state.reportBelowLoq,loq_reporting_reference:state.loqReference,
   parameter:{id:'p',name:'Calcium',abbreviation:'Ca',department_id:'dept',analyte_group:state.group,lab_section:'wet_chemistry',result_type:state.resultType},
   method:{code:'MEASURED',name:'Measured calcium'},
 });
@@ -40,7 +40,7 @@ const save=()=>screen.getByRole('button',{name:'Save All'});
 const explain=()=>fireEvent.change(screen.getByLabelText('Reason for changing saved results'),{target:{value:'Verified transcription correction'}});
 beforeEach(()=>{
   state.owner='analyst';state.value='3';state.canonical=3;state.role='wet_chemistry_analyst';state.department='dept';
-  state.version='v1';state.configVersion='c1';state.qualifier=null;state.belowMdl=false;state.unavailable=false;state.group='Physico-Chemical';state.status='draft';state.resultType='numeric';state.allowedUnits=[];
+  state.version='v1';state.configVersion='c1';state.qualifier=null;state.belowMdl=false;state.unavailable=false;state.group='Physico-Chemical';state.status='draft';state.resultType='numeric';state.allowedUnits=[];state.reportBelowLoq='<LOQ';state.loqReference=null;
   state.save.mockReset().mockResolvedValue(1);state.errorToast.mockReset();state.successToast.mockReset();state.activity.mockReset();
 });
 afterEach(cleanup);
@@ -55,6 +55,16 @@ describe('manual analytical entry transaction (#27)',()=>{
       canonical_value:25,qualifier:null,is_below_mdl:false,analyst_notes:undefined,
     }]));
     await waitFor(()=>expect(state.successToast).toHaveBeenCalledWith('1 result(s) saved'));
+  });
+  it('previews documented below-LOQ estimates but saves the unrounded measured value (#25)',async()=>{
+    state.value=null;state.canonical=null;state.reportBelowLoq='qualified_value';state.loqReference='Synthetic SOP v1';
+    render(component());
+    fireEvent.change(cell(),{target:{value:'0.23456'}});
+    expect(cell()).toHaveValue('0.23456');
+    expect(quantitationCell().getByText('Report preview: 0.23 (estimated, below LOQ) mg/L')).toBeInTheDocument();
+    expect(quantitationCell().getByText('Below LOQ')).toBeInTheDocument();
+    fireEvent.click(save());
+    await waitFor(()=>expect(state.save).toHaveBeenCalledWith([expect.objectContaining({entered_value:'0.23456',canonical_value:0.23456,qualifier:'below_loq',is_below_mdl:false})]));
   });
   it('selects an approved alternate unit without reinterpreting the saved number (#19 CFG-10)',async()=>{
     state.allowedUnits=['ug/L','mg/kg'];
