@@ -33,9 +33,9 @@ INSERT INTO public.user_roles(user_id,role,department_id,organization_id) VALUES
 -- method, cancellation, concurrency and matrix tests exercise real writes.
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub":"f6000000-0000-4000-8000-000000000004","role":"authenticated"}';
-SELECT results_eq($q$SELECT open_project,reserved_method,supervisor_allowed FROM public.result_workflow_context_bound('f6000000-0000-4000-8000-000000000011',NULL,true)$q$,$q$VALUES(false,false,false)$q$,'Missing configuration cannot authorize workflow');
-SELECT results_eq($q$SELECT open_project,reserved_method,supervisor_allowed FROM public.result_workflow_context_bound(NULL,'f6000000-0000-4000-8000-000000000014',true)$q$,$q$VALUES(false,false,false)$q$,'Missing sample cannot authorize workflow');
-SELECT results_eq($q$SELECT open_project,reserved_method,supervisor_allowed FROM public.result_workflow_context_bound('f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000099',true)$q$,$q$VALUES(false,false,false)$q$,'Nonexistent configuration cannot authorize workflow');
+SELECT results_eq($q$SELECT open_project,reserved_method,supervisor_allowed FROM public.result_workflow_context_bound('f6000000-0000-4000-8000-000000000011',NULL,true)$q$,$q$SELECT false,false,false$q$,'Missing configuration cannot authorize workflow');
+SELECT results_eq($q$SELECT open_project,reserved_method,supervisor_allowed FROM public.result_workflow_context_bound(NULL,'f6000000-0000-4000-8000-000000000014',true)$q$,$q$SELECT false,false,false$q$,'Missing sample cannot authorize workflow');
+SELECT results_eq($q$SELECT open_project,reserved_method,supervisor_allowed FROM public.result_workflow_context_bound('f6000000-0000-4000-8000-000000000011','f6000000-0000-4000-8000-000000000099',true)$q$,$q$SELECT false,false,false$q$,'Nonexistent configuration cannot authorize workflow');
 RESET ROLE;
 SET LOCAL "request.jwt.claims" TO '{}';
 
