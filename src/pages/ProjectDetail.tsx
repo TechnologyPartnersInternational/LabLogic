@@ -7,6 +7,7 @@ import { useParams, Link } from 'react-router-dom';
 import { matrixLabel } from '@/constants/matrices';
 import { useMatrixRegistry } from '@/hooks/useMatrixRegistry';
 import { useProject, useProjectSamples } from '@/hooks/useProjects';
+import { ProjectClientVisibility } from '@/components/projects/ProjectClientVisibility';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
@@ -22,7 +23,6 @@ import {
   ArrowLeft, 
   Calendar, 
   MapPin, 
-  Building2, 
   Beaker,
   FileText,
   Clock,
@@ -127,13 +127,7 @@ export default function ProjectDetail() {
           
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 p-4">
             <div className="space-y-4">
-              <div>
-                <p className="text-sm text-muted-foreground">Client</p>
-                <p className="font-medium flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-muted-foreground" />
-                  {project.client?.name || 'N/A'}
-                </p>
-              </div>
+              <ProjectClientVisibility key={project.id + ':' + project.client_id + ':' + project.updated_at} project={project} />
               
               {project.location && (
                 <div>

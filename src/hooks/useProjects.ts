@@ -19,6 +19,7 @@ export interface Project {
   location: string | null;
   notes: string | null;
   client_id: string;
+  analyst_client_name_visible?: boolean;
   sample_collection_date: string | null;
   sample_receipt_date: string | null;
   tat?: string | null;
