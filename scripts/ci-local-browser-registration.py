@@ -102,10 +102,10 @@ def main():
         browser.go(ORIGIN + "/register-lab")
         browser.fill("#register-full-name", "CI Browser Founder")
         browser.fill("#register-email", email)
-        for weak in ("password", "12345678"):
+        for weak in ("password", "12345678", "Abcd-23456789!"):
             browser.fill("#register-password", weak)
             browser.button("Next")
-            browser.expect_text("Choose a less common password")
+            browser.expect_text("Password must be at least 15 characters" if len(weak) == 14 else "Choose a less common password")
             check(account_count(email) == "0", "weak registration created no account")
         start(browser, email, first_name, first_slug)
         browser.expect_text("Your laboratory and selected starter departments have been created.")
@@ -953,10 +953,10 @@ COMMIT;
         browser.go(ORIGIN + "/join/" + first_slug + "?token=" + invite_token)
         browser.expect_text(invite_email)
         browser.fill("#join-name", "Synthetic Browser Analyst")
-        for weak in ("password", "12345678"):
+        for weak in ("password", "12345678", "Abcd-23456789!"):
             browser.fill("#join-password", weak)
             browser.button("Create account and join")
-            browser.expect_text("Choose a less common password")
+            browser.expect_text("Password must be at least 15 characters" if len(weak) == 14 else "Choose a less common password")
             code, pending = request("/rest/v1/rpc/get_invitation_context", context)
             check(code == 200 and len(pending) == 1, "weak password did not consume invitation")
             code, refusal = request("/auth/v1/token?grant_type=password", {"email": invite_email, "password": weak})

@@ -64,7 +64,7 @@ def main():
         return code, json.loads(raw or b"{}")
 
     old = "ci-local-recovery-Old-9z!"
-    new = "ci-local-recovery-New-8z!"
+    new = "Rcv-Only-9z!123"  # Exact 15-character positive boundary.
 
     def signup(email):
         code, data = auth("signup", {"email": email, "password": old})
@@ -124,11 +124,11 @@ def main():
         link = recovery_link(email, request_email=False)
         browser.go(link)
         print("Browser navigated to captured recovery link.", flush=True)
-        for weak in ("password", "12345678"):
+        for weak in ("password", "12345678", "Abcd-23456789!"):
             browser.fill("#new-password", weak)
             browser.fill("#confirm-password", weak)
             browser.button("Update Password")
-            browser.expect_text("Choose a less common password")
+            browser.expect_text("Password must be at least 15 characters" if len(weak) == 14 else "Choose a less common password")
         # Recovery remains available after a local refusal; the eventual
         # successful update and login below verify the intended account.
         browser.fill("#new-password", new)
