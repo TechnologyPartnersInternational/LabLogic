@@ -1373,6 +1373,22 @@ COMMIT;
             code, rows = request("/rest/v1/results?select=id,organization_id,status,canonical_value&id=eq."+t["saved"]["id"],jwt=jwt)
             check(code == 200 and rows == [{"id":t["saved"]["id"],"organization_id":t["lab"],
                    "status":"approved","canonical_value":t["value"]}], "positive exact own approved result for " + role)
+            # PRJ-10: the full commercial record is not an analyst entitlement.
+            # Positive own-client controls for operational/reporting roles, and
+            # exact own-project retention for the independently assigned analyst.
+            own_client = "f1801000-0000-4000-8000-000000000001" if index == 0 else second_client
+            foreign_client = second_client if index == 0 else "f1801000-0000-4000-8000-000000000001"
+            code, client_rows = request("/rest/v1/clients?select=id,organization_id,name,contact_name,email,phone,address&id=eq."+own_client,jwt=jwt)
+            check(code == 200 and (client_rows == [] if role == "analyst" else
+                  len(client_rows) == 1 and client_rows[0]["id"] == own_client and client_rows[0]["organization_id"] == t["lab"]),
+                  "full client record permission: "+role)
+            code, foreign_clients = request("/rest/v1/clients?select=id,name,email&id=eq."+foreign_client,jwt=jwt)
+            check(code == 200 and foreign_clients == [],"foreign commercial record refused: "+role)
+            code, embedded = request("/rest/v1/projects?select=id,code,client:clients(id,name,contact_name,email,phone,address)&id=eq."+t["project"],jwt=jwt)
+            check(code == 200 and len(embedded) == 1 and embedded[0]["id"] == t["project"] and embedded[0]["code"] == own_code,
+                  "own project retained through embedded commercial query: "+role)
+            check((embedded[0]["client"] is None if role == "analyst" else embedded[0]["client"]["id"] == own_client),
+                  "embedded client relationship respects the same server boundary: "+role)
             # Only update the synthetic fixture's welcome-tour flag.
             subprocess.run(["docker","exec","-i",container,"sh","-c",
                             'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"',"sh",
