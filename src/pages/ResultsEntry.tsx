@@ -21,6 +21,7 @@ import { useProjectSamplesProgress } from '@/hooks/useSampleProgress';
 import { useResultsByProject } from '@/hooks/useResults';
 import { useAuth } from '@/hooks/useAuth';
 import { canAccessDepartment, matchesDepartment } from '@/lib/accessPolicy';
+import { orderedEntryGroups } from '@/lib/entryGroups';
 import { Link } from 'react-router-dom';
 import { useDepartments, slugToLabSection, type Department } from '@/hooks/useDepartments';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -130,7 +131,7 @@ function ResultsEntrySession() {
       }
     });
     
-    return Array.from(groups).map(g => ({ key: g, label: g }));
+    return orderedEntryGroups(Array.from(groups), activeDepartment.analyte_groups);
   }, [allResults, activeDepartment]);
 
   // Fallback to template groups if no dynamic groups, but use generic matching

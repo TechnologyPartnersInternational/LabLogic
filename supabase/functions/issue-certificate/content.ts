@@ -180,6 +180,7 @@ export function certificateSections(source: unknown): {header:string[];records:C
       ["Recorded release date: "+required(m.release_date),"Certificate issue date: "+required(m.release_date)]),
     "Client: " + required(m.client_name), "Client address: " + optional(m.client_address),
     "Project: " + required(m.project_code) + " / " + required(m.project_title),
+    ...(Object.prototype.hasOwnProperty.call(m, "regulatory_program") ? ["Regulatory programme: " + recordedText(m.regulatory_program)] : []),
     "Location: " + optional(m.location), "Collection: " + optional(m.collection_date) + " | Receipt: " + optional(m.receipt_date),
     "Analysis: " + optional(m.analysis_start) + " to " + optional(m.analysis_end),
     ...(extended ? [
