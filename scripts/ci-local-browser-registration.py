@@ -1348,6 +1348,67 @@ COMMIT;
                   "foreign direct attempts did not alter original records: " + table)
     print("SEC-02: direct foreign read/update/delete refusal on ten populated tables, independent admin, analyst, supervisor and QA accounts in each tenant; exact positive administrator row sets unchanged.", flush=True)
 
+    # ROLE-01: actual independently authenticated QA and supervisor route
+    # controls in both labs. This exercises the existing approved route policy,
+    # not a substitute for the original signed role-matrix sheet.
+    for index,t in enumerate(tenants):
+        own_code = "CI-ISOLATION-" + ("A" if index == 0 else "B")
+        foreign_code = "CI-ISOLATION-" + ("B" if index == 0 else "A")
+        for role in ("lab_supervisor", "qa_officer"):
+            actor = t["supervisor"] if role == "lab_supervisor" else t["qa"]
+            jwt = t["supervisor_jwt"] if role == "lab_supervisor" else t["qa_jwt"]
+            code, rows = request("/rest/v1/projects?select=id,organization_id,code&id=eq."+t["project"],jwt=jwt)
+            check(code == 200 and rows == [{"id":t["project"],"organization_id":t["lab"],"code":own_code}],
+                  "positive exact own project for " + role)
+            code, rows = request("/rest/v1/results?select=id,organization_id,status,canonical_value&id=eq."+t["saved"]["id"],jwt=jwt)
+            check(code == 200 and rows == [{"id":t["saved"]["id"],"organization_id":t["lab"],
+                   "status":"approved","canonical_value":t["value"]}], "positive exact own approved result for " + role)
+            # Only update the synthetic fixture's welcome-tour flag.
+            subprocess.run(["docker","exec","-i",container,"sh","-c",
+                            'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"',"sh",
+                            "psql","-X","-w","-h","/var/run/postgresql","-U","supabase_admin",
+                            "-d","postgres","-v","ON_ERROR_STOP=1","-qAt",
+                            "-v","actor="+actor,"-v","lab="+t["lab"]],
+                           input="UPDATE public.profiles SET has_completed_tour=true WHERE id=:'actor'::uuid AND organization_id=:'lab'::uuid;",
+                           text=True,check=True,timeout=30,stdout=subprocess.DEVNULL)
+            with Browser() as browser:
+                browser.go(ORIGIN + "/auth")
+                browser.fill("#login-email","ci-isolation-"+str(index)+"-"+role+"@lablogic.test")
+                browser.fill("#login-password",password)
+                browser.button("Sign In")
+                wait_for(lambda: browser.path() != "/auth","independent reviewer browser authenticated",seconds=60)
+                def heading(label):
+                    wait_for(lambda: browser.command("POST","/execute/sync",{"args":[label],"script":
+                        "return [...document.querySelectorAll('main h1,main h2')].some(e=>e.textContent.trim()===arguments[0]);"}),
+                        "actual route heading: "+label,seconds=60)
+                for route, label in (("/review","Review & Approval"),("/reports","Reports & Release"),
+                                     ("/completed","Completed Projects")):
+                    browser.go(ORIGIN+route)
+                    heading(label)
+                    if route == "/completed":
+                        browser.expect_text(own_code)
+                    check(foreign_code not in browser.text(),"foreign project not displayed: "+role+" "+route)
+                privileged = ["/setup","/config/departments","/config/parameters","/config/methods",
+                              "/config/validations","/config/calculations","/config/matrices","/admin/users"]
+                if role == "lab_supervisor":
+                    privileged.extend(["/audit","/validations"])
+                else:
+                    for route,label in (("/audit","Audit History"),("/validations","Validation Dashboard")):
+                        browser.go(ORIGIN+route)
+                        heading(label)
+                        check(foreign_code not in browser.text(),"foreign project not displayed: QA "+route)
+                for route in privileged:
+                    browser.go(ORIGIN+route)
+                    browser.expect_text("Access Denied")
+                for slug in ("wet-chemistry","instrumentation","microbiology"):
+                    browser.go(ORIGIN+"/results/"+slug)
+                    if role == "lab_supervisor" and slug == "wet-chemistry":
+                        heading("Results Entry")
+                    else:
+                        browser.expect_text("Department access restricted")
+    print("ROLE-01 partial: supervisor-only and QA-only browser route and department access, two tenants, positive own project/result and foreign exclusion verified.",flush=True)
+
+
 
 
 if __name__ == "__main__":
