@@ -2022,6 +2022,64 @@ COMMIT;
     print('SEC-10: actual project register, detail, sample register and laboratory settings show literal persisted formula/script text; no injected DOM or script execution.',flush=True)
 
 
+    # RES-03: an actual administrator reorders configured groups and the
+    # independently authenticated analyst sees the new order and exact tests.
+    # All identifiers and values are synthetic and the lab fixture was checked
+    # against the disposable local runtime at the start of this script.
+    group_dept='f3504000-0000-4000-8000-000000000002'
+    group_project='f3504800-0000-4000-8000-000000000001'
+    group_sample='f3504800-0000-4000-8000-000000000002'
+    original_group_config=sql("SELECT analyte_groups FROM public.departments WHERE id=:'dept'::uuid AND organization_id=:'lab'::uuid;",dept=group_dept)
+    group_dept_name=sql("SELECT name FROM public.departments WHERE id=:'dept'::uuid AND organization_id=:'lab'::uuid;",dept=group_dept)
+    check(bool(group_dept_name) and isinstance(json.loads(original_group_config),list),'disposable department catalogue required')
+    group_a={'key':'ci_group_a','label':'Synthetic group Alpha'}
+    group_b={'key':'ci_group_b','label':'Synthetic group Beta'}
+    try:
+        sql("""
+BEGIN;
+UPDATE public.departments SET analyte_groups=:'groups'::jsonb WHERE id=:'dept'::uuid AND organization_id=:'lab'::uuid;
+INSERT INTO public.projects(id,code,title,client_id,organization_id)
+ VALUES(:'project_id','CI-GROUP-ORDER','Synthetic group order project','f3504000-0000-4000-8000-000000000003',:'lab');
+INSERT INTO public.samples(id,project_id,sample_id,matrix,collection_date,organization_id)
+ VALUES(:'sample_id',:'project_id','GROUP-S1','surface_water',current_date,:'lab');
+INSERT INTO public.parameters(id,name,abbreviation,lab_section,analyte_group,department_id,organization_id,result_type)
+ VALUES('f3504800-0000-4000-8000-000000000003','Synthetic group Alpha analyte','GRPA','wet_chemistry','ci_group_a',:'dept',:'lab','numeric'),
+ ('f3504800-0000-4000-8000-000000000004','Synthetic group Beta analyte','GRPB','wet_chemistry','ci_group_b',:'dept',:'lab','numeric'),
+ ('f3504800-0000-4000-8000-000000000005','Synthetic unlisted analyte','GRPC','wet_chemistry','Unlisted synthetic group',:'dept',:'lab','numeric');
+INSERT INTO public.parameter_configs(id,parameter_id,matrix,method_id,canonical_unit,mdl,loq,decimal_places,organization_id)
+ VALUES('f3504800-0000-4000-8000-000000000006','f3504800-0000-4000-8000-000000000003','surface_water','f3504000-0000-4000-8000-000000000005','mg/L',0.1,0.5,3,:'lab'),
+ ('f3504800-0000-4000-8000-000000000007','f3504800-0000-4000-8000-000000000004','surface_water','f3504000-0000-4000-8000-000000000005','mg/L',0.1,0.5,3,:'lab'),
+ ('f3504800-0000-4000-8000-000000000008','f3504800-0000-4000-8000-000000000005','surface_water','f3504000-0000-4000-8000-000000000005','mg/L',0.1,0.5,3,:'lab');
+INSERT INTO public.results(sample_id,parameter_config_id,organization_id,status,entered_by,is_below_mdl)
+ SELECT :'sample_id'::uuid,c.id,:'lab'::uuid,'draft',:'analyst'::uuid,false FROM public.parameter_configs c
+ WHERE c.id IN ('f3504800-0000-4000-8000-000000000006','f3504800-0000-4000-8000-000000000007','f3504800-0000-4000-8000-000000000008');
+COMMIT;
+""",groups=json.dumps([group_a,group_b]),dept=group_dept,project_id=group_project,sample_id=group_sample,analyst=actors['analyst'])
+        def observed_group_config():
+            return json.loads(sql("SELECT analyte_groups FROM public.departments WHERE id=:'dept'::uuid AND organization_id=:'lab'::uuid;",dept=group_dept))
+        with Browser() as administrator:
+            sign_in(administrator,'admin')
+            administrator.go(ORIGIN+'/config/departments')
+            administrator.click('button[aria-label="Edit '+group_dept_name+'"]')
+            administrator.fill('#department-analyte-groups',group_b['label']+', '+group_a['label'])
+            administrator.button('Update')
+            wait_for(lambda:observed_group_config()==[group_b,group_a], 'administrator saves group order without changing keys')
+        with Browser() as analyst:
+            sign_in(analyst,'analyst')
+            analyst.go(ORIGIN+'/results/scale-chemistry?project='+group_project)
+            wait_for(lambda:analyst.command('POST','/execute/sync',{'args':[[group_b['label'],group_a['label'],'Unlisted synthetic group']],'script':
+                "return JSON.stringify([...document.querySelectorAll('[role=tab]')].map(e=>e.textContent.trim()))===JSON.stringify(arguments[0]);"}),'assigned analyst sees configured group order and unlisted test')
+            analyst.element('input[aria-label="GROUP-S1 / GRPB"]')
+            analyst.click("//*[@role='tab' and normalize-space(.)='Synthetic group Alpha']", 'xpath')
+            analyst.element('input[aria-label="GROUP-S1 / GRPA"]')
+            analyst.click("//*[@role='tab' and normalize-space(.)='Unlisted synthetic group']", 'xpath')
+            analyst.element('input[aria-label="GROUP-S1 / GRPC"]')
+        check(sql("SELECT count(*) FROM public.results WHERE sample_id=:'sample_id'::uuid AND organization_id=:'lab'::uuid AND status='draft' AND entered_value IS NULL;",sample_id=group_sample)=='3','no analytical mutations during tab configuration and navigation')
+    finally:
+        sql("UPDATE public.departments SET analyte_groups=:'groups'::jsonb WHERE id=:'dept'::uuid AND organization_id=:'lab'::uuid;",groups=original_group_config,dept=group_dept)
+    print('RES-03: actual administrator group order, preserved identities and independent analyst visibility of every test verified.',flush=True)
+
+
 if __name__ == '__main__':
     try:
         main()

@@ -26,6 +26,8 @@ import {
   type Department,
 } from '@/hooks/useDepartments';
 import { TestPackageCard } from '@/components/config/TestPackages';
+import { departmentGroupDraft } from '@/lib/entryGroups';
+import { decodeDepartmentGroups } from '@/lib/departmentIntegrity';
 import { LabTemplateSelector } from '@/components/config/LabTemplateSelector';
 
 const iconOptions = [
@@ -94,16 +96,9 @@ export default function DepartmentManagement() {
       return;
     }
 
-    const analyteGroups = formGroups
-      .split(',')
-      .map(g => g.trim())
-      .filter(Boolean)
-      .map(label => ({
-        key: label.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
-        label,
-      }));
-
     try {
+      const labels = formGroups.split(',').map(g => g.trim()).filter(Boolean);
+      const analyteGroups = decodeDepartmentGroups(departmentGroupDraft(labels, editingDept?.analyte_groups ?? []));
       if (editingDept) {
         await updateDept.mutateAsync({
           id: editingDept.id,
@@ -296,13 +291,14 @@ export default function DepartmentManagement() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>Analyte Groups</Label>
+              <Label htmlFor="department-analyte-groups">Analyte Groups</Label>
               <Input
+                id="department-analyte-groups"
                 value={formGroups}
                 onChange={e => setFormGroups(e.target.value)}
                 placeholder="e.g. Heavy Metals, Hydrocarbons, Organics"
               />
-              <p className="text-xs text-muted-foreground">Comma-separated list of analyte group names</p>
+              <p className="text-xs text-muted-foreground">Comma-separated group names in your preferred entry-tab order. Existing names retain their group keys. Tests in unlisted groups remain visible.</p>
             </div>
           </div>
           <DialogFooter>

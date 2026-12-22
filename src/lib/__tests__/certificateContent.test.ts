@@ -8,6 +8,14 @@ const value={entered_value:'174.3',entered_unit:'mg/L as CaCO3',canonical_unit:'
 const sample={result_id:'derived',sample_id:'HARD-S1',matrix:'surface_water',metadata:meta,analytical_value:value,approved_at:'2026-12-12T13:00:00Z',approver_name:'Synthetic QA'};
 const source={schema_version:1,version:1,include_calculated:true,lab_name:'Synthetic lab',certificate_number:'COA-SYNTHETIC',release_date:'2026-12-12',client_name:'Synthetic client',project_code:'HARD-01',project_title:'Synthetic hardness',released_by:'Synthetic release officer',issuer_name:'Synthetic QA',results:[sample,{...sample,result_id:'measured',metadata:{...meta,method_code:'HARD-M'},analytical_value:{...value,entered_value:'150',canonical_value_text:'150',is_calculated:false}}]};
 describe('permanent certificate content',()=>{
+ it('renders only the issued regulatory programme and preserves historical absence',()=>{
+   const manifest={...source,regulatory_program:'Synthetic discharge programme'};
+   expect(certificateLines(manifest)).toContain('Regulatory programme: Synthetic discharge programme');
+   expect(atob(renderCertificateWith(manifest,new jsPDF({unit:'mm',format:'a4',compress:false})))).toContain('Regulatory programme: Synthetic discharge programme');
+   expect(certificateLines(source).some(line=>line.startsWith('Regulatory programme:'))).toBe(false);
+   expect(certificateLines({...source,regulatory_program:null})).toContain('Regulatory programme: Not recorded');
+   expect(()=>certificateLines({...source,regulatory_program:17})).toThrow();
+ });
  it('embeds only bounded opaque raster pixels, retaining original branding and rejecting non-raster input',()=>{
    const count=CERTIFICATE_LOGO_WIDTH*CERTIFICATE_LOGO_HEIGHT;
    const red='/wAA'.repeat(count);
