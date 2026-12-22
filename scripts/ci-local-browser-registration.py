@@ -1180,6 +1180,57 @@ COMMIT;
               "independent pending review retains own result, actor, and data")
     print("E2E-04: simultaneous authenticated sample registration, analyst save and submission in two labs; same visible sample ID, distinct values and actors, foreign read/write refusal and exact unmodified readback.", flush=True)
 
+    # PRJ-10: actual admin disclosure and analyst-only read in one active
+    # synthetic project. Withdrawal must invalidate the currently open view,
+    # not merely a later navigation. The full contact relation stays denied.
+    t = tenants[0]
+    code, project_rows = request("/rest/v1/projects?select=id,client_id,updated_at,analyst_client_name_visible,client:clients(name)&id=eq."+t["project"],jwt=t["admin_jwt"])
+    check(code==200 and len(project_rows)==1 and project_rows[0]["analyst_client_name_visible"] is False,"name disclosure defaults off")
+    client_name=project_rows[0]["client"]["name"]
+    check(isinstance(client_name,str) and bool(client_name.strip()),"exact synthetic client name")
+    def mark_privacy_tour(actor):
+        subprocess.run(["docker","exec","-i",container,"sh","-c",
+                        'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"',"sh",
+                        "psql","-X","-w","-h","/var/run/postgresql","-U","supabase_admin",
+                        "-d","postgres","-v","ON_ERROR_STOP=1","-qAt",
+                        "-v","actor="+actor,"-v","lab="+t["lab"]],
+                       input="UPDATE public.profiles SET has_completed_tour=true WHERE id=:'actor'::uuid AND organization_id=:'lab'::uuid;",
+                       text=True,check=True,timeout=30,stdout=subprocess.DEVNULL)
+    for actor in (t["admin"],t["analyst"]):
+        mark_privacy_tour(actor)
+    def privacy_login(browser,address):
+        browser.go(ORIGIN+"/auth")
+        browser.fill("#login-email",address)
+        browser.fill("#login-password",password)
+        browser.button("Sign In")
+        wait_for(lambda:browser.path()!="/auth","privacy browser authenticated",seconds=60)
+        browser.go(ORIGIN+"/projects/"+t["project"])
+    def displayed_client(browser,value):
+        return browser.command("POST","/execute/sync",{"args":[value],"script":
+            "return document.querySelector('#project-client-display-name')?.textContent.trim()===arguments[0];"})
+    with Browser() as browser:
+        privacy_login(browser,email)
+        wait_for(lambda:displayed_client(browser,client_name),"administrator sees own full client name",seconds=60)
+        browser.expect_text("Authorize analyst name access")
+        browser.fill("#client-disclosure-reason","Synthetic operational identification")
+        browser.button("Authorize analyst name access")
+        browser.expect_text("Withdraw analyst name access")
+    code, granted = request("/rest/v1/projects?select=client_id,updated_at,analyst_client_name_visible&id=eq."+t["project"],jwt=t["admin_jwt"])
+    check(code==200 and len(granted)==1 and granted[0]["analyst_client_name_visible"] is True,"actual browser disclosure committed")
+    with Browser() as browser:
+        privacy_login(browser,invite_email)
+        wait_for(lambda:displayed_client(browser,client_name),"assigned analyst sees exact authorized name",seconds=60)
+        check("Withdraw analyst name access" not in browser.text() and "Authorize analyst name access" not in browser.text(),"analyst cannot administer disclosure")
+        code, rows = request("/rest/v1/clients?select=id,name,email&id=eq."+granted[0]["client_id"],jwt=t["jwt"])
+        check(code==200 and rows==[],"authorized name does not grant contact table")
+        code, result = request("/rest/v1/rpc/set_project_client_name_visibility_for_actor", {
+            "_expected_actor":t["admin"],"_expected_lab":t["lab"],"_project_id":t["project"],
+            "_expected_client":granted[0]["client_id"],"_expected_updated_at":granted[0]["updated_at"],
+            "_expected_visible":True,"_visible":False,"_reason":"Synthetic withdrawal"},jwt=t["admin_jwt"])
+        check(code==200 and result is False,"administrator withdraws via actor-bound RPC")
+        wait_for(lambda:displayed_client(browser,"Restricted or unavailable"),"withdrawal clears existing analyst view",seconds=45)
+    print("PRJ-10: real admin name-only grant and analyst scoped display; full contacts refused; withdrawal clears open view.",flush=True)
+
     # Extend the concurrent scenario through independent supervisor review,
     # QA approval and release in both labs. The only privileged fixture action
     # is binding freshly created synthetic accounts to the intended roles.

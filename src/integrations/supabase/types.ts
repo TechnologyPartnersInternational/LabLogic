@@ -757,6 +757,7 @@ export type Database = {
       }
       projects: {
         Row: {
+          analyst_client_name_visible: boolean
           analysis_end_date: string | null
           analysis_start_date: string | null
           client_id: string
@@ -788,6 +789,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          analyst_client_name_visible?: boolean
           analysis_end_date?: string | null
           analysis_start_date?: string | null
           client_id: string
@@ -818,6 +820,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          analyst_client_name_visible?: boolean
           analysis_end_date?: string | null
           analysis_start_date?: string | null
           client_id?: string
@@ -1742,6 +1745,14 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      get_operational_client_name_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string }
+        Returns: string | null
+      }
+      set_project_client_name_visibility_for_actor: {
+        Args: { _expected_actor: string; _expected_lab: string; _project_id: string; _expected_client: string; _expected_updated_at: string; _expected_visible: boolean; _visible: boolean; _reason: string }
+        Returns: boolean
+      }
       initialize_validation_rules_for_actor: {
         Args: { _expected_actor: string; _expected_lab: string }
         Returns: number
