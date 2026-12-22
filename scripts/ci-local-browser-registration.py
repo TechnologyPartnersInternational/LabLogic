@@ -1352,8 +1352,8 @@ COMMIT;
     # controls in both labs. This exercises the existing approved route policy,
     # not a substitute for the original signed role-matrix sheet.
     for index,t in enumerate(tenants):
-        own_code = "CI-ISOLATION-" + ("A" if index == 0 else "B")
-        foreign_code = "CI-ISOLATION-" + ("B" if index == 0 else "A")
+        own_code = "CI-ISOLATION-A" if index == 0 else "CI-PKG-B"
+        foreign_code = "CI-PKG-B" if index == 0 else "CI-ISOLATION-A"
         for role in ("lab_supervisor", "qa_officer"):
             actor = t["supervisor"] if role == "lab_supervisor" else t["qa"]
             jwt = t["supervisor_jwt"] if role == "lab_supervisor" else t["qa_jwt"]
