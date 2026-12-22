@@ -141,7 +141,7 @@ SELECT is_empty(
 -- Expected cells are the approved baseline (decisions 13, 18 and 19 in #46),
 -- not inferred from observed policy counts. Existing tests below retain their
 -- original dual-role, registration and foreign-mutation coverage.
-DO $
+DO $$
 DECLARE lab record; actor uuid; org uuid; dept uuid;
 BEGIN
   FOR lab IN SELECT * FROM (VALUES ('aaaaaaaa','a'),('bbbbbbbb','b')) AS v(prefix,code)
@@ -170,7 +170,7 @@ BEGIN
       VALUES(actor,'Synthetic matrix notice','Role matrix own notice',org);
     END LOOP;
   END LOOP;
-END $;
+END $$;
 
 -- SECURITY INVOKER: inspect all selectable tenant-keyed base tables, including
 -- additions after the original 21-table test. An unpopulated table contributes
@@ -179,7 +179,7 @@ END $;
 -- tests rather than queried through a privileged wrapper.
 CREATE FUNCTION tests.foreign_matrix_rows(_lab uuid)
 RETURNS TABLE(tbl text,foreign_rows bigint)
-LANGUAGE plpgsql SECURITY INVOKER AS $
+LANGUAGE plpgsql SECURITY INVOKER AS $$
 DECLARE item record;
 BEGIN
   FOR item IN
@@ -197,7 +197,7 @@ BEGIN
       INTO foreign_rows USING _lab;
     RETURN NEXT;
   END LOOP;
-END $;
+END $$;
 GRANT EXECUTE ON FUNCTION tests.foreign_matrix_rows(uuid) TO authenticated;
 
 -- Inventory only actual, seeded synthetic rows. A zero-row table cannot
@@ -207,7 +207,7 @@ CREATE TABLE tests.matrix_fixture_inventory (
   tbl text NOT NULL, foreign_lab uuid NOT NULL, row_count bigint NOT NULL,
   PRIMARY KEY(tbl,foreign_lab)
 );
-DO $
+DO $$
 DECLARE item record; lab uuid; n bigint;
 BEGIN
   FOR item IN SELECT c.relname FROM pg_catalog.pg_class c
@@ -225,7 +225,7 @@ BEGIN
       IF n>0 THEN INSERT INTO tests.matrix_fixture_inventory VALUES(item.relname,lab,n); END IF;
     END LOOP;
   END LOOP;
-END $;
+END $$;
 GRANT SELECT ON tests.matrix_fixture_inventory TO authenticated;
 
 -- A permission error counts as refusal; an unexpected trigger, constraint or
@@ -234,7 +234,7 @@ GRANT SELECT ON tests.matrix_fixture_inventory TO authenticated;
 -- future policy regression lets a mutation through. No live data is involved.
 CREATE FUNCTION tests.foreign_matrix_mutations(_foreign_lab uuid)
 RETURNS TABLE(tbl text,changed bigint,removed bigint)
-LANGUAGE plpgsql SECURITY INVOKER AS $
+LANGUAGE plpgsql SECURITY INVOKER AS $$
 DECLARE item record;
 BEGIN
   FOR item IN SELECT i.tbl FROM tests.matrix_fixture_inventory i
@@ -261,7 +261,7 @@ BEGIN
     END;
     RETURN NEXT;
   END LOOP;
-END $;
+END $$;
 GRANT EXECUTE ON FUNCTION tests.foreign_matrix_mutations(uuid) TO authenticated;
 
 SET LOCAL ROLE authenticated;
@@ -274,8 +274,8 @@ SELECT cmp_ok((SELECT count(*) FROM tests.foreign_matrix_rows('aaaaaaaa-0000-400
 SELECT is(foreign_rows,0::bigint,'SEC-02 A admin: no foreign rows in '||tbl) FROM tests.foreign_matrix_rows('aaaaaaaa-0000-4000-8000-000000000000');
 SELECT cmp_ok((SELECT count(*) FROM tests.matrix_fixture_inventory WHERE foreign_lab='bbbbbbbb-0000-4000-8000-000000000000'),'>=',20::bigint,'SEC-02 A admin: foreign mutation probes use populated tables');
 SELECT ok(changed=0 AND removed=0,'SEC-02 A admin: cannot change or delete foreign populated '||tbl||' (changed='||changed||', deleted='||removed||')') FROM tests.foreign_matrix_mutations('bbbbbbbb-0000-4000-8000-000000000000');
-SELECT is_empty($UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='bbbbbbbb-0000-4000-8000-0000000000c2' RETURNING id$,'SEC-02 A admin: foreign project change refused');
-SELECT is_empty($DELETE FROM public.samples WHERE id='bbbbbbbb-0000-4000-8000-0000000000c3' RETURNING id$,'SEC-02 A admin: foreign sample deletion refused');
+SELECT is_empty($$UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='bbbbbbbb-0000-4000-8000-0000000000c2' RETURNING id$$,'SEC-02 A admin: foreign project change refused');
+SELECT is_empty($$DELETE FROM public.samples WHERE id='bbbbbbbb-0000-4000-8000-0000000000c3' RETURNING id$$,'SEC-02 A admin: foreign sample deletion refused');
 SET LOCAL "request.jwt.claims" TO '{"sub":"aaaaaaaa-0000-4000-8000-000000000021","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM public.projects WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A supervisor: one own operational project');
 SELECT is((SELECT count(*) FROM public.samples WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A supervisor: one own sample');
@@ -285,9 +285,9 @@ SELECT cmp_ok((SELECT count(*) FROM tests.foreign_matrix_rows('aaaaaaaa-0000-400
 SELECT is(foreign_rows,0::bigint,'SEC-02 A supervisor: no foreign rows in '||tbl) FROM tests.foreign_matrix_rows('aaaaaaaa-0000-4000-8000-000000000000');
 SELECT cmp_ok((SELECT count(*) FROM tests.matrix_fixture_inventory WHERE foreign_lab='bbbbbbbb-0000-4000-8000-000000000000'),'>=',20::bigint,'SEC-02 A supervisor: foreign mutation probes use populated tables');
 SELECT ok(changed=0 AND removed=0,'SEC-02 A supervisor: cannot change or delete foreign populated '||tbl||' (changed='||changed||', deleted='||removed||')') FROM tests.foreign_matrix_mutations('bbbbbbbb-0000-4000-8000-000000000000');
-SELECT is_empty($UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='bbbbbbbb-0000-4000-8000-0000000000c2' RETURNING id$,'SEC-02 A supervisor: foreign project change refused');
-SELECT is_empty($DELETE FROM public.samples WHERE id='bbbbbbbb-0000-4000-8000-0000000000c3' RETURNING id$,'SEC-02 A supervisor: foreign sample deletion refused');
-SELECT is_empty($UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000' AND setting_key='test_setting_a' RETURNING setting_key$,'SEC-02 A supervisor: administrator-only lab configuration cannot be changed');
+SELECT is_empty($$UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='bbbbbbbb-0000-4000-8000-0000000000c2' RETURNING id$$,'SEC-02 A supervisor: foreign project change refused');
+SELECT is_empty($$DELETE FROM public.samples WHERE id='bbbbbbbb-0000-4000-8000-0000000000c3' RETURNING id$$,'SEC-02 A supervisor: foreign sample deletion refused');
+SELECT is_empty($$UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000' AND setting_key='test_setting_a' RETURNING setting_key$$,'SEC-02 A supervisor: administrator-only lab configuration cannot be changed');
 SET LOCAL "request.jwt.claims" TO '{"sub":"aaaaaaaa-0000-4000-8000-000000000022","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM public.projects WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A qa: one own operational project');
 SELECT is((SELECT count(*) FROM public.samples WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A qa: one own sample');
@@ -297,10 +297,10 @@ SELECT cmp_ok((SELECT count(*) FROM tests.foreign_matrix_rows('aaaaaaaa-0000-400
 SELECT is(foreign_rows,0::bigint,'SEC-02 A qa: no foreign rows in '||tbl) FROM tests.foreign_matrix_rows('aaaaaaaa-0000-4000-8000-000000000000');
 SELECT cmp_ok((SELECT count(*) FROM tests.matrix_fixture_inventory WHERE foreign_lab='bbbbbbbb-0000-4000-8000-000000000000'),'>=',20::bigint,'SEC-02 A qa: foreign mutation probes use populated tables');
 SELECT ok(changed=0 AND removed=0,'SEC-02 A qa: cannot change or delete foreign populated '||tbl||' (changed='||changed||', deleted='||removed||')') FROM tests.foreign_matrix_mutations('bbbbbbbb-0000-4000-8000-000000000000');
-SELECT is_empty($UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='bbbbbbbb-0000-4000-8000-0000000000c2' RETURNING id$,'SEC-02 A qa: foreign project change refused');
-SELECT is_empty($DELETE FROM public.samples WHERE id='bbbbbbbb-0000-4000-8000-0000000000c3' RETURNING id$,'SEC-02 A qa: foreign sample deletion refused');
-SELECT is_empty($UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000' AND setting_key='test_setting_a' RETURNING setting_key$,'SEC-02 A qa: administrator-only lab configuration cannot be changed');
-SELECT is_empty($UPDATE public.projects SET title='Forbidden project change' WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000' RETURNING id$,'SEC-02 A qa: analytical role alone cannot administer projects');
+SELECT is_empty($$UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='bbbbbbbb-0000-4000-8000-0000000000c2' RETURNING id$$,'SEC-02 A qa: foreign project change refused');
+SELECT is_empty($$DELETE FROM public.samples WHERE id='bbbbbbbb-0000-4000-8000-0000000000c3' RETURNING id$$,'SEC-02 A qa: foreign sample deletion refused');
+SELECT is_empty($$UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000' AND setting_key='test_setting_a' RETURNING setting_key$$,'SEC-02 A qa: administrator-only lab configuration cannot be changed');
+SELECT is_empty($$UPDATE public.projects SET title='Forbidden project change' WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000' RETURNING id$$,'SEC-02 A qa: analytical role alone cannot administer projects');
 SET LOCAL "request.jwt.claims" TO '{"sub":"aaaaaaaa-0000-4000-8000-000000000023","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM public.projects WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A analyst: one own operational project');
 SELECT is((SELECT count(*) FROM public.samples WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A analyst: one own sample');
@@ -310,10 +310,10 @@ SELECT cmp_ok((SELECT count(*) FROM tests.foreign_matrix_rows('aaaaaaaa-0000-400
 SELECT is(foreign_rows,0::bigint,'SEC-02 A analyst: no foreign rows in '||tbl) FROM tests.foreign_matrix_rows('aaaaaaaa-0000-4000-8000-000000000000');
 SELECT cmp_ok((SELECT count(*) FROM tests.matrix_fixture_inventory WHERE foreign_lab='bbbbbbbb-0000-4000-8000-000000000000'),'>=',20::bigint,'SEC-02 A analyst: foreign mutation probes use populated tables');
 SELECT ok(changed=0 AND removed=0,'SEC-02 A analyst: cannot change or delete foreign populated '||tbl||' (changed='||changed||', deleted='||removed||')') FROM tests.foreign_matrix_mutations('bbbbbbbb-0000-4000-8000-000000000000');
-SELECT is_empty($UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='bbbbbbbb-0000-4000-8000-0000000000c2' RETURNING id$,'SEC-02 A analyst: foreign project change refused');
-SELECT is_empty($DELETE FROM public.samples WHERE id='bbbbbbbb-0000-4000-8000-0000000000c3' RETURNING id$,'SEC-02 A analyst: foreign sample deletion refused');
-SELECT is_empty($UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000' AND setting_key='test_setting_a' RETURNING setting_key$,'SEC-02 A analyst: administrator-only lab configuration cannot be changed');
-SELECT is_empty($UPDATE public.projects SET title='Forbidden project change' WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000' RETURNING id$,'SEC-02 A analyst: analytical role alone cannot administer projects');
+SELECT is_empty($$UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='bbbbbbbb-0000-4000-8000-0000000000c2' RETURNING id$$,'SEC-02 A analyst: foreign project change refused');
+SELECT is_empty($$DELETE FROM public.samples WHERE id='bbbbbbbb-0000-4000-8000-0000000000c3' RETURNING id$$,'SEC-02 A analyst: foreign sample deletion refused');
+SELECT is_empty($$UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000' AND setting_key='test_setting_a' RETURNING setting_key$$,'SEC-02 A analyst: administrator-only lab configuration cannot be changed');
+SELECT is_empty($$UPDATE public.projects SET title='Forbidden project change' WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000' RETURNING id$$,'SEC-02 A analyst: analytical role alone cannot administer projects');
 SET LOCAL "request.jwt.claims" TO '{"sub":"bbbbbbbb-0000-4000-8000-000000000011","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM public.projects WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B admin: one own operational project');
 SELECT is((SELECT count(*) FROM public.samples WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B admin: one own sample');
@@ -323,8 +323,8 @@ SELECT cmp_ok((SELECT count(*) FROM tests.foreign_matrix_rows('bbbbbbbb-0000-400
 SELECT is(foreign_rows,0::bigint,'SEC-02 B admin: no foreign rows in '||tbl) FROM tests.foreign_matrix_rows('bbbbbbbb-0000-4000-8000-000000000000');
 SELECT cmp_ok((SELECT count(*) FROM tests.matrix_fixture_inventory WHERE foreign_lab='aaaaaaaa-0000-4000-8000-000000000000'),'>=',20::bigint,'SEC-02 B admin: foreign mutation probes use populated tables');
 SELECT ok(changed=0 AND removed=0,'SEC-02 B admin: cannot change or delete foreign populated '||tbl||' (changed='||changed||', deleted='||removed||')') FROM tests.foreign_matrix_mutations('aaaaaaaa-0000-4000-8000-000000000000');
-SELECT is_empty($UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='aaaaaaaa-0000-4000-8000-0000000000c2' RETURNING id$,'SEC-02 B admin: foreign project change refused');
-SELECT is_empty($DELETE FROM public.samples WHERE id='aaaaaaaa-0000-4000-8000-0000000000c3' RETURNING id$,'SEC-02 B admin: foreign sample deletion refused');
+SELECT is_empty($$UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='aaaaaaaa-0000-4000-8000-0000000000c2' RETURNING id$$,'SEC-02 B admin: foreign project change refused');
+SELECT is_empty($$DELETE FROM public.samples WHERE id='aaaaaaaa-0000-4000-8000-0000000000c3' RETURNING id$$,'SEC-02 B admin: foreign sample deletion refused');
 SET LOCAL "request.jwt.claims" TO '{"sub":"bbbbbbbb-0000-4000-8000-000000000021","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM public.projects WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B supervisor: one own operational project');
 SELECT is((SELECT count(*) FROM public.samples WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B supervisor: one own sample');
@@ -334,9 +334,9 @@ SELECT cmp_ok((SELECT count(*) FROM tests.foreign_matrix_rows('bbbbbbbb-0000-400
 SELECT is(foreign_rows,0::bigint,'SEC-02 B supervisor: no foreign rows in '||tbl) FROM tests.foreign_matrix_rows('bbbbbbbb-0000-4000-8000-000000000000');
 SELECT cmp_ok((SELECT count(*) FROM tests.matrix_fixture_inventory WHERE foreign_lab='aaaaaaaa-0000-4000-8000-000000000000'),'>=',20::bigint,'SEC-02 B supervisor: foreign mutation probes use populated tables');
 SELECT ok(changed=0 AND removed=0,'SEC-02 B supervisor: cannot change or delete foreign populated '||tbl||' (changed='||changed||', deleted='||removed||')') FROM tests.foreign_matrix_mutations('aaaaaaaa-0000-4000-8000-000000000000');
-SELECT is_empty($UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='aaaaaaaa-0000-4000-8000-0000000000c2' RETURNING id$,'SEC-02 B supervisor: foreign project change refused');
-SELECT is_empty($DELETE FROM public.samples WHERE id='aaaaaaaa-0000-4000-8000-0000000000c3' RETURNING id$,'SEC-02 B supervisor: foreign sample deletion refused');
-SELECT is_empty($UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000' AND setting_key='test_setting_b' RETURNING setting_key$,'SEC-02 B supervisor: administrator-only lab configuration cannot be changed');
+SELECT is_empty($$UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='aaaaaaaa-0000-4000-8000-0000000000c2' RETURNING id$$,'SEC-02 B supervisor: foreign project change refused');
+SELECT is_empty($$DELETE FROM public.samples WHERE id='aaaaaaaa-0000-4000-8000-0000000000c3' RETURNING id$$,'SEC-02 B supervisor: foreign sample deletion refused');
+SELECT is_empty($$UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000' AND setting_key='test_setting_b' RETURNING setting_key$$,'SEC-02 B supervisor: administrator-only lab configuration cannot be changed');
 SET LOCAL "request.jwt.claims" TO '{"sub":"bbbbbbbb-0000-4000-8000-000000000022","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM public.projects WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B qa: one own operational project');
 SELECT is((SELECT count(*) FROM public.samples WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B qa: one own sample');
@@ -346,10 +346,10 @@ SELECT cmp_ok((SELECT count(*) FROM tests.foreign_matrix_rows('bbbbbbbb-0000-400
 SELECT is(foreign_rows,0::bigint,'SEC-02 B qa: no foreign rows in '||tbl) FROM tests.foreign_matrix_rows('bbbbbbbb-0000-4000-8000-000000000000');
 SELECT cmp_ok((SELECT count(*) FROM tests.matrix_fixture_inventory WHERE foreign_lab='aaaaaaaa-0000-4000-8000-000000000000'),'>=',20::bigint,'SEC-02 B qa: foreign mutation probes use populated tables');
 SELECT ok(changed=0 AND removed=0,'SEC-02 B qa: cannot change or delete foreign populated '||tbl||' (changed='||changed||', deleted='||removed||')') FROM tests.foreign_matrix_mutations('aaaaaaaa-0000-4000-8000-000000000000');
-SELECT is_empty($UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='aaaaaaaa-0000-4000-8000-0000000000c2' RETURNING id$,'SEC-02 B qa: foreign project change refused');
-SELECT is_empty($DELETE FROM public.samples WHERE id='aaaaaaaa-0000-4000-8000-0000000000c3' RETURNING id$,'SEC-02 B qa: foreign sample deletion refused');
-SELECT is_empty($UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000' AND setting_key='test_setting_b' RETURNING setting_key$,'SEC-02 B qa: administrator-only lab configuration cannot be changed');
-SELECT is_empty($UPDATE public.projects SET title='Forbidden project change' WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000' RETURNING id$,'SEC-02 B qa: analytical role alone cannot administer projects');
+SELECT is_empty($$UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='aaaaaaaa-0000-4000-8000-0000000000c2' RETURNING id$$,'SEC-02 B qa: foreign project change refused');
+SELECT is_empty($$DELETE FROM public.samples WHERE id='aaaaaaaa-0000-4000-8000-0000000000c3' RETURNING id$$,'SEC-02 B qa: foreign sample deletion refused');
+SELECT is_empty($$UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000' AND setting_key='test_setting_b' RETURNING setting_key$$,'SEC-02 B qa: administrator-only lab configuration cannot be changed');
+SELECT is_empty($$UPDATE public.projects SET title='Forbidden project change' WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000' RETURNING id$$,'SEC-02 B qa: analytical role alone cannot administer projects');
 SET LOCAL "request.jwt.claims" TO '{"sub":"bbbbbbbb-0000-4000-8000-000000000023","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM public.projects WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B analyst: one own operational project');
 SELECT is((SELECT count(*) FROM public.samples WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B analyst: one own sample');
@@ -359,10 +359,10 @@ SELECT cmp_ok((SELECT count(*) FROM tests.foreign_matrix_rows('bbbbbbbb-0000-400
 SELECT is(foreign_rows,0::bigint,'SEC-02 B analyst: no foreign rows in '||tbl) FROM tests.foreign_matrix_rows('bbbbbbbb-0000-4000-8000-000000000000');
 SELECT cmp_ok((SELECT count(*) FROM tests.matrix_fixture_inventory WHERE foreign_lab='aaaaaaaa-0000-4000-8000-000000000000'),'>=',20::bigint,'SEC-02 B analyst: foreign mutation probes use populated tables');
 SELECT ok(changed=0 AND removed=0,'SEC-02 B analyst: cannot change or delete foreign populated '||tbl||' (changed='||changed||', deleted='||removed||')') FROM tests.foreign_matrix_mutations('aaaaaaaa-0000-4000-8000-000000000000');
-SELECT is_empty($UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='aaaaaaaa-0000-4000-8000-0000000000c2' RETURNING id$,'SEC-02 B analyst: foreign project change refused');
-SELECT is_empty($DELETE FROM public.samples WHERE id='aaaaaaaa-0000-4000-8000-0000000000c3' RETURNING id$,'SEC-02 B analyst: foreign sample deletion refused');
-SELECT is_empty($UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000' AND setting_key='test_setting_b' RETURNING setting_key$,'SEC-02 B analyst: administrator-only lab configuration cannot be changed');
-SELECT is_empty($UPDATE public.projects SET title='Forbidden project change' WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000' RETURNING id$,'SEC-02 B analyst: analytical role alone cannot administer projects');
+SELECT is_empty($$UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='aaaaaaaa-0000-4000-8000-0000000000c2' RETURNING id$$,'SEC-02 B analyst: foreign project change refused');
+SELECT is_empty($$DELETE FROM public.samples WHERE id='aaaaaaaa-0000-4000-8000-0000000000c3' RETURNING id$$,'SEC-02 B analyst: foreign sample deletion refused');
+SELECT is_empty($$UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000' AND setting_key='test_setting_b' RETURNING setting_key$$,'SEC-02 B analyst: administrator-only lab configuration cannot be changed');
+SELECT is_empty($$UPDATE public.projects SET title='Forbidden project change' WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000' RETURNING id$$,'SEC-02 B analyst: analytical role alone cannot administer projects');
 RESET ROLE;
 
 SET LOCAL ROLE anon;
