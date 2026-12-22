@@ -185,6 +185,29 @@ describe('certificate issuance entry point',()=>{
      vi.mocked(toast.error).mockClear();
    }
  });
+ it('does not expose administrator archive workbook to a QA-only certificate reader',async()=>{
+   state.rpc.mockResolvedValue({data:original,error:null});
+   open();
+   fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
+   await screen.findByText(/Stored original retrieved/);
+   expect(screen.queryByRole('button',{name:/Export companion workbook/})).not.toBeInTheDocument();
+   expect(state.rpc).toHaveBeenCalledTimes(2);
+ });
+ it('refuses the workbook before fetching the archive if administrator authorization is revoked',async()=>{
+   state.auth.isAdmin=true;
+   state.rpc.mockResolvedValue({data:original,error:null});
+   state.from.mockImplementation((table:string)=>table==='user_roles'
+     ? {select:()=>({eq:()=>({eq:()=>({eq:()=>({limit:()=>({maybeSingle:async()=>({data:null,error:null})})})})})})}
+     : {select:()=>({eq:()=>({single:async()=>({data:{organization_id:'lab'},error:null})})})});
+   open();
+   fireEvent.click(screen.getByRole('button',{name:'Retrieve stored original'}));
+   const workbook=await screen.findByRole('button',{name:'Export companion workbook for version 1'});
+   expect(workbook).not.toBeDisabled();
+   fireEvent.click(workbook);
+   await waitFor(()=>expect(toast.error).toHaveBeenLastCalledWith('Workbook archive authorization changed'));
+   expect(state.rpc).toHaveBeenCalledTimes(2);
+   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
+ });
  it('does not expose first issuance to a non-QA actor',()=>{
    state.auth.isQaOfficer=false;
    open();

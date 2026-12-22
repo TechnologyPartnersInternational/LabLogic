@@ -6,6 +6,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { verifiedCertificateBytes } from '@/lib/certificateArtifact';
+import { verifyArchiveContents } from '@/lib/archiveScope';
+import { selectArchivedWorkbook, buildIssuedWorkbook } from '@/lib/issuedWorkbookExport';
 import { AnalyticalAmendmentIntake } from './AnalyticalAmendmentIntake';
 
 // Only locally authored workflow refusals may be displayed verbatim.
@@ -24,6 +26,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
   const [choice,setChoice]=useState<boolean|null>(null);
   const [confirmed,setConfirmed]=useState(false);
   const [status,setStatus]=useState('');
+  const [lastRetrieved,setLastRetrieved]=useState<{version:number;sha256:string}|null>(null);
   const [baseVersion,setBaseVersion]=useState<number|null>(null);
   const [baseScope,setBaseScope]=useState<boolean|null>(null);
   const [baseHash,setBaseHash]=useState<string|null>(null);
@@ -46,7 +49,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
          choice===baseScope || !amendConfirmed || !amendReason.trim() || amendReason.trim().length>500))) return;
     const actor=user.id;
     running.current=true;
-    setBusy(true); setStatus('');
+    setBusy(true); setStatus('');setLastRetrieved(null);
     if(mode==='latest'){setBaseVersion(null);setBaseScope(null);setBaseHash(null);setAmendConfirmed(false);}
     async function verifySession() {
       ensureActive();
@@ -121,6 +124,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
       setStatus((storedVersion===1?'Stored original retrieved: ':'Stored amended certificate retrieved: ')+number+' / version '+storedVersion+
         ' | Release date: '+formatLabDate(release_date)+' | Issued at: '+formatLabTimestamp(issued_at)+' | Authorized by: '+issuer_name+
         ' | Calculated results: '+(storedScope?'included':'excluded'));
+      if(typeof sha256==='string')setLastRetrieved({version:storedVersion,sha256});
       if(created)setConfirmed(false);
       if((mode==='latest'||amend) && typeof storedScope==='boolean') {
         setBaseVersion(storedVersion);setBaseScope(storedScope);setBaseHash(typeof sha256==='string'?sha256:null);setChoice(null);setConfirmed(false);setAmendConfirmed(false);setAmendReason('');
@@ -128,7 +132,47 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
     } catch(err) {if(active.current){if(amend){setBaseVersion(null);setBaseScope(null);setBaseHash(null);setAmendConfirmed(false);}toast.error(err instanceof CertificateDisplayError?err.message:'Certificate could not be verified or retrieved. Refresh and check the stored certificate and your access before retrying.');}}
     finally {running.current=false;if(active.current)setBusy(false);}
   }
-  return <Dialog open={open} onOpenChange={v=>{if(running.current)return;setOpen(v);if(!v){setChoice(null);setConfirmed(false);setStatus('');setBaseVersion(null);setBaseScope(null);setBaseHash(null);setVersionText('');setAmendReason('');setAmendConfirmed(false);}}}>
+  async function exportWorkbook() {
+    if(!user?.id||!org||!lastRetrieved||!isAdmin||!active.current||running.current||busy)return;
+    const expected={actor:user.id,lab:org,project:projectId,...lastRetrieved};
+    running.current=true;setBusy(true);
+    async function verifyAdministrator(){
+      ensureActive();
+      const {data,error}=await supabase.auth.getUser();
+      if(error||data.user?.id!==expected.actor)throw new CertificateDisplayError('Workbook session changed');
+      const p=await supabase.from('profiles').select('organization_id').eq('id',expected.actor).single();
+      if(p.error||p.data?.organization_id!==expected.lab)throw new CertificateDisplayError('Workbook laboratory changed');
+      const grant=await supabase.from('user_roles').select('role').eq('user_id',expected.actor)
+        .eq('organization_id',expected.lab).eq('role','admin').limit(1).maybeSingle();
+      if(grant.error||grant.data?.role!=='admin')throw new CertificateDisplayError('Workbook archive authorization changed');
+      ensureActive();
+    }
+    try{
+      await verifyAdministrator();
+      const {data:archive,error}=await supabase.rpc('export_released_project_records',{_project_id:projectId});
+      ensureActive();
+      if(error||typeof archive!=='string')throw new CertificateDisplayError('Project archive unavailable; check administrator access and archive size.');
+      await verifyArchiveContents(archive,expected.actor,expected.lab,projectId);
+      const rows=selectArchivedWorkbook(archive,expected);
+      const buffer=await buildIssuedWorkbook(rows);
+      await verifyAdministrator();
+      const current=await supabase.rpc('get_issued_certificate_for_actor',{_expected_actor:expected.actor,_expected_lab:expected.lab,_project_id:projectId,_version:expected.version});
+      ensureActive();
+      if(current.error||typeof current.data!=='string')throw new CertificateDisplayError('Stored certificate access changed');
+      const artifact=JSON.parse(current.data) as Record<string,unknown>;
+      if(artifact.retrieved_by!==expected.actor||artifact.organization_id!==expected.lab||
+        artifact.project_id!==projectId||artifact.version!==expected.version||artifact.pdf_sha256!==expected.sha256)
+        throw new CertificateDisplayError('Stored certificate identity changed');
+      await verifiedCertificateBytes(artifact.pdf_base64,artifact.pdf_sha256);
+      await verifyAdministrator();
+      const revoke=URL.revokeObjectURL.bind(URL);
+      const url=URL.createObjectURL(new Blob([new Uint8Array(buffer)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+      try{const a=document.createElement('a');a.href=url;a.download=rows.filename;a.click();}finally{setTimeout(()=>revoke(url),1000);}
+      setStatus('Companion workbook exported for stored certificate version '+expected.version+'. The stored PDF remains the issued artifact.');
+    }catch(err){if(active.current)toast.error(err instanceof CertificateDisplayError?err.message:'Workbook could not be verified or exported. Retrieve the certificate again.');}
+    finally{running.current=false;if(active.current)setBusy(false);}
+  }
+  return <Dialog open={open} onOpenChange={v=>{if(running.current)return;setOpen(v);if(!v){setChoice(null);setConfirmed(false);setStatus('');setLastRetrieved(null);setBaseVersion(null);setBaseScope(null);setBaseHash(null);setVersionText('');setAmendReason('');setAmendConfirmed(false);}}}>
     <DialogTrigger asChild><Button variant="outline" size="sm" disabled={!org}>Issued certificate</Button></DialogTrigger>
     <DialogContent className="max-h-[85vh] overflow-y-auto">
       <DialogHeader><DialogTitle>Permanent certificate record</DialogTitle>
@@ -139,6 +183,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
         <div className="flex gap-2 items-center"><label className="text-sm">Version <input type="number" min={1} max={1000} step={1} value={versionText} onChange={e=>setVersionText(e.target.value)} className="border rounded px-2 w-20" /></label>
           <Button variant="outline" disabled={busy || !Number.isInteger(Number(versionText)) || Number(versionText)<1 || Number(versionText)>1000} onClick={()=>void execute('version')}>Retrieve selected version</Button></div>
       </div>}
+      {lastRetrieved&&isAdmin&&<div className="space-y-1"><Button variant="outline" disabled={busy} onClick={()=>void exportWorkbook()}>Export companion workbook for version {lastRetrieved.version}</Button><p className="text-xs text-muted-foreground">Administrator archive export from the immutable manifest using the current renderer. Historical PDF formatting may differ; the stored PDF remains authoritative.</p></div>}
       {isQaOfficer && <div className="space-y-3">
         <fieldset disabled={busy} className="space-y-2">
           <legend className="text-sm font-medium">Approved calculated results</legend>
