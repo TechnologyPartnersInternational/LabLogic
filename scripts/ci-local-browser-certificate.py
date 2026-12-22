@@ -284,7 +284,7 @@ UPDATE public.organizations SET logo_url=:'lab'||'/ci-archive.png' WHERE id=:'la
                   and summary[3].get('B') == digest, 'workbook binds exact version and fingerprint')
             normalize = lambda s: ' '.join(s.split())
             pdf_text = subprocess.check_output(['pdftotext', str(pdf_path), '-'], text=True, timeout=30)
-            rendered = Counter(normalize(line) for line in re.findall(r'(?m)^\\s*Result:[ \\t]*([^\\r\\n]+)', pdf_text))
+            rendered = Counter(normalize(line) for line in re.findall(r'(?m)^[ \t]*Result:[ \t]*([^\r\n]+)', pdf_text))
             exported = Counter(normalize(row['D']) for row in results[1:])
             check(bool(exported) and exported == rendered, 'every reported result matches the corresponding synthetic PDF')
             check(('174.3 mg/L as CaCO3' in exported) == (version != 2)
