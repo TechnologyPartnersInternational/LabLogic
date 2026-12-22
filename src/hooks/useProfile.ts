@@ -134,14 +134,31 @@ export function useProfile() {
     }
   };
 
-  const updatePassword = async (currentPassword: string, newPassword: string) => {
+  const requirePasswordActor = async () => {
+    const { data, error } = await supabase.auth.getSession();
+    if (error) throw error;
+    if (!user?.id || data.session?.user.id !== user.id) {
+      throw new Error('Sign in again to change your password.');
+    }
+    return user.id;
+  };
+
+  const requestPasswordVerification = async () => {
+    await requirePasswordActor();
+    const { error } = await supabase.auth.reauthenticate();
+    if (error) throw error;
+  };
+
+  const updatePassword = async (newPassword: string, nonce?: string) => {
     const validationError = newPasswordError(newPassword);
     if (validationError) throw new Error(validationError);
-    const { error } = await supabase.auth.updateUser({
-      password: newPassword
+    const actor = await requirePasswordActor();
+    const { data, error } = await supabase.auth.updateUser({
+      password: newPassword,
+      ...(nonce ? { nonce } : {}),
     });
-    
     if (error) throw error;
+    if (data.user?.id !== actor) throw new Error('Password change could not be confirmed.');
     toast.success('Password updated successfully');
   };
 
@@ -154,6 +171,7 @@ export function useProfile() {
     uploadAvatar,
     removeAvatar,
     updatePassword,
+    requestPasswordVerification,
     isUpdating: updateProfile.isPending,
   };
 }

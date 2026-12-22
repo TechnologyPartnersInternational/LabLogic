@@ -218,6 +218,83 @@ def main():
         browser.expect_sign_in(private_marker)
         print("Actual authenticated workspace, private project, sign-out, browser Back and pasted protected address verified.", flush=True)
 
+    # AUTH-10: dedicated recovered synthetic actor; no shared admin credential changes.
+    code, profile_auth = login(email, new)
+    check(code == 200 and profile_auth.get("user", {}).get("id") == actor, "profile fixture identity")
+    jwt = profile_auth["access_token"]
+    registration = {"_user_id": actor, "_org_name": "CI Profile Laboratory",
+                    "_org_slug": "ci-profile-laboratory", "_packs": ["environmental"],
+                    "_departments": [{"name": "Wet Chemistry", "slug": "wet-chemistry",
+                                      "icon": "beaker", "analyte_groups": [{"key": "physico_chemical", "label": "Physico-Chemical"}]}]}
+    code, _, raw = request(api + "/rest/v1/rpc/register_laboratory_workspace", registration, jwt)
+    check(code == 200 and bool(re.fullmatch(r"[a-f0-9-]{36}", json.loads(raw))), "profile fixture laboratory")
+    code, _, _ = request(api + "/rest/v1/profiles?id=eq." + actor, {"has_completed_tour": True}, jwt, "PATCH")
+    check(code in (200, 204), "profile fixture tour")
+    replacement = "CI-Profile-New-7x!"
+    with Browser() as browser:
+        browser.go(ORIGIN + "/auth")
+        browser.fill("#login-email", email)
+        browser.fill("#login-password", new)
+        browser.button("Sign In")
+        browser.element("#nav-projects")
+        browser.go(ORIGIN + "/settings/profile")
+        browser.element("#newPassword")
+        for weak in ("password", "Abcd-23456789!"):
+            browser.fill("#newPassword", weak)
+            browser.fill("#confirmPassword", weak)
+            browser.button("Update Password")
+            browser.expect_text("Password must be at least 15 characters" if len(weak) == 14 else "Choose a less common password")
+        # Age only the isolated synthetic actor's sessions, never change global policy.
+        sql = ("UPDATE auth.sessions SET created_at=now()-interval '2 days' "
+               "WHERE user_id='" + actor + "' AND EXISTS (SELECT 1 FROM auth.users "
+               "WHERE id='" + actor + "' AND email='ci-recovery-success@lablogic.test') RETURNING id;")
+        aged = subprocess.check_output(
+            ["docker", "exec", "-i", container, "sh", "-c",
+             'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"', "sh",
+             "psql", "-X", "-w", "-h", "/var/run/postgresql", "-U", "supabase_admin",
+             "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-qAt", "-c", sql],
+            stderr=subprocess.DEVNULL, text=True)
+        check(bool(aged.strip()), "isolated profile sessions aged")
+        code, denied = auth("user", {"password": replacement}, jwt, "PUT")
+        check(code >= 400 and (denied.get("error_code") or denied.get("code")) == "reauthentication_needed",
+              "provider itself refuses stale-session password change")
+        browser.fill("#newPassword", replacement)
+        browser.fill("#confirmPassword", replacement)
+        browser.button("Update Password")
+        browser.expect_text("Verify your identity before changing your password.")
+        browser.button("Send verification code")
+        browser.expect_text("Verification code sent")
+        nonce = None
+        for _ in range(30):
+            code, _, raw = request(mail + "/api/v1/search?" + urlencode({"query": "to:" + email, "limit": 10}))
+            check(code == 200, "local reauthentication mail search")
+            for item in json.loads(raw).get("messages") or []:
+                code, _, raw = request(mail + "/api/v1/message/" + item["ID"])
+                check(code == 200, "local reauthentication mail read")
+                detail = json.loads(raw)
+                if "reauthentication" not in (detail.get("Subject") or "").lower():
+                    continue
+                check(any(r.get("Address") == email for r in detail.get("To", [])), "synthetic verification recipient")
+                tokens = set(re.findall(r"\b[0-9]{6}\b", detail.get("Text") or detail.get("HTML") or ""))
+                if len(tokens) == 1:
+                    nonce = tokens.pop()
+                    break
+            if nonce:
+                break
+            time.sleep(1)
+        check(bool(nonce), "local reauthentication nonce captured")
+        browser.fill("#password-verification-code", "000000" if nonce != "000000" else "111111")
+        browser.button("Update Password")
+        browser.expect_text("The verification code is invalid or expired.")
+        browser.fill("#password-verification-code", nonce)
+        browser.button("Update Password")
+        browser.expect_text("Password updated successfully")
+        code, data = login(email, new)
+        check(code == 400 and not data.get("access_token"), "previous profile password refused")
+        code, data = login(email, replacement)
+        check(code == 200 and data.get("user", {}).get("id") == actor, "verified profile change preserves identity")
+        print("Profile password boundary and provider-backed stale-session email verification rehearsed in isolated browser.", flush=True)
+
 if __name__ == "__main__":
     try:
         main()
