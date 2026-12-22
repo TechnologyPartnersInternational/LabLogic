@@ -137,6 +137,154 @@ SELECT is_empty(
   'SEC-01: no public table policy applies to anonymous or all roles'
 );
 
+-- SEC-02 / ROLE-01: independent single-role sessions in each synthetic lab.
+-- Expected cells are the approved baseline (decisions 13, 18 and 19 in #46),
+-- not inferred from observed policy counts. Existing tests below retain their
+-- original dual-role, registration and foreign-mutation coverage.
+DO $
+DECLARE lab record; actor uuid; org uuid; dept uuid;
+BEGIN
+  FOR lab IN SELECT * FROM (VALUES ('aaaaaaaa','a'),('bbbbbbbb','b')) AS v(prefix,code)
+  LOOP
+    org := (lab.prefix || '-0000-4000-8000-000000000000')::uuid;
+    dept := (lab.prefix || '-0000-4000-8000-0000000000c8')::uuid;
+    INSERT INTO auth.users(id,email,raw_user_meta_data) VALUES
+      ((lab.prefix || '-0000-4000-8000-000000000021')::uuid,'matrix-supervisor-'||lab.code||'@lab.test','{}'),
+      ((lab.prefix || '-0000-4000-8000-000000000022')::uuid,'matrix-qa-'||lab.code||'@lab.test','{}'),
+      ((lab.prefix || '-0000-4000-8000-000000000023')::uuid,'matrix-analyst-'||lab.code||'@lab.test','{}');
+    UPDATE public.profiles SET organization_id=org
+      WHERE id IN ((lab.prefix || '-0000-4000-8000-000000000021')::uuid,
+                   (lab.prefix || '-0000-4000-8000-000000000022')::uuid,
+                   (lab.prefix || '-0000-4000-8000-000000000023')::uuid);
+    INSERT INTO public.user_roles(user_id,role,organization_id,department_id) VALUES
+      ((lab.prefix || '-0000-4000-8000-000000000021')::uuid,'lab_supervisor',org,dept),
+      ((lab.prefix || '-0000-4000-8000-000000000022')::uuid,'qa_officer',org,NULL),
+      ((lab.prefix || '-0000-4000-8000-000000000023')::uuid,'wet_chemistry_analyst',org,dept);
+    FOR actor IN SELECT id FROM public.profiles WHERE organization_id=org
+      AND id IN ((lab.prefix || '-0000-4000-8000-000000000011')::uuid,
+                 (lab.prefix || '-0000-4000-8000-000000000021')::uuid,
+                 (lab.prefix || '-0000-4000-8000-000000000022')::uuid,
+                 (lab.prefix || '-0000-4000-8000-000000000023')::uuid)
+    LOOP
+      INSERT INTO public.notifications(user_id,title,message,organization_id)
+      VALUES(actor,'Synthetic matrix notice','Role matrix own notice',org);
+    END LOOP;
+  END LOOP;
+END $;
+
+-- SECURITY INVOKER: inspect all selectable tenant-keyed base tables, including
+-- additions after the original 21-table test. An unpopulated table contributes
+-- no positive evidence. Shared catalogue rows with NULL organization are not
+-- counted as another tenant. Tables with no SELECT grant are covered by grants
+-- tests rather than queried through a privileged wrapper.
+CREATE FUNCTION tests.foreign_matrix_rows(_lab uuid)
+RETURNS TABLE(tbl text,foreign_rows bigint)
+LANGUAGE plpgsql SECURITY INVOKER AS $
+DECLARE item record;
+BEGIN
+  FOR item IN
+    SELECT c.relname
+    FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+    JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid
+    WHERE n.nspname='public' AND c.relkind IN ('r','p')
+      AND a.attname='organization_id' AND NOT a.attisdropped
+      AND pg_catalog.has_table_privilege(c.oid,'SELECT')
+    ORDER BY c.relname
+  LOOP
+    tbl:=item.relname;
+    EXECUTE format('SELECT count(*) FROM public.%I WHERE organization_id IS NOT NULL AND organization_id<>$1',tbl)
+      INTO foreign_rows USING _lab;
+    RETURN NEXT;
+  END LOOP;
+END $;
+GRANT EXECUTE ON FUNCTION tests.foreign_matrix_rows(uuid) TO authenticated;
+
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" TO '{"sub":"aaaaaaaa-0000-4000-8000-000000000011","role":"authenticated"}';
+SELECT is((SELECT count(*) FROM public.projects WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A admin: one own operational project');
+SELECT is((SELECT count(*) FROM public.samples WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A admin: one own sample');
+SELECT is((SELECT count(*) FROM public.clients WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A admin: expected commercial contact visibility');
+SELECT is((SELECT count(*) FROM public.notifications WHERE title='Synthetic matrix notice'),1::bigint,'SEC-02 A admin: only own notification');
+SELECT cmp_ok((SELECT count(*) FROM tests.foreign_matrix_rows('aaaaaaaa-0000-4000-8000-000000000000')),'>=',20::bigint,'SEC-02 A admin: tenant-keyed read inventory is nonempty');
+SELECT is(foreign_rows,0::bigint,'SEC-02 A admin: no foreign rows in '||tbl) FROM tests.foreign_matrix_rows('aaaaaaaa-0000-4000-8000-000000000000');
+SELECT is_empty($UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='bbbbbbbb-0000-4000-8000-0000000000c2' RETURNING id$,'SEC-02 A admin: foreign project change refused');
+SELECT is_empty($DELETE FROM public.samples WHERE id='bbbbbbbb-0000-4000-8000-0000000000c3' RETURNING id$,'SEC-02 A admin: foreign sample deletion refused');
+SET LOCAL "request.jwt.claims" TO '{"sub":"aaaaaaaa-0000-4000-8000-000000000021","role":"authenticated"}';
+SELECT is((SELECT count(*) FROM public.projects WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A supervisor: one own operational project');
+SELECT is((SELECT count(*) FROM public.samples WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A supervisor: one own sample');
+SELECT is((SELECT count(*) FROM public.clients WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A supervisor: expected commercial contact visibility');
+SELECT is((SELECT count(*) FROM public.notifications WHERE title='Synthetic matrix notice'),1::bigint,'SEC-02 A supervisor: only own notification');
+SELECT cmp_ok((SELECT count(*) FROM tests.foreign_matrix_rows('aaaaaaaa-0000-4000-8000-000000000000')),'>=',20::bigint,'SEC-02 A supervisor: tenant-keyed read inventory is nonempty');
+SELECT is(foreign_rows,0::bigint,'SEC-02 A supervisor: no foreign rows in '||tbl) FROM tests.foreign_matrix_rows('aaaaaaaa-0000-4000-8000-000000000000');
+SELECT is_empty($UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='bbbbbbbb-0000-4000-8000-0000000000c2' RETURNING id$,'SEC-02 A supervisor: foreign project change refused');
+SELECT is_empty($DELETE FROM public.samples WHERE id='bbbbbbbb-0000-4000-8000-0000000000c3' RETURNING id$,'SEC-02 A supervisor: foreign sample deletion refused');
+SELECT is_empty($UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000' AND setting_key='test_setting_a' RETURNING setting_key$,'SEC-02 A supervisor: administrator-only lab configuration cannot be changed');
+SET LOCAL "request.jwt.claims" TO '{"sub":"aaaaaaaa-0000-4000-8000-000000000022","role":"authenticated"}';
+SELECT is((SELECT count(*) FROM public.projects WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A qa: one own operational project');
+SELECT is((SELECT count(*) FROM public.samples WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A qa: one own sample');
+SELECT is((SELECT count(*) FROM public.clients WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A qa: expected commercial contact visibility');
+SELECT is((SELECT count(*) FROM public.notifications WHERE title='Synthetic matrix notice'),1::bigint,'SEC-02 A qa: only own notification');
+SELECT cmp_ok((SELECT count(*) FROM tests.foreign_matrix_rows('aaaaaaaa-0000-4000-8000-000000000000')),'>=',20::bigint,'SEC-02 A qa: tenant-keyed read inventory is nonempty');
+SELECT is(foreign_rows,0::bigint,'SEC-02 A qa: no foreign rows in '||tbl) FROM tests.foreign_matrix_rows('aaaaaaaa-0000-4000-8000-000000000000');
+SELECT is_empty($UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='bbbbbbbb-0000-4000-8000-0000000000c2' RETURNING id$,'SEC-02 A qa: foreign project change refused');
+SELECT is_empty($DELETE FROM public.samples WHERE id='bbbbbbbb-0000-4000-8000-0000000000c3' RETURNING id$,'SEC-02 A qa: foreign sample deletion refused');
+SELECT is_empty($UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000' AND setting_key='test_setting_a' RETURNING setting_key$,'SEC-02 A qa: administrator-only lab configuration cannot be changed');
+SELECT is_empty($UPDATE public.projects SET title='Forbidden project change' WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000' RETURNING id$,'SEC-02 A qa: analytical role alone cannot administer projects');
+SET LOCAL "request.jwt.claims" TO '{"sub":"aaaaaaaa-0000-4000-8000-000000000023","role":"authenticated"}';
+SELECT is((SELECT count(*) FROM public.projects WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A analyst: one own operational project');
+SELECT is((SELECT count(*) FROM public.samples WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),1::bigint,'SEC-02 A analyst: one own sample');
+SELECT is((SELECT count(*) FROM public.clients WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000'),0::bigint,'SEC-02 A analyst: expected commercial contact visibility');
+SELECT is((SELECT count(*) FROM public.notifications WHERE title='Synthetic matrix notice'),1::bigint,'SEC-02 A analyst: only own notification');
+SELECT cmp_ok((SELECT count(*) FROM tests.foreign_matrix_rows('aaaaaaaa-0000-4000-8000-000000000000')),'>=',20::bigint,'SEC-02 A analyst: tenant-keyed read inventory is nonempty');
+SELECT is(foreign_rows,0::bigint,'SEC-02 A analyst: no foreign rows in '||tbl) FROM tests.foreign_matrix_rows('aaaaaaaa-0000-4000-8000-000000000000');
+SELECT is_empty($UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='bbbbbbbb-0000-4000-8000-0000000000c2' RETURNING id$,'SEC-02 A analyst: foreign project change refused');
+SELECT is_empty($DELETE FROM public.samples WHERE id='bbbbbbbb-0000-4000-8000-0000000000c3' RETURNING id$,'SEC-02 A analyst: foreign sample deletion refused');
+SELECT is_empty($UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000' AND setting_key='test_setting_a' RETURNING setting_key$,'SEC-02 A analyst: administrator-only lab configuration cannot be changed');
+SELECT is_empty($UPDATE public.projects SET title='Forbidden project change' WHERE organization_id='aaaaaaaa-0000-4000-8000-000000000000' RETURNING id$,'SEC-02 A analyst: analytical role alone cannot administer projects');
+SET LOCAL "request.jwt.claims" TO '{"sub":"bbbbbbbb-0000-4000-8000-000000000011","role":"authenticated"}';
+SELECT is((SELECT count(*) FROM public.projects WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B admin: one own operational project');
+SELECT is((SELECT count(*) FROM public.samples WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B admin: one own sample');
+SELECT is((SELECT count(*) FROM public.clients WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B admin: expected commercial contact visibility');
+SELECT is((SELECT count(*) FROM public.notifications WHERE title='Synthetic matrix notice'),1::bigint,'SEC-02 B admin: only own notification');
+SELECT cmp_ok((SELECT count(*) FROM tests.foreign_matrix_rows('bbbbbbbb-0000-4000-8000-000000000000')),'>=',20::bigint,'SEC-02 B admin: tenant-keyed read inventory is nonempty');
+SELECT is(foreign_rows,0::bigint,'SEC-02 B admin: no foreign rows in '||tbl) FROM tests.foreign_matrix_rows('bbbbbbbb-0000-4000-8000-000000000000');
+SELECT is_empty($UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='aaaaaaaa-0000-4000-8000-0000000000c2' RETURNING id$,'SEC-02 B admin: foreign project change refused');
+SELECT is_empty($DELETE FROM public.samples WHERE id='aaaaaaaa-0000-4000-8000-0000000000c3' RETURNING id$,'SEC-02 B admin: foreign sample deletion refused');
+SET LOCAL "request.jwt.claims" TO '{"sub":"bbbbbbbb-0000-4000-8000-000000000021","role":"authenticated"}';
+SELECT is((SELECT count(*) FROM public.projects WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B supervisor: one own operational project');
+SELECT is((SELECT count(*) FROM public.samples WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B supervisor: one own sample');
+SELECT is((SELECT count(*) FROM public.clients WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B supervisor: expected commercial contact visibility');
+SELECT is((SELECT count(*) FROM public.notifications WHERE title='Synthetic matrix notice'),1::bigint,'SEC-02 B supervisor: only own notification');
+SELECT cmp_ok((SELECT count(*) FROM tests.foreign_matrix_rows('bbbbbbbb-0000-4000-8000-000000000000')),'>=',20::bigint,'SEC-02 B supervisor: tenant-keyed read inventory is nonempty');
+SELECT is(foreign_rows,0::bigint,'SEC-02 B supervisor: no foreign rows in '||tbl) FROM tests.foreign_matrix_rows('bbbbbbbb-0000-4000-8000-000000000000');
+SELECT is_empty($UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='aaaaaaaa-0000-4000-8000-0000000000c2' RETURNING id$,'SEC-02 B supervisor: foreign project change refused');
+SELECT is_empty($DELETE FROM public.samples WHERE id='aaaaaaaa-0000-4000-8000-0000000000c3' RETURNING id$,'SEC-02 B supervisor: foreign sample deletion refused');
+SELECT is_empty($UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000' AND setting_key='test_setting_b' RETURNING setting_key$,'SEC-02 B supervisor: administrator-only lab configuration cannot be changed');
+SET LOCAL "request.jwt.claims" TO '{"sub":"bbbbbbbb-0000-4000-8000-000000000022","role":"authenticated"}';
+SELECT is((SELECT count(*) FROM public.projects WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B qa: one own operational project');
+SELECT is((SELECT count(*) FROM public.samples WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B qa: one own sample');
+SELECT is((SELECT count(*) FROM public.clients WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B qa: expected commercial contact visibility');
+SELECT is((SELECT count(*) FROM public.notifications WHERE title='Synthetic matrix notice'),1::bigint,'SEC-02 B qa: only own notification');
+SELECT cmp_ok((SELECT count(*) FROM tests.foreign_matrix_rows('bbbbbbbb-0000-4000-8000-000000000000')),'>=',20::bigint,'SEC-02 B qa: tenant-keyed read inventory is nonempty');
+SELECT is(foreign_rows,0::bigint,'SEC-02 B qa: no foreign rows in '||tbl) FROM tests.foreign_matrix_rows('bbbbbbbb-0000-4000-8000-000000000000');
+SELECT is_empty($UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='aaaaaaaa-0000-4000-8000-0000000000c2' RETURNING id$,'SEC-02 B qa: foreign project change refused');
+SELECT is_empty($DELETE FROM public.samples WHERE id='aaaaaaaa-0000-4000-8000-0000000000c3' RETURNING id$,'SEC-02 B qa: foreign sample deletion refused');
+SELECT is_empty($UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000' AND setting_key='test_setting_b' RETURNING setting_key$,'SEC-02 B qa: administrator-only lab configuration cannot be changed');
+SELECT is_empty($UPDATE public.projects SET title='Forbidden project change' WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000' RETURNING id$,'SEC-02 B qa: analytical role alone cannot administer projects');
+SET LOCAL "request.jwt.claims" TO '{"sub":"bbbbbbbb-0000-4000-8000-000000000023","role":"authenticated"}';
+SELECT is((SELECT count(*) FROM public.projects WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B analyst: one own operational project');
+SELECT is((SELECT count(*) FROM public.samples WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),1::bigint,'SEC-02 B analyst: one own sample');
+SELECT is((SELECT count(*) FROM public.clients WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000'),0::bigint,'SEC-02 B analyst: expected commercial contact visibility');
+SELECT is((SELECT count(*) FROM public.notifications WHERE title='Synthetic matrix notice'),1::bigint,'SEC-02 B analyst: only own notification');
+SELECT cmp_ok((SELECT count(*) FROM tests.foreign_matrix_rows('bbbbbbbb-0000-4000-8000-000000000000')),'>=',20::bigint,'SEC-02 B analyst: tenant-keyed read inventory is nonempty');
+SELECT is(foreign_rows,0::bigint,'SEC-02 B analyst: no foreign rows in '||tbl) FROM tests.foreign_matrix_rows('bbbbbbbb-0000-4000-8000-000000000000');
+SELECT is_empty($UPDATE public.projects SET title='Forbidden cross-tenant write' WHERE id='aaaaaaaa-0000-4000-8000-0000000000c2' RETURNING id$,'SEC-02 B analyst: foreign project change refused');
+SELECT is_empty($DELETE FROM public.samples WHERE id='aaaaaaaa-0000-4000-8000-0000000000c3' RETURNING id$,'SEC-02 B analyst: foreign sample deletion refused');
+SELECT is_empty($UPDATE public.lab_settings SET setting_value='Forbidden change' WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000' AND setting_key='test_setting_b' RETURNING setting_key$,'SEC-02 B analyst: administrator-only lab configuration cannot be changed');
+SELECT is_empty($UPDATE public.projects SET title='Forbidden project change' WHERE organization_id='bbbbbbbb-0000-4000-8000-000000000000' RETURNING id$,'SEC-02 B analyst: analytical role alone cannot administer projects');
+RESET ROLE;
+
 SET LOCAL ROLE anon;
 SET LOCAL "request.jwt.claims" TO '{"role": "anon"}';
 
