@@ -1471,6 +1471,14 @@ COMMIT;
                     browser.go(ORIGIN+"/results/"+slug)
                     if role=="admin" or (role in ("analyst","lab_supervisor") and slug=="wet-chemistry"):
                         heading("Results Entry")
+                    elif role=="qa_officer":
+                        # A QA-only account has no entry department at all;
+                        # ResultsEntry denies it before checking the URL slug.
+                        browser.expect_text("Access Restricted")
+                        browser.expect_text("You do not have permission to access any laboratory departments.")
+                        check("Results Entry" not in browser.command("POST","/execute/sync",{"args":[],"script":
+                            "return [...document.querySelectorAll('main h1,main h2')].map(e=>e.textContent.trim());"}),
+                            "QA-only direct route must not open entry grid: "+slug)
                     else:
                         browser.expect_text("Department access restricted")
     print("ROLE-01 partial: eight independent browser sessions verify exact sidebar, review and department access, own approved result and tenant-scoped analytics, including admin-only commercial view.",flush=True)
