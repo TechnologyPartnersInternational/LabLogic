@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Actual browser retrieval of immutable certificates by a synthetic supervisor-only reader."""
 import base64
+from collections import Counter
+import xml.etree.ElementTree as ET
+import zipfile
 import hashlib
 import json
 import os
@@ -109,6 +112,7 @@ SELECT jsonb_build_object('code',p.code,'title',p.title,'name',p.released_by_nam
                   'download matches stored artifact byte-for-byte')
 
         retrieve('Retrieve stored original', 1)
+        check('Export companion workbook' not in browser.text(), 'supervisor cannot export administrator workbook')
         browser.fill('[role="dialog"] input[type="number"]', '2')
         retrieve('Retrieve selected version', 2)
         retrieve('Retrieve latest issued version', 3)
@@ -230,6 +234,65 @@ UPDATE public.organizations SET logo_url=:'lab'||'/ci-archive.png' WHERE id=:'la
               and len(project_archive['calculation_provenance']) == known['project_proofs'], 'historical evidence exported')
         artifacts = [project_archive['issued_certificate']] + project_archive['certificate_amendments']
         check(dict(map(read_artifact, artifacts)) == expected['versions'], 'all exact project PDF versions in archive')
+
+        # Compare the actual browser-generated companion workbook against the exact
+        # stored synthetic PDF for every version, not just a renderer unit test.
+        browser.click("//tr[.//a[normalize-space(.)='HARD-01']]//button[normalize-space(.)='Issued certificate']", 'xpath')
+        ns = {'s': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+        def workbook_rows(path):
+            with zipfile.ZipFile(path) as archive:
+                shared = []
+                if 'xl/sharedStrings.xml' in archive.namelist():
+                    shared = [''.join(t.text or '' for t in si.findall('.//s:t', ns))
+                              for si in ET.fromstring(archive.read('xl/sharedStrings.xml')).findall('s:si', ns)]
+                sheets = []
+                for name in ('xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml'):
+                    root = ET.fromstring(archive.read(name))
+                    check(not root.findall('.//s:f', ns), 'workbook has no executable formula cells')
+                    rows = []
+                    for row in root.findall('.//s:row', ns):
+                        cells = {}
+                        for cell in row.findall('s:c', ns):
+                            col = re.match(r'[A-Z]+', cell.attrib['r']).group()
+                            typ = cell.attrib.get('t')
+                            if typ == 's':
+                                cells[col] = shared[int(cell.find('s:v', ns).text)]
+                            elif typ == 'inlineStr':
+                                cells[col] = ''.join(t.text or '' for t in cell.findall('.//s:t', ns))
+                            else:
+                                check(typ == 'str', 'certificate evidence remains text')
+                                cells[col] = cell.findtext('s:v', default='', namespaces=ns)
+                        rows.append(cells)
+                    sheets.append(rows)
+                return sheets
+        for version, button in ((1, 'Retrieve stored original'), (2, 'Retrieve selected version'),
+                                (3, 'Retrieve latest issued version')):
+            if version == 2:
+                browser.fill('[role="dialog"] input[type="number"]', '2')
+            browser.button(button)
+            browser.expect_text(NUMBER + ' / version ' + str(version))
+            pdf_path = Path(downloads) / (NUMBER + '_v' + str(version) + '.pdf')
+            wait_for(pdf_path.is_file, 'actual administrator PDF download', seconds=60)
+            digest = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+            check(digest == expected['versions'][str(version)], 'administrator PDF is exact stored version')
+            browser.button('Export companion workbook for version ' + str(version))
+            browser.expect_text('Companion workbook exported for stored certificate version ' + str(version))
+            workbook_path = Path(downloads) / (NUMBER + '_v' + str(version) + '_companion.xlsx')
+            wait_for(workbook_path.is_file, 'actual administrator workbook download', seconds=60)
+            summary, results = workbook_rows(workbook_path)
+            check(summary[1].get('B') == NUMBER and summary[2].get('B') == str(version)
+                  and summary[3].get('B') == digest, 'workbook binds exact version and fingerprint')
+            normalize = lambda s: ' '.join(s.split())
+            pdf_text = subprocess.check_output(['pdftotext', str(pdf_path), '-'], text=True, timeout=30)
+            rendered = Counter(normalize(line) for line in re.findall(r'(?m)^\\s*Result:[ \\t]*([^\\r\\n]+)', pdf_text))
+            exported = Counter(normalize(row['D']) for row in results[1:])
+            check(bool(exported) and exported == rendered, 'every reported result matches the corresponding synthetic PDF')
+            check(('174.3 mg/L as CaCO3' in exported) == (version != 2)
+                  and '149.3 mg/L as CaCO3' not in exported, 'version scope and corrected hardness preserved')
+        check(json.loads(sql(evidence_query)) == expected, 'workbook retrieval leaves every artifact immutable')
+        print('Actual browser: three version-specific workbooks match stored synthetic PDF result text and fingerprints; no formulas.', flush=True)
+        browser.go(ORIGIN + '/completed')
+        browser.expect_text('Synthetic hardness')
 
         browser.button('Export laboratory records (JSON)')
         lab_archive = read_file('LABORATORY_RECORDS_' + LAB + '.json')

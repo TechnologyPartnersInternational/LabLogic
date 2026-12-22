@@ -28,10 +28,10 @@ export function issuedWorkbookRows(value:unknown,expected:WorkbookIdentity) {
   if(!header.some(line=>line==='Certificate of analysis: '+number+' | Version '+expected.version))
     throw new Error('Workbook certificate header mismatch');
   if(!Array.isArray(p.records) || !p.records.length || p.records.length>10000) throw new Error('Invalid workbook records');
-  const summary=[['Certificate workbook companion — the stored PDF remains the authoritative issued artifact.'],
+  const summary=[['Certificate workbook companion — reconstructed from the immutable manifest with the current renderer; historical PDF formatting may differ. The stored PDF remains authoritative.'],
     ['Certificate',number],['Version',String(expected.version)],['Stored PDF SHA-256',expected.sha256],
     ...header.filter(Boolean).map(line=>[line])];
-  const results=[['Matrix / location','Sample evidence','Parameter / source','Reported result (as shown in PDF)','Unit','Recorded method, limits and authorization']];
+  const results=[['Matrix / location','Sample evidence','Parameter / source','Reported result (manifest rendition)','Unit','Recorded method, limits and authorization']];
   for(const value of p.records){
     const r=object(value), resultLines=lines(r.resultLines);
     if(resultLines.length!==2 || !resultLines[1].startsWith('Result: ')) throw new Error('Invalid workbook result evidence');

@@ -183,7 +183,7 @@ function IssuedCertificateDialogContent({projectId}: {projectId:string}) {
         <div className="flex gap-2 items-center"><label className="text-sm">Version <input type="number" min={1} max={1000} step={1} value={versionText} onChange={e=>setVersionText(e.target.value)} className="border rounded px-2 w-20" /></label>
           <Button variant="outline" disabled={busy || !Number.isInteger(Number(versionText)) || Number(versionText)<1 || Number(versionText)>1000} onClick={()=>void execute('version')}>Retrieve selected version</Button></div>
       </div>}
-      {lastRetrieved&&isAdmin&&<div className="space-y-1"><Button variant="outline" disabled={busy} onClick={()=>void exportWorkbook()}>Export companion workbook for version {lastRetrieved.version}</Button><p className="text-xs text-muted-foreground">Administrator archive export from the stored certificate evidence. The original PDF remains authoritative.</p></div>}
+      {lastRetrieved&&isAdmin&&<div className="space-y-1"><Button variant="outline" disabled={busy} onClick={()=>void exportWorkbook()}>Export companion workbook for version {lastRetrieved.version}</Button><p className="text-xs text-muted-foreground">Administrator archive export from the immutable manifest using the current renderer. Historical PDF formatting may differ; the stored PDF remains authoritative.</p></div>}
       {isQaOfficer && <div className="space-y-3">
         <fieldset disabled={busy} className="space-y-2">
           <legend className="text-sm font-medium">Approved calculated results</legend>

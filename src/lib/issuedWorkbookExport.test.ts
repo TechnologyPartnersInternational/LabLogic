@@ -3,7 +3,7 @@ import {Workbook,ValueType} from 'exceljs';
 import {selectArchivedWorkbook,buildIssuedWorkbook} from './issuedWorkbookExport';
 const identity={actor:'admin',lab:'lab',project:'f3300000-0000-4000-8000-000000000008',version:1,sha256:'a'.repeat(64)};
 const number='COA-F3300000000040008000000000000008';
-const manifest={schema_version:1,version:1,include_calculated:false,certificate_number:number,organization_id:identity.lab,project_id:identity.project,lab_name:'=Synthetic lab',release_date:'2026-12-21',client_name:'Synthetic client',project_code:'SYN',project_title:'Synthetic project',released_by:'Release officer',issuer_name:'QA',regulatory_programme:'Synthetic programme',excluded_calculated_count:0,results:[{result_id:'r1',sample_id:'=SAMPLE',matrix:'soil',approved_at:'2026-12-21T12:00:00Z',approver_name:'QA',metadata:{parameter_name:'Metal',parameter_abbr:'M',method_code:'M1',canonical_unit:'mg/kg',mdl_text:'0.1',loq_text:'0.5',decimal_places:2},analytical_value:{entered_value:'1.2',entered_unit:'mg/kg',canonical_unit:'mg/kg',canonical_value_text:'1.2',is_below_mdl:false,is_calculated:false,qualifier:null}}]};
+const manifest={schema_version:1,version:1,include_calculated:false,certificate_number:number,organization_id:identity.lab,project_id:identity.project,lab_name:'=Synthetic lab',release_date:'2026-12-21',client_name:'Synthetic client',project_code:'SYN',project_title:'Synthetic project',released_by:'Release officer',issuer_name:'QA',regulatory_program:'Synthetic programme',excluded_calculated_count:0,results:[{result_id:'r1',sample_id:'=SAMPLE',matrix:'soil',approved_at:'2026-12-21T12:00:00Z',approver_name:'QA',metadata:{parameter_name:'Metal',parameter_abbr:'M',method_code:'M1',canonical_unit:'mg/kg',mdl_text:'0.1',loq_text:'0.5',decimal_places:2},analytical_value:{entered_value:'1.2',entered_unit:'mg/kg',canonical_unit:'mg/kg',canonical_value_text:'1.2',is_below_mdl:false,is_calculated:false,qualifier:null}}]};
 const original={version:1,project_id:identity.project,organization_id:identity.lab,pdf_sha256:identity.sha256,manifest};
 const amended={...original,version:2,pdf_sha256:'b'.repeat(64),manifest:{...manifest,version:2,amends_version:1,original_certificate_number:number,amendment_reason:'Correction',amendment_date:'2026-12-22',results:[{...manifest.results[0],analytical_value:{...manifest.results[0].analytical_value,entered_value:'1.25',canonical_value_text:'1.25'}}]}};
 const archive={schema_version:1,archive_type:'released_project_records',exported_by:identity.actor,organization_id:identity.lab,project:{id:identity.project,organization_id:identity.lab},issued_certificate:original,certificate_amendments:[amended]};
@@ -13,6 +13,8 @@ describe('immutable archived certificate workbook companion',()=>{
    expect(rows.results[1][3]).toBe('1.20 mg/kg');
    expect(rows.results[1][5]).toContain('MDL: 0.1 | LOQ: 0.5 | Method: M1');
    expect(rows.summary.flat()).toContain('=Synthetic lab');
+   expect(rows.summary.flat()).toContain('Regulatory programme: Synthetic programme');
+   expect(rows.summary[0][0]).toContain('historical PDF formatting may differ');
    const data=await buildIssuedWorkbook(rows);const restored=new Workbook();await restored.xlsx.load(data);
    const details=restored.getWorksheet('Certificate details')!;
    expect(details.getCell('A5').value).toBe('=Synthetic lab');
