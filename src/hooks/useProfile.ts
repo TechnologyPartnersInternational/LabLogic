@@ -1,4 +1,5 @@
 import { providerErrorMessage } from '@/lib/errorMessage';
+import { newPasswordError } from '@/lib/newPasswordPolicy';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
@@ -134,6 +135,8 @@ export function useProfile() {
   };
 
   const updatePassword = async (currentPassword: string, newPassword: string) => {
+    const validationError = newPasswordError(newPassword);
+    if (validationError) throw new Error(validationError);
     const { error } = await supabase.auth.updateUser({
       password: newPassword
     });

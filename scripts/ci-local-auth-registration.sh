@@ -17,12 +17,23 @@ credentials() { jq -nc --arg e "$1" --arg p "$2" '{email:$e,password:$p}'; }
 post() { curl "${H[@]}" --fail --data "$2" "$api/$1"; }
 get() { curl "${H[@]}" --fail -H "Authorization: Bearer $1" "$api/rest/v1/$2"; }
 login() { post 'auth/v1/token?grant_type=password' "$(credentials "$1" "$2")"; }
+# Direct provider request (not the UI): approved 15-character minimum is enforced locally.
+http=$(curl "${H[@]}" --output "$work/short-password.json" --write-out '%{http_code}' --data "$(credentials ci-short-password@lablogic.test 'Abcd-23456789!')" "$api/auth/v1/signup")
+[[ "$http" = 400 || "$http" = 422 ]]
+jq -e '(.error_code // .code)=="weak_password" and (has("access_token")|not)' "$work/short-password.json" >/dev/null
+printf 'AUTH-04: isolated provider rejects a non-common 14-character signup password.\n'
 # Register using exactly the authenticated RPC called by RegisterLab, not the legacy RPC.
 founder=$(post auth/v1/signup "$(credentials "$TEST_EMAIL" "$TEST_PASSWORD" | jq '. + {data:{full_name:"CI Admin"}}')")
 actor=$(jq -er '.user.id // .id' <<<"$founder")
 [[ "$actor" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]
 token=$(login "$TEST_EMAIL" "$TEST_PASSWORD" | jq -er '.access_token | select(type=="string" and length>0)')
 get "$token" "profiles?select=id,organization_id&id=eq.$actor" | jq -e --arg a "$actor" '.==[{id:$a,organization_id:null}]' >/dev/null
+# A signed-in direct API caller must not bypass the same provider minimum.
+http=$(curl "${H[@]}" -X PUT -H "Authorization: Bearer $token" --output "$work/short-replacement.json" --write-out '%{http_code}' --data '{"password":"Abcd-23456789!"}' "$api/auth/v1/user")
+[[ "$http" = 400 || "$http" = 422 ]]
+jq -e '(.error_code // .code)=="weak_password" and (has("access_token")|not)' "$work/short-replacement.json" >/dev/null
+token=$(login "$TEST_EMAIL" "$TEST_PASSWORD" | jq -er '.access_token | select(type=="string" and length>0)')
+printf 'AUTH-04: isolated provider rejects a short password change; previous credential remains valid.\n'
 payload=$(jq -nc --arg a "$actor" '{_user_id:$a,_org_name:"CI Laboratory",_org_slug:"ci-laboratory",_packs:["environmental"],_departments:[{name:"Wet Chemistry",slug:"wet-chemistry",icon:"beaker",analyte_groups:[{key:"physico_chemical",label:"Physico-Chemical"}]}]}')
 lab=$(curl "${H[@]}" --fail -H "Authorization: Bearer $token" --data "$payload" "$api/rest/v1/rpc/register_laboratory_workspace" | jq -er '.')
 [[ "$lab" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]]

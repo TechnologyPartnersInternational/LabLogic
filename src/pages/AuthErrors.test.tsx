@@ -148,6 +148,16 @@ describe('AUTH-07/08: recovery event, identity and reset completion', () => {
     expect(mock.updateUser).not.toHaveBeenCalled();
     expect(mock.recoveryActor).toBe('synthetic');
   });
+  it('refuses a non-common replacement password shorter than 15 characters', async () => {
+    mock.recoveryActor = 'synthetic';
+    mock.getSession.mockResolvedValue({data:{session:{user:{id:'synthetic'}}},error:null});
+    render(<MemoryRouter><ResetPassword /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText('New Password'),{target:{value:'Abcd-23456789!'}});
+    fireEvent.change(screen.getByLabelText('Confirm Password'),{target:{value:'Abcd-23456789!'}});
+    fireEvent.click(screen.getByRole('button',{name:'Update Password'}));
+    expect(await screen.findByRole('alert')).toHaveTextContent('at least 15 characters');
+    expect(mock.updateUser).not.toHaveBeenCalled();
+  });
   it('rechecks the recovery session before writing the password', async () => {
     mock.recoveryActor = 'synthetic';
     mock.getSession.mockResolvedValueOnce({ data: { session: { user: { id: 'synthetic' } } }, error: null })

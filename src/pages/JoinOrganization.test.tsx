@@ -41,10 +41,17 @@ describe('single authenticated invitation workflow (#12)',()=>{
     expect(mock.signUp).not.toHaveBeenCalled();
     expect(mock.rpc).not.toHaveBeenCalledWith('accept_invitation',expect.anything());
   });
+  it('refuses a non-common new password shorter than 15 characters',async()=>{
+    start();await screen.findByText(invite.name);
+    fireEvent.change(screen.getByLabelText('Password'),{target:{value:'Abcd-23456789!'}});
+    fireEvent.click(screen.getByRole('button',{name:'Create account and join'}));
+    expect(await screen.findByRole('alert')).toHaveTextContent('at least 15 characters');
+    expect(mock.signUp).not.toHaveBeenCalled();
+  });
   it('does not consume the token before a new account has a session',async()=>{
     mock.signUp.mockResolvedValue({data:{user:account,session:null},error:null});
     start();await screen.findByText(invite.name);
-    fireEvent.change(screen.getByLabelText('Password'),{target:{value:'secret123'}});
+    fireEvent.change(screen.getByLabelText('Password'),{target:{value:'synthetic-new-password'}});
     fireEvent.click(screen.getByRole('button',{name:'Create account and join'}));
     await screen.findByText(/Check your email to confirm/);
     expect(mock.rpc).not.toHaveBeenCalledWith('accept_invitation',expect.anything());

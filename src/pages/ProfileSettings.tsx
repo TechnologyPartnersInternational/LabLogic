@@ -1,4 +1,5 @@
 import { providerErrorMessage } from '@/lib/errorMessage';
+import { newPasswordError } from '@/lib/newPasswordPolicy';
 import { useState } from 'react';
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -17,7 +18,10 @@ import { z } from 'zod';
 import { checkUpload, UPLOAD_RULES } from '@/lib/uploadLimits';
 
 const passwordSchema = z.object({
-  newPassword: z.string().min(8, 'Password must be at least 8 characters'),
+  newPassword: z.string().superRefine((value, ctx) => {
+    const error = newPasswordError(value);
+    if (error) ctx.addIssue({ code: z.ZodIssueCode.custom, message: error });
+  }),
   confirmPassword: z.string(),
 }).refine((data) => data.newPassword === data.confirmPassword, {
   message: "Passwords don't match",
@@ -340,6 +344,7 @@ export default function ProfileSettings() {
           <CardContent className="space-y-4">
             <div className="grid gap-2">
               <Label htmlFor="newPassword">New Password</Label>
+              <p className="text-xs text-muted-foreground">At least 15 characters; use a unique passphrase.</p>
               <Input
                 id="newPassword"
                 type="password"
