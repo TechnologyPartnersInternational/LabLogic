@@ -11,14 +11,17 @@ import { Label } from '@/components/ui/label';
 
 /** Deliberately restricted to the selected project, not the client register or global search. */
 export function ProjectClientVisibility({ project }: { project: Project }) {
-  const { isAdmin, isAnalyst, user, profile } = useAuth();
+  const { isAdmin, isAnalyst, isLabSupervisor, isQaOfficer, user, profile } = useAuth();
   const scope = useCommercialScope();
   const queryClient = useQueryClient();
   const [reason, setReason] = useState('');
   const [notice, setNotice] = useState('');
   const visible = project.analyst_client_name_visible === true;
   const active = project.status === 'active';
-  const fullName = project.client?.name;
+  // Do not display a contact-bearing relation cached under a prior grant.
+  // An analyst-only session must use the separately authorized name projection.
+  const mayReadContact = scope.enabled && (isAdmin || isLabSupervisor || isQaOfficer);
+  const fullName = mayReadContact ? project.client?.name : undefined;
   const nameQuery = useQuery({
     queryKey: ['operational-client-name', ...scope.key, project.id, project.client_id, project.updated_at],
     enabled: scope.enabled && isAnalyst && !fullName && visible && active,
