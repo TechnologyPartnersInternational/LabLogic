@@ -218,7 +218,7 @@ export default function ResetPassword() {
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
                   </div>
-                  <p className="text-xs text-muted-foreground">At least 8 characters; avoid common passwords</p>
+                  <p className="text-xs text-muted-foreground">At least 15 characters; use a unique passphrase</p>
                 </div>
                 
                 <div className="space-y-2">

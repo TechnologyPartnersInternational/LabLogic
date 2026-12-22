@@ -9,6 +9,11 @@ major_version = 17
 [functions.issue-certificate]
 verify_jwt = true
 
+# Local synthetic stack only: provider-side minimum for new credentials.
+# Hosted settings require separate authorized verification; do not push config remotely.
+[auth]
+minimum_password_length = 15
+
 # Local token-issuance verification; hosted hook activation is separately authorized.
 [auth.hook.custom_access_token]
 enabled = true

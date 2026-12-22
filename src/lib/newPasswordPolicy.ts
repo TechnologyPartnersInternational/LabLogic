@@ -8,10 +8,12 @@ const commonPasswords = new Set([
 ]);
 
 export function newPasswordError(password: string): string | null {
-  if (password.length < 8) return 'Password must be at least 8 characters.';
   const comparison = password.trim().toLowerCase();
-  if (!comparison || commonPasswords.has(comparison) || /^(.)\1+$/.test(comparison)) {
+  if (password && (!comparison || commonPasswords.has(comparison) || /^(.)\1+$/u.test(comparison))) {
     return 'Choose a less common password, preferably a long unique passphrase.';
   }
+  // The approved minimum applies to new credentials, not existing sign-ins.
+  // Count Unicode code points; never trim or rewrite the submitted secret.
+  if (Array.from(password).length < 15) return 'Password must be at least 15 characters.';
   return null;
 }

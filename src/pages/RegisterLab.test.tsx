@@ -31,6 +31,16 @@ describe('registration workspace entry point (#11)',()=>{
    expect(mock.signUp).not.toHaveBeenCalled();
    expect(mock.rpc).not.toHaveBeenCalled();
  });
+ it('refuses a non-common new password shorter than 15 characters',async()=>{
+   render(<MemoryRouter><RegisterLab/></MemoryRouter>);
+   fireEvent.change(screen.getByLabelText('Full Name'),{target:{value:'Synthetic Founder'}});
+   fireEvent.change(screen.getByLabelText('Work Email'),{target:{value:'founder@synthetic.test'}});
+   fireEvent.change(screen.getByLabelText('Password'),{target:{value:'Abcd-23456789!'}});
+   fireEvent.click(screen.getByRole('button',{name:'Next'}));
+   expect(await screen.findByRole('alert')).toHaveTextContent('at least 15 characters');
+   expect(mock.signUp).not.toHaveBeenCalled();
+   expect(mock.rpc).not.toHaveBeenCalled();
+ });
  it('rejects a known duplicate before auth signup',async()=>{
    mock.rpc.mockResolvedValue({data:[{name:'Existing Lab'}],error:null});
    fill();

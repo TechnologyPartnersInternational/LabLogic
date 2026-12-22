@@ -358,7 +358,7 @@ export default function RegisterLab() {
                     </button>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    At least 8 characters; avoid common passwords
+                    At least 15 characters; use a unique passphrase
                   </p>
                 </div>
                 <Button
