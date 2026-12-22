@@ -75,7 +75,7 @@ export function PublicNavbar() {
             <Link to="/auth">Sign In</Link>
           </Button>
           <Button size="sm" asChild>
-            <Link to="/register-lab">Start free trial</Link>
+            <Link to="/register-lab">Register laboratory</Link>
           </Button>
         </div>
 
@@ -112,7 +112,7 @@ export function PublicNavbar() {
               <Link to="/auth">Sign In</Link>
             </Button>
             <Button size="sm" asChild>
-              <Link to="/register-lab">Start free trial</Link>
+              <Link to="/register-lab">Register laboratory</Link>
             </Button>
           </div>
         </div>

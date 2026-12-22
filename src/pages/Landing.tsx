@@ -61,7 +61,7 @@ function ReviewExample() {
 
 function Actions() {
   return <div className="flex">
-    <Link className="primary" to="/register-lab">Start free trial ↗</Link>
+    <Link className="primary" to="/register-lab">Register laboratory ↗</Link>
     <a className="secondary-action" href="#workflow">See how it works ↓</a>
   </div>;
 }

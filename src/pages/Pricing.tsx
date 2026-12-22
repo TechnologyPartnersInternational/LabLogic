@@ -42,8 +42,8 @@ const plans = [
       'Basic COA export',
       'Community support',
     ],
-    cta: 'Get Started',
-    to: '/register-lab',
+    cta: 'Discuss Starter',
+    to: '/contact',
     highlight: false,
   },
   {
@@ -59,8 +59,8 @@ const plans = [
       'Branded COA export',
       'Priority email support',
     ],
-    cta: 'Start Free Trial',
-    to: '/register-lab',
+    cta: 'Discuss Professional',
+    to: '/contact',
     highlight: true,
   },
   {
@@ -83,11 +83,11 @@ const plans = [
 ];
 
 const faqs = [
-  { q: 'Can I try LabLogic before committing?', a: 'Yes. The Starter plan is free forever, and the Professional plan comes with a 14-day free trial. No credit card required.' },
-  { q: 'How does pricing scale with team size?', a: 'The Starter plan supports up to 3 users. Professional supports up to 15. For larger teams, contact us for Enterprise pricing tailored to your needs.' },
+  { q: 'Can I try LabLogic before committing?', a: 'Contact us to confirm evaluation access and current trial terms. Registration creates a laboratory workspace; it does not select a paid subscription.' },
+  { q: 'How does pricing scale with team size?', a: 'The listed Starter and Professional options describe proposed team sizes. Confirm the applicable user limits and commercial terms with us before choosing a plan.' },
   { q: 'Is my data secure?', a: 'LabLogic uses laboratory-scoped access controls, role-based permissions and recorded workflow audit evidence. Ask us about the hosting configuration, retention and backup arrangements for your deployment.' },
-  { q: 'Can I migrate from another LIMS?', a: 'Yes. We provide data migration support for Professional and Enterprise customers. Contact us to discuss your migration plan.' },
-  { q: 'Do you offer training?', a: 'Professional includes onboarding documentation. Enterprise includes live training sessions and a dedicated success manager.' },
+  { q: 'Can I migrate from another LIMS?', a: 'Contact us to discuss data migration scope, supported formats and service terms.' },
+  { q: 'Do you offer training?', a: 'Contact us to agree onboarding, documentation and training requirements for your laboratory.' },
 ];
 
 export default function Pricing() {
@@ -102,7 +102,7 @@ export default function Pricing() {
         </Reveal>
         <Reveal delay={80}>
           <p className="mt-5 text-lg text-muted-foreground max-w-xl mx-auto">
-            Start free. Scale when you're ready. No hidden fees.
+            Listed plan figures are for discussion. Confirm availability, usage limits, evaluation access and commercial terms with LabLogic before subscribing.
           </p>
         </Reveal>
       </section>
@@ -122,7 +122,7 @@ export default function Pricing() {
               >
                 {p.highlight && (
                   <span className="mb-4 inline-block self-start rounded-full bg-accent/10 text-accent text-xs font-semibold px-3 py-1">
-                    Most Popular
+                    Professional option
                   </span>
                 )}
                 <h3 className="text-xl font-bold text-foreground">{p.name}</h3>

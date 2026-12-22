@@ -18,11 +18,11 @@ it('compares the flagged result with another sample and restores the reviewer no
   expect(screen.getByRole('button', { name: /CW-003 TDS 912 mg\/L flagged/ })).toHaveAttribute('aria-pressed', 'true');
 });
 
-it('updates the sample caption and keeps both trial links on the registration route', () => {
+it('updates the sample caption and keeps both laboratory registration links on the registration route', () => {
   openLanding();
   fireEvent.click(screen.getByRole('button', { name: /Release the certificate/ }));
   expect(screen.getByText('Certificate issued')).toBeVisible();
-  const links = screen.getAllByRole('link', { name: /Start free trial/ });
+  const links = screen.getAllByRole('link', { name: /Register laboratory/ });
   expect(links).toHaveLength(2);
   links.forEach(link => expect(link).toHaveAttribute('href', '/register-lab'));
 });

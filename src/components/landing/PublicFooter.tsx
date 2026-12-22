@@ -13,17 +13,15 @@ const columns = [
   {
     title: 'Resources',
     links: [
-      { label: 'Documentation', to: '#' },
-      { label: 'API Reference', to: '#' },
-      { label: 'Release Notes', to: '#' },
+      { label: 'Request product documentation', to: '/contact' },
+      { label: 'Discuss API requirements', to: '/contact' },
     ],
   },
   {
     title: 'Company',
     links: [
-      { label: 'About', to: '#' },
-      { label: 'Careers', to: '#' },
-      { label: 'Privacy Policy', to: '#' },
+      { label: 'About LabLogic', to: '/landing' },
+      { label: 'Request privacy information', to: '/contact' },
     ],
   },
 ];
@@ -70,11 +68,8 @@ export function PublicFooter() {
             © {new Date().getFullYear()} LabLogic. All rights reserved.
           </p>
           <div className="flex items-center gap-6">
-            <Link to="#" className="text-xs text-primary-foreground/40 hover:text-primary-foreground/70 transition-colors">
-              Terms of Service
-            </Link>
-            <Link to="#" className="text-xs text-primary-foreground/40 hover:text-primary-foreground/70 transition-colors">
-              Privacy Policy
+            <Link to="/contact" className="text-xs text-primary-foreground/40 hover:text-primary-foreground/70 transition-colors">
+              Request terms and privacy information
             </Link>
           </div>
         </div>

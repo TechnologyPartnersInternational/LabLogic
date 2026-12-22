@@ -189,7 +189,7 @@ export default function Features() {
                 <Link to="/contact">Book a Demo <ArrowRight className="ml-1 h-4 w-4" /></Link>
               </Button>
               <Button size="lg" variant="outline" className="h-12 px-8 text-base bg-transparent border-primary-foreground/40 text-primary-foreground hover:bg-primary-foreground/10" asChild>
-                <Link to="/register-lab">Start Free Trial</Link>
+                <Link to="/register-lab">Register laboratory</Link>
               </Button>
             </div>
           </div>
