@@ -67,13 +67,13 @@ export function ProjectClientVisibility({ project }: { project: Project }) {
       <p className="text-sm text-muted-foreground">Client</p>
       <p className="font-medium flex items-center gap-2">
         <Building2 className="w-4 h-4 text-muted-foreground" />
-        {name || 'Restricted or unavailable'}
+        <span id="project-client-display-name">{name || 'Restricted or unavailable'}</span>
       </p>
       {scope.enabled && isAdmin && (active || visible) && (
         <div className="mt-3 space-y-2">
           <p className="text-xs text-muted-foreground">Analyst name-only disclosure: {visible && active ? 'authorized' : 'restricted'}. Contacts remain restricted. Only assigned analysts on active work can retrieve the name.</p>
           <Label htmlFor="client-disclosure-reason">Operational reason</Label>
-          <Input id="client-disclosure-reason" value={reason} maxLength={500}
+          <Input id="client-disclosure-reason" value={reason} maxLength={500} disabled={change.isPending}
             onChange={event => { setReason(event.target.value); setNotice(''); }}
             placeholder="Why is the name needed, or why withdraw access?" />
           <Button type="button" size="sm" variant="outline"

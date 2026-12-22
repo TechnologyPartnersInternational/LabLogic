@@ -17,7 +17,8 @@ BEGIN
      RAISE EXCEPTION 'Use the authorized project client-name disclosure action' USING ERRCODE='42501';
    END IF;
    -- A grant belongs to the approved client/project pair, not its successor.
-   IF NEW.client_id IS DISTINCT FROM OLD.client_id OR NEW.organization_id IS DISTINCT FROM OLD.organization_id THEN
+   IF NEW.client_id IS DISTINCT FROM OLD.client_id OR NEW.organization_id IS DISTINCT FROM OLD.organization_id
+      OR (OLD.status='active' AND NEW.status IS DISTINCT FROM OLD.status) THEN
      NEW.analyst_client_name_visible:=false;
    END IF;
  END IF;

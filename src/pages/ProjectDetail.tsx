@@ -127,7 +127,7 @@ export default function ProjectDetail() {
           
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 p-4">
             <div className="space-y-4">
-              <ProjectClientVisibility key={project.id + ':' + project.client_id + ':' + project.updated_at} project={project} />
+              <ProjectClientVisibility key={project.id + ':' + project.client_id} project={project} />
               
               {project.location && (
                 <div>

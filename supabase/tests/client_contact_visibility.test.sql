@@ -88,7 +88,12 @@ SELECT lives_ok($q$UPDATE public.projects SET client_id='f3310000-0000-4000-8000
 SELECT is((SELECT analyst_client_name_visible FROM public.projects WHERE id='f3310000-0000-4000-8000-000000000011'),false,'Client replacement revokes previous grant');
 SET LOCAL "request.jwt.claims" TO '{"sub":"f3310000-0000-4000-8000-000000000003","role":"authenticated"}';
 SELECT is(public.get_operational_client_name_for_actor('f3310000-0000-4000-8000-000000000003','f3310000-0000-4000-8000-000000000001','f3310000-0000-4000-8000-000000000011'),NULL::text,'New client is not automatically disclosed');
+SET LOCAL "request.jwt.claims" TO '{"sub":"f3310000-0000-4000-8000-000000000004","role":"authenticated"}';
+SELECT is(public.set_project_client_name_visibility_for_actor('f3310000-0000-4000-8000-000000000004','f3310000-0000-4000-8000-000000000001','f3310000-0000-4000-8000-000000000011','f3310000-0000-4000-8000-000000000015',(SELECT updated_at FROM public.projects WHERE id='f3310000-0000-4000-8000-000000000011'),false,true,'Authorized replacement'),true,'Replacement name requires fresh authorization');
 RESET ROLE;
+SET LOCAL "request.jwt.claims" TO '{}';
+UPDATE public.projects SET status='archived' WHERE id='f3310000-0000-4000-8000-000000000011';
+SELECT is((SELECT analyst_client_name_visible FROM public.projects WHERE id='f3310000-0000-4000-8000-000000000011'),false,'Closing operational project automatically withdraws grant');
 SELECT ok(NOT has_function_privilege('anon','public.get_operational_client_name_for_actor(uuid,uuid,uuid)','EXECUTE'),'Anonymous name disclosure forbidden');
 SELECT * FROM finish();
 ROLLBACK;
