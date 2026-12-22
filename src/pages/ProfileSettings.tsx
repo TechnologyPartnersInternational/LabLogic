@@ -48,6 +48,7 @@ export default function ProfileSettings() {
     uploadAvatar, 
     removeAvatar,
     updatePassword,
+    requestPasswordVerification,
     isUpdating 
   } = useProfile();
   const { data: departments } = useDepartments();
@@ -58,6 +59,23 @@ export default function ProfileSettings() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [passwordErrors, setPasswordErrors] = useState<Record<string, string>>({});
+  const [verificationRequired, setVerificationRequired] = useState(false);
+  const [verificationCode, setVerificationCode] = useState('');
+  const [isSendingCode, setIsSendingCode] = useState(false);
+
+  const handleRequestVerification = async () => {
+    if (isChangingPassword || isSendingCode) return;
+    setIsSendingCode(true);
+    try {
+      await requestPasswordVerification();
+      setVerificationCode('');
+      toast.success('Verification code sent. Check your email.');
+    } catch (error) {
+      toast.error(providerErrorMessage(error, 'Could not send a verification code. Check your session and try again.'));
+    } finally {
+      setIsSendingCode(false);
+    }
+  };
 
   // Initialize fullName when profile loads
   useState(() => {
@@ -101,9 +119,12 @@ export default function ProfileSettings() {
       passwordSchema.parse({ newPassword, confirmPassword });
       
       setIsChangingPassword(true);
-      await updatePassword('', newPassword);
+      if (verificationRequired && !verificationCode.trim()) return;
+      await updatePassword(newPassword, verificationRequired ? verificationCode.trim() : undefined);
       setNewPassword('');
       setConfirmPassword('');
+      setVerificationCode('');
+      setVerificationRequired(false);
     } catch (error) {
       if (error instanceof z.ZodError) {
         const errors: Record<string, string> = {};
@@ -114,6 +135,11 @@ export default function ProfileSettings() {
         });
         setPasswordErrors(errors);
       } else {
+        const code = error && typeof error === 'object' ? (error as { code?: string }).code : undefined;
+        if (code === 'reauthentication_needed' || code === 'reauthentication_not_valid') {
+          setVerificationRequired(true);
+          setVerificationCode('');
+        }
         toast.error(providerErrorMessage(error, 'Password could not be updated. Check your session and try again.'));
       }
     } finally {
@@ -371,9 +397,25 @@ export default function ProfileSettings() {
               )}
             </div>
             
+            {verificationRequired && (
+              <div className="grid gap-2">
+                <p role="status" className="text-sm text-muted-foreground">
+                  Verify your identity before changing your password.
+                </p>
+                <Button type="button" variant="outline" onClick={handleRequestVerification}
+                  disabled={isSendingCode || isChangingPassword}>
+                  {isSendingCode ? 'Sending...' : 'Send verification code'}
+                </Button>
+                <Label htmlFor="password-verification-code">Email verification code</Label>
+                <Input id="password-verification-code" autoComplete="one-time-code"
+                  value={verificationCode} onChange={(e) => setVerificationCode(e.target.value)}
+                  disabled={isSendingCode || isChangingPassword} />
+              </div>
+            )}
             <Button 
               onClick={handlePasswordChange}
-              disabled={isChangingPassword || !newPassword || !confirmPassword}
+              disabled={isChangingPassword || isSendingCode || !newPassword || !confirmPassword ||
+                (verificationRequired && !verificationCode.trim())}
             >
               {isChangingPassword ? (
                 <>

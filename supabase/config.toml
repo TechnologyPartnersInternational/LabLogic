@@ -14,6 +14,10 @@ verify_jwt = true
 [auth]
 minimum_password_length = 15
 
+# Isolated provider rehearsal: older sessions must prove identity before password changes.
+[auth.email]
+secure_password_change = true
+
 # Local token-issuance verification; hosted hook activation is separately authorized.
 [auth.hook.custom_access_token]
 enabled = true
