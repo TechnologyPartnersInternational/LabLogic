@@ -1348,15 +1348,25 @@ COMMIT;
                   "foreign direct attempts did not alter original records: " + table)
     print("SEC-02: direct foreign read/update/delete refusal on ten populated tables, independent admin, analyst, supervisor and QA accounts in each tenant; exact positive administrator row sets unchanged.", flush=True)
 
-    # ROLE-01: actual independently authenticated QA and supervisor route
-    # controls in both labs. This exercises the existing approved route policy,
-    # not a substitute for the original signed role-matrix sheet.
+    # ROLE-01: independently authenticated browser routes and sidebar visibility
+    # for all four roles in each laboratory. Also exercise the new analytics
+    # route against known positive project IDs and negative foreign IDs.
+    # This is a staged route/visibility check, not a signed full role matrix.
     for index,t in enumerate(tenants):
         own_code = "CI-ISOLATION-A" if index == 0 else "CI-PKG-B"
         foreign_code = "CI-PKG-B" if index == 0 else "CI-ISOLATION-A"
-        for role in ("lab_supervisor", "qa_officer"):
-            actor = t["supervisor"] if role == "lab_supervisor" else t["qa"]
-            jwt = t["supervisor_jwt"] if role == "lab_supervisor" else t["qa_jwt"]
+        other = tenants[1] if index == 0 else tenants[0]
+        identities = (
+            ("admin", t["admin"], t["admin_jwt"], email if index == 0 else second),
+            ("analyst", t["analyst"], t["jwt"], invite_email if index == 0 else b_email),
+            ("lab_supervisor", t["supervisor"], t["supervisor_jwt"],
+             "ci-isolation-"+str(index)+"-lab_supervisor@lablogic.test"),
+            ("qa_officer", t["qa"], t["qa_jwt"],
+             "ci-isolation-"+str(index)+"-qa_officer@lablogic.test"),
+        )
+        for role,actor,jwt,address in identities:
+            code, auth = request("/auth/v1/user",jwt=jwt)
+            check(code==200 and auth.get("id")==actor,"exact independent browser fixture actor: "+role)
             code, rows = request("/rest/v1/projects?select=id,organization_id,code&id=eq."+t["project"],jwt=jwt)
             check(code == 200 and rows == [{"id":t["project"],"organization_id":t["lab"],"code":own_code}],
                   "positive exact own project for " + role)
@@ -1373,40 +1383,81 @@ COMMIT;
                            text=True,check=True,timeout=30,stdout=subprocess.DEVNULL)
             with Browser() as browser:
                 browser.go(ORIGIN + "/auth")
-                browser.fill("#login-email","ci-isolation-"+str(index)+"-"+role+"@lablogic.test")
+                browser.fill("#login-email",address)
                 browser.fill("#login-password",password)
                 browser.button("Sign In")
-                wait_for(lambda: browser.path() != "/auth","independent reviewer browser authenticated",seconds=60)
+                wait_for(lambda: browser.path() != "/auth","independent browser authenticated",seconds=60)
                 def heading(label):
                     wait_for(lambda: browser.command("POST","/execute/sync",{"args":[label],"script":
                         "return [...document.querySelectorAll('main h1,main h2')].some(e=>e.textContent.trim()===arguments[0]);"}),
                         "actual route heading: "+label,seconds=60)
-                for route, label in (("/review","Review & Approval"),("/reports","Reports & Release"),
-                                     ("/completed","Completed Projects")):
-                    browser.go(ORIGIN+route)
-                    heading(label)
-                    if route == "/completed":
-                        browser.expect_text(own_code)
-                    check(foreign_code not in browser.text(),"foreign project not displayed: "+role+" "+route)
-                privileged = ["/setup","/config/departments","/config/parameters","/config/methods",
-                              "/config/validations","/config/calculations","/config/matrices","/admin/users"]
-                if role == "lab_supervisor":
-                    privileged.extend(["/audit","/validations"])
-                else:
+
+                # Require exact positive and negative top-level nav controls.
+                browser.go(ORIGIN+"/")
+                expected = ["nav-dashboard","nav-analytics","nav-projects","nav-samples"]
+                if role != "qa_officer":
+                    expected.append("nav-results-entry")
+                if role != "analyst":
+                    expected.extend(["nav-review-approval","nav-reports"])
+                if role in ("admin","qa_officer"):
+                    expected.extend(["nav-audit-history","nav-validation-dashboard"])
+                if role == "admin":
+                    expected.extend(["nav-configuration","nav-user-management"])
+                wait_for(lambda: browser.command("POST","/execute/sync",{"args":[sorted(expected)],"script":
+                    "const ids=[...document.querySelectorAll('#app-sidebar nav a[id^=nav-]')].map(a=>a.id).sort();"
+                    "return JSON.stringify(ids)===JSON.stringify(arguments[0]);"}),
+                    "exact role sidebar controls: "+role,seconds=60)
+
+                browser.go(ORIGIN+"/analytics")
+                heading("Analytics & Intelligence")
+                browser.expect_text("Department workload")
+                # Exact positive own project and foreign exclusion in both
+                # the actual selector options and the visible drilldown.
+                wait_for(lambda: browser.command("POST","/execute/sync",
+                    {"args":[t["project"],other["project"]],"script":
+                    "const p=arguments[0],f=arguments[1];"
+                    "const options=[...document.querySelectorAll('main select option')].map(e=>e.value);"
+                    "const links=[...document.querySelectorAll('main a[href]')].map(e=>e.getAttribute('href'));"
+                    "return options.includes(p)&&!options.includes(f)&&links.includes('/projects/'+p)&&!links.includes('/projects/'+f);"}),
+                    "analytics positive own and negative foreign project: "+role,seconds=60)
+                check(foreign_code not in browser.text(),"foreign analytics data not displayed: "+role)
+                commercial_visible=browser.command("POST","/execute/sync",{"args":[],"script":
+                    "return [...document.querySelectorAll('[aria-label=\\\"Analytics views\\\"] button')].some(b=>b.textContent.trim()==='Commercial');"})
+                check(commercial_visible==(role=="admin"),"administrator-only commercial analytics view: "+role)
+                if role=="admin":
+                    browser.button("Commercial")
+                    browser.expect_text("Client activity — projects represented")
+
+                review_routes = (("/review","Review & Approval"),("/reports","Reports & Release"),
+                                 ("/completed","Completed Projects"))
+                privileged = [] if role=="admin" else ["/setup","/config/departments","/config/parameters",
+                              "/config/methods","/config/validations","/config/calculations","/config/matrices","/admin/users"]
+                for route,label in review_routes:
+                    if role=="analyst":
+                        privileged.append(route)
+                    else:
+                        browser.go(ORIGIN+route)
+                        heading(label)
+                        if route == "/completed":
+                            browser.expect_text(own_code)
+                        check(foreign_code not in browser.text(),"foreign project not displayed: "+role+" "+route)
+                if role in ("admin","qa_officer"):
                     for route,label in (("/audit","Audit History"),("/validations","Validation Dashboard")):
                         browser.go(ORIGIN+route)
                         heading(label)
-                        check(foreign_code not in browser.text(),"foreign project not displayed: QA "+route)
+                        check(foreign_code not in browser.text(),"foreign project not displayed: "+role+" "+route)
+                else:
+                    privileged.extend(["/audit","/validations"])
                 for route in privileged:
                     browser.go(ORIGIN+route)
                     browser.expect_text("Access Denied")
                 for slug in ("wet-chemistry","instrumentation","microbiology"):
                     browser.go(ORIGIN+"/results/"+slug)
-                    if role == "lab_supervisor" and slug == "wet-chemistry":
+                    if role=="admin" or (role in ("analyst","lab_supervisor") and slug=="wet-chemistry"):
                         heading("Results Entry")
                     else:
                         browser.expect_text("Department access restricted")
-    print("ROLE-01 partial: supervisor-only and QA-only browser route and department access, two tenants, positive own project/result and foreign exclusion verified.",flush=True)
+    print("ROLE-01 partial: eight independent browser sessions verify exact sidebar, review and department access, own approved result and tenant-scoped analytics, including admin-only commercial view.",flush=True)
 
 
 
